@@ -206,6 +206,8 @@ export interface WorkerResult {
     readonly fonts: readonly string[];
     /** For a sheet an edit names, its file: its name is then `<file's name>/<layout>`. */
     readonly file?: string;
+    /** Whether the sheet holds nothing, no viewport and no entity, as a file's unused layout. */
+    readonly blank?: true;
   }[];
   /** The picture of the rectangle the request asked for, with its fonts, or `null`. */
   readonly view: {
@@ -1228,6 +1230,22 @@ function pictured(read: DrawingRead): string[] {
   return [...names];
 }
 
+/** The names of a read's layouts that hold nothing, no viewport and no entity. */
+function blankLayouts(read: DrawingRead): Set<string> {
+  const seen = new Set<string>();
+  const blank = new Set<string>();
+
+  // The first of a name is the one drawn, as in `pictured`.
+  for (const layout of read.layouts) {
+    if (layout.entities === undefined || seen.has(layout.name)) continue;
+    seen.add(layout.name);
+
+    if (layout.entities.length === 0 && layout.viewports.length === 0) blank.add(layout.name);
+  }
+
+  return blank;
+}
+
 /** A build that failed to read or draw a read file. */
 function readFailed(
   file: string,
@@ -1299,7 +1317,7 @@ async function buildRead({
     let svg: string | null = null;
     let min: [number, number] = [0, 0];
     let max: [number, number] = [0, 0];
-    const sheets: { name: string; svg: string; fonts: string[] }[] = [];
+    const sheets: { name: string; svg: string; fonts: string[]; blank?: true }[] = [];
 
     if (view) {
       const one = library.readPicture(read, {
@@ -1312,9 +1330,16 @@ async function buildRead({
     } else {
       ({ svg, min, max } = framed(library.readPicture(read, { ...options, margin: 0 }).svg));
 
+      const blank = blankLayouts(read);
+
       for (const name of pictured(read)) {
         const sheet = library.readPicture(read, { ...options, layout: name }).svg;
-        sheets.push({ name, svg: sheet, fonts: fontsOf(sheet) });
+        sheets.push({
+          name,
+          svg: sheet,
+          fonts: fontsOf(sheet),
+          ...(blank.has(name) && { blank: true }),
+        });
       }
     }
 
@@ -1530,8 +1555,11 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
               };
 
               const sheet = library.toSVG(shown, options);
+              const blank = layout.entities.length === 0 && layout.viewports.length === 0;
 
-              return [{ name: layout.name, svg: sheet, fonts: fontsOf(sheet) }];
+              return [
+                { name: layout.name, svg: sheet, fonts: fontsOf(sheet), ...(blank && { blank }) },
+              ];
             });
 
       // The one rectangle asked for, drawn with no margin around it.

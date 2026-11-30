@@ -190,6 +190,11 @@ export interface LayoutOutput {
   readonly name: string;
   /** For a sheet an edit names, the sheet's file, by its absolute path. */
   readonly file?: string;
+  /**
+   * `true` when the sheet holds nothing, no viewport and no entity, as the unused layout a DXF
+   * file carries. Absent otherwise. Its picture is a blank page.
+   */
+  readonly blank?: true;
   readonly svg: string;
   /** `null` when there is no PNG, for the reason `pngError` gives. */
   readonly png: string | null;

@@ -65,6 +65,8 @@ export interface BriefDiagnostic {
 export interface Picture {
   /** `model`, `view`, `layout <name>`, `changes` or `changes <layout>`. */
   readonly shows: string;
+  /** A sheet that holds nothing: its picture is a blank page. */
+  readonly blank?: true;
   readonly png: string | null;
   readonly svg: string;
   readonly pngError?: string;
@@ -96,11 +98,12 @@ export function brief(state: BuildState, code: 0 | 1 | 2, cwd: string): Brief {
 
   const picture = (
     shows: string,
-    made: { svg: string | null; png: string | null; pngError: string | null },
+    made: { svg: string | null; png: string | null; pngError: string | null; blank?: true },
   ) => {
     if (made.svg === null) return;
     pictures.push({
       shows,
+      ...(made.blank && { blank: true }),
       svg: near(made.svg),
       png: made.png === null ? null : near(made.png),
       // A PNG left out on purpose needs no word: `png` is null.
@@ -116,8 +119,11 @@ export function brief(state: BuildState, code: 0 | 1 | 2, cwd: string): Brief {
     for (const sheet of outputs.changes.layouts) picture(`changes ${sheet.name}`, sheet);
   }
 
-  for (const sheet of outputs.layouts) picture(`layout ${sheet.name}`, sheet);
+  // A blank sheet comes after model space, as `render` draws the PNGs.
+  for (const sheet of outputs.layouts) if (!sheet.blank) picture(`layout ${sheet.name}`, sheet);
   picture("model", outputs);
+
+  for (const sheet of outputs.layouts) if (sheet.blank) picture(`layout ${sheet.name}`, sheet);
 
   const error = state.error;
   const log = state.log.trim();

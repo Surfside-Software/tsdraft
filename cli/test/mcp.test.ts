@@ -382,6 +382,34 @@ test("execute reads a DXF with shows", async () => {
   });
 });
 
+test("render of a DXF attaches model space before the blank sheet the file carries", async () => {
+  await inScratch(async (dir) => {
+    const d = createDrawing({ units: "ft" });
+    d.layer("WALLS", { color: 3 }, () => d.line([0, 0], [10, 0]));
+    writeFileSync(join(dir, "plan.dxf"), toDXF(d.build()));
+
+    await withServer(dir, async (server) => {
+      const blocks = await call(server, "render", { file: "plan.dxf", images: 1 });
+
+      // SAFETY: the brief lists its pictures so.
+      const pictures = textOf(blocks).pictures as {
+        shows: string;
+        blank?: true;
+        attached?: true;
+      }[];
+
+      assert.deepEqual(
+        pictures.map((p) => [p.shows, p.blank === true, p.attached === true]),
+        [
+          ["model", false, true],
+          ["layout Layout1", true, false],
+        ],
+      );
+      assert.equal(blocks.length, 2);
+    });
+  });
+});
+
 test("a cancelled program is ended and gets no answer", async () => {
   await inScratch(async (dir) => {
     await withServer(dir, async (server) => {

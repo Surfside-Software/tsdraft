@@ -64,6 +64,14 @@ export async function render(file: string, options: RenderOptions): Promise<Rend
 
   type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
+  // A blank sheet comes after model space, so a PNG or two goes to what the drawing shows.
+  const sheetKeys = (blank: boolean) =>
+    outcome.ok
+      ? outcome.layouts.flatMap((sheet, i) =>
+          (sheet.blank === true) === blank ? [`layout ${i}`] : [],
+        )
+      : [];
+
   // The pictures that get a PNG, in the order a brief lists them.
   const order = [
     "view",
@@ -73,8 +81,9 @@ export async function render(file: string, options: RenderOptions): Promise<Rend
           ...outcome.changes.layouts.map((_, i) => `changes ${i}`),
         ]
       : []),
-    ...(outcome.ok ? outcome.layouts.map((_, i) => `layout ${i}`) : []),
+    ...sheetKeys(false),
     "model",
+    ...sheetKeys(true),
   ].filter((key) => key !== "view" || view !== undefined);
 
   const drawn = new Set(options.pngs === undefined ? order : order.slice(0, options.pngs));
@@ -195,6 +204,7 @@ export async function render(file: string, options: RenderOptions): Promise<Rend
         const made: Mutable<LayoutOutput> = {
           name: sheet.name,
           ...(sheet.file !== undefined && { file: sheet.file }),
+          ...(sheet.blank && { blank: true }),
           svg: path,
           png: null,
           pngError: unavailable,

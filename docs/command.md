@@ -194,24 +194,25 @@ It has two tools. Paths in either are from the folder it was started in.
 same `out/` folder. It answers with a brief of the build as JSON, a few hundred to a few thousand
 characters where the whole JSON of a set of sheets can pass a hundred thousand, and with the first
 pictures as images, 2 unless `images` says another number from 0 to 8: the view, then an edit's
-pictures of changes, then each layout's sheet, then model space. Only those pictures get a PNG,
+pictures of changes, then each layout's sheet, then model space, then any sheet that holds nothing,
+such as the unused layout a DXF file carries, marked `blank`. Only those pictures get a PNG,
 and each other picture has its SVG alone, with a `png` of `null`, and in the whole BuildState a
 `pngError` that says it was not drawn. Its options
 are the flags of `render`: `view`, `layout`, `pdf`, `drawingJson`, `drawNoPlot`, `width`, `timeout` and `reader`,
 held to the same rules. The brief gives:
 
-| Field         | What it is                                                                                   |
-| ------------- | -------------------------------------------------------------------------------------------- |
-| `ok`, `code`  | Whether the file built, and the exit code `render` would give: 0, 2 for lint errors, 1       |
-| `error`       | Why the build failed, with `at`, the line to fix, as `file:line:column`                      |
-| `counts`      | `drawing.counts`, with `units` and `extents` beside it                                       |
-| `layouts`     | Each layout, its paper and its number of viewports                                           |
-| `rules`       | Every diagnostic, counted by its rule                                                        |
-| `diagnostics` | The first 12, errors first, each with `at`, the call that made it, `where` and `bounds`      |
-| `more`        | How many diagnostics `diagnostics` leaves out                                                |
-| `pictures`    | Each picture, what it `shows`, its `svg` and `png` paths, and `attached` when it is an image |
-| `pdf`, `log`  | The set's PDF, with `pdf`, and the end of what the drawing file printed                      |
-| `drawingJson` | The drawing's JSON, with `drawingJson`, or `drawingJsonError`, why it was not written        |
+| Field         | What it is                                                                                                                           |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `ok`, `code`  | Whether the file built, and the exit code `render` would give: 0, 2 for lint errors, 1                                               |
+| `error`       | Why the build failed, with `at`, the line to fix, as `file:line:column`                                                              |
+| `counts`      | `drawing.counts`, with `units` and `extents` beside it                                                                               |
+| `layouts`     | Each layout, its paper and its number of viewports                                                                                   |
+| `rules`       | Every diagnostic, counted by its rule                                                                                                |
+| `diagnostics` | The first 12, errors first, each with `at`, the call that made it, `where` and `bounds`                                              |
+| `more`        | How many diagnostics `diagnostics` leaves out                                                                                        |
+| `pictures`    | Each picture, what it `shows`, its `svg` and `png` paths, `attached` when it is an image, and `blank` for a sheet that holds nothing |
+| `pdf`, `log`  | The set's PDF, with `pdf`, and the end of what the drawing file printed                                                              |
+| `drawingJson` | The drawing's JSON, with `drawingJson`, or `drawingJsonError`, why it was not written                                                |
 
 `execute` runs a JavaScript program, the body of an async function, in a process of its own, and
 answers with only what the program returns: a build of a whole set never passes through the

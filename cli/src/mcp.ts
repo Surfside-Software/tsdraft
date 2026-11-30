@@ -923,7 +923,7 @@ function instructions(cwd: string): string {
 
   return `tsdraft draws 2D CAD drawings in TypeScript and writes DXF. A drawing file is a TypeScript module whose default export is a Drawing, or a function that returns one; it may also be a DXF, or a DWG a reader in the project reads. Read ${guide} before your first drawing: it shows how a drawing is built and checked.
 
-Write and edit the drawing file with your own file tools. Then:
+Write and edit the drawing file with your own file tools. Then run \`tsc --noEmit\` before the first render, and again after you change how a call is made: an argument of the wrong type, such as an options object where tsdraft takes a boolean, is caught there with the type it expects, and a build shows it only as a format error. Then:
 - render builds it and answers with a brief: the counts, each error and warning at the call that made it, and the pictures, the first of them as images. Fix the errors first. To read small text, render again with view set to a diagnostic's bounds.
 - execute runs a JavaScript program over the same builds, and over DXF and DWG files read as data. Use it for what the brief leaves out, such as inserts, dimensions or a layout's viewports, or what a file shows near a point, and return only what you need.
 
@@ -944,9 +944,9 @@ function tools(cwd: string): JsonObject[] {
         // It runs the drawing file's code, which may do anything.
         openWorldHint: true,
       },
-      description: `Builds a drawing file once, as \`tsdraft render\` does, writes its SVG and PNG pictures to an out folder beside it, and answers with a brief of the build as JSON. It runs the drawing file's code with the permissions of the user who started the server, as the command does. The brief comes first, then the first \`images\` pictures as images: a view, then an edit's pictures of its changes, then each layout's sheet, then model space.
+      description: `Builds a drawing file once, as \`tsdraft render\` does, writes its SVG and PNG pictures to an out folder beside it, and answers with a brief of the build as JSON. It runs the drawing file's code with the permissions of the user who started the server, as the command does. The brief comes first, then the first \`images\` pictures as images: a view, then an edit's pictures of its changes, then each layout's sheet, then model space, then any sheet that holds nothing, which is marked blank.
 
-The brief: ok; code, as the command exits (0 built with no lint errors, 2 lint reported errors, 1 the build failed); error, with the line to fix, when it failed; units, extents and counts; each layout; rules, every diagnostic counted by its rule; diagnostics, the first ${BRIEF_DIAGNOSTICS}, errors first, each with at, the call in the drawing's code that made it, and bounds, its box in its picture's coordinates; more, how many it leaves out; pictures, each with its PNG path and attached when it is one of the images; pdf; drawingJson; and the end of the file's log. For the whole BuildState, such as every insert or dimension, use execute.
+The brief: ok; code, as the command exits (0 built with no lint errors, 2 lint reported errors, 1 the build failed); error, with the line to fix, when it failed; units, extents and counts; each layout; rules, every diagnostic counted by its rule; diagnostics, the first ${BRIEF_DIAGNOSTICS}, errors first, each with at, the call in the drawing's code that made it, and bounds, its box in its picture's coordinates; more, how many it leaves out; pictures, each with its PNG path, attached when it is one of the images, and blank for a sheet that holds nothing; pdf; drawingJson; and the end of the file's log. For the whole BuildState, such as every insert or dimension, use execute.
 
 Paths are from ${cwd}. Build again after each save.`,
       inputSchema: {
@@ -1014,8 +1014,8 @@ Paths are from ${cwd}. Build again after each save.`,
 render(file: string, options?: { view?: [x0, y0, x1, y1]; layout?: string; drawNoPlot?: boolean; pdf?: boolean; drawingJson?: boolean; width?: number; timeout?: number; reader?: string; pngs?: number }): Promise<BuildState>
   Builds and writes the SVG pictures as the render tool does, and a PNG of the first pngs of them, 0 unless asked, in the order the brief lists the pictures. It gives the whole BuildState that \`tsdraft render\` prints: { ok, file, ms, error, log, diagnostics: [{ severity, rule, message, call, layer, layout, entity, bounds, ... }], drawing: { units, extents, counts, layers, blocks, inserts: [{ entity, block, layer, id, at, scale, rotation, attributes }], dimensions: [{ entity, kind, measurement, text }], xrefs, layouts: [{ name, paper, width, height, viewports: [{ rectangle, ratio, center, shows }], inserts, dimensions }] }, outputs: { png, svg, layouts: [{ name, png }], view, pdf, drawingJson, changes } }.
 brief(state): the brief the render tool answers with, from a state render gave.
-shows(file: string, options?: { sheet?: string; layout?: string; near?: [x, y]; within?: number; xrefs?: Record<string, string>; reader?: string }): Promise<object>
-  What \`tsdraft shows\` prints for a DXF or a DWG: with sheet, what each viewport of that layout shows; with layout, its paper alone; else model space. Each entity with its handle, kind, layer, box and text, nearest first with near.
+shows(file: string, options?: { sheet?: string; layout?: string; near?: [x, y]; within?: number; xrefs?: Record<string, string>; reader?: string }): Promise<{ file, reader, from, xrefs, entities: [{ handle, through, kind, layer, color, viewport, box: [x0, y0, x1, y1], text, distance }], capped }>
+  What \`tsdraft shows\` prints for a DXF or a DWG: with sheet, what each viewport of that layout shows; with layout, its paper alone; else model space. through holds the handles of the inserts an entity was reached through, text is a text's value, and with near the entities come nearest first, each with its distance.
 show(png: string): attaches that PNG to the answer as an image, at most ${SHOW_LIMIT}.
 tsdraft: the tsdraft library, such as tsdraft.measureText({ value, height }).
 await import("node:fs") and other modules work.
