@@ -89,6 +89,9 @@ export interface BuildState {
    * the pictures of the layouts. `render` writes it with `--pdf`, and `dev` makes it when it is
    * asked for. It is `null` for a drawing with no layout, and from `render` without `--pdf`.
    * `pdfError` says why there is no PDF where one was asked for, and is otherwise `null`.
+   *
+   * `drawingJson` is the drawing as `toJSON` writes it, which `render --drawing-json` writes, and
+   * `drawingJsonError` says why it is `null`. Both are missing from every other run.
    */
   readonly outputs: {
     readonly svg: string | null;
@@ -99,6 +102,8 @@ export interface BuildState {
     readonly view: ViewOutput | null;
     readonly pdf: string | null;
     readonly pdfError: string | null;
+    readonly drawingJson?: string | null;
+    readonly drawingJsonError?: string | null;
     /** For an edit file, the pictures of what its edit changes; `null` for any other. */
     readonly changes: ChangesOutput | null;
   };
@@ -185,6 +190,11 @@ export interface LayoutOutput {
   readonly name: string;
   /** For a sheet an edit names, the sheet's file, by its absolute path. */
   readonly file?: string;
+  /**
+   * `true` when the sheet holds nothing, no viewport and no entity, as the unused layout a DXF
+   * file carries. Absent otherwise. Its picture is a blank page.
+   */
+  readonly blank?: true;
   readonly svg: string;
   /** `null` when there is no PNG, for the reason `pngError` gives. */
   readonly png: string | null;
