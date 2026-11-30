@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `tsdraft mcp` serves how to use its tools with them: the skill `draw`, the loop of a drawing with
+  `render` and `execute`, with this package's guide beside it, through MCP's skills extension.
+  A harness that loads skills from MCP servers, as Claude Code does, offers it as
+  `tsdraft:draw`. The server speaks MCP 2026-07-28, which the extension needs, beside the versions
+  it spoke, and an older client can read the same files as resources.
+
 ## 0.6.1
 
 This release has breaking changes, though its number is a patch's. A project that depends on

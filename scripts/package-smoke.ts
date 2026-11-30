@@ -63,6 +63,15 @@ interface Project {
   readonly bin: string;
 }
 
+/** What `tsdraft mcp` answers to `skills/list` and `resources/read`. */
+interface McpAnswer {
+  readonly id: number;
+  readonly result?: {
+    readonly skills?: readonly { readonly uri: string; readonly resources: readonly Json[] }[];
+    readonly contents?: readonly { readonly text?: string }[];
+  };
+}
+
 /** `promise`, or a failure when it has not settled in `ms`. */
 function within<T>(ms: number, what: string, promise: Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout;
@@ -100,6 +109,7 @@ try {
     "cli/assets/mark.svg",
     "cli/assets/fonts/JetBrainsMono-Regular.ttf",
     "cli/assets/fonts/OFL.txt",
+    "cli/assets/skills/draw/SKILL.md",
   ]) {
     assert.ok(files.includes(required), `tarball contains ${required}`);
   }
@@ -336,6 +346,39 @@ try {
   const png = readFileSync(drawn.outputs.png!);
   assert.equal(png.subarray(1, 4).toString(), "PNG");
   assert.equal(png.readUInt32BE(16), 800, "the PNG is as wide as asked");
+
+  // The installed server serves its skill from the files the package ships.
+  const meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28" };
+
+  const served = spawnSync(full.bin, ["mcp"], {
+    cwd: full.dir,
+    encoding: "utf8",
+    input: [
+      { jsonrpc: "2.0", id: 1, method: "skills/list", params: { _meta: meta } },
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "resources/read",
+        params: { uri: "skill://draw/references/GUIDE.md", _meta: meta },
+      },
+    ]
+      .map((message) => `${JSON.stringify(message)}\n`)
+      .join(""),
+  });
+
+  // SAFETY: the server writes one JSON-RPC answer to a line, and the asserts read them.
+  const answers = served.stdout
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as McpAnswer);
+
+  const listed = answers.find((a) => a.id === 1)?.result?.skills?.[0];
+  assert.equal(listed?.uri, "skill://draw/SKILL.md", served.stderr);
+  assert.equal(listed?.resources.length, 2);
+  assert.equal(
+    answers.find((a) => a.id === 2)?.result?.contents?.[0]?.text,
+    readFileSync(join(installed, "GUIDE.md"), "utf8"),
+  );
 
   // The library's PNG of the same drawing is the command's, and the script ends by itself.
   writeFileSync(

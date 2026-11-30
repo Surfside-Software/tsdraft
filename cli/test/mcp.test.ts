@@ -2,6 +2,7 @@
 // MCP to it on stdin and stdout, as a harness does.
 import assert from "node:assert/strict";
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -32,8 +33,27 @@ interface Reply {
     readonly protocolVersion?: string;
     readonly instructions?: string;
     readonly serverInfo?: { readonly name: string };
+    readonly supportedVersions?: readonly string[];
+    readonly capabilities?: JsonObject;
+    readonly resultType?: string;
+    readonly ttlMs?: number;
+    readonly cacheScope?: string;
+    readonly skills?: readonly SkillEntry[];
+    readonly skill?: SkillEntry;
+    readonly resources?: readonly { readonly uri: string; readonly size?: number }[];
+    readonly contents?: readonly { readonly uri: string; readonly text?: string }[];
   };
-  readonly error?: { readonly code: number; readonly message: string };
+  readonly error?: { readonly code: number; readonly message: string; readonly data?: JsonObject };
+}
+
+interface SkillEntry {
+  readonly uri: string;
+  readonly frontmatter: JsonObject;
+  readonly resources: readonly {
+    readonly uri: string;
+    readonly digest: string;
+    readonly size: number;
+  }[];
 }
 
 interface Block {
@@ -51,8 +71,15 @@ interface Server {
   readonly child: ChildProcessWithoutNullStreams;
 }
 
-/** Starts `tsdraft mcp` in `cwd`, initialized, and ends it once `use` settles. */
-async function withServer(cwd: string, use: (server: Server) => Promise<void>): Promise<void> {
+/**
+ * Starts `tsdraft mcp` in `cwd`, initialized unless `stateless`, as a client of 2026-07-28 talks
+ * to it, and ends it once `use` settles.
+ */
+async function withServer(
+  cwd: string,
+  use: (server: Server) => Promise<void>,
+  stateless = false,
+): Promise<void> {
   const child = spawn(process.execPath, [cli, "mcp"], { cwd, stdio: ["pipe", "pipe", "pipe"] });
   const lines: Reply[] = [];
   const waiting = new Map<number | string, (reply: Reply) => void>();
@@ -79,6 +106,8 @@ async function withServer(cwd: string, use: (server: Server) => Promise<void>): 
   };
 
   try {
+    if (stateless) return await use({ ask, write, lines, child });
+
     const init = await ask("initialize", {
       protocolVersion: "2025-06-18",
       capabilities: {},
@@ -153,6 +182,154 @@ test("initialize names the server, and tools/list gives render and execute", asy
       assert.match(old.result?.protocolVersion ?? "", /^\d{4}-\d{2}-\d{2}$/);
       assert.notEqual(old.result?.protocolVersion, "1999-01-01");
       assert.match(old.result?.instructions ?? "", /GUIDE\.md/);
+    });
+  });
+});
+
+/** What a client of 2026-07-28 sends with each request, at `version`. */
+const metaAt = (version: string): JsonObject => ({
+  _meta: {
+    "io.modelcontextprotocol/protocolVersion": version,
+    "io.modelcontextprotocol/clientInfo": { name: "test", version: "0" },
+    "io.modelcontextprotocol/clientCapabilities": {
+      extensions: { "io.modelcontextprotocol/skills": {} },
+    },
+  },
+});
+
+const STATELESS = metaAt("2026-07-28");
+
+test("server/discover offers 2026-07-28 with the skills extension, and each answer is whole", async () => {
+  await inScratch(async (dir) => {
+    await withServer(
+      dir,
+      async (server) => {
+        const discover = await server.ask("server/discover", STATELESS);
+        assert.deepEqual(discover.result?.supportedVersions, ["2026-07-28"]);
+        assert.deepEqual(discover.result?.capabilities, {
+          tools: {},
+          resources: {},
+          extensions: { "io.modelcontextprotocol/skills": {} },
+        });
+        assert.match(discover.result?.instructions ?? "", /skill:\/\/draw\/SKILL\.md/);
+
+        const tools = await server.ask("tools/list", STATELESS);
+        assert.deepEqual(
+          tools.result?.tools?.map((tool) => tool.name),
+          ["render", "execute"],
+        );
+
+        for (const reply of [discover, tools]) {
+          assert.equal(reply.result?.resultType, "complete");
+          assert.equal(reply.result?.ttlMs, 0);
+          assert.equal(reply.result?.cacheScope, "private");
+        }
+
+        const run = await server.ask("tools/call", {
+          name: "execute",
+          arguments: { code: "return 6 * 7;" },
+          ...STATELESS,
+        });
+
+        assert.equal(run.result?.resultType, "complete");
+        assert.equal(textOf(run.result?.content ?? []).value, 42);
+      },
+      true,
+    );
+  });
+});
+
+test("a request at a version the server does not speak is refused with the ones it does", async () => {
+  await inScratch(async (dir) => {
+    await withServer(
+      dir,
+      async (server) => {
+        const refused = await server.ask("tools/list", metaAt("2099-01-01"));
+        assert.equal(refused.error?.code, -32022);
+        assert.deepEqual(refused.error?.data, {
+          supported: ["2026-07-28"],
+          requested: "2099-01-01",
+        });
+      },
+      true,
+    );
+  });
+});
+
+test("the skill draw is served whole, and each of its files is what its manifest says", async () => {
+  await inScratch(async (dir) => {
+    await withServer(
+      dir,
+      async (server) => {
+        const listed = await server.ask("skills/list", STATELESS);
+        assert.equal(listed.result?.resultType, "complete");
+        const [draw, ...others] = listed.result?.skills ?? [];
+        assert.equal(others.length, 0);
+        assert.equal(draw?.uri, "skill://draw/SKILL.md");
+        assert.deepEqual(
+          draw?.resources.map((r) => r.uri),
+          ["skill://draw/SKILL.md", "skill://draw/references/GUIDE.md"],
+        );
+
+        const texts = new Map<string, string>();
+
+        for (const { uri, digest, size } of draw?.resources ?? []) {
+          const read = await server.ask("resources/read", { uri, ...STATELESS });
+          const text = read.result?.contents?.[0]?.text ?? "";
+          const bytes = Buffer.from(text, "utf8");
+          assert.equal(bytes.length, size, uri);
+          assert.equal(`sha256:${createHash("sha256").update(bytes).digest("hex")}`, digest, uri);
+          texts.set(uri, text);
+        }
+
+        // A host compares the frontmatter it parses with the entry's, field by field.
+        const skill = texts.get("skill://draw/SKILL.md") ?? "";
+        const head = skill.split("\n---\n")[0]?.replace(/^---\n/, "") ?? "";
+        assert.deepEqual(
+          draw?.frontmatter,
+          Object.fromEntries(head.split("\n").map((line) => line.split(/: (.*)/s).slice(0, 2))),
+        );
+        assert.equal(draw?.frontmatter.name, "draw");
+        // A file the skill sends its reader to is one the manifest has.
+        assert.match(skill, /`references\/GUIDE\.md`/);
+        assert.equal(
+          texts.get("skill://draw/references/GUIDE.md"),
+          readFileSync(fileURLToPath(new URL("../../GUIDE.md", import.meta.url)), "utf8"),
+        );
+
+        const got = await server.ask("skills/get", { uri: "skill://draw/SKILL.md", ...STATELESS });
+        assert.deepEqual(got.result?.skill, draw);
+
+        const unknown = await server.ask("skills/get", {
+          uri: "skill://nope/SKILL.md",
+          ...STATELESS,
+        });
+
+        assert.equal(unknown.error?.code, -32602);
+      },
+      true,
+    );
+  });
+});
+
+test("after initialize, the skill's files are resources an older client can read", async () => {
+  await inScratch(async (dir) => {
+    await withServer(dir, async (server) => {
+      const listed = await server.ask("resources/list");
+      assert.deepEqual(
+        listed.result?.resources?.map((r) => r.uri),
+        ["skill://draw/SKILL.md", "skill://draw/references/GUIDE.md"],
+      );
+      // An older client gets the result it knows, with nothing of 2026-07-28 added.
+      assert.equal(listed.result?.resultType, undefined);
+
+      // A client that sees the resources capability may ask for templates too.
+      assert.equal((await server.ask("resources/templates/list")).error, undefined);
+
+      const read = await server.ask("resources/read", { uri: "skill://draw/SKILL.md" });
+      assert.match(read.result?.contents?.[0]?.text ?? "", /^---\nname: draw\n/);
+      const unknown = await server.ask("resources/read", { uri: "skill://draw/nope.md" });
+      assert.equal(unknown.error?.code, -32602);
     });
   });
 });

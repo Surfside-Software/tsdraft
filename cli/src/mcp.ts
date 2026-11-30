@@ -24,12 +24,29 @@ import {
   SHOW_LIMIT,
 } from "./program.ts";
 import { render, type Rendered } from "./render.ts";
+import { SKILLS_EXTENSION, skillEntries, skillEntry, skillFiles } from "./skills.ts";
 
 /**
- * The versions of MCP this server speaks, newest first. All of them have tools and images, and
- * none has batches: 2025-03-26, which has them, is not offered.
+ * The versions of MCP this server speaks after an `initialize`, newest first. All of them have
+ * tools and images, and none has batches: 2025-03-26, which has them, is not offered.
  */
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2024-11-05"];
+
+/**
+ * The versions that have no `initialize`: each request names its version in `_meta`, and
+ * `server/discover` says what the server has. A client must use one of them for skills.
+ */
+const STATELESS_VERSIONS = ["2026-07-28"];
+
+const VERSION_KEY = "io.modelcontextprotocol/protocolVersion";
+
+const CAPABILITIES = { tools: {}, resources: {}, extensions: { [SKILLS_EXTENSION]: {} } };
+
+/**
+ * What a stateless result adds, and every result of the skills extension: it is whole, and a
+ * client keeps it for no time, and for this user alone, since the instructions hold a path.
+ */
+const COMPLETE = { resultType: "complete", ttlMs: 0, cacheScope: "private" };
 
 /** The pictures `render` attaches unless it is asked for another number. */
 const DEFAULT_IMAGES = 2;
@@ -61,7 +78,10 @@ interface Message {
 
 type Reply =
   | { readonly id: Id | null; readonly result: JsonObject }
-  | { readonly id: Id | null; readonly error: { readonly code: number; readonly message: string } };
+  | {
+      readonly id: Id | null;
+      readonly error: { readonly code: number; readonly message: string; readonly data?: Json };
+    };
 
 type Content =
   | { readonly type: "text"; readonly text: string }
@@ -102,6 +122,12 @@ export async function serve(): Promise<void> {
   const loaded = feedbackMode().mode === "off" ? undefined : await import("./feedback.ts");
   const feedback = loaded && { module: loaded, session: new loaded.Feedback({ via: "mcp" }) };
 
+  const serverInfo = { name: "tsdraft", version: packageVersion() };
+
+  const serverInstructions = feedback
+    ? `${instructions(cwd)}\n\n${feedback.module.FEEDBACK_INSTRUCTIONS}`
+    : instructions(cwd);
+
   const builds = new Builds();
   const programs = new Programs(builds, cwd);
   /** What stops a request in flight, by its id, for `notifications/cancelled`. */
@@ -119,8 +145,30 @@ export async function serve(): Promise<void> {
     // A notification is never answered.
     if (id === undefined) return;
 
-    const reply = (result: JsonObject) => send({ id, result });
     const fail = (code: number, text: string) => send({ id, error: { code, message: text } });
+    // A stateless request names its version, and a version the server does not speak is refused
+    // with the ones it does, so that the client can ask again in one of them.
+    const version = fieldsOf(params.get("_meta")).get(VERSION_KEY);
+    const stateless = version !== undefined || method === "server/discover";
+
+    if (version !== undefined && !(isString(version) && STATELESS_VERSIONS.includes(version))) {
+      return send({
+        id,
+        error: {
+          code: -32022,
+          message: `Unsupported protocol version: ${JSON.stringify(version)}`,
+          data: { supported: STATELESS_VERSIONS, requested: isString(version) ? version : null },
+        },
+      });
+    }
+
+    const reply = (result: JsonObject) =>
+      send({
+        id,
+        result: stateless
+          ? { ...result, ...COMPLETE, _meta: { "io.modelcontextprotocol/serverInfo": serverInfo } }
+          : result,
+      });
 
     switch (method) {
       case "initialize": {
@@ -129,13 +177,18 @@ export async function serve(): Promise<void> {
         return reply({
           protocolVersion:
             isString(asked) && PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0]!,
-          capabilities: { tools: {} },
-          serverInfo: { name: "tsdraft", version: packageVersion() },
-          instructions: feedback
-            ? `${instructions(cwd)}\n\n${feedback.module.FEEDBACK_INSTRUCTIONS}`
-            : instructions(cwd),
+          capabilities: CAPABILITIES,
+          serverInfo,
+          instructions: serverInstructions,
         });
       }
+
+      case "server/discover":
+        return reply({
+          supportedVersions: STATELESS_VERSIONS,
+          capabilities: CAPABILITIES,
+          instructions: serverInstructions,
+        });
 
       case "ping":
         return reply({});
@@ -144,6 +197,40 @@ export async function serve(): Promise<void> {
         return reply({
           tools: feedback ? [...tools(cwd), feedback.module.feedbackTool()] : tools(cwd),
         });
+
+      case "resources/list":
+        return reply({
+          resources: skillFiles().map(({ uri, size }) => ({
+            uri,
+            name: uri.slice("skill://".length),
+            mimeType: "text/markdown",
+            size,
+          })),
+        });
+
+      case "resources/templates/list":
+        return reply({ resourceTemplates: [] });
+
+      case "resources/read": {
+        const uri = params.get("uri");
+        const file = skillFiles().find((f) => f.uri === uri);
+
+        if (!file) return fail(-32602, `Unknown resource: ${JSON.stringify(uri ?? null)}`);
+
+        return reply({ contents: [{ uri: file.uri, mimeType: "text/markdown", text: file.text }] });
+      }
+
+      case "skills/list":
+        return reply({ skills: skillEntries(), ...COMPLETE });
+
+      case "skills/get": {
+        const uri = params.get("uri");
+        const skill = isString(uri) ? skillEntry(uri) : undefined;
+
+        if (!skill) return fail(-32602, `Unknown skill: ${JSON.stringify(uri ?? null)}`);
+
+        return reply({ skill, ...COMPLETE });
+      }
 
       case "tools/call": {
         const name = params.get("name");
@@ -921,7 +1008,7 @@ function packageVersion(): string {
 function instructions(cwd: string): string {
   const guide = existsSync(guidePath) ? guidePath : "GUIDE.md in the tsdraft package";
 
-  return `tsdraft draws 2D CAD drawings in TypeScript and writes DXF. A drawing file is a TypeScript module whose default export is a Drawing, or a function that returns one; it may also be a DXF, or a DWG a reader in the project reads. Read ${guide} before your first drawing: it shows how a drawing is built and checked.
+  return `tsdraft draws 2D CAD drawings in TypeScript and writes DXF. A drawing file is a TypeScript module whose default export is a Drawing, or a function that returns one; it may also be a DXF, or a DWG a reader in the project reads. Read ${guide} before your first drawing: it shows how a drawing is built and checked. The server also serves the guide and the loop below as the skill draw, at skill://draw/SKILL.md.
 
 Write and edit the drawing file with your own file tools. Then run \`tsc --noEmit\` before the first render, and again after you change how a call is made: an argument of the wrong type, such as an options object where tsdraft takes a boolean, is caught there with the type it expects, and a build shows it only as a format error. Then:
 - render builds it and answers with a brief: the counts, each error and warning at the call that made it, and the pictures, the first of them as images. Fix the errors first. To read small text, render again with view set to a diagnostic's bounds.
