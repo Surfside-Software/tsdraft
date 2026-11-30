@@ -2,24 +2,53 @@
 
 ## Unreleased
 
-- A layer or an entity that names one of the library's linetypes, `DASHED`, `HIDDEN`, `CENTER`,
-  `PHANTOM`, `DASHDOT` or `DOT`, defines it when the drawing does not have it, as passing the
-  definition does: `d.layer("A", { linetype: "HIDDEN" })` draws and writes `HIDDEN`, where it threw
-  `undefined-linetype`. Any other linetype name written as a literal is a compile error: pass the
-  definition, as `linetype: FENCE`, which defines it on first use. A name known only when the code
-  runs is checked then, as before, and its error says to pass the definition. `Continuous`,
-  `ByLayer` and `ByBlock` stay as they were. Under a standard nothing changes. In an edit of a
-  firm's file a literal may still name the file's own linetypes, and a library name the file lacks
-  adds the library's definition. `KnownLinetype` is the type of the rule.
+## 0.6.1
+
+This release has breaking changes, though its number is a patch's. A project that depends on
+`^0.6.0` gets them on its next install. It adds `tsdraft mcp`, the command as an MCP server for an
+agent whose harness speaks MCP, `toPNG` from `tsdraft/png`, and `render --drawing-json`.
+
+- Breaking: a layer or an entity that names one of the library's linetypes, `DASHED`, `HIDDEN`,
+  `CENTER`, `PHANTOM`, `DASHDOT` or `DOT`, defines it when the drawing does not have it, as
+  passing the definition does: `d.layer("A", { linetype: "HIDDEN" })` draws and writes `HIDDEN`,
+  where it threw `undefined-linetype`. Any other linetype name written as a literal is a compile
+  error: pass the definition, as `linetype: FENCE`, which defines it on first use. A name known
+  only when the code runs is checked then, as before, and its error says to pass the definition.
+  `Continuous`, `ByLayer` and `ByBlock` stay as they were. Under a standard nothing changes. In an
+  edit of a firm's file a literal may still name the file's own linetypes, and a library name the
+  file lacks adds the library's definition. `KnownLinetype` is the type of the rule.
+- Breaking: `render` and `dev` take the reader of a DWG only from the project they run in or from
+  `--reader`, never from the folder of the drawing: a drawing from elsewhere no longer chooses the
+  code that reads it. A DWG whose project names no reader is not read, and says so.
+- Breaking: a read refuses with a `ReadError` a file of more than `CENSUS_LIMIT` layers,
+  linetypes, text styles, dimension styles, block records, blocks, xrefs, spaces or layouts, where
+  it used to hold each however many the file made. Where layouts name one paper space, the first
+  in the file shows it, and each other shows nothing and is counted under `unread.malformed`,
+  where each copied the space's viewports again. An edit's record is found in a file that writes
+  its handles in lower case.
+- `tsdraft mcp` serves the command as an MCP server, for an agent whose harness speaks MCP. Its
+  `render` tool builds a drawing file as `tsdraft render` does and answers with a brief of the
+  build, the counts, the first diagnostics at the calls that made them and the pictures as
+  images, in place of the whole JSON, which for a set of sheets can pass a hundred thousand
+  characters. It rasterizes only the PNGs it attaches, and attaches a sheet that holds nothing,
+  such as the unused layout a DXF file carries, only after model space; such a sheet is marked
+  `blank`, in the brief and in `outputs.layouts`. Its `execute` tool runs a JavaScript program over
+  builds and read files in a process of its own, and answers with only what the program returns.
+  The server's instructions tell an agent to run `tsc --noEmit` before its first render.
 - `toPNG(drawing, options)` from `tsdraft/png` draws a PNG on Node without the command: the
   bytes `tsdraft render` writes of the same picture, with the same fonts, from `toSVG`'s options
   and a `width`. It draws in a process of its own that does not keep a script from ending, and
   rejects with a `PngUnavailable` without the renderer, a `RendererCrashed` for a picture the
   renderer stops on and a `PngTooLarge` for one too tall to draw at any width. The main entry,
   `tsdraft`, still runs in a browser and loads no renderer.
-- `render` and `dev` take the reader of a DWG only from the project they run in or from
-  `--reader`, never from the folder of the drawing: a drawing from elsewhere no longer chooses the
-  code that reads it. A DWG whose project names no reader is not read, and says so.
+- `tsdraft render <file> --drawing-json` also writes `<name>.drawing.json` to the out folder and
+  gives its path in `outputs.drawingJson`: the whole drawing as `toJSON` writes it, which `fromJSON`
+  reads back as the same drawing. The JSON is canonical, so the same drawing always gives the same
+  bytes. It is written only when it reads back as it is: the build reported no error, every value
+  is plain data, and every file the drawing names has a relative path inside the project. For a
+  DXF, a DWG, an edit file, a failed build or a drawing that fails those, `outputs.drawingJson` is
+  `null` and `outputs.drawingJsonError` says why. The MCP server's `render` takes the same option
+  as `drawingJson`.
 - A file a drawing names, as an image, an underlay's PDF or a shape file, is read only when it is a
   plain file of at most 1 GB: a pipe or a device beside a drawing no longer holds its build
   forever. An image or an underlay without one draws as missing, with its warning.
@@ -39,12 +68,6 @@
   whose record cannot be written is taken away again and reported as not written.
 - The read cache tells a reader apart by its WebAssembly and native files too, and a kept read that
   fails its check is removed, so the next build reads the file again.
-- A read refuses with a `ReadError` a file of more than `CENSUS_LIMIT` layers, linetypes, text
-  styles, dimension styles, block records, blocks, xrefs, spaces or layouts, where it used to
-  hold each however many the file made. Where layouts name one paper space, the first in the file
-  shows it, and each other shows nothing and is counted under `unread.malformed`, where each
-  copied the space's viewports again. An edit's record is found in a file that writes its handles
-  in lower case.
 - A dimension's text is cut at a `\X` only where no backslash escapes it, and a text of `<>`
   alone reads as the measurement. A solid's edge whose parameters are a whole turn apart draws as
   a whole circle or ellipse, where it drew as nothing.
@@ -133,15 +156,6 @@
   of each report saved there, which `tsdraft feedback list` shows. A report is sent once, as it is
   filed, with no retry, and the copy records whether it was sent, not sent and why, or failed.
   `DO_NOT_TRACK`, `TSDRAFT_TELEMETRY=0` and CI stop all sending.
-- `tsdraft mcp` serves the command as an MCP server, for an agent whose harness speaks MCP. Its
-  `render` tool builds a drawing file as `tsdraft render` does and answers with a brief of the
-  build, the counts, the first diagnostics at the calls that made them and the pictures as
-  images, in place of the whole JSON, which for a set of sheets can pass a hundred thousand
-  characters. It rasterizes only the PNGs it attaches, and attaches a sheet that holds nothing,
-  such as the unused layout a DXF file carries, only after model space; such a sheet is marked
-  `blank`, in the brief and in `outputs.layouts`. Its `execute` tool runs a JavaScript program over
-  builds and read files in a process of its own, and answers with only what the program returns.
-  The server's instructions tell an agent to run `tsc --noEmit` before its first render.
 - An edit changes an xref layer's linetype in its host, as `e.layer("SURVEY|BOUNDARY", { linetype:
   "SURVEY|PHANTOM2" })`, to a linetype the host holds. Both writers mark it as the host's override,
   so a reload of the xref keeps it.
