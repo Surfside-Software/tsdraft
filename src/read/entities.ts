@@ -497,6 +497,7 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
   const count = value(i++);
   const loops: ReadHatchLoop[] = [];
   const mirror = (p: Point): Point => placed(p, face);
+  const associative = num(s, 71) === 1;
 
   for (let loop = 0; loop < count && i < codes.length; loop++) {
     const flags = take(92);
@@ -564,14 +565,17 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
       }
     }
 
-    // The handles of the entities it bounds, which the read model does not hold.
+    // The handles of the entities it is made from, which an associative hatch names.
     const objects = take(97) ?? 0;
+    const boundaries: string[] = [];
 
-    for (let k = 0; k < objects && codes[i] === 330; k++) i++;
+    for (let k = 0; k < objects && codes[i] === 330; k++)
+      boundaries.push(values[i++]!.trim().toUpperCase());
     loops.push({
       points,
       ...(bulges.some((b) => b !== 0) && { bulges: bulges.map((b) => b + 0) }),
       flags,
+      ...(associative && boundaries.length > 0 && { boundaries }),
     });
   }
 
@@ -639,7 +643,7 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
       pattern: name(s, 2) ?? "",
       solid,
       style,
-      ...(num(s, 71) === 1 && { associative: true as const }),
+      ...(associative && { associative: true as const }),
       loops,
       ...pattern,
       ...(gradient && { gradient }),

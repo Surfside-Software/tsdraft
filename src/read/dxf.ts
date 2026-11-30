@@ -48,6 +48,7 @@ import {
 } from "./records.ts";
 import {
   BLOCK_ITEMS,
+  canonicalHandle,
   CENSUS_LIMIT,
   GEOMETRY_ITEMS,
   READ_FORMAT,
@@ -400,7 +401,7 @@ function sortedOrder(
   const keyed: { handle: string; sort: string; at: number }[] = [];
   entities.forEach((e, at) => {
     if (e.handle === undefined) return;
-    const own = e.handle.toUpperCase();
+    const own = canonicalHandle(e.handle);
     keyed.push({ handle: e.handle, sort: table.get(own) ?? own, at });
   });
   keyed.sort((a, b) => handleOrder(a.sort, b.sort) || a.at - b.at);
@@ -587,7 +588,31 @@ interface BlockDraft extends Target {
   name: string;
   base: Point;
   anonymous: boolean;
+  stateOf?: string;
   attributeDefinitions: ReadAttributeDefinition[];
+}
+
+const BLOCK_REP_APP = layerKey("AcDbBlockRepBTag");
+
+/**
+ * The dynamic block a block record is a state of: the record its `AcDbBlockRepBTag` data names,
+ * the application's name compared as the leading CAD app compares names. A handle of 0 names none.
+ */
+function stateOf(r: Rec): string | undefined {
+  let i = r.codes.findIndex(
+    (c, k) => c === 1001 && layerKey(r.values[k]!.trim()) === BLOCK_REP_APP,
+  );
+
+  if (i < 0) return undefined;
+
+  for (i++; i < r.codes.length && r.codes[i] !== 1001; i++)
+    if (r.codes[i] === 1005) {
+      const named = r.values[i]!.trim();
+
+      return HANDLE.test(named) && !/^0+$/.test(named) ? canonicalHandle(named) : undefined;
+    }
+
+  return undefined;
 }
 
 interface PendingMtext {
@@ -727,6 +752,8 @@ class DxfReader {
   readonly dimensionStyles: DimensionStyleDraft[] = [];
   /** Each block record's name, by its handle. */
   readonly blockRecords = new Map<string, string>();
+  /** The dynamic block each block record that is a state of one is of, by the record's handle. */
+  readonly #states = new Map<string, string>();
   readonly blocks: BlockDraft[] = [];
   readonly xrefs: ReadXref[] = [];
   readonly spaces = new Map<string, Space>();
@@ -842,6 +869,8 @@ class DxfReader {
    */
   readonly #sortTables = new Map<string, Map<string, string>>();
   #sortEntries = 0;
+  /** Each block record's handle, without leading zeros and in capitals. */
+  readonly #recordHandles = new Set<string>();
   /** The dictionary's entries, in its order: each definition's name and handle. */
   readonly #imageEntries: (readonly [name: string, handle: string])[] = [];
   /** Each image definition, by its handle. */
@@ -1201,7 +1230,13 @@ class DxfReader {
       case "BLOCK_RECORD":
         this.#listRoom(this.blockRecords.size, "block records");
 
-        if (handle !== undefined) this.blockRecords.set(handle, recordName);
+        if (handle !== undefined) {
+          this.blockRecords.set(handle, recordName);
+          this.#recordHandles.add(canonicalHandle(handle));
+          const state = stateOf(r);
+
+          if (state !== undefined) this.#states.set(canonicalHandle(handle), state);
+        }
 
         return;
       case "VPORT":
@@ -1246,12 +1281,14 @@ class DxfReader {
         this.#inDimensionPicture = true;
       } else {
         const handle = ownerOf(r);
+        const state = handle === undefined ? undefined : this.#states.get(canonicalHandle(handle));
 
         this.#block = {
           handle,
           name: blockName,
           base: point(r, 10),
           anonymous: (flags & 1) !== 0 || blockName.startsWith("*"),
+          ...(state !== undefined && { stateOf: state }),
           attributeDefinitions: [],
           entities: [],
           other: map(),
@@ -2040,13 +2077,12 @@ class DxfReader {
         const table = inSubclass(r, "AcDbSortentsTable");
         const at = table.codes.indexOf(330);
         const named = at < 0 ? undefined : table.values[at]!.trim();
-        const owner = named !== undefined && HANDLE.test(named) ? named.toUpperCase() : undefined;
+
+        const owner =
+          named !== undefined && HANDLE.test(named) ? canonicalHandle(named) : undefined;
 
         // One no block record of the file holds is not read, and counted, as readDWG counts it.
-        if (
-          owner === undefined ||
-          !(this.blockRecords.has(owner) || this.blockRecords.has(named!))
-        ) {
+        if (owner === undefined || !this.#recordHandles.has(owner)) {
           add(this.unread.objects, r.type);
 
           return;
@@ -2067,7 +2103,7 @@ class DxfReader {
 
           if (this.#sortEntries >= this.#limits.geometryItems) break;
           this.#sortEntries++;
-          entries.set(entity.toUpperCase(), sort.toUpperCase());
+          entries.set(canonicalHandle(entity), canonicalHandle(sort));
         }
 
         return;
@@ -2334,7 +2370,7 @@ class DxfReader {
 
     for (const [handle, recordName] of this.blockRecords) {
       if (recordName.length <= LONGEST_NAME && !recordOf.has(recordName.toUpperCase()))
-        recordOf.set(recordName.toUpperCase(), handle.toUpperCase());
+        recordOf.set(recordName.toUpperCase(), canonicalHandle(handle));
     }
 
     // A block's entities are read with geometry and without, and a space's with it alone.

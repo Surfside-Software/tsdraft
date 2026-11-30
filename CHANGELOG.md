@@ -7,6 +7,22 @@
   its file, line, column and code. `edit({ file, find, replace })` changes text found exactly once in
   a file, and throws otherwise. With `render` and `show`, one program can edit a drawing, check
   it, build it and look closer at each diagnostic.
+- An edit copies: `e.copy(handles, transform)` leaves each entity where it is and adds a copy of
+  it, transformed as `e.move` would transform it, as the leading CAD app's `COPY` makes one: an
+  insert with its attributes, a 2D polyline with its vertices, a dimension with a picture of its
+  own, each with its extension dictionary, and an insert of an anonymous `*U` block, such as an
+  associative array, with a copy of the block. A copy refers to what the same statement copies by
+  that one's copy and joins no group; an associative hatch stays associative only where the
+  statement copies what it is tied to, and a dimension or a multileader is copied with no
+  association. Each copy
+  takes the next handle from the file's `$HANDSEED`, before the edit's additions, and `editedRead`,
+  `lintEdit`, both checks and the preview hold it. `lintEdit` refuses with `edit-copy` a copy of an
+  entity of a block's definition, a viewport, an image, an underlay, a table, and a text or an
+  attribute that shows a field the read lists, and with `edit-twice` a copy of an earlier addition
+  the edit replaces. The writer lists every copy it refuses at once, an annotative entity among
+  them.
+- A read gives each loop of an associative hatch its `boundaries`, the handles of the entities it
+  is made from.
 - `tsdraft mcp` serves how to use its tools with them: the skill `draw`, the loop of a drawing with
   `render` and `execute`, with this package's guide beside it, through MCP's skills extension.
   A harness that loads skills from MCP servers, as Claude Code does, offers it as

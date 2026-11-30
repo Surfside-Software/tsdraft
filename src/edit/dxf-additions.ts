@@ -426,7 +426,7 @@ function withEntry(
 }
 
 /** A table's record with its count, group 70, raised. */
-function withCount(record: string, by: number, eol: string): string {
+export function withCount(record: string, by: number, eol: string): string {
   const lines = record.split(eol);
 
   for (let k = 0; k + 1 < lines.length; k += 2)
@@ -441,7 +441,7 @@ function withCount(record: string, by: number, eol: string): string {
 }
 
 /** A record with a handle added at the end of its 102 group `list`, which it makes if it lacks. */
-function withListed(
+export function withListed(
   record: string,
   list: string,
   code: number,
@@ -623,7 +623,13 @@ export function withHandseedIn(record: Uint8Array, text: string): Uint8Array | u
   return out;
 }
 
-/** The header with `$HANDSEED` written again, or undefined for a file whose header names none. */
+/** The highest handle and seed a file holds: sixteen hexadecimal digits. */
+const MOST_HANDLE = 0xffff_ffff_ffff_ffffn;
+
+/**
+ * The header with `$HANDSEED` written again, or undefined for a file whose header names none. A
+ * seed past sixteen digits is refused.
+ */
 export function withHandseed(
   bytes: Uint8Array,
   doc: DxfDocument,
@@ -632,6 +638,11 @@ export function withHandseed(
   const v = doc.header().find((x) => x.name === "$HANDSEED");
 
   if (v === undefined) return undefined;
+
+  if (seed > MOST_HANDLE)
+    throw new EditError(
+      "The edit's new records would take handles past FFFFFFFFFFFFFFFF, the highest a file holds",
+    );
   const text = new TextDecoder("latin1").decode(bytes.subarray(v.start, v.start + v.length));
   const m = /(\n\s*5\r?\n)(\s*)([0-9A-Fa-f]{1,16})/.exec(text);
 

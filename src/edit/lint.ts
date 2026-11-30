@@ -12,6 +12,14 @@ import { replacement, writesAdditions } from "./replaced.ts";
 import { movedEntity, NOT_MOVED, NOT_SCALED } from "./moved.ts";
 import { editReach, indexRead, ownPicture, type Located, type ReadIndex } from "./reach.ts";
 import { planKey, stretchPlan } from "./stretch.ts";
+import {
+  ANONYMOUS_LIMIT,
+  anonymousBefore,
+  anonymousOf,
+  copies,
+  copyKey,
+  EDIT_ANONYMOUS_LIMIT,
+} from "./copy.ts";
 import { applied } from "./transform.ts";
 import {
   entityChangeProblems,
@@ -58,10 +66,45 @@ function ownHeight(e: ReadEntity): boolean {
   }
 }
 
+const fieldTexts = new WeakMap<DrawingRead, ReadonlySet<string>>();
+
+/**
+ * What an entity is that no copy is made of, or undefined: an image or an underlay, whose
+ * definition lists each that shows it, a table, and a text or an insert's attribute that shows a
+ * field, whose fields the file's list of fields names.
+ */
+function notCopied(read: DrawingRead, e: ReadEntity): string | undefined {
+  if (e.kind === "image") return "an image";
+
+  if (e.kind === "underlay") return "an underlay";
+
+  if (e.kind === "table") return "a table";
+  let texts = fieldTexts.get(read);
+
+  if (texts === undefined) {
+    texts = new Set(
+      read.fields.flatMap((f) =>
+        f.text.handle === undefined ? [] : [canonicalHandle(f.text.handle)],
+      ),
+    );
+    fieldTexts.set(read, texts);
+  }
+
+  const shows = (h: string | undefined): boolean =>
+    h !== undefined && texts.has(canonicalHandle(h));
+
+  if (shows(e.handle)) return "a text that shows a field";
+
+  return e.kind === "insert" && (e.attributes ?? []).some((a) => shows(a.handle))
+    ? "an insert whose attribute shows a field"
+    : undefined;
+}
+
 /** What each statement that names a handle does to it, and to an entity of a block's definition. */
 const VERBS = {
   erase: "erases",
   move: "moves",
+  copy: "copies",
   change: "changes",
   stretch: "stretches",
   vertices: "sets the vertices of",
@@ -70,6 +113,7 @@ const VERBS = {
 const INSIDE = {
   erase: "erases it from",
   move: "moves it in",
+  copy: "copies it in",
   change: "changes it in",
   stretch: "stretches it in",
   vertices: "sets its vertices in",
@@ -106,6 +150,8 @@ export type EditRule =
   | "edit-modeler"
   /** What a scale or a turn of a kind would change that it cannot: a dimension's measurement. */
   | "edit-transform"
+  /** A copy of what no copy is made of: an entity of a block's definition, a viewport, an image. */
+  | "edit-copy"
   /** An old leader and its note, moved or erased apart. */
   | "edit-leader-note"
   /** A stretch of what it cannot stretch, or one that leaves an entity it names as it is, a warning. */
@@ -222,7 +268,7 @@ function entityAfter(
 ): ReadEntity | undefined {
   const s = edit.statements[statement]!;
 
-  if (s.kind === "move") return movedEntity(e, applied(s.transform));
+  if (s.kind === "move" || s.kind === "copy") return movedEntity(e, applied(s.transform));
   const plan = stretchPlan(edit, index);
   const repointedAt = plan.repointed.get(h);
 
@@ -236,7 +282,7 @@ function entityAfter(
 
 /**
  * Why a statement cannot reach a handle it names, as an error, or a warning it makes, or
- * undefined.
+ * undefined. `capped` false leaves out the cap on the anonymous blocks an edit's copies make.
  */
 export function handleProblem(
   read: DrawingRead,
@@ -244,12 +290,14 @@ export function handleProblem(
   edit: Edit,
   statement: number,
   handle: string,
+  capped = true,
 ): { rule: EditRule; severity: "error" | "warning"; message: string } | undefined {
   const s = edit.statements[statement]!;
 
   if (
     s.kind !== "erase" &&
     s.kind !== "move" &&
+    s.kind !== "copy" &&
     s.kind !== "change" &&
     s.kind !== "stretch" &&
     s.kind !== "vertices"
@@ -276,13 +324,13 @@ export function handleProblem(
       "edit-part",
       s.kind === "change"
         ? `${h} is an attribute of the insert ${at.insert}: change it by its tag, in the insert's attributes`
-        : `${h} is an attribute of the insert ${at.insert}, which is erased and moved with it`,
+        : `${h} is an attribute of the insert ${at.insert}, which is erased, moved and copied with it`,
     );
 
   if (at.kind === "picture")
     return error(
       "edit-part",
-      `${h} is of the picture of ${at.of}, which is erased and moved with it`,
+      `${h} is of the picture of ${at.of}, which is erased, moved and copied with it`,
     );
 
   if (at.kind === "unread") {
@@ -295,6 +343,12 @@ export function handleProblem(
   }
 
   if (at.kind === "viewport") {
+    if (s.kind === "copy")
+      return error(
+        "edit-copy",
+        `${h} is a viewport, which this version of tsdraft does not copy: its layout's views would change`,
+      );
+
     if (s.kind === "stretch" || s.kind === "vertices")
       return error(
         s.kind === "stretch" ? "edit-stretch" : "edit-vertices",
@@ -328,6 +382,7 @@ export function handleProblem(
     clipped !== undefined &&
     s.kind !== "erase" &&
     s.kind !== "change" &&
+    s.kind !== "copy" &&
     !(s.kind === "move" && s.handles.some((n) => canonicalHandle(n) === clipped))
   )
     return error(
@@ -355,7 +410,33 @@ export function handleProblem(
       `${h} is a ${e.kind}, whose modeler data no writer changes, so no edit ${verb} it`,
     );
 
-  if (s.kind === "move") {
+  if (s.kind === "copy") {
+    const why = notCopied(read, e);
+
+    if (why !== undefined) return error("edit-copy", `${h} is ${why}, which no copy is made of`);
+
+    if (at.space.kind === "block")
+      return error(
+        "edit-copy",
+        `${h} is of the block ${JSON.stringify(at.space.name)}: only an entity of model space or of a layout's paper is copied`,
+      );
+    const blocks = anonymousOf(read, e);
+
+    if (blocks === "too many")
+      return error(
+        "edit-copy",
+        `${h} is an insert whose copy would make more than ${ANONYMOUS_LIMIT} anonymous blocks anew, which no copy makes`,
+      );
+    const state = blocks.find((b) => b.stateOf !== undefined);
+
+    if (state !== undefined)
+      return error(
+        "edit-copy",
+        `${h} shows ${JSON.stringify(state.name)}, a state of the dynamic block ${state.stateOf}, which this version of tsdraft does not copy: its copy would keep the dynamic block's data`,
+      );
+  }
+
+  if (s.kind === "move" || s.kind === "copy") {
     const t = applied(s.transform);
 
     if (t.scale !== 1 && NOT_SCALED.has(e.kind))
@@ -416,7 +497,23 @@ export function handleProblem(
     if (!partOf(read).keeps(after))
       return error(
         "edit-only",
-        `${h} would move out of what the edit's read keeps: name in the edit's only an area or a layout that shows where it goes`,
+        `${s.kind === "copy" ? `The copy of ${h}` : h} would ${s.kind === "copy" ? "go" : "move"} out of what the edit's read keeps: name in the edit's only an area or a layout that shows where it goes`,
+      );
+  }
+
+  // The cap counts the copies made before this one, so it is the last of a copy's refusals.
+  if (s.kind === "copy" && capped) {
+    const blocks = anonymousOf(read, e);
+
+    if (
+      blocks !== "too many" &&
+      blocks.length > 0 &&
+      (anonymousBefore(read, edit).get(copyKey(statement, h)) ?? 0) + blocks.length >
+        EDIT_ANONYMOUS_LIMIT
+    )
+      return error(
+        "edit-copy",
+        `${h} is an insert whose copy would take the anonymous blocks this edit's copies make anew past ${EDIT_ANONYMOUS_LIMIT.toLocaleString("en-US")}, which no edit makes: copy it in another edit`,
       );
   }
 
@@ -556,10 +653,33 @@ export function lintEdit(
     const kept = stretchPlan(edit, index).kept;
 
     edit.statements.forEach((s, i) => {
-      if (s.kind !== "erase" && s.kind !== "move" && s.kind !== "stretch" && s.kind !== "vertices")
+      if (
+        s.kind !== "erase" &&
+        s.kind !== "move" &&
+        s.kind !== "copy" &&
+        s.kind !== "stretch" &&
+        s.kind !== "vertices"
+      )
         return;
 
-      // A handle named twice in one statement is named once.
+      // A copy makes one of each handle it names, so a handle named twice is refused; any other
+      // statement names it once.
+      if (s.kind === "copy") {
+        const seen = new Set<string>();
+
+        for (const h of s.handles.map(canonicalHandle)) {
+          if (seen.has(h))
+            report({
+              rule: "edit-twice",
+              severity: "error",
+              statement: i,
+              handle: h,
+              message: `The copy names ${h} twice: a copy statement makes one copy of each handle it names`,
+            });
+          seen.add(h);
+        }
+      }
+
       for (const h of new Set(
         (s.kind === "vertices" ? [s.handle] : s.handles).map(canonicalHandle),
       )) {
@@ -602,14 +722,16 @@ export function lintEdit(
         const other = note ?? leader;
 
         if (other === undefined || !index.byHandle.has(other)) continue;
-        const together = statementOf(other) === i;
+        const together = (s.kind === "copy" ? reach.copied.get(other) : statementOf(other)) === i;
 
         const apart =
           note !== undefined
-            ? s.kind === "move" && !together
+            ? (s.kind === "move" || s.kind === "copy") && !together
             : s.kind === "erase"
               ? !reach.erased.has(other)
               : !together;
+
+        const verb = s.kind === "copy" ? "copy" : "move";
 
         if (apart)
           report({
@@ -619,8 +741,8 @@ export function lintEdit(
             handle: h,
             message:
               note !== undefined
-                ? `${h} is an old leader whose note is ${note}: a move of it takes the note in the same statement`
-                : `${h} is the note of the old leader ${leader}: ${s.kind === "erase" ? "it is erased only with its leader" : "it moves with its leader, in the same statement"}`,
+                ? `${h} is an old leader whose note is ${note}: a ${verb} of it takes the note in the same statement`
+                : `${h} is the note of the old leader ${leader}: ${s.kind === "erase" ? "it is erased only with its leader" : `it ${s.kind === "copy" ? "is copied" : "moves"} with its leader, in the same statement`}`,
           });
       }
     });
@@ -662,6 +784,18 @@ export function lintEdit(
         });
     });
 
+    // A copy's handles are counted from the file's seed, as an addition's are.
+    if (copies(edit))
+      try {
+        readAdditionsFile(read);
+      } catch (error) {
+        report({
+          rule: "edit-copy",
+          severity: "error",
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+
     if (writesAdditions(read, edit)) lintAdditions(edit, read, report);
   } catch (error) {
     report({
@@ -694,6 +828,23 @@ function lintAdditions(edit: Edit, read: DrawingRead, report: (d: EditDiagnostic
 
   for (const p of replaced.problems)
     report({ rule: p.rule, severity: "error", handle: p.handle, message: p.message });
+
+  // An earlier addition this edit replaces goes, so no copy is made of it.
+  const going = new Set([...replaced.erase, ...replaced.reuse.values()]);
+
+  edit.statements.forEach((s, i) => {
+    if (s.kind !== "copy") return;
+
+    for (const h of new Set(s.handles.map(canonicalHandle)))
+      if (going.has(h))
+        report({
+          rule: "edit-twice",
+          severity: "error",
+          statement: i,
+          handle: h,
+          message: `${h} is an addition of the edit ${edit.name} before, which this edit replaces: copy what the edit adds by its id instead`,
+        });
+  });
 
   for (const id of replaced.kindChanged)
     report({

@@ -13,7 +13,7 @@ import {
 } from "../drawing.ts";
 import { isFunction, isRecord, isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
-import type { DrawingRead, ReadPart } from "../read/model.ts";
+import { canonicalHandle, type DrawingRead, type ReadPart } from "../read/model.ts";
 import type { Standard } from "../standard/document.ts";
 import { fileTables, type FileTables } from "./file-tables.ts";
 import { drawCopy, rowPlan, type ScheduleRow, type ScheduleWhere } from "./schedule.ts";
@@ -48,6 +48,7 @@ export interface Edit {
 export type EditStatement =
   | { readonly kind: "erase"; readonly handles: readonly string[] }
   | { readonly kind: "move"; readonly handles: readonly string[]; readonly transform: Transform }
+  | { readonly kind: "copy"; readonly handles: readonly string[]; readonly transform: Transform }
   | { readonly kind: "change"; readonly handle: string; readonly changes: EntityChanges }
   | { readonly kind: "layer"; readonly name: string; readonly changes: LayerChanges }
   | { readonly kind: "viewport"; readonly handle: string; readonly changes: ViewportChanges }
@@ -195,6 +196,14 @@ export interface EditBuilder {
    */
   move(handles: readonly string[], transform: Transform): void;
   /**
+   * Leaves each entity where it is and adds a copy of it, transformed as `move` would transform it,
+   * as the leading CAD app's COPY makes one: an insert's copy with its attributes, a 2D polyline's
+   * with its vertices, a dimension's with a picture of its own, and each with its extension
+   * dictionary. A copy refers to what the same statement copies by that one's copy, and joins no
+   * group.
+   */
+  copy(handles: readonly string[], transform: Transform): void;
+  /**
    * Draws additions in model space, with the drawing builder over the file's own layers, styles
    * and blocks, in the file's units. A name the file holds is the file's: an addition uses it as
    * the file defines it, and a name it lacks is defined by the edit.
@@ -341,6 +350,14 @@ export function editDrawing(
           if (problem !== undefined) fail(`move: ${problem}`);
           calls.push(holdCall(builder.move));
           statements.push({ kind: "move", handles: list, transform: copyTransform(transform) });
+        },
+        copy(handles, transform) {
+          const list = handlesOf(handles, "copy");
+          const problem = transformProblem(transform);
+
+          if (problem !== undefined) fail(`copy: ${problem}`);
+          calls.push(holdCall(builder.copy));
+          statements.push({ kind: "copy", handles: list, transform: copyTransform(transform) });
         },
         model(draw) {
           draw(drawing(undefined));
@@ -589,9 +606,7 @@ export function statementCall(edit: Edit, index: number): CallSite | undefined {
   return readCall(statementCalls.get(edit.statements)?.[index]);
 }
 
-/** A handle as its digits, in capitals and with no leading zero. */
-export const canonicalHandle = (handle: string): string =>
-  handle.replace(/^0+(?=.)/, "").toUpperCase();
+export { canonicalHandle };
 
 /** A handle's number, or undefined for a value that is not 1 to 16 hexadecimal digits. */
 export const handleNumber = (handle: string): bigint | undefined =>
@@ -766,6 +781,7 @@ const UNITS: ReadonlySet<string> = new Set(["in", "ft", "mm", "cm", "m"]);
 const KINDS: ReadonlySet<string> = new Set([
   "erase",
   "move",
+  "copy",
   "change",
   "layer",
   "viewport",
@@ -777,6 +793,7 @@ const KINDS: ReadonlySet<string> = new Set([
 export const MADE_KINDS: ReadonlySet<string> = new Set([
   "erase",
   "move",
+  "copy",
   "change",
   "layer",
   "viewport",
@@ -862,7 +879,7 @@ export function checkEdit(value: unknown): string[] {
 
       const list = s["handles"];
 
-      if (kind === "erase" || kind === "move" || kind === "stretch") {
+      if (kind === "erase" || kind === "move" || kind === "copy" || kind === "stretch") {
         if (!Array.isArray(list) || (handles += list.length) > EDIT_LIMITS.handles) {
           problems.push(`statement ${i}'s handles are not a list within the edit's limit`);
           continue;
@@ -871,7 +888,7 @@ export function checkEdit(value: unknown): string[] {
         if (!everyOf(list, isHandle))
           problems.push(`statement ${i} names a handle that is not 1 to 16 hexadecimal digits`);
 
-        if (s["kind"] === "move") {
+        if (kind === "move" || kind === "copy") {
           // SAFETY: transformProblem checks each field at run time, whatever the value given.
           const problem = transformProblem(s["transform"] as Transform);
 

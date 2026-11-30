@@ -450,7 +450,12 @@ const ENTITY: EntityFields = {
     "associative?": "boolean",
     loops: {
       list: {
-        fields: { points: { list: "point" }, "bulges?": { list: "number" }, flags: "number" },
+        fields: {
+          points: { list: "point" },
+          "bulges?": { list: "number" },
+          flags: "number",
+          "boundaries?": strings,
+        },
       },
     },
     "patternType?": "number",
@@ -678,6 +683,7 @@ const DRAWING_READ: Fields = {
         name: "string",
         base: "point",
         anonymous: "boolean",
+        "stateOf?": "string",
         attributeDefinitions: {
           list: {
             fields: {

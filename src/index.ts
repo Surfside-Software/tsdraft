@@ -637,7 +637,17 @@ export {
 
 export { MARK_FORMAT, markGroups, markHash, markUnchanged, type Marks } from "./edit/marks.ts";
 
-export { editedRead, fileKind } from "./edit/edited.ts";
+export { copyPlanOf, editedRead, fileKind } from "./edit/edited.ts";
+
+export {
+  copies,
+  copyKey,
+  copyPlan,
+  isContext,
+  Refusals,
+  type CopiedEntity,
+  type CopyPlan,
+} from "./edit/copy.ts";
 
 export {
   changesPicture,

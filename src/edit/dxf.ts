@@ -18,6 +18,8 @@ import {
 } from "./dxf-additions.ts";
 import { EditError, editToMake, type Edit } from "./model.ts";
 import { indexRead } from "./reach.ts";
+import { copies, copyPlan } from "./copy.ts";
+import { copiedRecords } from "./dxf-copy.ts";
 
 /** The one format an edit writes: the 2018 format's. */
 export const EDIT_VERSION = "AC1032";
@@ -92,6 +94,7 @@ export function editDXF(bytes: Uint8Array, edit: Edit, read: DrawingRead): Uint8
     const doc = editableDXF(bytes);
 
     const adds = writesAdditions(read, made);
+    const copying = copies(made);
 
     if (made.statements.length === 0 && !adds) return bytes.slice();
     const refused = lintEdit(made, read).find((d) => d.severity === "error");
@@ -109,25 +112,39 @@ export function editDXF(bytes: Uint8Array, edit: Edit, read: DrawingRead): Uint8
     let texts: ReadonlyMap<number, string> = new Map();
     let seed: ReturnType<typeof withHandseed>;
 
-    if (adds) {
+    if (adds || copying) {
       const file = dxfAdditionsFile(bytes, doc);
-      const a = addedOf(read, made, file);
-      const record = planRecord(a.plan, file, made.name);
+      const a = adds ? addedOf(read, made, file) : undefined;
+      const record = a === undefined ? undefined : planRecord(a.plan, file, made.name);
+      const plan = copyPlan(read, made, file.handseed);
 
-      const added = addRecord(
-        bytes,
-        doc,
-        file,
-        addedRecords(bytes, doc, file, a.plan, a.marks, startsOf(a), patched),
-        record,
-        made.name,
-        a.record,
-        patched,
-      );
+      // What a copy takes that the read does not show is numbered after the additions' records.
+      const copied = copiedRecords(bytes, doc, plan, record?.handseed ?? plan.next, patched);
+      const encoder = new TextEncoder();
+      const base = new Map(patched);
 
-      before = added.before;
-      texts = added.patched;
-      seed = withHandseed(bytes, doc, record.handseed);
+      for (const [i, t] of copied.patched) base.set(i, encoder.encode(t));
+
+      const added =
+        a === undefined || record === undefined
+          ? { before: new Map<number, string>(), patched: new Map<number, string>() }
+          : addRecord(
+              bytes,
+              doc,
+              file,
+              addedRecords(bytes, doc, file, a.plan, a.marks, startsOf(a), base),
+              record,
+              made.name,
+              a.record,
+              base,
+            );
+
+      const joined = new Map(copied.before);
+
+      for (const [i, t] of added.before) joined.set(i, (joined.get(i) ?? "") + t);
+      before = joined;
+      texts = new Map([...copied.patched, ...added.patched]);
+      seed = withHandseed(bytes, doc, copied.next);
 
       if (seed === undefined) throw new EditError("The file's header holds no $HANDSEED");
 

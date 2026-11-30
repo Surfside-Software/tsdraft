@@ -481,10 +481,13 @@ export function editPreview(read: DrawingRead, edit: Edit): EditPreview {
 
   const added = new Set<string>();
 
+  // A copy is drawn as an addition is: where it goes, at full strength.
   const addedIn = (space: string, entities: readonly ReadEntity[]): ReadEntity[] =>
     entities.filter((e) => {
       if (e.handle === undefined || (held.get(space)?.has(e.handle) ?? false)) return false;
       added.add(e.handle);
+
+      if (e.kind === "insert") blocks.add(e.block);
 
       return true;
     });

@@ -9,6 +9,10 @@ import type { KnotSpacing } from "../curves.ts";
 /** The format of a `DrawingRead`. A reader gives the format it was built for. */
 export const READ_FORMAT = 1;
 
+/** A handle as its digits, in capitals and with no leading zero. */
+export const canonicalHandle = (handle: string): string =>
+  handle.replace(/^0+(?=.)/, "").toUpperCase();
+
 /**
  * What a reader read from one drawing file. Its size grows with the file's tables, and with
  * its entities only up to the limit of each list: `CENSUS_LIMIT` for a space's census, its
@@ -1026,6 +1030,8 @@ export interface ReadHatchLoop {
    * text's box, 16 outermost.
    */
   readonly flags: number;
+  /** An associative hatch's: the handles of the entities the loop is made from, groups 330. */
+  readonly boundaries?: readonly string[];
 }
 
 /**
@@ -1248,6 +1254,12 @@ export interface ReadBlock {
   readonly base: Point;
   /** True for a block the leading CAD app names itself, such as a dynamic block's state, `*U12`. */
   readonly anonymous: boolean;
+  /**
+   * Of a dynamic block's state, an anonymous block: the handle of the dynamic block's record, which
+   * its `AcDbBlockRepBTag` data names, the application's name in any letter case. A handle of 0
+   * names none.
+   */
+  readonly stateOf?: string;
   readonly attributeDefinitions: readonly ReadAttributeDefinition[];
   /** What it draws of the kinds `ReadEntity` holds, in the order of the file. */
   readonly entities: readonly ReadEntity[];

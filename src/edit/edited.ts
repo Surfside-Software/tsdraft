@@ -23,6 +23,7 @@ import {
   checkEdit,
   canonicalHandle,
   EditError,
+  handleNumber,
   type Edit,
   type EntityChanges,
   type LayerChanges,
@@ -37,6 +38,7 @@ import {
   viewportChangeProblems,
 } from "./lint-change.ts";
 import { movedEntity, movedViewport } from "./moved.ts";
+import { copies, copyPlan, type CopiedEntity, type CopyPlan } from "./copy.ts";
 import { editReach, indexRead, ownPicture, type ReadIndex } from "./reach.ts";
 import { stretchPlan, transformOf } from "./stretch.ts";
 import type { Applied } from "./transform.ts";
@@ -469,8 +471,9 @@ function blocks(
  */
 export function editedRead(read: DrawingRead, edit: Edit): DrawingRead {
   if (checkEdit(edit).length > 0) return read;
+  const copied = copyPlanOf(read, edit);
 
-  if (!writesAdditions(read, edit)) return statementsRead(read, edit);
+  if (!writesAdditions(read, edit)) return withCopies(statementsRead(read, edit), copied, read);
   let added: Added;
 
   try {
@@ -483,7 +486,169 @@ export function editedRead(read: DrawingRead, edit: Edit): DrawingRead {
 
   const stated = statementsRead(read, withReplacement(edit, added.replaced));
 
-  return withAdditions(stated, edit, added, read);
+  return withAdditions(withCopies(stated, copied, read), edit, added, read);
+}
+
+/** The plan of an edit's copies in the read's file, or undefined for none or a file of no seed. */
+export function copyPlanOf(read: DrawingRead, edit: Edit): CopyPlan | undefined {
+  if (!copies(edit)) return undefined;
+
+  try {
+    return copyPlan(read, edit, readAdditionsFile(read).handseed);
+  } catch (error) {
+    // A file with no seed to count from, which `lintEdit` refuses.
+    if (error instanceof EditError) return undefined;
+    throw error;
+  }
+}
+
+/** The census entries of a space's texts, dimensions and inserts, each by its handle. */
+interface CensusIndex {
+  readonly texts: ReadonlyMap<string, ReadCensus["texts"][number]>;
+  readonly dimensions: ReadonlyMap<string, ReadCensus["dimensions"][number]>;
+  readonly inserts: ReadonlyMap<string, ReadCensus["inserts"][number]>;
+}
+
+function censusIndex(c: ReadCensus): CensusIndex {
+  const by = <T extends { readonly handle?: string | undefined }>(list: readonly T[]) =>
+    new Map(list.flatMap((x) => (x.handle === undefined ? [] : [[canonicalHandle(x.handle), x]])));
+
+  return { texts: by(c.texts), dimensions: by(c.dimensions), inserts: by(c.inserts) };
+}
+
+/** A census with the copies of one space counted, each listed after the rest where its source is. */
+function censusWithCopies(
+  c: ReadCensus,
+  source: CensusIndex,
+  list: readonly CopiedEntity[],
+): ReadCensus {
+  const counts = { ...c.counts };
+  const layers = { ...c.layers };
+  const texts = [...c.texts];
+  const dimensions = [...c.dimensions];
+  const inserts = [...c.inserts];
+  let capped = c.capped;
+
+  // A census lists no more than its limit, as a reader of the edited file would.
+  const push = <T>(into: T[], item: T): void => {
+    if (into.length < CENSUS_LIMIT) into.push(item);
+    else capped = true;
+  };
+
+  for (const copy of list) {
+    const e = copy.entity;
+    const count = CENSUS_COUNTS.get(e.kind);
+
+    if (count !== undefined) counts[count]++;
+    layers[e.layer] = moreOne(layers[e.layer], e);
+    const text = source.texts.get(copy.of);
+
+    if (text !== undefined && (e.kind === "text" || e.kind === "mtext"))
+      push(
+        texts,
+        e.kind === "text"
+          ? { ...text, handle: copy.handle, at: e.stored, height: e.height }
+          : {
+              ...text,
+              handle: copy.handle,
+              at: e.at,
+              height: e.height,
+              ...(text.inlineHeights !== undefined && {
+                inlineHeights: text.inlineHeights.map((h) => copy.transform.size(h)),
+              }),
+            },
+      );
+    const dimension = source.dimensions.get(copy.of);
+
+    if (dimension !== undefined)
+      push(
+        dimensions,
+        "textAt" in e
+          ? { ...dimension, handle: copy.handle, at: e.textAt }
+          : { ...dimension, handle: copy.handle },
+      );
+    const insert = source.inserts.get(copy.of);
+
+    if (insert !== undefined && e.kind === "insert")
+      push(inserts, { ...insert, handle: copy.handle, block: e.block, at: e.at, scale: e.scale });
+  }
+
+  return { ...c, layers, texts, dimensions, inserts, counts, capped };
+}
+
+/**
+ * The read with each copy an edit makes last in its space, after what the statements left there,
+ * and each copy of a dimension's picture last among the blocks.
+ */
+function withCopies(
+  read: DrawingRead,
+  plan: CopyPlan | undefined,
+  source: DrawingRead,
+): DrawingRead {
+  if (plan === undefined || plan.copies.length === 0) return read;
+
+  // Each space's copies, model space's under "".
+  const bySpace = new Map<string, CopiedEntity[]>();
+
+  for (const c of plan.copies) {
+    const key = c.space.kind === "layout" ? layerKey(c.space.name) : "";
+    const list = bySpace.get(key);
+
+    if (list) list.push(c);
+    else bySpace.set(key, [c]);
+  }
+
+  const into = <S extends ReadSpace>(s: S, was: ReadSpace, layout: string | undefined): S => {
+    const list = bySpace.get(layout === undefined ? "" : layerKey(layout)) ?? [];
+
+    if (list.length === 0 || s.entities === undefined) return s;
+
+    return {
+      ...s,
+      census: censusWithCopies(s.census, censusIndex(was.census), list),
+      entities: [...s.entities, ...list.map((c) => c.entity)],
+      ...(s.drawOrder !== undefined && {
+        drawOrder: [...s.drawOrder, ...list.map((c) => c.handle)],
+      }),
+    };
+  };
+
+  const seed = read.header.handseed === undefined ? undefined : handleNumber(read.header.handseed);
+
+  return {
+    ...read,
+    header:
+      seed === undefined || seed >= plan.next
+        ? read.header
+        : { ...read.header, handseed: plan.next.toString(16).toUpperCase() },
+    blocks: [
+      ...read.blocks,
+      ...plan.copies.flatMap((c) => [
+        ...(c.picture ? [c.picture] : []),
+        ...(c.blocks ?? []).map((b) => b.block),
+      ]),
+    ],
+    model: into(read.model, source.model, undefined),
+    layouts: read.layouts.map((l, i) => {
+      const was = source.layouts[i] ?? l;
+      const made = into(l, was, l.name);
+
+      if (made === l) return l;
+
+      const inserts = (bySpace.get(layerKey(l.name)) ?? []).flatMap((c) =>
+        c.entity.kind === "insert" ? [(({ attributes: _, ...rest }) => rest)(c.entity)] : [],
+      );
+
+      // The layout lists its inserts up to the census's limit, as its census does.
+      return {
+        ...made,
+        inserts: [...made.inserts, ...inserts].slice(
+          0,
+          Math.max(CENSUS_LIMIT, made.inserts.length),
+        ),
+      };
+    }),
+  };
 }
 
 /**

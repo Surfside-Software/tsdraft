@@ -445,7 +445,7 @@ export function stretchPlan(edit: Edit, index: ReadIndex): StretchPlan {
 
 /** The transform a move or a stretch moves what it moves whole by, or undefined for another. */
 export function transformOf(s: EditStatement): Applied | undefined {
-  if (s.kind === "move") return applied(s.transform);
+  if (s.kind === "move" || s.kind === "copy") return applied(s.transform);
 
   if (s.kind === "stretch") return applied({ by: s.by });
 

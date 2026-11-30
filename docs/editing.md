@@ -4,8 +4,9 @@ An edit changes a drawing file a firm already has, and keeps the rest of it as t
 It names the file by its path and by the SHA-256 of the bytes it was planned on, so it is never
 made on other bytes, and it is written to an edited copy, never over the firm's file.
 
-This version erases, moves, changes, stretches, sets a polyline's vertices, adds, and adds a row to
-a schedule: `e.erase(...handles)`, `e.move(handles, transform)`, `e.change(handle, changes)`,
+This version erases, moves, copies, changes, stretches, sets a polyline's vertices, adds, and adds a
+row to a schedule: `e.erase(...handles)`, `e.move(handles, transform)`, `e.copy(handles, transform)`,
+`e.change(handle, changes)`,
 `e.layer(name, changes)`, `e.viewport(handle, changes)`, `e.stretch(handles, { window, by })`,
 `e.vertices(handle, { points, bulges })`, `e.model(draw)`, `e.layout(name, draw)` and
 `e.row(schedule, row)`. Later versions build on this footing.
@@ -86,6 +87,68 @@ warning `edit-locked-layer`. The writers refuse besides what only the file's rec
 of what an associative dimension or hatch names, or of the dimension or hatch, apart from the
 other; an erasure of what an associative dimension names, the dimension kept; a reference to what
 goes that no rule takes out; a dynamic block's definition; and a handle the file holds twice.
+
+## Copy
+
+```ts
+// The sheet's design as it is, kept beside it before the client's revisions.
+e.copy(["4360A", "4360C", "4368F"], { by: [2400, 0] });
+```
+
+`e.copy(handles, transform)` leaves each entity where it is and adds a copy of it, transformed as
+`e.move` would transform it, as the leading CAD app's `COPY` makes one. A copy takes with it what
+the entity owns: an insert's attributes, a 2D polyline's vertices, each with its `SEQEND`, its
+extension dictionary and every record that owns, and a dimension's picture, as a block of its own,
+`*D` with the next number the file does not hold. It goes last in the entity's space, model space or
+a layout's paper, and a copy of an insert joins its block's list of inserts.
+
+A copy of an insert of an anonymous block, `*U` and a number, shows a copy of that block, with the
+next `*U` number, and of each such block it inserts; their copies insert one another. Each copy
+makes its blocks anew, so two copies of inserts of one block show two blocks, and a block's copy
+lists its own insert alone among its inserts. A block's copy whose source holds a sort table holds
+one too, which draws the copies in the order the source draws its entities. An associative
+array is such an insert, and the leading CAD app's `COPY` makes its blocks anew the same way, so
+the copy keeps its picture when the array changes. The copy holds no association: it is an insert
+of a block of its own, which no array changes.
+
+A copy refers to what the same statement copies by that one's copy, and to anything else, a layer,
+a style, a block, as the entity does. A reactor that names a record outside the copy is left out,
+so a copy joins no group. An associative hatch is copied associative only where the same statement
+copies every entity its loops are made from, which the read names in each loop's `boundaries`;
+otherwise its copy is a hatch of none, which the copies of its boundaries no longer name. A
+dimension or a multileader is copied with no association with what it measures or points at, as
+the leading CAD app copies one without that, even where the same statement copies all of it. Extended data is copied
+as it is, but for the mark of an addition: a copy is not what an edit added.
+
+Each record a copy makes takes the next handle from the file's `$HANDSEED`, in a fixed order:
+statement by statement, each handle in the order it names them, the copy, then its attributes,
+then its picture's block and its entities, then each anonymous block it shows and their entities,
+in the order of the file's blocks, as the read shows them; a block's attribute definitions come
+after its entities and their attributes. An edit's additions take theirs after
+those. What a copy takes that a read does not show, a `SEQEND`, a 2D polyline's vertices, an
+extension dictionary and what it owns, a block's `BLOCK` and `ENDBLK`, takes its handles last,
+after the additions and the edit's record. So `editedRead` gives each copy the handle both writers
+give it; its `header.handseed` is past the handles the read shows, and the file's own seed is past
+those it does not show too. A handle past `FFFFFFFFFFFFFFFF` is refused.
+
+`lintEdit` refuses, with `edit-copy`, a copy of an entity of a block's definition, a viewport, an
+image, an underlay, a table, a text whose field the read lists, an insert whose attribute shows
+one, an insert that shows a block whose `stateOf` the read gives, a dynamic block's state, or one
+that inserts such a block, since its copy would keep the dynamic block's data, an insert whose copy
+would make more than 1,000 anonymous blocks anew, and one whose copy would take the anonymous blocks
+the edit's copies make anew past 10,000, counted statement by statement and each handle in the
+order it names them, where a copy refused counts for none; with `edit-part`, a dimension whose picture block another record names too; with
+`edit-twice`, a handle a copy names twice, one the edit also erases, moves, stretches, sets the
+vertices of or changes, and an addition of an earlier edit of the same name, which the edit
+replaces; with `edit-unread-object`, an entity of a kind the reader does not read, an OLE frame
+among them; and whatever a move of the same entity refuses: a 3D solid, a turn or a scale of a
+dimension, a scale of an old leader with its note, an old leader and its note apart,
+`edit-leader-note`, and a copy out of what a read with `only` keeps, `edit-only`. The writers refuse
+besides what only the file's records tell, every one of a statement's at once: a record that holds a
+field, an annotative entity, whose scale contexts no copy is made of, an entity an associative
+network holds, but for an insert whose anonymous blocks the copy makes anew, in a format whose
+records are decoded, one that does not decode, and in DXF, a copy whose block's sort table would
+leave the file more sort tables or sort entries than a read keeps.
 
 ## Stretch and vertices
 
@@ -384,7 +447,8 @@ sheet's `file`; where two of its sheets share a file name, each is named by its 
 gives it. A sheet's xrefs of model space are read by the areas its layouts show of them. A second picture, the
 picture of changes, draws every entity the edit does not reach faint, each it erases dashed in red
 where it was, each it moves, stretches or changes dashed in amber where it was and at full strength
-where it goes, and each it adds at full strength, of the file's own model space and layouts. A
+where it goes, and each it copies or adds at full strength, of the file's own model space and
+layouts. A
 change of a layer draws every picture again.
 `dev` toggles between the two with the Changes button or the C key, and serves the second at
 `/drawing.svg?changes=1`. The JSON's `edit` gives each statement with its call, its handles and
@@ -415,6 +479,11 @@ count raised, an object at the end of `OBJECTS`, named in its dictionary, and a 
 `CLASSES`. A new insert of the file's block joins the block's list of its inserts, and `$HANDSEED`
 is raised past every handle added.
 
+A copy writes each record it takes again, at its new handle, with the references the copy makes
+of it and the points, angles and sizes of its transform: an entity and what follows it at the end of
+its space, a block record it copies at the end of its table, with the table's count raised, its
+`BLOCK`, entities and `ENDBLK` at the end of `BLOCKS`, and an object at the end of `OBJECTS`.
+
 A record an erasure leaves out is left out with its line ends. A record a move changes keeps every
 group but the values of its points, angles and sizes, each written in the fewest digits that read
 back as the same number; one the file leaves out at its default, such as an insert's rotation, is
@@ -424,7 +493,13 @@ An editor of another format, such as DWG, is a package, as a reader is: it names
 its `package.json` under `"tsdraft": { "editors": { ".dwg": "./dist/edit.js" } }`, beside its
 reader, and the module exports `editor`, a `FileEditor`: its read with geometry, its edit, its
 structure check, its records by key and what each record links to, its owner and the handles it
-refers to. `dxfEditor` is the core's own. Its `read` gives a `DrawingRead` in the read format of the tsdraft it
+refers to. `dxfEditor` is the core's own. An editor numbers a copy's records from `copyPlan(read,
+edit, seed)`, which gives each copy as the read shows it and each record's handle by
+`copyKey(statement, handle, of?)`, where `of` is the handle of the insert a copy is of, for a record
+of an anonymous block that copy makes anew, a `*U` block's record and its attribute definitions
+among them; `copyPlanOf(read, edit)` is the same plan from the read's own seed.
+`isContext` tells the kind of a scale context, and `Refusals` gathers what an editor refuses of the
+copies into one `EditError`. Its `read` gives a `DrawingRead` in the read format of the tsdraft it
 runs with, `READ_FORMAT`, which is 1: the command takes a read in format 0 from a reader built for
 an older tsdraft, but uses an editor's read as it is.
 
@@ -435,13 +510,13 @@ leaves it, each against the source as it was, so a defect the firm's file alread
 a new one. The fifth, the changed sheets, draws the job's sheets with every copy in place, so
 `tsdraft write` runs it once every copy of the job is made:
 
-| Check          | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `read-back`    | The written file reads, with no more of `unread.malformed` than the source                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `structure`    | The structure check finds no defect the source does not hold. `own` counts the source's                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `before-after` | Every record the edit does not reach is the source's, byte for byte, in its place. A record is gone only where the edit erases it or what owns it, and changes only where the edit moves it or what owns it, takes references to what it erases out of it, or gains references to what it adds. A new record takes a handle from the source's `$HANDSEED` on, and the header changes in its seed alone. The written file reads as `editedRead` says, to nine digits. The copy is read with the blocks the edit adds, `addedBlocks`, kept apart (`ReadOptions.blocks`), so a file read in part reads them whole; one still past its limit is held to the edit's count of entities and listed in `notCompared` |
-| `lint`         | `lintEdit`'s errors, those of the additions among them                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `sheets`       | Each layout of the file, and of each sheet the edit names, whose picture the copies change, drawn as it plots with every copy of the job that passed the other checks in place of its source, as a PNG and a PDF, listed in `sheets`. A sheet it cannot draw fails it                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Check          | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read-back`    | The written file reads, with no more of `unread.malformed` than the source                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `structure`    | The structure check finds no defect the source does not hold. `own` counts the source's                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `before-after` | Every record the edit does not reach is the source's, byte for byte, in its place. A record is gone only where the edit erases it or what owns it, and changes only where the edit moves it or what owns it, takes references to what it erases out of it, or gains references to what it adds. A new record takes a handle from the source's `$HANDSEED` on, and the header changes in its seed alone. The written file reads as `editedRead` says, to nine digits, and counts no more objects of a kind the reader does not read than the source and the new records hold. The copy is read with the blocks the edit adds, `addedBlocks`, kept apart (`ReadOptions.blocks`), so a file read in part reads them whole; one still past its limit is held to the edit's count of entities and listed in `notCompared` |
+| `lint`         | `lintEdit`'s errors, those of the additions among them                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `sheets`       | Each layout of the file, and of each sheet the edit names, whose picture the copies change, drawn as it plots with every copy of the job that passed the other checks in place of its source, as a PNG and a PDF, listed in `sheets`. A sheet it cannot draw fails it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 `dxfStructure(bytes)` is the structure check of a DXF, as the leading CAD app's `AUDIT` would find a
 fault: every handle once and below `$HANDSEED`, every owner and pointer, groups 330 to 369, 390 to

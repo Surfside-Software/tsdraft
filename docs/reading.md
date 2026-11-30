@@ -203,7 +203,8 @@ leader:
 - `hatch`: its `pattern`, such as `SOLID` or `ANSI31`, whether it is `solid`, its island `style`,
   `normal`, `outer` or `ignore`, `associative` where the file ties it to what it bounds, and its
   `loops`, each its `points`, its `bulges` where a side is an arc, and its `flags` as the file
-  holds them: 1 external, 2 a polyline, 4 derived, 8 a text's box, 16 outermost. A loop of lines
+  holds them: 1 external, 2 a polyline, 4 derived, 8 a text's box, 16 outermost, and an
+  associative hatch's loop its `boundaries`, the handles of the entities it is made from. A loop of lines
   and arcs is read as points and bulges, a whole circle as two half circles. CAD programs fill a
   hatch of style `normal` by the parity of all its loops, one of style `outer` by the parity of
   those marked external or outermost, and one of style `ignore` by the external ones. A hatch

@@ -11,6 +11,7 @@ import { MOST_OWN_BLOCKS } from "../read/part.ts";
 import { editDXF } from "./dxf.ts";
 import type { Edit } from "./model.ts";
 import { replacement, withReplacement, writesAdditions } from "./replaced.ts";
+import { copies } from "./copy.ts";
 import { editedRead } from "./edited.ts";
 import { lintEdit } from "./lint.ts";
 import { canonicalHandle, handleNumber } from "./model.ts";
@@ -631,10 +632,11 @@ export async function checkEditedCopy(
     return may.moved.has(o) || may.pictures.has(o) || may.changed.has(o);
   };
 
-  const adds = writesAdditions(read, edit);
+  // Additions and copies alike write new records, from the source's seed on.
+  const adds = writesAdditions(read, edit) || copies(edit);
   const seed = read.header.handseed === undefined ? undefined : handleNumber(read.header.handseed);
 
-  // A handle the additions gave: from the source's seed on.
+  // A handle the additions or the copies gave: from the source's seed on.
   const fromSeed = (h: string): boolean => {
     const n = adds && seed !== undefined ? handleNumber(h) : undefined;
 
@@ -724,7 +726,15 @@ export async function checkEditedCopy(
 
     if (difference !== undefined)
       problems.push(`the written file reads otherwise than the edit says: ${difference}`);
-    problems.push(...countsAbove("unread object", read.unread.objects, back.unread.objects));
+
+    // A copy may take objects the reader does not read, such as a DIMASSOC: as many more of a kind
+    // as the new records hold of it.
+    const more = { ...read.unread.objects };
+
+    for (const [key, l] of nowLinks)
+      if (!was.has(key) && fromSeed(key) && l.kind !== undefined)
+        more[l.kind] = (more[l.kind] ?? 0) + 1;
+    problems.push(...countsAbove("unread object", more, back.unread.objects));
     problems.push(...countsAbove("field", read.otherFields, back.otherFields));
   }
 
