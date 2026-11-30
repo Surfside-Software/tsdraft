@@ -10,6 +10,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { BRIEF_DIAGNOSTICS, brief, type Brief } from "./brief.ts";
 import { Builder } from "./build.ts";
+import { CHECK_TIMEOUT, check } from "./check.ts";
 import type { Feedback } from "./feedback.ts";
 import { feedbackMode } from "./feedback-mode.ts";
 import { isBoolean, isNumber, isObject, isString, type Json, type JsonObject } from "./guards.ts";
@@ -601,6 +602,8 @@ class Programs {
   readonly #running = new Map<Id, ChildProcess>();
   /** The token of each request's program, which a cancel sets at once. */
   readonly #tokens = new Map<Id, Token>();
+  /** What ends the compiler a request's program started with `check`. */
+  readonly #aborts = new Map<Id, AbortController>();
   #closed = false;
 
   constructor(builds: Builds, cwd: string) {
@@ -645,6 +648,7 @@ class Programs {
       this.#builds.stop(token);
     }
 
+    this.#aborts.get(id)?.abort();
     this.#running.get(id)?.kill("SIGKILL");
   }
 
@@ -675,6 +679,8 @@ class Programs {
     // left waiting does not start.
     const token: Token = { cancelled: false };
     this.#tokens.set(id, token);
+    const abort = new AbortController();
+    this.#aborts.set(id, abort);
     // Held from now, so that a cancel or the server's end reaches it while it starts.
     this.#running.set(id, child);
     let log = "";
@@ -717,7 +723,7 @@ class Programs {
             settle(message);
           } else if (message?.type === "call") {
             // A process that has gone takes the answer with it.
-            void this.#call(message, token).then(
+            void this.#call(message, token, abort.signal).then(
               (answer) => child.connected && child.send(answer, () => {}),
               () => {},
             );
@@ -764,7 +770,9 @@ class Programs {
       // it left running is stopped.
       token.cancelled = true;
       this.#builds.stop(token);
+      abort.abort();
       this.#tokens.delete(id);
+      this.#aborts.delete(id);
       this.#running.delete(id);
       child.kill("SIGKILL");
 
@@ -773,11 +781,16 @@ class Programs {
     }
   }
 
-  /** Answers a program's call of `render` or `shows`; a failure is the answer's message. */
-  async #call(call: ProgramCall, token: Token): Promise<ProgramAnswer> {
+  /** Answers a program's call of `render`, `shows` or `check`; a failure is the answer's message. */
+  async #call(call: ProgramCall, token: Token, signal: AbortSignal): Promise<ProgramAnswer> {
     try {
-      const file = resolve(this.#cwd, call.file);
       const options = fieldsOf(call.options);
+
+      if (call.name === "check") {
+        return { type: "answer", id: call.id, value: await checkOf(this.#cwd, signal) };
+      }
+
+      const file = resolve(this.#cwd, call.file ?? "");
 
       if (call.name === "render") {
         // A program draws the PNGs it asks for, and no others.
@@ -802,6 +815,8 @@ class Programs {
   close(): void {
     this.#closed = true;
     this.#spare = undefined;
+
+    for (const abort of this.#aborts.values()) abort.abort();
 
     for (const child of this.#children) child.kill("SIGKILL");
   }
@@ -828,7 +843,13 @@ function programMessage(m: unknown): (Done & { readonly type: "done" }) | Progra
     const name = fields.get("name");
     const file = fields.get("file");
 
-    if (!isNumber(id) || (name !== "render" && name !== "shows") || !isString(file)) return null;
+    if (!isNumber(id)) return null;
+
+    if (name === "check" && file === undefined) {
+      return { type, id, name, options: fields.get("options") };
+    }
+
+    if ((name !== "render" && name !== "shows") || !isString(file)) return null;
 
     return { type, id, name, file, options: fields.get("options") };
   }
@@ -866,6 +887,16 @@ function programMessage(m: unknown): (Done & { readonly type: "done" }) | Progra
       ...(isNumber(column) && { column }),
     },
     images,
+  };
+}
+
+async function checkOf(cwd: string, signal: AbortSignal): Promise<CallValue> {
+  const checked = await check(cwd, { signal, timeout: CHECK_TIMEOUT });
+
+  return {
+    ok: checked.ok,
+    typescript: checked.typescript,
+    diagnostics: checked.diagnostics.map((d) => ({ ...d })),
   };
 }
 
@@ -1012,7 +1043,7 @@ function instructions(cwd: string): string {
 
 Write and edit the drawing file with your own file tools. Then run \`tsc --noEmit\` before the first render, and again after you change how a call is made: an argument of the wrong type, such as an options object where tsdraft takes a boolean, is caught there with the type it expects, and a build shows it only as a format error. Then:
 - render builds it and answers with a brief: the counts, each error and warning at the call that made it, and the pictures, the first of them as images. Fix the errors first. To read small text, render again with view set to a diagnostic's bounds.
-- execute runs a JavaScript program over the same builds, and over DXF and DWG files read as data. Use it for what the brief leaves out, such as inserts, dimensions or a layout's viewports, or what a file shows near a point, and return only what you need.
+- execute runs a JavaScript program over the same builds, and over DXF and DWG files read as data. Use it for what the brief leaves out, such as inserts, dimensions or a layout's viewports, or what a file shows near a point, and return only what you need. It can also run a whole turn of the loop in one call: edit the file, check it with tsc, render it and look closer at each diagnostic.
 
 The tsdraft command does the rest: \`tsdraft dev <file>\` for a live preview in a browser, \`tsdraft write\` for the edited copy of a file, and \`tsc --noEmit\` for the rules tsdraft holds as types. Paths are from ${cwd}.`;
 }
@@ -1103,14 +1134,29 @@ render(file: string, options?: { view?: [x0, y0, x1, y1]; layout?: string; drawN
 brief(state): the brief the render tool answers with, from a state render gave.
 shows(file: string, options?: { sheet?: string; layout?: string; near?: [x, y]; within?: number; xrefs?: Record<string, string>; reader?: string }): Promise<{ file, reader, from, xrefs, entities: [{ handle, through, kind, layer, color, viewport, box: [x0, y0, x1, y1], text, distance }], capped }>
   What \`tsdraft shows\` prints for a DXF or a DWG: with sheet, what each viewport of that layout shows; with layout, its paper alone; else model space. through holds the handles of the inserts an entity was reached through, text is a text's value, and with near the entities come nearest first, each with its distance.
+check(): Promise<{ ok, typescript, diagnostics: [{ file?, line?, column?, severity, code, message }] }>
+  Runs the project's own TypeScript as \`tsc --noEmit\`, with the tsconfig.json of ${cwd}, and gives every diagnostic as data. One about the project as a whole has no file.
+edit({ file, find, replace }): puts replace in the place of find, which must be in the file exactly once, and throws otherwise.
 show(png: string): attaches that PNG to the answer as an image, at most ${SHOW_LIMIT}.
 tsdraft: the tsdraft library, such as tsdraft.measureText({ value, height }).
 await import("node:fs") and other modules work.
 
+One program can run a whole turn of the loop: edit the drawing, check it, render it, and look closer at each diagnostic with a view of its bounds.
+
 It answers {"ok":true,"value":...,"logs":"..."} with the returned value as JSON and what the program printed, or {"ok":false,"error":{"kind","message","line","column"}}. A value over ${RESULT_LIMIT.toLocaleString("en-US")} characters of JSON is refused, never cut: return only the fields, the counts or the page you need. For example:
+  edit({ file: "plan.ts", find: "d.circle([10, 5], 2)", replace: "d.circle([10, 5], 3)" });
+  const types = await check();
+  if (!types.ok) return types.diagnostics;
   const s = await render("plan.ts", { pngs: 1 });
-  show(s.outputs.layouts[0].png);
-  return s.drawing.layouts.map((l) => ({ name: l.name, scales: l.viewports.map((v) => v.ratio) }));`,
+  show(s.outputs.layouts[0]?.png ?? s.outputs.png);
+  // A diagnostic in a block has its bounds in the block's own coordinates, which no view draws.
+  for (const d of s.diagnostics.filter((d) => d.bounds && !d.block).slice(0, 3)) {
+    const { min, max } = d.bounds;
+    const view = [min[0] - 1, min[1] - 1, max[0] + 1, max[1] + 1];
+    const close = await render("plan.ts", { view, layout: d.layout, pngs: 1 });
+    show(close.outputs.view.png);
+  }
+  return brief(s);`,
       inputSchema: {
         type: "object",
         properties: {

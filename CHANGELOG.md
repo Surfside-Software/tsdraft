@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A program of `tsdraft mcp`'s `execute` can run a whole turn of the loop in one call. `check()`
+  runs the project's own TypeScript as `tsc --noEmit` and gives its diagnostics as data, each with
+  its file, line, column and code. `edit({ file, find, replace })` changes text found exactly once in
+  a file, and throws otherwise. With `render` and `show`, one program can edit a drawing, check
+  it, build it and look closer at each diagnostic.
 - `tsdraft mcp` serves how to use its tools with them: the skill `draw`, the loop of a drawing with
   `render` and `execute`, with this package's guide beside it, through MCP's skills extension.
   A harness that loads skills from MCP servers, as Claude Code does, offers it as

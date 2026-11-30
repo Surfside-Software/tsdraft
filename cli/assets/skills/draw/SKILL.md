@@ -48,6 +48,19 @@ const s = await render("plan.ts");
 return s.drawing.layouts.map((l) => ({ name: l.name, scales: l.viewports.map((v) => v.ratio) }));
 ```
 
+`execute` can also run a whole turn of the loop in one call, when you know the change to make:
+`edit({ file, find, replace })` changes text found exactly once, `check()` runs `tsc` and gives its
+diagnostics as data, and `render` and `show` build and look:
+
+```js
+edit({ file: "plan.ts", find: "d.circle([10, 5], 2)", replace: "d.circle([10, 5], 3)" });
+const types = await check();
+if (!types.ok) return types.diagnostics;
+const s = await render("plan.ts", { pngs: 1 });
+show(s.outputs.layouts[0]?.png ?? s.outputs.png);
+return brief(s);
+```
+
 ## Hand it over
 
 - The sheets as PDF: call `render` with `pdf: true`.

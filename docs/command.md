@@ -215,27 +215,50 @@ held to the same rules. The brief gives:
 | `drawingJson` | The drawing's JSON, with `drawingJson`, or `drawingJsonError`, why it was not written                                                |
 
 `execute` runs a JavaScript program, the body of an async function, in a process of its own, and
-answers with only what the program returns: a build of a whole set never passes through the
-agent's context unless the program returns it. The program has `render(file, options)`, which
-builds as the tool does and gives the whole BuildState of [The JSON](#the-json), drawing a PNG of
-the first `pngs` pictures only, none unless it asks; `brief(state)`, the brief of a state `render` gave;
-`shows(file, options)`, the JSON of `tsdraft shows` with its flags as `sheet`, `layout`, `near`,
-`within`, `xrefs` and `reader`; `show(png)`, which attaches a PNG to the answer as an image, up to
-8; and `tsdraft`, the library. It answers `{"ok":true,"value":...,"logs":"..."}`, with what the
-program printed in `logs`, or `{"ok":false,"error":{"kind","message","line","column"}}`, whose
-`kind` is `SyntaxError`, `Uncaught`, `NotJSON`, `TooLarge`, `Timeout` or `Exit`. A value whose
-JSON is longer than 40,000 characters is refused, never cut, and the error says what it held. A
-program runs for 2 minutes unless `timeout` says otherwise, up to 10, and its process ends when it
-answers, so a timer it leaves does not outlive it, and no global of one program reaches the next.
-A program is no sandbox: it runs with the permissions of the user who started the server, as a
-drawing file does when it builds, so add the server only for an agent that may already run code
-there. A program that fails, like a build that fails, is answered with `isError` set, and a
-render that a program left waiting when it ended is not started.
+answers with only what the program returns: a build of a whole set never passes through the agent's
+context unless the program returns it. The program has `render(file, options)`, which builds as the
+tool does and gives the whole BuildState of [The JSON](#the-json), drawing a PNG of the first `pngs`
+pictures only, none unless it asks; `brief(state)`, the brief of a state `render` gave; `shows(file,
+options)`, the JSON of `tsdraft shows` with its flags as `sheet`, `layout`, `near`, `within`,
+`xrefs` and `reader`; `check()`, which runs the project's own TypeScript as `tsc --noEmit`, with the
+tsconfig.json of the folder the server runs in and never one above it, and gives `{ ok, typescript,
+diagnostics }`, each diagnostic with its `severity`, `code` and `message`, and its `file`, `line`
+and `column` unless it is about the project as a whole; `edit({ file, find, replace })`, which puts
+`replace` in the place of `find` and throws unless `find` is in the file exactly once; `show(png)`,
+which attaches a PNG to the answer as an image, up to 8; and `tsdraft`, the library. So one program
+can run a whole turn of the loop: edit the drawing, check it, render it and look closer at each
+diagnostic. `check` ends the compiler when the program ends, or after a minute. It answers
+`{"ok":true,"value":...,"logs":"..."}`, with what the program printed in `logs`, or
+`{"ok":false,"error":{"kind","message","line","column"}}`, whose `kind` is `SyntaxError`,
+`Uncaught`, `NotJSON`, `TooLarge`, `Timeout` or `Exit`. A value whose JSON is longer than 40,000
+characters is refused, never cut, and the error says what it held. A program runs for 2 minutes
+unless `timeout` says otherwise, up to 10, and its process ends when it answers, so a timer it
+leaves does not outlive it, and no global of one program reaches the next. A program is no sandbox:
+it runs with the permissions of the user who started the server, as a drawing file does when it
+builds, so add the server only for an agent that may already run code there. A program that fails,
+like a build that fails, is answered with `isError` set, and a render that a program left waiting
+when it ended is not started.
 
 ```js
 const s = await render("plan.ts", { pngs: 1 });
 show(s.outputs.layouts[0].png);
 return s.drawing.layouts.map((l) => ({ name: l.name, scales: l.viewports.map((v) => v.ratio) }));
+```
+
+```js
+edit({ file: "plan.ts", find: "d.circle([10, 5], 2)", replace: "d.circle([10, 5], 3)" });
+const types = await check();
+if (!types.ok) return types.diagnostics;
+const s = await render("plan.ts", { pngs: 1 });
+show(s.outputs.layouts[0]?.png ?? s.outputs.png);
+// A diagnostic in a block has its bounds in the block's own coordinates, which no view draws.
+for (const d of s.diagnostics.filter((d) => d.bounds && !d.block).slice(0, 3)) {
+  const { min, max } = d.bounds;
+  const view = [min[0] - 1, min[1] - 1, max[0] + 1, max[1] + 1];
+  const close = await render("plan.ts", { view, layout: d.layout, pngs: 1 });
+  show(close.outputs.view.png);
+}
+return brief(s);
 ```
 
 Builds run one at a time. The server keeps a process waiting with the library loaded between

@@ -161,6 +161,8 @@ tokens a whole JSON costs. `render` answers with a brief, the errors and warning
 that made them, and the pictures as images, so step 3 and step 4 are one call. `execute` runs a
 JavaScript program over a build or a read file and answers with only what it returns, such as
 `return (await render("plan.ts")).drawing.inserts.filter((i) => i.block === "DOOR").length`.
+A program can also `edit` the file, `check` it with `tsc` and render it, a whole turn of the loop
+in one call.
 The server also serves this loop as a skill, `draw`, with this guide beside it, for a harness
 that loads skills from MCP servers. [The MCP server](docs/command.md#the-mcp-server) has all of it.
 
