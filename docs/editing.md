@@ -4,8 +4,9 @@ An edit changes a drawing file a firm already has, and keeps the rest of it as t
 It names the file by its path and by the SHA-256 of the bytes it was planned on, so it is never
 made on other bytes, and it is written to an edited copy, never over the firm's file.
 
-This version erases, moves, copies, changes, stretches, sets a polyline's vertices, adds, and adds a
-row to a schedule: `e.erase(...handles)`, `e.move(handles, transform)`, `e.copy(handles, transform)`,
+This version erases, moves, copies, mirrors, changes, stretches, sets a polyline's vertices, adds,
+and adds a row to a schedule: `e.erase(...handles)`, `e.move(handles, transform)`,
+`e.copy(handles, transform)`, `e.mirror(handles, line)`,
 `e.change(handle, changes)`,
 `e.layer(name, changes)`, `e.viewport(handle, changes)`, `e.stretch(handles, { window, by })`,
 `e.vertices(handle, { points, bulges })`, `e.model(draw)`, `e.layout(name, draw)` and
@@ -150,6 +151,73 @@ field, an annotative entity, whose scale contexts no copy is made of, an entity 
 network holds, but for an insert whose anonymous blocks the copy makes anew, in a format whose
 records are decoded, one that does not decode, and in DXF, a copy whose block's sort table would
 leave the file more sort tables or sort entries than a read keeps.
+
+## Mirror
+
+```ts
+// The door at 4371C hung on its other side, then swung out of the room: its wall runs along X.
+e.mirror(
+  ["4371C"],
+  [
+    [1204.5, 880],
+    [1204.5, 881],
+  ],
+);
+e.mirror(
+  ["4372A"],
+  [
+    [1180, 902.25],
+    [1181, 902.25],
+  ],
+);
+// A plan's restroom drawn again as its mirror beside it, the source kept.
+e.copy(["4380B", "4380C", "4380D"], {
+  mirror: [
+    [1300, 0],
+    [1300, 1],
+  ],
+});
+```
+
+`e.mirror(handles, line)` mirrors each entity in place across the line through the two points of
+`line`, as the leading CAD app's `MIRROR` does with `MIRRTEXT` 0 and its source erased, but each
+entity keeps its handle, and an insert keeps its attributes', so a dimension, a group or a later
+edit that names it still finds it. It is a move whose transform is `{ mirror: line }`; a copy whose
+transform is `{ mirror: line }` keeps the source and adds the mirror, as `MIRROR` keeps it. A
+transform that mirrors takes `by` too, a move after the mirror, and no `about`, `rotate` or
+`scale`; a line of two points too close to give one is refused.
+
+- An insert takes its X scale the other way and the turn of its mirror, as the leading CAD app
+  writes one: a door's hand or swing changes, and its block, its attributes and their values stay.
+  An insert of a dynamic block keeps its block, the anonymous `*U` block of a state it shows, its
+  extension dictionary and the dynamic block's data as they are, so the state and its grips stay
+  the insert's. One already mirrored, with a negative X scale, is mirrored back.
+- A text and an attribute stay readable. A text is placed where its ink lands mirrored: turned
+  about the end of its baseline where the mirror sends its direction the other way along X, or
+  along Y for one that runs up or down, and over its baseline otherwise. A text justified right on
+  its baseline, aligned or fitted, turned about the end of its baseline, takes its two points the
+  other way round. Its justification, its style and whether it is drawn backward or upside down
+  are kept. Paragraph text keeps its point, and its attachment changes left for right, or top for
+  bottom.
+- A line, a light or a 2D polyline, its bulges turned the other way, a circle, an arc, its ends
+  swapped, an ellipse and its parameters, a spline, a point and a 2D solid or a trace are mirrored
+  point by point.
+
+The ink of a text is found from the widths of its font's characters. Along the baseline they give
+it in every font of `FONTS`; up and down, only in an SHX font: a TrueType font's characters are held
+no higher than a capital's top and no lower than the baseline. `lintEdit` warns with
+`edit-mirror-text` of a text, or an insert's attribute, whose place the widths do not give as the
+leading CAD app's `MIRROR` places it, such as one in a TrueType font turned over its baseline, or in
+a font tsdraft does not have: it may sit off by a small part of its height.
+
+`lintEdit` refuses, with `edit-mirror`, a mirror of what the leading CAD app's `MIRROR` lays out
+again, or of what no case of it shows yet: a dimension, a multileader, an old leader, a hatch,
+whose pattern `MIRRHATCH` 0 keeps, a wipeout, an image, an underlay, an OLE frame, a table, a
+viewport, an xref's insert, an insert with a clip, a slanted text, paragraph text in columns, an
+insert whose attribute is of paragraph text, and a justified text whose file stores no start and
+whose start the widths do not give; and whatever a move of the same entity refuses. The writers
+refuse besides an annotative entity, whose scale contexts no mirror is made of. An insert in rows
+and columns is not read, so no edit names it.
 
 ## Stretch and vertices
 

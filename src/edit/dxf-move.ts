@@ -8,6 +8,7 @@ import { numberAs, shortest, type HeldGroup, type Splice } from "./dxf-groups.ts
 import { knotScale, type Applied } from "./transform.ts";
 import { oleDataOf } from "../read/ole.ts";
 import { MOST_TRANSFORM } from "./bound.ts";
+import { mirrorRecord } from "./dxf-mirror.ts";
 
 /**
  * What a group holds: a point in the world's coordinates or the entity's own (its X, with Y and Z
@@ -397,6 +398,8 @@ export function moveRecord(
 ): Splice[] | string {
   // A comment, 999, may sit between a point's X and its Y: the splices go by place, so it is left out.
   const groups = held.some((g) => g.code === 999) ? held.filter((g) => g.code !== 999) : held;
+
+  if (t.mirror !== undefined) return mirrorRecord(kind, groups, t, owner);
 
   if (kind === "HATCH") return moveHatch(groups, t);
 

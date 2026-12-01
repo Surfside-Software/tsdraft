@@ -859,7 +859,7 @@ function statementsRead(read: DrawingRead, edit: Edit): DrawingRead {
   const erased = new Set<string>();
   const moved = new Map<string, Applied>();
 
-  const transforms = edit.statements.map(transformOf);
+  const transforms = edit.statements.map((s) => transformOf(s, read));
 
   const points = stretchPlan(edit, index);
   const repointed = new Map<string, ReadEntity>();

@@ -81,13 +81,18 @@ export interface Vertices {
   readonly bulges?: readonly number[];
 }
 
-/** Scale and turn about `about`, then move by `by`. */
+/**
+ * Scale and turn about `about`, then move by `by`. Or mirror across the line through the two
+ * points of `mirror`, as the leading CAD app's MIRROR does with MIRRTEXT 0, then move by `by`: a
+ * mirror takes no `about`, `rotate` or `scale`.
+ */
 export interface Transform {
   readonly by?: Point;
   readonly about?: Point;
   /** Degrees counterclockwise. */
   readonly rotate?: number;
   readonly scale?: number;
+  readonly mirror?: readonly [Point, Point];
 }
 
 export interface EntityChanges {
@@ -204,6 +209,14 @@ export interface EditBuilder {
    * group.
    */
   copy(handles: readonly string[], transform: Transform): void;
+  /**
+   * Mirrors each entity in place across the line through the two points of `line`, as the leading
+   * CAD app's MIRROR does with MIRRTEXT 0 and the source erased, but keeping each handle: a move
+   * with `{ mirror: line }`. An insert takes a negative X scale, so a door's hand or swing changes
+   * and its block, its attributes and a dynamic block's state stay; each text and attribute stays
+   * readable. `copy(handles, { mirror: line })` keeps the source and adds the mirror.
+   */
+  mirror(handles: readonly string[], line: readonly [Point, Point]): void;
   /**
    * Draws additions in model space, with the drawing builder over the file's own layers, styles
    * and blocks, in the file's units. A name the file holds is the file's: an addition uses it as
@@ -351,6 +364,22 @@ export function editDrawing(
           if (problem !== undefined) fail(`move: ${problem}`);
           calls.push(holdCall(builder.move));
           statements.push({ kind: "move", handles: list, transform: copyTransform(transform) });
+        },
+        mirror(handles, line) {
+          const list = handlesOf(handles, "mirror");
+
+          const problem =
+            line === undefined
+              ? "give the line to mirror across, two points apart"
+              : transformProblem({ mirror: line });
+
+          if (problem !== undefined) fail(`mirror: ${problem}`);
+          calls.push(holdCall(builder.mirror));
+          statements.push({
+            kind: "move",
+            handles: list,
+            transform: copyTransform({ mirror: line }),
+          });
         },
         copy(handles, transform) {
           const list = handlesOf(handles, "copy");
@@ -624,8 +653,29 @@ export function transformProblem(value: Transform): string | undefined {
   if (!isRecord(value)) return "the transform is not an object";
 
   for (const key in value)
-    if (!["by", "about", "rotate", "scale"].includes(key))
-      return `the transform holds ${JSON.stringify(key.slice(0, 40))}, which is not by, about, rotate or scale`;
+    if (!["by", "about", "rotate", "scale", "mirror"].includes(key))
+      return `the transform holds ${JSON.stringify(key.slice(0, 40))}, which is not by, about, rotate, scale or mirror`;
+  const line: unknown = value["mirror"];
+
+  if (line !== undefined) {
+    if (
+      !Array.isArray(line) ||
+      line.length !== 2 ||
+      !withinTransform(line[0]) ||
+      !withinTransform(line[1])
+    )
+      return `the transform's mirror is not a line of two points of finite numbers within ${MOST_TRANSFORM}`;
+    // SAFETY: both items were just checked to be points.
+    const [a, b] = line as [Point, Point];
+    const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+
+    if (!(dx * dx + dy * dy > 0))
+      return "the transform's mirror has two points too close to give a line: give two points apart";
+
+    for (const key of ["about", "rotate", "scale"] as const)
+      if (value[key] !== undefined)
+        return `the transform mirrors and holds ${key}: a mirror takes its line and by alone, so turn or scale in another edit`;
+  }
 
   for (const key of ["by", "about"] as const) {
     const p = value[key];
@@ -714,6 +764,12 @@ export function verticesProblem(value: Vertices): string | undefined {
 export const MOST_BULGE = 1e6;
 
 const copyTransform = (t: Transform): Transform => ({
+  ...(t.mirror !== undefined && {
+    mirror: [
+      [t.mirror[0][0], t.mirror[0][1]],
+      [t.mirror[1][0], t.mirror[1][1]],
+    ] satisfies [Point, Point],
+  }),
   ...(t.by !== undefined && { by: [t.by[0], t.by[1]] satisfies Point }),
   ...(t.about !== undefined && { about: [t.about[0], t.about[1]] satisfies Point }),
   ...(t.rotate !== undefined && { rotate: t.rotate }),

@@ -682,7 +682,15 @@ export {
   type ReadIndex,
 } from "./edit/reach.ts";
 
-export { applied, type Applied } from "./edit/transform.ts";
+export { applied, seenFromBelow, type Applied, type Ink, type Mirror } from "./edit/transform.ts";
+
+export {
+  mirroredAttachment,
+  mirroredText,
+  reverses,
+  type MirroredText,
+  type TextToMirror,
+} from "./edit/mirror.ts";
 
 export { ReadError } from "./read/groups.ts";
 

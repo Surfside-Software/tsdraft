@@ -11,7 +11,8 @@ import { canonicalHandle, checkEdit, MADE_KINDS, statementCall, type Edit } from
 import { replacement, writesAdditions } from "./replaced.ts";
 import { movedEntity, NOT_MOVED, NOT_SCALED } from "./moved.ts";
 import { editReach, indexRead, ownPicture, type Located, type ReadIndex } from "./reach.ts";
-import { planKey, stretchPlan } from "./stretch.ts";
+import { looseTexts, notMirrored } from "./mirror.ts";
+import { planKey, stretchPlan, transformOf } from "./stretch.ts";
 import {
   ANONYMOUS_LIMIT,
   anonymousBefore,
@@ -152,6 +153,12 @@ export type EditRule =
   | "edit-transform"
   /** A copy of what no copy is made of: an entity of a block's definition, a viewport, an image. */
   | "edit-copy"
+  /**
+   * A mirror of what no mirror is made of: a dimension, a hatch, an xref. And a warning for a text
+   * whose ink the widths of its font do not give exactly.
+   */
+  | "edit-mirror"
+  | "edit-mirror-text"
   /** An old leader and its note, moved or erased apart. */
   | "edit-leader-note"
   /** A stretch of what it cannot stretch, or one that leaves an entity it names as it is, a warning. */
@@ -215,6 +222,10 @@ function missingWhy(read: DrawingRead): string {
   if (read.only !== undefined || left)
     return ", or the read leaves it out: name the layout that shows it, or its area, in the edit's only";
 
+  // The readers count an insert in rows and columns and do not read it.
+  if (counts.some((c) => (c?.["INSERT with columns and rows"] ?? 0) > 0))
+    return ", or it is an insert in rows and columns, which the read counts and does not read, so no edit reaches it";
+
   return "";
 }
 
@@ -260,6 +271,7 @@ const wholeInserts = new WeakMap<DrawingRead, ReadonlyMap<string, number>>();
 
 /** The entity a move, a stretch or a vertices statement leaves, or undefined where it is as it was. */
 function entityAfter(
+  read: DrawingRead,
   edit: Edit,
   index: ReadIndex,
   statement: number,
@@ -268,7 +280,7 @@ function entityAfter(
 ): ReadEntity | undefined {
   const s = edit.statements[statement]!;
 
-  if (s.kind === "move" || s.kind === "copy") return movedEntity(e, applied(s.transform));
+  if (s.kind === "move" || s.kind === "copy") return movedEntity(e, transformOf(s, read)!);
   const plan = stretchPlan(edit, index);
   const repointedAt = plan.repointed.get(h);
 
@@ -342,7 +354,15 @@ export function handleProblem(
     );
   }
 
+  const mirror = (s.kind === "move" || s.kind === "copy") && s.transform.mirror !== undefined;
+
   if (at.kind === "viewport") {
+    if (mirror)
+      return error(
+        "edit-mirror",
+        `The mirror of ${h} is refused: it is a viewport, whose view would have to turn over`,
+      );
+
     if (s.kind === "copy")
       return error(
         "edit-copy",
@@ -409,6 +429,13 @@ export function handleProblem(
       "edit-modeler",
       `${h} is a ${e.kind}, whose modeler data no writer changes, so no edit ${verb} it`,
     );
+
+  if (mirror) {
+    const why = notMirrored(read, e);
+
+    if (why !== undefined)
+      return error("edit-mirror", `The mirror of ${h} is refused: it is ${why}`);
+  }
 
   if (s.kind === "copy") {
     const why = notCopied(read, e);
@@ -497,7 +524,7 @@ export function handleProblem(
 
   // What a read with `only` keeps is all the checks see of model space: a move out of it is
   // planned on a read that keeps where it goes.
-  const after = s.kind === "erase" ? undefined : entityAfter(edit, index, statement, h, e);
+  const after = s.kind === "erase" ? undefined : entityAfter(read, edit, index, statement, h, e);
 
   if (after !== undefined && at.space.kind === "model" && read.only !== undefined) {
     if (!partOf(read).keeps(after))
@@ -549,6 +576,17 @@ export function handleProblem(
       severity: "warning",
       message: `${h} is of the block ${JSON.stringify(name)}, which ${read.only === undefined ? "the file" : "the read"} shows inserted ${uses === 1 ? "once" : "nowhere"}: the edit ${INSIDE[s.kind]} the block's definition${s.kind === "erase" || s.kind === "change" ? "" : ", in the block's own coordinates"}`,
     };
+  }
+
+  if (mirror) {
+    const loose = looseTexts(e, transformOf(s, read)!);
+
+    if (loose.length > 0)
+      return {
+        rule: "edit-mirror-text",
+        severity: "warning",
+        message: `The mirror of ${h} places ${loose.length === 1 && loose[0] === canonicalHandle(e.handle ?? "") ? "it" : `the text ${loose.join(", ")}`} by tsdraft's widths of its font, which do not give its ink exactly: it may sit off where the leading CAD app's MIRROR puts it, by a small part of its height`,
+      };
   }
 
   return undefined;

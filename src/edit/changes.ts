@@ -297,7 +297,7 @@ export function statementPlace(read: DrawingRead, statement: EditStatement): Edi
   const p = placesOf(read);
 
   // A stretch's box is where its entities were and where they would go moved whole.
-  const t = transformOf(statement);
+  const t = transformOf(statement, read);
 
   const handles =
     statement.kind === "vertices" || statement.kind === "change"

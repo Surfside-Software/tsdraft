@@ -15,6 +15,7 @@ import { canonicalHandle, checkEdit, EditError, type Edit } from "./model.ts";
 import { movedEntity } from "./moved.ts";
 import { replacement } from "./replaced.ts";
 import { editReach, indexRead, ownPicture, type EditSpace, type ReadIndex } from "./reach.ts";
+import { inkOf } from "./mirror.ts";
 import { applied, type Applied } from "./transform.ts";
 
 /** One entity a copy statement makes. */
@@ -360,7 +361,7 @@ function planOf(read: DrawingRead, edit: Edit, seed: bigint): CopyPlan {
       const s = edit.statements[statement]!;
 
       if (s.kind !== "copy") continue;
-      const t = applied(s.transform);
+      const t = applied(s.transform, inkOf(read));
       const at = index.byHandle.get(handle);
 
       if (at?.kind !== "entity" || at.space.kind === "block") continue;

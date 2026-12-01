@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- An edit mirrors: `e.mirror(handles, line)` mirrors each entity in place across a line, keeping
+  its handle, as the leading CAD app's `MIRROR` does with `MIRRTEXT` 0, and a move or a copy takes
+  `{ mirror: line }` in its transform, a copy keeping the source. An insert takes a negative X
+  scale, so a door's hand or swing changes with its block, its attributes and a dynamic block's
+  state kept; each text and attribute stays readable, placed by its ink; an arc swaps its ends, and a
+  polyline's bulges turn the other way. `lintEdit` refuses with `edit-mirror` a mirror of a dimension, a
+  leader, a hatch, a wipeout, an image, a table, a viewport, an xref, a clipped insert, a slanted
+  text and paragraph text in columns, and warns with `edit-mirror-text` of a text whose place its
+  font's widths do not give exactly. A missing handle that is an insert in rows and columns says so.
 - A program of `tsdraft mcp`'s `execute` can run a whole turn of the loop in one call. `check()`
   runs the project's own TypeScript as `tsc --noEmit` and gives its diagnostics as data, each with
   its file, line, column and code. `edit({ file, find, replace })` changes text found exactly once in
