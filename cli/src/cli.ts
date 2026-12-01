@@ -149,8 +149,8 @@ write   Makes the edited copy of the file each edit file names, and prints the
 
 Misuse prints this to stderr and exits 64, so stdout holds only JSON.
 
-GUIDE.md in this package tells an agent how to work with tsdraft:
-https://github.com/Surfside-Software/tsdraft/blob/main/GUIDE.md
+docs/guide.md in this package tells an agent how to work with tsdraft:
+https://tsdraft.com/docs/guide
 `;
 
 /** The exit code for a command used wrongly, as in sysexits.h. */

@@ -92,6 +92,8 @@ try {
   for (const required of [
     "CHANGELOG.md",
     "GUIDE.md",
+    "docs/guide.md",
+    "docs/README.md",
     "LICENSE",
     "README.md",
     "package.json",
@@ -116,7 +118,7 @@ try {
 
   const stray = files.filter(
     (f) =>
-      !/^(LICENSE|README\.md|GUIDE\.md|CHANGELOG\.md|package\.json|standard(\.schema)?\.json|dist\/((standard|read|edit)\/)?[\w-]+\.(js|d\.ts)|cli\/dist\/([\w-]+\.js|png-(api|errors)\.d\.ts)|cli\/assets\/.+)$/.test(
+      !/^(LICENSE|README\.md|GUIDE\.md|docs\/[\w-]+\.md|CHANGELOG\.md|package\.json|standard(\.schema)?\.json|dist\/((standard|read|edit)\/)?[\w-]+\.(js|d\.ts)|cli\/dist\/([\w-]+\.js|png-(api|errors)\.d\.ts)|cli\/assets\/.+)$/.test(
         f,
       ),
   );
@@ -124,7 +126,7 @@ try {
   assert.deepEqual(
     stray,
     [],
-    "tarball contains only dist/, cli/, the standard and package metadata",
+    "tarball contains only dist/, cli/, docs/*.md, the standard and package metadata",
   );
 
   const consumer = join(tmp, "consumer");
@@ -377,7 +379,7 @@ try {
   assert.equal(listed?.resources.length, 2);
   assert.equal(
     answers.find((a) => a.id === 2)?.result?.contents?.[0]?.text,
-    readFileSync(join(installed, "GUIDE.md"), "utf8"),
+    readFileSync(join(installed, "docs", "guide.md"), "utf8"),
   );
 
   // The library's PNG of the same drawing is the command's, and the script ends by itself.

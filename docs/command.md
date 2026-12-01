@@ -3,7 +3,9 @@
 The `tsdraft` command comes with the package. It shows you a drawing within a fraction of a
 second of saving its file, with no CAD program. `tsdraft render` builds a drawing file once and
 gives its SVG, its PNG and a JSON object with what `lint` found. `tsdraft dev` serves a live
-preview. [GUIDE.md](../GUIDE.md) is the short version of this page, written for an agent.
+preview. `tsdraft mcp` serves the same builds to an agent whose harness speaks MCP, as
+[The MCP server](#the-mcp-server) says, and the guide works through it. [The guide for agents](guide.md)
+is the short version of this page, written for an agent.
 
 ```sh
 npm i -D tsdraft
@@ -567,7 +569,9 @@ handle's entity draws. Any other drawing file has no `edit`, and `outputs.change
 In `tsdraft dev`, `session` changes each time the server starts, and `pending` is the number of
 the build that is queued or running, or `null` when the state is the latest.
 
-## The loop
+## The loop without MCP
+
+This is the loop from the shell, with `tsdraft dev`. Through MCP, the guide's loop is shorter.
 
 1. Note `build` and `session` from the last state you read.
 2. Edit the drawing file, or any file it imports.

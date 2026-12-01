@@ -39,6 +39,24 @@
   `tsdraft:draw`. The server speaks MCP 2026-07-28, which the extension needs, beside the versions
   it spoke, and an older client can read the same files as resources.
 
+- The README opens with what tsdraft is for and answers whether it writes DXF from TypeScript
+  and whether it writes DWG. Its status lists ellipses, splines, points, tables, PDF underlays,
+  images, fills, transparency and every kind of dimension with what tsdraft draws, says which
+  of them an R12 drawing has, and names what it does not have yet: overlines in paragraph text,
+  viewports that are not rectangles, hidden or constant attributes, papers in portrait and
+  colors of a color book. The guide no
+  longer lists a viewport's own frozen layers, its twist or an attribute of paragraph text with
+  what tsdraft cannot draw.
+- The guide for agents works through the MCP server: setup connects `tsdraft mcp`, the loop is
+  `render` and its brief, with a real brief shown, `execute` has a section of its own, and the
+  command's loop follows as the way to work without MCP. The README says how to connect the
+  server, and `docs/command.md` names its shell loop the loop without MCP.
+- The docs ship in the package: `docs/` holds the guide for agents, now `docs/guide.md`, an index,
+  `docs/README.md`, and every reference page, and `node_modules/tsdraft/docs/` has them all, so
+  the guide's links work offline. `GUIDE.md` at the root only points there. The MCP server's
+  instructions and its skill `draw` serve `docs/guide.md`. The README's reference list is the
+  index now, and the notes on development moved to `DEVELOPMENT.md`.
+
 ## 0.6.1
 
 This release has breaking changes, though its number is a patch's. A project that depends on

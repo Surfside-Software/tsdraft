@@ -29,6 +29,7 @@
     "cli/dist",
     "cli/assets",
     "GUIDE.md",
+    "docs/*.md",
     "CHANGELOG.md",
     "standard.json",
     "standard.schema.json"

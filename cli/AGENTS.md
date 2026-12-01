@@ -181,7 +181,7 @@
 - `@resvg/resvg-js` is an optional dependency. Only `src/png.ts` and `src/png-child.ts` load
   it, and only when a PNG is asked for or `tsdraft dev` starts. Without it the command still gives the SVG and the JSON,
   with the reason in `outputs.pngError`.
-- [GUIDE.md](../GUIDE.md) is what an agent that uses tsdraft reads, and
+- [docs/guide.md](../docs/guide.md) is what an agent that uses tsdraft reads, and
   [docs/command.md](../docs/command.md) is the full page. Keep both true when the JSON, a flag
   or the setup changes, and run the guide's commands and snippets again. Both tell an agent
   to fit text with `measureText`, to act on the `text-` warnings, and to read small text with

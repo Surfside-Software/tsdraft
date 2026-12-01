@@ -13,7 +13,7 @@ const SOURCES: readonly (readonly [string, readonly (readonly [string, URL])[]])
     "draw",
     [
       ["SKILL.md", new URL("../assets/skills/draw/SKILL.md", import.meta.url)],
-      ["references/GUIDE.md", new URL("../../GUIDE.md", import.meta.url)],
+      ["references/GUIDE.md", new URL("../../docs/guide.md", import.meta.url)],
     ],
   ],
 ];

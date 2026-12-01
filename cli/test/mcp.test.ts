@@ -191,7 +191,7 @@ test("initialize names the server, and tools/list gives render and execute", asy
       // A version the server does not speak is answered with its newest.
       assert.match(old.result?.protocolVersion ?? "", /^\d{4}-\d{2}-\d{2}$/);
       assert.notEqual(old.result?.protocolVersion, "1999-01-01");
-      assert.match(old.result?.instructions ?? "", /GUIDE\.md/);
+      assert.match(old.result?.instructions ?? "", /docs\/guide\.md/);
     });
   });
 });
@@ -304,7 +304,7 @@ test("the skill draw is served whole, and each of its files is what its manifest
         assert.match(skill, /`references\/GUIDE\.md`/);
         assert.equal(
           texts.get("skill://draw/references/GUIDE.md"),
-          readFileSync(fileURLToPath(new URL("../../GUIDE.md", import.meta.url)), "utf8"),
+          readFileSync(fileURLToPath(new URL("../../docs/guide.md", import.meta.url)), "utf8"),
         );
 
         const got = await server.ask("skills/get", { uri: "skill://draw/SKILL.md", ...STATELESS });

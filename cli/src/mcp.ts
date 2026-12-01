@@ -63,7 +63,7 @@ const PROGRAM_TIMEOUT_MAX = 600_000;
 // Beside this file: TypeScript in a checkout, JavaScript in the published package.
 const here = import.meta.url.endsWith(".ts") ? ".ts" : ".js";
 const programPath = new URL(`./program${here}`, import.meta.url);
-const guidePath = fileURLToPath(new URL("../../GUIDE.md", import.meta.url));
+const guidePath = fileURLToPath(new URL("../../docs/guide.md", import.meta.url));
 
 type Id = string | number;
 
@@ -1037,7 +1037,7 @@ function packageVersion(): string {
 }
 
 function instructions(cwd: string): string {
-  const guide = existsSync(guidePath) ? guidePath : "GUIDE.md in the tsdraft package";
+  const guide = existsSync(guidePath) ? guidePath : "docs/guide.md in the tsdraft package";
 
   return `tsdraft draws 2D CAD drawings in TypeScript and writes DXF. A drawing file is a TypeScript module whose default export is a Drawing, or a function that returns one; it may also be a DXF, or a DWG a reader in the project reads. Read ${guide} before your first drawing: it shows how a drawing is built and checked. The server also serves the guide and the loop below as the skill draw, at skill://draw/SKILL.md.
 

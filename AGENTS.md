@@ -92,5 +92,5 @@ own, and each is as binding as these: before you change a part, read its page. A
 - The one dependency is `@resvg/resvg-js`, the command's PNG renderer, and it is optional. The
   command must keep working without it. Add no other dependency.
 - Changes reach this repo only through export pull requests, as
-  `CONTRIBUTING.md` says, and [docs/development.md](docs/development.md) says how to
+  `CONTRIBUTING.md` says, and [DEVELOPMENT.md](DEVELOPMENT.md) says how to
   release. Never publish from a laptop with a token.
