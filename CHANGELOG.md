@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## 0.6.2
+
+This release has a breaking change, though its number is a patch's. A project that depends on
+`^0.6.0` gets it on its next install. It brings editing a firm's own file in place: `tsdraft write
+--in-place`, copy, mirror, a multileader's note changed in place and the revision kit. It also
+reads OLE frames and traces, gives `tsdraft mcp`'s programs `check()` and `edit()`, and ships the
+docs in the package.
+
+- Breaking: `ReadUnreadEntity` no longer has `box`. An OLE frame and a `TRACE`, the entities it
+  gave a box for, are read as kinds of their own, `ole-frame` and a `solid` marked `trace`, and are
+  no longer listed under `unread`, so a read lists fewer unread entities.
+- `tsdraft write --in-place` writes each edited file into the firm's own file, once every file of
+  the job has passed the checks of every job. The file it replaces is kept beside it as
+  `<name>.bak`, as CAD programs keep their last copy, and an older `.bak` is replaced. The job
+  writes every file or none. A lock beside a source (`.dwl` or `.dwl2`) refuses it, and so do a
+  symlink, a file with several names, a read-only file, and a `.bak` that is not a plain file. Just
+  before the renames, each source's lock and SHA-256 are checked again, so a file opened or saved
+  while the edit ran is left as it was. Each refusal says which check made it in
+  `files[].refusedBy`: `lock`, `sha256`, `path` or `job`. Each written file gives its `backup`.
+  Without `--in-place`, `write` still writes copies to `--out` and never touches the source.
 - An edit mirrors: `e.mirror(handles, line)` mirrors each entity in place across a line, keeping
   its handle, as the leading CAD app's `MIRROR` does with `MIRRTEXT` 0, and a move or a copy takes
   `{ mirror: line }` in its transform, a copy keeping the source. An insert takes a negative X
