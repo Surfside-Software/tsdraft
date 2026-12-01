@@ -741,10 +741,10 @@ function repointedAt(
   const one = (made: Splice[] | string): Map<number, Splice[]> =>
     isString(made) ? fail(made) : new Map([[i, made]]);
 
-  if (kind === "SOLID" && s.kind === "stretch" && facingOf(groups) !== 1)
-    return fail("the SOLID is not seen from above, +Z");
+  if ((kind === "SOLID" || kind === "TRACE") && s.kind === "stretch" && facingOf(groups) !== 1)
+    return fail(`the ${kind} is not seen from above, +Z`);
 
-  if ((kind === "LINE" || kind === "SOLID") && s.kind === "stretch")
+  if ((kind === "LINE" || kind === "SOLID" || kind === "TRACE") && s.kind === "stretch")
     return one(moveRecord(kind, groups, stretchApplied(s.window, s.by)));
 
   if (kind === "LWPOLYLINE" && entity.kind === "polyline")

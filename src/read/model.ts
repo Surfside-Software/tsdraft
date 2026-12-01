@@ -935,11 +935,28 @@ export interface ReadTable extends ReadEntityBase {
   readonly blockHandle?: string;
 }
 
-/** A filled outline of three or four corners, as a dimension draws an arrowhead. */
+/**
+ * A filled outline of three or four corners, as a dimension draws an arrowhead, or an old thick
+ * line, a `TRACE`, which CAD programs hold and draw the same way.
+ */
 export interface ReadSolid extends ReadEntityBase {
   readonly kind: "solid";
   /** Its corners in the order of its outline. Its last two are one point for a triangle. */
   readonly points: readonly Point[];
+  /** True for a `TRACE`. */
+  readonly trace?: true;
+}
+
+/**
+ * An OLE frame, `OLE2FRAME`: an object of another program, such as a spreadsheet, kept whole in
+ * the file and shown in an upright rectangle. The leading CAD app places it by the corners its data
+ * holds, which a DXF repeats in groups 10 and 11. A frame whose data is not one the app places, as
+ * `docs/reading.md` gives it, is listed under `unread`.
+ */
+export interface ReadOleFrame extends ReadEntityBase {
+  readonly kind: "ole-frame";
+  /** Its upper-left and lower-right corners, in the world's coordinates. */
+  readonly corners: readonly [upperLeft: Point, lowerRight: Point];
 }
 
 /**
@@ -1245,7 +1262,8 @@ export type ReadEntity =
   | ReadHatch
   | ReadWipeout
   | ReadTable
-  | ReadModelerGeometry;
+  | ReadModelerGeometry
+  | ReadOleFrame;
 
 export interface ReadBlock {
   /** The handle of the block's record, which an insert's block record points to. */
@@ -1373,15 +1391,13 @@ export interface ReadLayout {
 }
 
 /**
- * An entity of a kind the reader does not read, such as an `OLE2FRAME`, so an edit can name it.
+ * An entity of a kind the reader does not read, such as an `AEC_WALL`, so an edit can name it.
  * Its kind is the one `unread.entities` counts it under.
  */
 export interface ReadUnreadEntity {
   readonly handle: string;
   readonly kind: string;
   readonly layer: string;
-  /** Two corners, where the reader has them. */
-  readonly box?: readonly [Point, Point];
 }
 
 /** Model space. */
@@ -1492,7 +1508,7 @@ export interface ReadCensusInsert {
 
 /** What the reader did not understand. */
 export interface ReadUnread {
-  /** Entities of a kind the reader has no reading of, such as `OLE2FRAME` or `AEC_WALL`. */
+  /** Entities of a kind the reader has no reading of, such as `ACAD_PROXY_ENTITY` or `AEC_WALL`. */
   readonly entities: Readonly<Record<string, number>>;
   /** Objects of a kind the reader has no reading of, such as `ACAD_PROXY_OBJECT`. */
   readonly objects: Readonly<Record<string, number>>;

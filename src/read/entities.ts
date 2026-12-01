@@ -5,6 +5,7 @@ import type { Point } from "../drawing.ts";
 import { carets, textOnce, textTwice } from "./groups.ts";
 import { MARK_APP, markOf } from "./mark.ts";
 import { decipherSat, satEdges } from "./modeler.ts";
+import { oleDataOf, type OleData } from "./ole.ts";
 import { readAlpha } from "../transparency.ts";
 import { wholeImageClip } from "../images.ts";
 import { UNDERLAY_CONTRAST_DEFAULT, UNDERLAY_FADE_DEFAULT } from "../underlays.ts";
@@ -46,6 +47,31 @@ import {
 } from "./records.ts";
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+
+/** An OLE frame's data, or undefined for a frame the readers leave unread. */
+const oleFrameData = (r: Rec): OleData | undefined =>
+  oleDataOf(
+    r.codes.length,
+    (i) => r.codes[i]!,
+    (i) => r.values[i]!,
+    r.ole,
+  );
+
+/** The upper-left and lower-right of a frame's four corners. */
+const twoCorners = (c: readonly number[][]): [Point, Point] => [
+  [c[0]![0]!, c[0]![1]!],
+  [c[2]![0]!, c[2]![1]!],
+];
+
+/**
+ * An OLE frame's upper-left and lower-right corners, the first and third its data holds, or
+ * undefined for a frame the readers leave unread.
+ */
+export function oleFrameCorners(r: Rec): [Point, Point] | undefined {
+  const c = oleFrameData(r)?.corners;
+
+  return c && twoCorners(c);
+}
 
 /** What a record reads as: an entity, a kind left out and why, or a record that is broken. */
 export type Reading =
@@ -115,10 +141,10 @@ const isDouble = (code: number): boolean =>
   (code >= 210 && code <= 239) ||
   (code >= 460 && code <= 469);
 
-/** True when a double of the record does not read as a finite number. */
-export function brokenNumber(r: Rec): boolean {
+/** True when a double of the record, other than those at `skip`, does not read as a finite number. */
+export function brokenNumber(r: Rec, skip: ReadonlySet<number> = new Set()): boolean {
   for (let i = 0; i < r.codes.length; i++) {
-    if (!isDouble(r.codes[i]!)) continue;
+    if (!isDouble(r.codes[i]!) || skip.has(i)) continue;
     const value = r.values[i]!;
 
     if (value.trim() !== "" && !Number.isFinite(Number(value))) return true;
@@ -237,6 +263,19 @@ export function readingOf(
   later: Later,
   r12 = false,
 ): Reading | undefined {
+  // A frame is placed by its data alone, so groups 10 and 11 are neither read nor judged, and one
+  // left unread is listed to erase whatever else it holds.
+  if (r.type === "OLE2FRAME") {
+    const ole = oleFrameData(r);
+
+    if (ole === undefined) return undefined;
+
+    if (brokenNumber(r, new Set(ole.place.values())))
+      return { malformed: "OLE2FRAME with a number that is not finite" };
+
+    return { entity: { ...base, kind: "ole-frame", corners: twoCorners(ole.corners) } };
+  }
+
   if (brokenNumber(r)) return { malformed: `${r.type} with a number that is not finite` };
 
   switch (r.type) {
@@ -319,13 +358,21 @@ export function readingOf(
     case "REGION":
     case "BODY":
       return modeler(r, base);
-    case "SOLID": {
-      if (face === 0) return { other: "SOLID in 3D" };
+    case "SOLID":
+    case "TRACE": {
+      if (face === 0) return { other: `${r.type} in 3D` };
 
       const corner = (code: number): Point =>
         placed(first(r, code) === undefined ? point(r, 12) : point(r, code), face);
 
-      return { entity: { ...base, kind: "solid", points: [10, 11, 13, 12].map(corner) } };
+      return {
+        entity: {
+          ...base,
+          kind: "solid",
+          points: [10, 11, 13, 12].map(corner),
+          ...(r.type === "TRACE" && { trace: true }),
+        },
+      };
     }
 
     default:
@@ -1842,6 +1889,8 @@ export function costOf(e: ReadEntity): number {
 
     case "wipeout":
       return own + e.points.length;
+    case "ole-frame":
+      return own + 2;
     case "3dsolid":
     case "region":
     case "body":

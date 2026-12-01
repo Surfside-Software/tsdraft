@@ -62,6 +62,10 @@ export function fileKind(e: ReadEntity): string {
       return "ACAD_TABLE";
     case "3dsolid":
       return "3DSOLID";
+    case "solid":
+      return e.trace ? "TRACE" : "SOLID";
+    case "ole-frame":
+      return "OLE2FRAME";
     default:
       return e.kind.toUpperCase();
   }

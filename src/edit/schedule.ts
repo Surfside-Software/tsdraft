@@ -155,6 +155,8 @@ function pointsOf(e: ReadEntity): Point[] {
     case "leader":
     case "wipeout":
       return Array.isArray(e.points) ? e.points : [];
+    case "ole-frame":
+      return Array.isArray(e.corners) ? [...e.corners] : [];
     case "image":
       return isPoint(e.at) && isPoint(e.u) && isPoint(e.v) && Array.isArray(e.pixels)
         ? [
@@ -1371,7 +1373,7 @@ export function drawCopy(
         break;
       default:
         fail(
-          `a row copies lines, polylines, circles, arcs, ellipses, texts and paragraph text, and its row holds a ${e.kind}, ${e.handle}`,
+          `a row copies lines, polylines, circles, arcs, ellipses, texts and paragraph text, and its row holds ${e.kind === "ole-frame" ? "an OLE frame" : `a ${e.kind}`}, ${e.handle}`,
         );
     }
   });

@@ -753,3 +753,350 @@ test("a copy of an image and of a viewport is refused, and the writer refuses wh
     assert.throws(() => editDXF(bytes, edit, read), EditError);
   }
 });
+
+/** How a test frame differs from one the leading CAD app writes. */
+interface FrameOptions {
+  /** Where groups 10 and 11 say it is. */
+  place?: readonly [[number, number], [number, number]];
+  /** The bytes of a picture its `AcDbEntity` holds. */
+  proxy?: string;
+  mark?: number;
+  /** Group 90, its data's length. */
+  stated?: string;
+  /** Its groups 310, from its data's digits. */
+  split?: (digits: string) => string[];
+}
+
+/** The groups of an OLE frame of `handle` in `owner`, at `corners`, its object 4 bytes. */
+function oleFrame(
+  handle: string,
+  owner: string,
+  corners: readonly [[number, number], [number, number]],
+  {
+    place = corners,
+    proxy,
+    mark = 0x5580,
+    stated = "102",
+    split = (t) => [t.slice(0, 128), t.slice(128)],
+  }: FrameOptions = {},
+): string[] {
+  // The mark, the four corners from the upper left around, then the object's bytes.
+  const data = new DataView(new ArrayBuffer(102));
+  data.setUint16(0, mark, true);
+  const [[x0, y0], [x1, y1]] = corners;
+
+  [
+    [x0, y0],
+    [x1, y0],
+    [x1, y1],
+    [x0, y1],
+  ].forEach(([x, y], k) => {
+    data.setFloat64(2 + 24 * k, x!, true);
+    data.setFloat64(10 + 24 * k, y!, true);
+  });
+
+  data.setUint32(98, 0xefbeadde, true);
+
+  const text = Array.from(new Uint8Array(data.buffer), (b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .toUpperCase();
+
+  const [[p0, q0], [p1, q1]] = place;
+
+  return [
+    ...["0", "OLE2FRAME", "5", handle, "330", owner, "100", "AcDbEntity", "8", "0"],
+    ...(proxy === undefined ? [] : ["92", String(proxy.length / 2), "310", proxy]),
+    ...["100", "AcDbOle2Frame", "70", "2", "10", String(p0), "20", String(q0), "30", "0"],
+    ...["11", String(p1), "21", String(q1), "31", "0", "71", "2", "72", "0", "90", stated],
+    ...split(text).flatMap((v) => ["310", v]),
+    ...["1", "OLE"],
+  ];
+}
+
+/** A drawing's DXF with an OLE frame first in model space, at `corners`, and its handle. */
+function withOleFrame(
+  corners: readonly [[number, number], [number, number]],
+  options?: FrameOptions,
+) {
+  const d = createDrawing({ units: "ft" });
+  d.line([0, 0], [10, 0]);
+  const lines = toDXF(d.build()).split(/\r?\n/);
+  const seedAt = lines.indexOf("$HANDSEED");
+  const handle = lines[seedAt + 2]!.trim();
+  lines[seedAt + 2] = hex(BigInt(`0x${handle}`) + 1n);
+  const entities = lines.indexOf("ENTITIES");
+  const owner = lines[lines.findIndex((l, i) => i > entities && l.trim() === "330") + 1]!.trim();
+  lines.splice(entities + 1, 0, ...oleFrame(handle, owner, corners, options));
+
+  return { bytes: bytesOf(lines.join("\n")), handle };
+}
+
+test("an OLE frame's copy moves the corners its data holds with groups 10 and 11, and keeps it upright", async () => {
+  const { bytes, handle } = withOleFrame([
+    [10, 30],
+    [40, 10],
+  ]);
+
+  const read = await dxfEditor.read(bytes);
+  const frame = read.model.entities!.find((e) => e.handle === handle);
+  assert.deepEqual(frame?.kind === "ole-frame" && frame.corners, [
+    [10, 30],
+    [40, 10],
+  ]);
+
+  const edit = editOf(bytes, {
+    statements: [copy([handle], { by: [6, -4], about: [25, 20], scale: 1.5 })],
+  });
+
+  assert.deepEqual(lintEdit(edit, read), []);
+  const written = editDXF(bytes, edit, read);
+
+  const failed = (await checkEditedCopy(dxfEditor, bytes, read, edit, written)).filter(
+    (c) => !c.passed,
+  );
+
+  assert.deepEqual(failed, []);
+  const made = added(read.model.entities!, (await dxfEditor.read(written)).model.entities!);
+  assert.deepEqual(
+    made.map((e) => e.kind === "ole-frame" && e.corners),
+    [
+      [
+        [8.5, 31],
+        [53.5, 1],
+      ],
+    ],
+  );
+
+  // The data the copy holds: the corners it reads by, then the object as it was.
+  const copied = new TextDecoder().decode(written).split(`\n5\n${made[0]!.handle}\n`)[1]!;
+  const hexOf = [...copied.matchAll(/\n310\n([0-9A-F]+)/g)].map((m) => m[1]).join("");
+  const data = new DataView(Uint8Array.from(hexOf.match(/../g)!, (b) => parseInt(b, 16)).buffer);
+
+  assert.deepEqual(
+    [0, 1, 2, 3].map((k) => [
+      data.getFloat64(2 + 24 * k, true),
+      data.getFloat64(10 + 24 * k, true),
+    ]),
+    [
+      [8.5, 31],
+      [53.5, 31],
+      [53.5, 1],
+      [8.5, 1],
+    ],
+  );
+  assert.equal(data.getUint32(98, true), 0xefbeadde);
+
+  const turned = editOf(bytes, {
+    statements: [copy([handle], { by: [6, -4], about: [25, 20], rotate: 15 })],
+  });
+
+  assert.deepEqual(
+    lintEdit(turned, read).map((d) => d.rule),
+    ["edit-transform"],
+  );
+});
+
+test("the copies of inserts of an anonymous block that holds an OLE frame each make it anew, frame and sort table", async () => {
+  const d = createDrawing({ units: "ft" });
+  d.block("ANON", {}, () => {
+    d.circle([0, 0], 5);
+    d.circle([0, 0], 6);
+  });
+
+  for (const x of [20, 60]) d.insert("ANON", [x, 0]);
+  const text = new TextDecoder().decode(swapped(toDXF(d.build()).replaceAll("ANON", "*U8"), "*U8"));
+  const records = recordsOf(text);
+  const record = records.find((r) => valueOf(r, 0) === "BLOCK_RECORD" && valueOf(r, 2) === "*U8")!;
+  const own = valueOf(record, 5)!;
+  const at = records.findLastIndex((r) => valueOf(r, 0) === "CIRCLE" && valueOf(r, 330) === own);
+
+  // The block's second circle made a frame of the same handle, which the sort table orders.
+  const frame = oleFrame(valueOf(records[at]!, 5)!, own, [
+    [-3, 2],
+    [3, -2],
+  ]);
+
+  records[at] = Array.from({ length: frame.length / 2 }, (_, i) => [
+    Number(frame[2 * i]),
+    frame[2 * i + 1]!,
+  ]);
+
+  const bytes = bytesOf(textOf(records));
+  const read = await dxfEditor.read(bytes);
+  const source = read.blocks.find((b) => b.name === "*U8")!;
+  const inserts = read.model.entities!.map((e) => e.handle!);
+
+  const edit = editOf(bytes, {
+    statements: [copy(inserts, { by: [0, -20], about: [0, 0], scale: 2 })],
+  });
+
+  assert.deepEqual(lintEdit(edit, read), []);
+  const written = editDXF(bytes, edit, read);
+
+  const failed = (await checkEditedCopy(dxfEditor, bytes, read, edit, written)).filter(
+    (c) => !c.passed,
+  );
+
+  assert.deepEqual(failed, []);
+  const again = await dxfEditor.read(written);
+
+  const kinds = (b: typeof source): string[] =>
+    b.drawOrder!.map((h) => b.entities.find((e) => e.handle === h)!.kind);
+
+  for (const name of ["*U9", "*U10"]) {
+    const block = again.blocks.find((b) => b.name === name)!;
+    const copied = block.entities.find((e) => e.kind === "ole-frame");
+
+    assert.deepEqual(kinds(block), kinds(source));
+    assert.deepEqual(copied?.kind === "ole-frame" && copied.corners, [
+      [-3, 2],
+      [3, -2],
+    ]);
+  }
+});
+
+test("a DXF frame is read and moved by the corners its data holds, its groups 10 and 11 made from them", async () => {
+  // Groups 10 and 11 100 units right of the data's corners, and a picture before the frame's own
+  // groups whose first 98 bytes a move must leave as they are.
+  const proxy = "AB".repeat(110);
+
+  const { bytes, handle } = withOleFrame(
+    [
+      [10, 30],
+      [40, 10],
+    ],
+    {
+      place: [
+        [110, 30],
+        [140, 10],
+      ],
+      proxy,
+    },
+  );
+
+  const read = await dxfEditor.read(bytes);
+  const frame = read.model.entities!.find((e) => e.handle === handle);
+  assert.deepEqual(frame?.kind === "ole-frame" && frame.corners, [
+    [10, 30],
+    [40, 10],
+  ]);
+
+  const edit = editOf(bytes, { statements: [copy([handle], { by: [6, -4] })] });
+  const written = editDXF(bytes, edit, read);
+  const text = new TextDecoder().decode(written);
+  const made = added(read.model.entities!, (await dxfEditor.read(written)).model.entities!);
+
+  assert.deepEqual(
+    made.map((e) => e.kind === "ole-frame" && e.corners),
+    [
+      [
+        [16, 26],
+        [46, 6],
+      ],
+    ],
+  );
+  const record = text.split(`\n5\n${made[0]!.handle}\n`)[1]!.split("\n1\nOLE\n")[0]!;
+  assert.ok(record.includes(`\n310\n${proxy}\n`), "the picture is left as it was");
+  assert.match(record, /\n10\n16\n20\n26\n30\n0\n11\n46\n21\n6\n31\n0\n/);
+});
+
+test("a DXF frame is placed by its data alone, which a copy moves across an empty group", async () => {
+  const { bytes, handle } = withOleFrame(
+    [
+      [10, 30],
+      [40, 10],
+    ],
+    {
+      place: [
+        [Number.NaN, 30],
+        [40, 10],
+      ],
+      split: (t) => ["", t.slice(0, 50), "", t.slice(50)],
+    },
+  );
+
+  const read = await dxfEditor.read(bytes);
+  const frame = read.model.entities!.find((e) => e.handle === handle);
+  assert.deepEqual(frame?.kind === "ole-frame" && frame.corners, [
+    [10, 30],
+    [40, 10],
+  ]);
+
+  const edit = editOf(bytes, { statements: [copy([handle], { by: [6, -4] })] });
+  const written = editDXF(bytes, edit, read);
+  const made = added(read.model.entities!, (await dxfEditor.read(written)).model.entities!);
+
+  assert.deepEqual(
+    made.map((e) => e.kind === "ole-frame" && e.corners),
+    [
+      [
+        [16, 26],
+        [46, 6],
+      ],
+    ],
+  );
+  const checks = await checkEditedCopy(dxfEditor, bytes, read, edit, written);
+  assert.deepEqual(
+    checks.filter((c) => !c.passed),
+    [],
+  );
+});
+
+test("a DXF frame whose data is not hexadecimal digits of exactly its stated length, or that has no mark, is unread and may be erased", async () => {
+  const corners: [[number, number], [number, number]] = [
+    [10, 30],
+    [40, 10],
+  ];
+
+  const cases: [string, FrameOptions][] = [
+    ["digits past the head that are not hex", { split: (t) => [t.slice(0, 196), "ZZZZZZZZ"] }],
+    ["a length one short of the data", { stated: "101" }],
+    ["a length in hexadecimal", { stated: "0x66" }],
+    [
+      "no mark, and a group 10 that is not a number",
+      {
+        mark: 0,
+        place: [
+          [Number.NaN, 30],
+          [40, 10],
+        ],
+      },
+    ],
+  ];
+
+  for (const [name, options] of cases) {
+    const { bytes, handle } = withOleFrame(corners, options);
+    const read = await dxfEditor.read(bytes);
+
+    assert.equal(
+      read.model.entities!.find((e) => e.handle === handle),
+      undefined,
+      name,
+    );
+    assert.deepEqual(
+      read.model.unread?.find((u) => u.handle === handle),
+      { handle, kind: "OLE2FRAME", layer: "0" },
+      name,
+    );
+    assert.deepEqual(
+      lintEdit(editOf(bytes, { statements: [{ kind: "erase", handles: [handle] }] }), read),
+      [],
+      name,
+    );
+  }
+});
+
+test("an OLE frame's data counts toward the most groups a record keeps, however short its groups", async () => {
+  const { bytes } = withOleFrame([
+    [10, 30],
+    [40, 10],
+  ]);
+
+  const text = new TextDecoder()
+    .decode(bytes)
+    .replace("\n1\nOLE\n", `\n${"310\n\n".repeat(1_000_000)}1\nOLE\n`);
+
+  const read = await dxfEditor.read(bytesOf(text));
+
+  assert.equal(read.unread.malformed["OLE2FRAME of more than 1000000 groups"], 1);
+});

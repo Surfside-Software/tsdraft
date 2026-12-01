@@ -2,6 +2,7 @@
 // `Edit` round-trips through JSON as a `Drawing` does, so a worker of its own, or a service,
 // can take one with the file's bytes.
 import { canonical } from "../json.ts";
+import { MOST_TRANSFORM } from "./bound.ts";
 import { holdCall, readCall, type CallSite, type HeldCall } from "../callsite.ts";
 import {
   createDrawingInFile,
@@ -617,9 +618,6 @@ const finite = (value: unknown): value is number =>
 
 const pointLike = (value: unknown): value is Point =>
   Array.isArray(value) && value.length === 2 && finite(value[0]) && finite(value[1]);
-
-/** The most a transform's numbers may be: past it a point would not be written. */
-export const MOST_TRANSFORM = 1e15;
 
 /** What is wrong with a value meant as a `Transform`, or undefined when nothing is. */
 export function transformProblem(value: Transform): string | undefined {

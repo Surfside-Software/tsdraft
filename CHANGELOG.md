@@ -23,6 +23,16 @@
   them.
 - A read gives each loop of an associative hatch its `boundaries`, the handles of the entities it
   is made from.
+- A read gives a `TRACE` as a `solid` marked `trace`, and an OLE frame, such as an embedded
+  spreadsheet, as the kind `ole-frame` with its upper-left and lower-right `corners`, where it was
+  listed under `unread`. Both readers read a frame by the corners its data holds, as CAD programs
+  place it, and leave under `unread` one whose data does not start with its mark and four corners
+  within 1e15 or is not exactly as long as it says, which an edit may still erase. The picture draws a frame's
+  outline. An edit erases, moves, scales and copies both, and stretches a trace; a copy of an OLE
+  frame keeps its object and moves the corners its data holds with groups 10 and 11. `lintEdit`
+  refuses a turn of a frame with `edit-transform`, since CAD programs keep one upright, and a
+  stretch of one with `edit-stretch`, which CAD programs make a resize. A space's `unread` list no
+  longer gives a box.
 - `tsdraft mcp` serves how to use its tools with them: the skill `draw`, the loop of a drawing with
   `render` and `execute`, with this package's guide beside it, through MCP's skills extension.
   A harness that loads skills from MCP servers, as Claude Code does, offers it as

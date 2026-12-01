@@ -457,6 +457,12 @@ export function handleProblem(
         `${h} is an old leader with a note, whose hook line keeps its dimension style's length, so a scale of it is refused: move it, or erase it and draw it again`,
       );
 
+    if (t.rotate !== 0 && e.kind === "ole-frame")
+      return error(
+        "edit-transform",
+        `${h} is an OLE frame, which stays upright, so a turn of it is refused: move or scale it`,
+      );
+
     // `rotate` is less whole turns. An ordinate dimension's measurement would change; the leading
     // CAD app draws any other dimension's picture again when it turns one, and keeps an old
     // leader's line to its note level.

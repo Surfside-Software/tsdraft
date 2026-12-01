@@ -237,6 +237,14 @@ export function stretchedEntity(e: ReadEntity, w: Window, by: Point): Stretched 
       return { kind: "points", entity: { ...e, points: run.points } };
     }
 
+    // The leading CAD app's STRETCH resizes a frame from its upper-left corner by the move's X,
+    // whatever the window holds of it.
+    case "ole-frame":
+      return {
+        kind: "refused",
+        why: "it is an OLE frame, which the leading CAD app's STRETCH resizes rather than stretches: move it",
+      };
+
     case "arc":
       return stretchedArc(e, w, by);
     case "circle":

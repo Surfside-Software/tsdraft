@@ -255,6 +255,8 @@ export function movedEntity(e: ReadEntity, t: Applied): ReadEntity {
     case "solid":
     case "wipeout":
       return { ...e, points: points(e.points, t) };
+    case "ole-frame":
+      return { ...e, corners: [t.point(e.corners[0]), t.point(e.corners[1])] };
     case "image":
       return {
         ...e,

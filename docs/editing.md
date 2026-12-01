@@ -63,15 +63,16 @@ table's picture, kept where another record names its block too, its extension di
 image's reactor and a text's fields. Each reference
 to what goes is taken out: from a group's list, which is kept when it is left empty, from a sort
 table, from another object's reactors, from a block's list of its inserts and from the list of
-fields. An `OLE2FRAME` a space's `unread` lists may be erased, and nothing else of a kind the
-reader does not read.
+fields. An `OLE2FRAME` a space's `unread` lists, whose data CAD programs would refuse or could not
+place, may be erased, and nothing else of a kind the reader does not read.
 
 `e.move(handles, transform)` scales each entity by `scale` and turns it by `rotate` degrees
 counterclockwise, both about `about`, then moves it by `by`. A turn or a scale names `about`. Every
 point, angle and size of the entity moves: an insert with its attributes, a 2D polyline with its
 vertices, a dimension with its picture, moved only, a multileader, a hatch with its loops and its pattern, an
-image and a wipeout with their vectors, and a viewport on its paper, moved only, with the entity
-that clips it. An entity of a named block the file inserts once is erased or moved in its block's
+image and a wipeout with their vectors, an OLE frame by the corners its data holds and its groups
+10 and 11, moved and scaled only, as CAD programs keep one upright, and a viewport on its paper,
+moved only, with the entity that clips it. An entity of a named block the file inserts once is erased or moved in its block's
 definition, in the block's coordinates, with the warning `edit-block-definition`.
 
 `lintEdit(edit, read)` gives the refusals the read can tell, and never throws: a handle two
@@ -80,7 +81,7 @@ statements reach, one the read does not hold or keeps outside `only`, a move of 
 entity named alone, an entity of a block inserted more than once, of an anonymous block or of an
 xref, by its name in any case or a name with `|`, or of a block whose inserts a read in part does not
 all list, a move of a dimension whose picture block is not its alone, a 3D solid, a region or a body, a turn or a scale of a dimension, since the leading CAD
-app draws its picture again, a scale of a table or of paragraph text whose codes set a height of its own, a turn or a
+app draws its picture again, a turn of an OLE frame, which the app keeps upright, a scale of a table or of paragraph text whose codes set a height of its own, a turn or a
 scale of an old leader with its note,
 an old leader and its note apart, and a turn or a scale of a viewport. An entity on a locked layer is erased or moved with the
 warning `edit-locked-layer`. The writers refuse besides what only the file's records tell: a move
@@ -140,9 +141,9 @@ the edit's copies make anew past 10,000, counted statement by statement and each
 order it names them, where a copy refused counts for none; with `edit-part`, a dimension whose picture block another record names too; with
 `edit-twice`, a handle a copy names twice, one the edit also erases, moves, stretches, sets the
 vertices of or changes, and an addition of an earlier edit of the same name, which the edit
-replaces; with `edit-unread-object`, an entity of a kind the reader does not read, an OLE frame
-among them; and whatever a move of the same entity refuses: a 3D solid, a turn or a scale of a
-dimension, a scale of an old leader with its note, an old leader and its note apart,
+replaces; with `edit-unread-object`, an entity of a kind the reader does not read; and whatever a
+move of the same entity refuses: a 3D solid, a turn or a scale of a dimension, a turn of an OLE
+frame, a scale of an old leader with its note, an old leader and its note apart,
 `edit-leader-note`, and a copy out of what a read with `only` keeps, `edit-only`. The writers refuse
 besides what only the file's records tell, every one of a statement's at once: a record that holds a
 field, an annotative entity, whose scale contexts no copy is made of, an entity an associative
@@ -173,7 +174,7 @@ e.vertices("1035F0F", {
 `STRETCH` does by a crossing window. `window` is two opposite corners, and a point on its edge is
 inside. What the window holds of an entity it does not name stays as it is.
 
-- A line, a light or a 2D polyline and a 2D solid: each point inside moves by `by`. A side of a
+- A line, a light or a 2D polyline, a 2D solid and a trace: each point inside moves by `by`. A side of a
   polyline whose one end moves keeps its arc's height, so its bulge is worked out again. Widths
   stay.
 - An arc whose one end is inside: that end moves, and the arc keeps its height. Its ends are
@@ -191,7 +192,9 @@ inside. What the window holds of an entity it does not name stays as it is.
 
 A stretch refuses, with `edit-stretch`: a dimension with some of its points inside, whose picture
 would be drawn again; an arc whose middle is inside and one end is not; an ellipse, a spline, a
-multileader, an old leader, a table, an image, a wipeout and an underlay; a viewport; and a side
+multileader, an old leader, a table, an image, a wipeout and an underlay; an OLE frame, which the
+leading CAD app's `STRETCH` resizes from its upper-left corner whatever the window holds of it; a
+viewport; and a side
 of a polyline, a hatch's loop or a 2D solid that would come to nothing. The entity that clips a
 viewport moves only with its viewport, so a stretch or vertices of it is refused with
 `edit-part`. The writers refuse a stretch in part of what an associative dimension names, unless

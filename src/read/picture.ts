@@ -1184,6 +1184,27 @@ function drawingOf(
 
       case "hatch":
         return [own(hatchOf(e, pen, named))];
+      case "ole-frame": {
+        // The object itself is another program's to draw: its frame shows where it sits.
+        count(approximate, "an OLE frame, drawn as its outline");
+        const [[x0, y0], [x1, y1]] = e.corners;
+
+        return [
+          own({
+            kind: "polyline",
+            ...pen,
+            ...named,
+            points: [
+              [x0, y0],
+              [x1, y0],
+              [x1, y1],
+              [x0, y1],
+            ],
+            closed: true,
+          }),
+        ];
+      }
+
       case "wipeout":
         return [{ kind: "wipeout", ...pen, ...named, points: e.points }];
       case "3dsolid":

@@ -19,6 +19,7 @@ import {
   underlayInWorld,
   MAX_TAGS,
   nameCost,
+  oleFrameCorners,
   placementOf,
   readingOf,
   sidesOf,
@@ -46,6 +47,7 @@ import {
   type Facing,
   type Rec,
 } from "./records.ts";
+import { isHex, OLE_HEAD } from "./ole.ts";
 import {
   BLOCK_ITEMS,
   canonicalHandle,
@@ -311,6 +313,30 @@ function feeder(
 /** Groups no reading needs and that can be long: binary data, and long xdata strings. */
 const DROPPED = new Set([310, 311, 1004]);
 
+/**
+ * For a group 310 of an OLE frame's data, which the record counts the digits of, as `oleDataOf`
+ * reads them, whether the record keeps it: only those up to the data's head that hold digits.
+ * Undefined for any other group.
+ */
+function oleDataGroup(r: Rec, code: number, value: string): boolean | undefined {
+  const o = (r.ole ??= { at: 0, digits: 0, hex: true, kept: 0, dropped: 0 });
+
+  if (code === 100) o.at = value === "AcDbOle2Frame" ? 1 : 0;
+  else if (code === 1001) o.at = 0;
+  else if (code === 90 && o.at === 1) o.at = 2;
+  else if (code === 310 && o.at === 2) {
+    o.digits += value.length;
+    o.hex &&= isHex(value);
+
+    if (value === "" || o.kept >= 2 * OLE_HEAD) return false;
+    o.kept += value.length;
+
+    return true;
+  }
+
+  return undefined;
+}
+
 /** The most fields the walks from every MTEXT look at in all. */
 const FIELD_WORK = 1_000_000;
 
@@ -351,6 +377,7 @@ const BLOCK_READS = new Set([
   "LWPOLYLINE",
   "MTEXT",
   "MULTILEADER",
+  "OLE2FRAME",
   "PDFUNDERLAY",
   "POINT",
   "POLYLINE",
@@ -359,12 +386,16 @@ const BLOCK_READS = new Set([
   "SOLID",
   "SPLINE",
   "TEXT",
+  "TRACE",
   "VERTEX",
   "VIEWPORT",
   "WIPEOUT",
 ]);
 
-/** The kinds a space reads whole without `geometry`. */
+/**
+ * The kinds a space reads whole without `geometry`: an OLE frame among them, whose data tells
+ * whether it counts as unread.
+ */
 const SPACE_READS = new Set([
   "ATTRIB",
   "DIMENSION",
@@ -373,6 +404,7 @@ const SPACE_READS = new Set([
   "LARGE_RADIAL_DIMENSION",
   "ARC_DIMENSION",
   "MTEXT",
+  "OLE2FRAME",
   "PDFUNDERLAY",
   "POLYLINE",
   "SEQEND",
@@ -960,10 +992,24 @@ class DxfReader {
 
     const keep = this.#keep;
 
-    if (!r || keep === NOTHING || DROPPED.has(code) || (keep !== ALL && !keep.has(code))) return;
+    if (!r) return;
+    // An OLE frame's data counts toward the most groups a record keeps, kept or not.
+    const ole = r.type === "OLE2FRAME" && keep === ALL ? oleDataGroup(r, code, value) : undefined;
 
-    if (r.codes.length >= MAX_GROUPS) {
+    if (
+      ole === undefined &&
+      (keep === NOTHING || DROPPED.has(code) || (keep !== ALL && !keep.has(code)))
+    )
+      return;
+
+    if (r.codes.length + (r.ole?.dropped ?? 0) >= MAX_GROUPS) {
       this.#overflow = true;
+
+      return;
+    }
+
+    if (ole === false) {
+      r.ole!.dropped++;
 
       return;
     }
@@ -1488,7 +1534,11 @@ class DxfReader {
       return;
     }
 
-    if (!READ_ENTITIES.has(r.type)) add(this.unread.entities, r.type);
+    // An OLE frame CAD programs refuse or cannot place stays unread, so it may still be erased.
+    const unread =
+      !READ_ENTITIES.has(r.type) || (r.type === "OLE2FRAME" && oleFrameCorners(r) === undefined);
+
+    if (unread) add(this.unread.entities, r.type);
     const handle = handleAt(r, 5);
     const space = this.#space;
     space?.census.count(r, layer);
@@ -1669,7 +1719,7 @@ class DxfReader {
     for (const pending of this.#settle(kept, target)) this.#starts.push(pending);
 
     if (reading === undefined) {
-      if (isSpace(target) && !READ_ENTITIES.has(r.type) && handle !== undefined)
+      if (isSpace(target) && unread && handle !== undefined)
         this.#unreadEntity(target, r, handle, layer);
       else add(target.other, r.type);
     } else if ("other" in reading) add(target.other, reading.other);
@@ -1689,11 +1739,7 @@ class DxfReader {
 
     this.#geometryItems += cost;
     add(space.other, kind);
-    // An OLE frame's corners, upper left and lower right, in the world's coordinates.
-    const a = kind === "OLE2FRAME" ? point(r, 10) : undefined;
-    const b = kind === "OLE2FRAME" ? point(r, 11) : undefined;
-    const box = a && b && [...a, ...b].every(Number.isFinite) ? ([a, b] as const) : undefined;
-    space.unread.push({ handle, kind, layer, ...(box && { box }) });
+    space.unread.push({ handle, kind, layer });
   }
 
   /** A table, whose style and rows of title and header are named once the file is read. */

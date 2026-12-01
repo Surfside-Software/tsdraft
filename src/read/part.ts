@@ -645,6 +645,9 @@ class BlockBoxes {
       case "wipeout":
         b.points(e.points);
         break;
+      case "ole-frame":
+        b.points(e.corners);
+        break;
       case "image": {
         const [w, h] = e.pixels;
         const u: Point = [e.u[0] * w, e.u[1] * w];
