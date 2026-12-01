@@ -13,6 +13,7 @@ import type {
   ReadViewport,
 } from "../read/model.ts";
 import type { EntityChanges, LayerChanges, TextChange, ViewportChanges } from "./model.ts";
+import { changedNote } from "./note-change.ts";
 import { changedLine, changedParagraph, placedText } from "./text-change.ts";
 
 /** A layer's name as the file's table spells it, or undefined when the file holds none of it. */
@@ -126,7 +127,15 @@ export function changedEntity(
 ): ReadEntity | { problem: string } {
   let out: ReadEntity = changedPen(e, c, read);
 
-  if (c.text !== undefined || c.height !== undefined) {
+  if (
+    out.kind === "multileader" &&
+    (c.text !== undefined || c.height !== undefined || c.width !== undefined)
+  ) {
+    const note = changedNote(out, c, read);
+
+    if ("problem" in note) return note;
+    out = note;
+  } else if (c.text !== undefined || c.height !== undefined) {
     if (out.kind === "text") {
       const value = c.text === undefined ? out.value : changedLine(out.value, c.text);
 
@@ -165,13 +174,15 @@ export function changedEntity(
       out = { ...out, value, height: c.height ?? out.height };
     } else
       return {
-        problem: `${c.text !== undefined ? "a text" : "a height"} is changed only of a text or paragraph text, and this is a ${e.kind}`,
+        problem: `${c.text !== undefined ? "a text" : "a height"} is changed only of a text, paragraph text or a multileader's note, and this is a ${e.kind}`,
       };
   }
 
-  if (c.width !== undefined) {
+  if (c.width !== undefined && out.kind !== "multileader") {
     if (out.kind !== "mtext")
-      return { problem: `a width is changed only of paragraph text, and this is a ${e.kind}` };
+      return {
+        problem: `a width is changed only of paragraph text or a multileader's note, and this is a ${e.kind}`,
+      };
     out = { ...out, width: c.width };
   }
 

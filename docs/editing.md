@@ -77,8 +77,8 @@ moved only, with the entity that clips it. An entity of a named block the file i
 definition, in the block's coordinates, with the warning `edit-block-definition`.
 
 `lintEdit(edit, read)` gives the refusals the read can tell, and never throws: a handle two
-statements reach, one the read does not hold or keeps outside `only`, a move of one out of what
-`only` keeps, `edit-only`, an attribute or a picture's
+statements reach, one the read does not hold or keeps outside `only`, a move of one, or a change
+that takes one, out of what `only` keeps, `edit-only`, an attribute or a picture's
 entity named alone, an entity of a block inserted more than once, of an anonymous block or of an
 xref, by its name in any case or a name with `|`, or of a block whose inserts a read in part does not
 all list, a move of a dimension whose picture block is not its alone, a 3D solid, a region or a body, a turn or a scale of a dimension, since the leading CAD
@@ -338,6 +338,24 @@ and every format its text does not replace.
   as the note before and after, so the change shows in no picture and the changed sheets do not
   list it. A multileader with no note, an annotative one, which holds a box for each scale, and a
   note in columns are refused.
+- A multileader's note takes `text`, `height` and `width` as paragraph text does, and keeps its
+  style, font, leader lines, arrowheads, landing, attachments, mask and frame. A whole value for a
+  note underlined line by line starts with its `\L`, as a CAD program holds one. The note moves as
+  the leading CAD app moves a note it changes: a note on the right of its landing keeps its left
+  side and one on the left its right side, each moved up or down as its attachment needs for its
+  new lines, and a note above or below keeps its middle and the side its landing meets. A note with
+  no leader lines, as a firm's general notes often are, keeps its place. Its box
+  is fitted to its text, as `boxHeight: 0` fits it, and a new `height` becomes the multileader's own.
+  The picture a CAD program saved with the multileader for programs that cannot draw one would
+  show the old note, so it goes, and the program that opens the copy draws it again. Where the note's
+  font is not one tsdraft measures, or its value holds a code whose size tsdraft estimates, the copy
+  keeps the place the file stores, with the warning `edit-multileader`. A multileader whose content is a block,
+  with attributes or without, one with no note, one with landings on both sides of its note, and
+  one whose landing, and so its note, is turned are refused with `edit-multileader`; an annotative
+  one, a note in columns, a turned note with no leader lines and one whose line spacing is not 1,
+  which only the file's records tell, the writers refuse. A note
+  holds at most 65,534 characters, and a line of it at most 5,000: the leading CAD app stops
+  when it opens a note with a line of 5,500.
 - `attributes` changes an insert's attributes by tag, each as `text` is.
 - `layer`, `color` (1 to 255, 0 for ByBlock, 256 for ByLayer), `trueColor` (0xRRGGBB, with the
   nearest index beside it), `linetype` (one the file holds, `ByLayer` or `ByBlock`), `lineweight`

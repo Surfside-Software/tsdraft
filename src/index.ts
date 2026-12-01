@@ -673,6 +673,13 @@ export {
 export { changedParagraph, placedText, paragraphReads } from "./edit/text-change.ts";
 
 export {
+  MOST_NOTE,
+  MOST_NOTE_LINE,
+  notePlacement,
+  type NotePlacement,
+} from "./edit/note-change.ts";
+
+export {
   editReach,
   indexRead,
   reachOf,

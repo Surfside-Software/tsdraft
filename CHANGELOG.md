@@ -11,6 +11,22 @@
   leader, a hatch, a wipeout, an image, a table, a viewport, an xref, a clipped insert, a slanted
   text and paragraph text in columns, and warns with `edit-mirror-text` of a text whose place its
   font's widths do not give exactly. A missing handle that is an insert in rows and columns says so.
+- An edit changes a multileader's note in place: `e.change(handle, { text })` takes a whole value
+  or one replacement, as paragraph text does, and `height` and `width` change its text height and
+  the width it wraps at. The multileader keeps its style, font, leader lines, arrowheads, landing,
+  attachments, mask and frame. Its note moves as the leading CAD app moves a note it changes: a
+  left-hand note keeps its right side, a note moves up or down as its attachment needs for its
+  new lines, and a note above or below its landing keeps its middle. Its box is fitted to its text.
+  Where the note's font is not one tsdraft measures, the copy keeps the place the file stores, with
+  the warning `edit-multileader`. `lintEdit` refuses with `edit-multileader` a multileader whose
+  content is a block, with attributes or without, one with no note, and one with landings on both
+  sides of its note, and a note with a line of more than 5,000 characters, which the leading CAD
+  app stops on when it opens the file. The writers refuse an annotative one, a note in columns, a turned note and one
+  whose line spacing is not 1. Before, a note's words changed only by erasing the multileader and
+  adding another.
+- `notePlacement(before, after, read)` gives how far a changed note's place and its content base
+  move. `MOST_NOTE` is the most characters a note holds, and `MOST_NOTE_LINE` the most a line of
+  it holds.
 - A program of `tsdraft mcp`'s `execute` can run a whole turn of the loop in one call. `check()`
   runs the project's own TypeScript as `tsc --noEmit` and gives its diagnostics as data, each with
   its file, line, column and code. `edit({ file, find, replace })` changes text found exactly once in

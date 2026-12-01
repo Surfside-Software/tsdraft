@@ -7,6 +7,7 @@ import { layerKey } from "../layers.ts";
 import { OUTSIDE_THE_READ, partFilter, type PartFilter } from "../read/part.ts";
 import type { DrawingRead, ReadEntity, ReadTable } from "../read/model.ts";
 import { addedOf, readAdditionsFile, type Added } from "./added.ts";
+import { changedEntity } from "./changed.ts";
 import { canonicalHandle, checkEdit, MADE_KINDS, statementCall, type Edit } from "./model.ts";
 import { replacement, writesAdditions } from "./replaced.ts";
 import { movedEntity, NOT_MOVED, NOT_SCALED } from "./moved.ts";
@@ -178,6 +179,11 @@ export type EditRule =
   | "edit-id-kind-changed"
   /** A change of an entity it cannot make: a text not found once, a width of columns, a name the file lacks. */
   | "edit-change"
+  /**
+   * A multileader's note it cannot change, such as a block's in its place, or a warning that the
+   * copy keeps the place the file stores for a note in a font tsdraft does not measure.
+   */
+  | "edit-multileader"
   /** A layer's change it cannot make: a layer the file holds no record of. */
   | "edit-layer"
   /** A viewport's change it cannot make, or a viewport named by another kind of statement. */
@@ -268,6 +274,15 @@ function insertsOf(read: DrawingRead, index: ReadIndex, name: string): number | 
 }
 
 const wholeInserts = new WeakMap<DrawingRead, ReadonlyMap<string, number>>();
+
+/** How a statement's entity leaves what the edit's read keeps. */
+const OUT_OF_THE_READ = {
+  move: "move",
+  copy: "go",
+  change: "be changed",
+  stretch: "move",
+  vertices: "move",
+} as const;
 
 /** The entity a move, a stretch or a vertices statement leaves, or undefined where it is as it was. */
 function entityAfter(
@@ -522,15 +537,23 @@ export function handleProblem(
       );
   }
 
-  // What a read with `only` keeps is all the checks see of model space: a move out of it is
-  // planned on a read that keeps where it goes.
-  const after = s.kind === "erase" ? undefined : entityAfter(read, edit, index, statement, h, e);
+  // What a read with `only` keeps is all the checks see of model space: a move out of it, or a
+  // change that takes an entity out of it, such as a note made shorter, is planned on a read that
+  // keeps where it goes.
+  if (s.kind !== "erase" && at.space.kind === "model" && read.only !== undefined) {
+    const made = s.kind === "change" ? changedEntity(e, s.changes, read) : undefined;
 
-  if (after !== undefined && at.space.kind === "model" && read.only !== undefined) {
-    if (!partOf(read).keeps(after))
+    const after =
+      made === undefined
+        ? entityAfter(read, edit, index, statement, h, e)
+        : "problem" in made
+          ? undefined
+          : made;
+
+    if (after !== undefined && !partOf(read).keeps(after))
       return error(
         "edit-only",
-        `${s.kind === "copy" ? `The copy of ${h}` : h} would ${s.kind === "copy" ? "go" : "move"} out of what the edit's read keeps: name in the edit's only an area or a layout that shows where it goes`,
+        `${s.kind === "copy" ? `The copy of ${h}` : h} would ${OUT_OF_THE_READ[s.kind]} out of what the edit's read keeps: name in the edit's only an area or a layout that shows where it goes`,
       );
   }
 

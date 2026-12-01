@@ -342,6 +342,109 @@ export function boxSplices(groups: readonly HeldGroup[]): Splice[] | string {
   return Number(box.value) === 0 ? [] : [numberAs(box, 0)];
 }
 
+/** What a change of a multileader's note writes, from its read after the change. */
+export interface NoteValues {
+  readonly text?: string;
+  readonly height?: number;
+  readonly width?: number;
+  /** The note's place, group 12 of the context. */
+  readonly location?: readonly [number, number];
+  /** The move of the content base, group 10 of the context. */
+  readonly baseShift?: readonly [number, number];
+}
+
+/** The bit of a multileader's own properties, its group 90 after the context, for its text height. */
+const OWN_TEXT_HEIGHT = 1 << 16;
+
+/**
+ * The splices that change a multileader's note in its context, or why they cannot: its value, the
+ * one group 304; its text height, which the multileader then holds as its own; its width; its
+ * place and its content base; and its box, fitted to its text. The picture the leading CAD app saved
+ * with it, in groups 92 or 160 and 310 of AcDbEntity, would show the note as it was, and goes. A
+ * note that is annotative, in columns, turned, or of a line spacing other than 1 is refused.
+ */
+export function noteSplices(groups: readonly HeldGroup[], t: NoteValues): Splice[] | string {
+  const w = new Writer(groups);
+  let where: "before" | "context" | "after" = "before";
+  let depth = 0;
+  const context = new Map<number, HeldGroup>();
+  const after = new Map<number, HeldGroup>();
+  const picture: HeldGroup[] = [];
+
+  for (const { g, subclass } of own(groups)) {
+    const mark = g.value.trim();
+
+    if (subclass === "AcDbEntity" && (g.code === 92 || g.code === 160 || g.code === 310))
+      picture.push(g);
+    else if (where === "before") {
+      if (g.code === 300 && mark === "CONTEXT_DATA{") where = "context";
+    } else if (where === "after") {
+      if (!after.has(g.code)) after.set(g.code, g);
+    } else if (g.code === 302 && mark.endsWith("{")) depth++;
+    else if (depth > 0 && g.code === 303) depth--;
+    else if (depth === 0 && g.code === 301) where = "after";
+    else if (depth === 0 && !context.has(g.code)) context.set(g.code, g);
+  }
+
+  const num = (g: HeldGroup | undefined): number => Number(g?.value ?? Number.NaN);
+
+  if (num(after.get(293)) === 1) return "it is annotative, with a note for each scale";
+
+  if (num(context.get(290)) !== 1 || context.get(304) === undefined)
+    return "the multileader holds no note";
+
+  if ((context.has(173) ? num(context.get(173)) : 0) !== 0)
+    return "its note is in columns, which a change of it is not made for";
+
+  if (Math.abs(num(context.get(23)) || 0) > 1e-9 || !(num(context.get(13)) > 0))
+    return "its note is turned, which a change of it is not placed for";
+
+  if (context.has(45) && num(context.get(45)) !== 1)
+    return "its note's line spacing is not 1, which a change of it is not placed for";
+
+  const set = (g: HeldGroup | undefined, value: number, what: string): string | undefined => {
+    if (g === undefined) return `the multileader holds no ${what}`;
+
+    if (num(g) !== value) w.set(g, value);
+
+    return undefined;
+  };
+
+  if (t.text !== undefined) w.set(context.get(304)!, controls(dxfOnce(t.text)));
+
+  const problems = [
+    t.height === undefined ? undefined : set(context.get(41), t.height, "text height"),
+    t.width === undefined ? undefined : set(context.get(43), t.width, "width"),
+    t.location === undefined ? undefined : set(context.get(12), t.location[0], "note's place"),
+    t.location === undefined ? undefined : set(context.get(22), t.location[1], "note's place"),
+    t.baseShift === undefined || t.baseShift[0] === 0
+      ? undefined
+      : set(context.get(10), num(context.get(10)) + t.baseShift[0], "content base"),
+    t.baseShift === undefined || t.baseShift[1] === 0
+      ? undefined
+      : set(context.get(20), num(context.get(20)) + t.baseShift[1], "content base"),
+  ];
+
+  const problem = problems.find((p) => p !== undefined);
+
+  if (problem !== undefined) return problem;
+  const box = context.get(44);
+
+  if (box !== undefined && num(box) !== 0) w.set(box, 0);
+
+  if (t.height !== undefined) {
+    const flags = after.get(90);
+
+    if (flags === undefined) return "the multileader holds no flags of its own properties";
+
+    if ((num(flags) & OWN_TEXT_HEIGHT) === 0) w.set(flags, num(flags) | OWN_TEXT_HEIGHT);
+  }
+
+  for (const g of picture) w.drop(g);
+
+  return w.out;
+}
+
 /** The bits a host's AcXRefLayerPropertyOverride sets for each property of an xref's layer. */
 const OVERRIDES = {
   on: 1,
