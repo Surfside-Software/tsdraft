@@ -531,8 +531,8 @@ defect, `unreadable`.
 
 ## `tsdraft write`
 
-`tsdraft write <edit file>... [--out <dir>] [--root <dir>]` makes the edited copy of each file the
-edit files name, as one job, and prints the job as JSON. For each edit file:
+`tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>]` makes the edited copy of
+each file the edit files name, as one job, and prints the job as JSON. For each edit file:
 
 1. It loads the edit file and finds the file it names.
 2. It looks for a lock beside the file: one named as it with `.dwl` or `.dwl2` for its extension,
@@ -565,7 +565,7 @@ edit files name, as one job, and prints the job as JSON. For each edit file:
 
 A copy that fails a check is not written, and its JSON says which check and why; one that fails
 one of the first four has its source drawn in its place, and its `sheets` check says it was not
-run. It never writes a source's own path or a sheet's, by any path to it, and refuses two edits of
+run. Without `--in-place` it never writes a source's own path or a sheet's, by any path to it. It refuses two edits of
 one file in one job. It keeps a record, `.tsdraft-write.json` in the out folder, of each copy and
 picture it wrote and its SHA-256, a picture with the sheet it is of, and replaces a file at a copy's or a picture's path only when the
 record names it with the bytes it holds: so a second run replaces its own copies, and never a file
@@ -573,7 +573,36 @@ it did not make or a copy a person changed. A picture no written copy lists is t
 is a recorded picture of a layout of the job's files that no longer changes. A machine with no PNG
 renderer writes nothing, and says so at once. It exits 0 when every copy was written and 2 when
 any was not. A `.dwg` needs an installed package that edits it, found as a
-reader is ([Which reader](command.md#which-reader)), or `--reader`.
+reader is ([Which reader](command.md#which-reader)), or `--reader`. A refusal of a source says
+which check made it in `refusedBy`: `sha256` for a file that changed after the edit was planned,
+and with `--in-place` also `lock`, `path` and `job`, below.
+
+### Writing into the firm's file: `--in-place`
+
+With `--in-place`, the edited file is written into the firm's file itself, and the firm's file is
+kept beside it as `<name>.bak`, as the leading CAD app keeps its last copy. The job writes every
+file or none:
+
+1. A lock beside a source refuses it before its edit runs, where without `--in-place` it is a
+   warning: `refusedBy` is `lock`.
+2. So does a path a rename would not write as the firm's file, `refusedBy` `path`: a link, which
+   the rename would replace and leave the file it leads to as it was; one of two or more names of
+   one file; a read-only file, or a folder that cannot be written; a `.bak` that is there and is no
+   file, or is another file of the job; and two edits that reach one file, or one `.bak`, as
+   `PLAN.dwg` and `PLAN.dxf` would, by different paths.
+3. Each edit runs and its copy is checked as above, in a temporary file in the source's own
+   folder, so the rename never leaves its file system.
+4. Once every file of the job has passed all five checks, each source's lock and then its SHA-256
+   are checked again. Then at once the source is renamed to its `.bak`, an older `.bak` removed
+   first, and the copy, with the source's mode, into its place. If that second rename fails, the
+   `.bak` is renamed back, and so is each file of the job already written.
+
+A file that fails a check, or is refused, leaves every source of the job as it was, and each other
+file's `refusedBy` is `job`. Each written file gives its `backup`, and `copy` is the source's own
+path. The pictures of the changed sheets still go to `--out`. A drafter who opens a file in the
+moment between the last check and the rename is not seen: no check on a shared folder closes that
+moment, and the `.bak` keeps the file they opened. The same edit file cannot run twice in place,
+since the file it was planned on is then the `.bak`.
 
 | Limit of one edit's process                   | Default |
 | --------------------------------------------- | ------- |

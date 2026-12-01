@@ -2,10 +2,16 @@
 // of its own, `write-child.ts`, under limits like a read's, which runs the first four checks. A copy
 // is written to a temporary file in the folder it goes to. The fifth check then draws the job's
 // sheets with every copy that passed in place, `sheets.ts`, and a copy is renamed into place once
-// it has passed all five. It never writes the source's own path.
+// it has passed all five. It never writes the source's own path, but with `--in-place`: then the
+// copy is made beside the source, and once every file of the job has passed, the lock and the
+// SHA-256 are checked again, the source becomes `<name>.bak` and the copy takes its place.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  accessSync,
+  chmodSync,
+  constants,
+  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -23,6 +29,7 @@ import { plot } from "./pdf.ts";
 import { RendererCrashed } from "./png-errors.ts";
 import { pngUnavailable, toPNG } from "./png.ts";
 import { editorFor, ReaderRefusal, type Readers } from "./readers.ts";
+import { locks } from "./locks.ts";
 import { drawSheets, sheetStem } from "./sheets.ts";
 import type { WriteMessage } from "./write-child.ts";
 
@@ -45,6 +52,8 @@ export interface WriteOptions {
   readonly cwd?: string | undefined;
   readonly out?: string | undefined;
   readonly root?: string | undefined;
+  /** Writes each copy into its source's own place, keeping the source as `<name>.bak`. */
+  readonly inPlace?: boolean | undefined;
   limits?: WriteLimits;
 }
 
@@ -63,21 +72,35 @@ export interface WriteResult {
   readonly edit: string;
   /** The file the edit names, when the edit file said. */
   readonly source?: string;
-  /** Where the edited copy goes. */
+  /** Where the edited copy goes: the source's own path, with `--in-place`. */
   readonly copy?: string;
+  /** With `--in-place`, where the source was kept once its copy took its place. */
+  readonly backup?: string;
   readonly written: boolean;
   readonly warnings: readonly string[];
   readonly checks?: readonly EditCheck[];
   /** Why no copy was written: a refusal, a failed check, or an error. */
   readonly reason?: string;
+  /** The check of the source that refused it, when one did: see `RefusedBy`. */
+  readonly refusedBy?: RefusedBy;
   /** The errors `lintEdit` gives for the edit, with the call of each, when they are the reason. */
   readonly diagnostics?: readonly EditDiagnostic[];
   readonly ms: number;
 }
 
+/**
+ * The check of the source that refused a write: `lock`, a lock beside it, which refuses only a
+ * write in place; `sha256`, a source that changed after the edit was planned; `path`, a source
+ * that cannot be written in place; `job`, another file of the job that was not written, as a write
+ * in place writes every file of its job or none.
+ */
+export type RefusedBy = "lock" | "sha256" | "path" | "job";
+
 export interface WriteJob {
   readonly root: string;
+  /** Where the pictures of the changed sheets go, and the copies but with `--in-place`. */
   readonly out: string;
+  readonly inPlace?: true;
   readonly files: readonly WriteResult[];
 }
 
@@ -338,6 +361,163 @@ function reaches(copy: string, kept: Kept): string | undefined {
   }
 }
 
+/** A refusal of a write in place, and the check that made it. */
+interface Refusal {
+  readonly refusedBy: RefusedBy;
+  readonly reason: string;
+}
+
+const sha256Of = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
+
+/** Where a write in place keeps the source, as the leading CAD app keeps its last copy. */
+const backupOf = (source: string): string =>
+  join(dirname(source), `${basename(source, extname(source))}.bak`);
+
+/**
+ * Why `source` may not be written in place, or undefined: a lock beside it, or a path that a
+ * rename into it would not write as the firm's file. Asked before the edit and again before the
+ * rename.
+ */
+function notInPlace(source: string, kept: Kept): Refusal | undefined {
+  const path = (reason: string): Refusal => ({ refusedBy: "path", reason });
+  const lock = locks(source);
+
+  if (lock.length > 0)
+    return {
+      refusedBy: "lock",
+      reason: `${lock.join(" and ")} beside ${source} says a CAD program has it open, and a write into the firm's file never replaces a file that is open`,
+    };
+
+  let held;
+
+  try {
+    held = lstatSync(source);
+  } catch (error) {
+    return path(
+      `${source} cannot be read: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+
+  if (held.isSymbolicLink())
+    return path(
+      `${source} is a link, which a write into the firm's file would replace with a file, and leave the file it leads to as it was`,
+    );
+
+  if (!held.isFile()) return path(`${source} is no file`);
+
+  if (held.nlink > 1)
+    return path(
+      `${source} is one of ${held.nlink} names of its file, and a write into it would leave the others with the file as it was`,
+    );
+
+  try {
+    accessSync(source, constants.W_OK);
+  } catch {
+    return path(`${source} is read-only, and a write into the firm's file never replaces one`);
+  }
+
+  try {
+    accessSync(dirname(source), constants.W_OK);
+  } catch {
+    return path(`${dirname(source)}, the folder of ${source}, cannot be written`);
+  }
+
+  const backup = backupOf(source);
+
+  try {
+    if (!lstatSync(backup).isFile())
+      return path(`${backup} is there and is no file, which the write would replace`);
+  } catch {
+    return undefined;
+  }
+
+  const reached = reaches(backup, kept);
+
+  if (reached !== undefined)
+    return path(`${backup} is ${reached}, a file of the job, which a write never replaces`);
+
+  return undefined;
+}
+
+/** Why `source` is not the file the edit was planned on, or undefined. */
+function changedSince(source: string, sha256: string): Refusal | undefined {
+  let hash: string;
+
+  try {
+    hash = sha256Of(readFileSync(source));
+  } catch (error) {
+    return {
+      refusedBy: "path",
+      reason: `${source} cannot be read: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+
+  return hash === sha256
+    ? undefined
+    : {
+        refusedBy: "sha256",
+        reason: `${source} has the SHA-256 ${hash}, not the ${sha256} the edit was planned on: it changed after the edit was planned`,
+      };
+}
+
+/**
+ * Why `source` is a file another edit of the job writes in place, by another path to it, or keeps
+ * its `.bak` where another's goes, as `PLAN.dwg` and `PLAN.dxf` would; or undefined, and both are
+ * claimed for it.
+ */
+function sameFile(
+  source: string,
+  claimed: Map<string, string>,
+  backups: Map<string, string>,
+): Refusal | undefined {
+  let file: string;
+
+  try {
+    const { dev, ino } = statSync(source);
+    file = `${dev}:${ino}`;
+  } catch (error) {
+    return {
+      refusedBy: "path",
+      reason: `${source} cannot be read: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+
+  const backup = nameKey(backupOf(source));
+  const other = claimed.get(file) ?? backups.get(backup);
+
+  if (other !== undefined)
+    return {
+      refusedBy: "path",
+      reason: `${source} is ${claimed.has(file) ? "the file" : "kept as the .bak"} of ${other} too, which the job writes in place`,
+    };
+  claimed.set(file, source);
+  backups.set(backup, source);
+
+  return undefined;
+}
+
+/** Whether the temporary copy still holds the bytes the checks passed. */
+function copyHolds(temporary: string, sha256: string): boolean {
+  try {
+    return sha256Of(readFileSync(temporary)) === sha256;
+  } catch {
+    return false;
+  }
+}
+
+/** A key of a file's name in its folder, the same in any case, as a folder may ignore case. */
+function nameKey(path: string): string {
+  let folder = dirname(path);
+
+  try {
+    folder = realpathSync.native(folder);
+  } catch {
+    // A folder not there is named as given.
+  }
+
+  return join(folder, basename(path)).toLowerCase();
+}
+
 /**
  * The record a write keeps in its out folder of each copy it wrote, by its path from the folder,
  * and the SHA-256 it wrote: a write replaces a file at a copy's path only when the record names it
@@ -455,6 +635,8 @@ const LOADING_AT_ONCE = 4;
 interface Named {
   readonly edit: string;
   readonly source: string;
+  /** The SHA-256 of the source the edit was planned on. */
+  readonly sha256: string;
   readonly sheets: readonly string[];
 }
 
@@ -527,7 +709,12 @@ export async function writeEdits(
             p.say("stop");
 
             if (first?.message.kind === "source")
-              named.push({ edit, source: first.message.source, sheets: first.message.sheets });
+              named.push({
+                edit,
+                source: first.message.source,
+                sha256: first.message.sha256,
+                sheets: first.message.sheets,
+              });
             else
               results.push({
                 edit,
@@ -558,8 +745,12 @@ export async function writeEdits(
     // Every source and sheet of the job, which no copy may replace.
     const kept = keptFiles(named.flatMap((n) => [n.source, ...n.sheets]));
     const record = readRecord(out);
+    const inPlace = options.inPlace === true;
+    // With `--in-place`, each source's file and the name of its `.bak`, so no two edits reach one.
+    const claimed = new Map<string, string>();
+    const backups = new Map<string, string>();
 
-    for (const { edit, source, sheets } of named) {
+    for (const { edit, source, sha256, sheets } of named) {
       const result = (fields: Omit<WriteResult, "edit" | "source" | "ms">): void => {
         results.push({ edit, source, ...fields, ms: Date.now() - started });
       };
@@ -569,12 +760,12 @@ export async function writeEdits(
 
       const rest = relative(root, source);
 
-      if (!inside(source, root) || rest === "") {
+      if (!inPlace && (!inside(source, root) || rest === "")) {
         refused(`${source} is not inside the root ${root}`);
         continue;
       }
 
-      const copy = join(out, rest);
+      const copy = inPlace ? source : join(out, rest);
 
       if (seen.has(source)) {
         refused(`${seen.get(source)} edits the same file: one job makes one edit of a file`, copy);
@@ -582,6 +773,16 @@ export async function writeEdits(
       }
 
       seen.set(source, edit);
+
+      if (inPlace) {
+        const refusal = notInPlace(source, kept) ?? sameFile(source, claimed, backups);
+
+        if (refusal !== undefined) {
+          result({ copy, written: false, warnings: [], ...refusal });
+          continue;
+        }
+      }
+
       const extension = extname(source).toLowerCase();
       let editor: string | undefined;
 
@@ -640,6 +841,7 @@ export async function writeEdits(
             written: false,
             warnings: m.warnings,
             reason: m.reason,
+            ...(m.refusedBy && { refusedBy: m.refusedBy }),
             ...(m.diagnostics && { diagnostics: m.diagnostics }),
           });
         const failed = m.checks.filter((c) => !c.passed);
@@ -655,10 +857,12 @@ export async function writeEdits(
         // The copy goes to a temporary file in its folder, is read back as it lies on the disk,
         // and is renamed into place once it has passed the changed sheets too, if those are the
         // bytes the checks passed, and the place is not the source's by any path. It keeps the
-        // source's extension, so the sheets' reads find its reader.
+        // source's extension, so the sheets' reads find its reader. In place, the folder is the
+        // source's, so the rename never leaves its file system.
         const temporary = join(dirname(copy), `.${randomUUID()}.tsdraft-write${extname(source)}`);
 
         const guard = (): void => {
+          if (inPlace) return;
           const reached = reaches(copy, kept);
 
           if (reached !== undefined)
@@ -678,7 +882,7 @@ export async function writeEdits(
 
           if (onDisk !== m.sha256)
             throw new Error("the file on the disk is not the one the checks passed");
-          made.push({ edit, source, sheets, copy, temporary, done: m, guard });
+          made.push({ edit, source, sha256, sheets, copy, temporary, done: m, guard });
         } catch (error) {
           rmSync(temporary, { force: true });
           result({
@@ -708,6 +912,7 @@ export async function writeEdits(
       });
 
       const pictures = await sheetPictures(drawn, files, root, out, record);
+      const passed: Checked[] = [];
 
       for (const p of made) {
         const sheets: EditSheet[] = [];
@@ -736,6 +941,11 @@ export async function writeEdits(
           warnings: p.done.warnings,
           checks,
         };
+
+        if (inPlace) {
+          passed.push({ p, fields, check });
+          continue;
+        }
 
         try {
           if (!check.passed) throw new Error("The written file failed the check sheets");
@@ -770,12 +980,13 @@ export async function writeEdits(
         }
       }
 
+      if (inPlace) results.push(...placeAll(passed, results.length === 0, kept, started));
       keepWritten(results, out, record);
     }
 
     results.sort((a, b) => order.get(a.edit)! - order.get(b.edit)!);
 
-    return { root, out, files: results };
+    return { root, out, ...(inPlace && { inPlace: true }), files: results };
   } finally {
     endAll();
     process.off("exit", endAll);
@@ -838,12 +1049,158 @@ function shownBy(made: readonly Made[]): Record<string, string[]> {
 interface Made {
   readonly edit: string;
   readonly source: string;
+  /** The SHA-256 of the source the edit was planned on. */
+  readonly sha256: string;
   readonly sheets: readonly string[];
   readonly copy: string;
   readonly temporary: string;
   readonly done: Extract<WriteMessage, { kind: "done" }>;
   /** Throws when the copy's path is a file of the job's, or a file the write may not replace. */
   readonly guard: () => void;
+}
+
+/** A copy of a write in place that has passed the first four checks and drawn its sheets. */
+interface Checked {
+  readonly p: Made;
+  readonly fields: Omit<WriteResult, "written" | "ms">;
+  readonly check: EditCheck;
+}
+
+/**
+ * Writes every copy of a job in place, or none. Once every file has passed all five checks, each
+ * source's lock and then its SHA-256 are checked again, and at once the source is renamed to its
+ * `.bak`, an older one removed first, and the copy into its place, with the source's mode. A
+ * failed second rename renames the `.bak` back, and so does any rename that fails for every file
+ * of the job already written.
+ */
+function placeAll(
+  passed: readonly Checked[],
+  othersWritten: boolean,
+  kept: Kept,
+  started: number,
+): WriteResult[] {
+  const ms = (): number => Date.now() - started;
+  const failed = passed.filter((c) => !c.check.passed);
+
+  const notWritten = (c: Checked, refusal: Refusal): WriteResult => ({
+    ...c.fields,
+    written: false,
+    ...refusal,
+    ms: ms(),
+  });
+
+  const forJob = (why: string): Refusal => ({
+    refusedBy: "job",
+    reason: `${why}, and a write in place writes every file of its job or none`,
+  });
+
+  if (!othersWritten || failed.length > 0) {
+    const why = forJob(
+      failed.length > 0
+        ? `${failed[0]!.p.source} failed the check sheets`
+        : "Another file of the job was not written",
+    );
+
+    return passed.map((c) =>
+      c.check.passed
+        ? notWritten(c, why)
+        : {
+            ...c.fields,
+            written: false,
+            reason: "The written file failed the check sheets",
+            ms: ms(),
+          },
+    );
+  }
+
+  // Both checks of each source again, and the copy as the checks passed it: for every file of the
+  // job first, so a refusal renames nothing, and for each again just before its renames.
+  const recheck = (c: Checked): Refusal | undefined =>
+    notInPlace(c.p.source, kept) ??
+    changedSince(c.p.source, c.p.sha256) ??
+    (copyHolds(c.p.temporary, c.p.done.sha256)
+      ? undefined
+      : {
+          refusedBy: "path",
+          reason: "The copy on the disk is no longer the one the checks passed",
+        });
+
+  const placed: Checked[] = [];
+
+  // Puts back the firm's file of each one written, and says which it could not.
+  const undo = (): string => {
+    const left = placed.filter((done) => {
+      try {
+        renameSync(backupOf(done.p.source), done.p.source);
+
+        return false;
+      } catch {
+        return true;
+      }
+    });
+
+    return left.length > 0
+      ? `; ${left.map((d) => d.p.source).join(", ")} could not be put back, and hold the edited file, the firm's beside each as its .bak`
+      : "";
+  };
+
+  const refuseAll = (at: Checked, refusal: Refusal, why: string): WriteResult[] =>
+    passed.map((other) =>
+      other === at ? notWritten(other, refusal) : notWritten(other, forJob(why)),
+    );
+
+  for (const c of passed) {
+    const refusal = recheck(c);
+
+    if (refusal !== undefined) return refuseAll(c, refusal, `${c.p.source} was refused`);
+  }
+
+  for (const c of passed) {
+    const { source, temporary } = c.p;
+    const backup = backupOf(source);
+    const refusal = recheck(c);
+
+    if (refusal !== undefined) {
+      const left = undo();
+
+      return refuseAll(
+        c,
+        { ...refusal, reason: `${refusal.reason}${left}` },
+        `${source} was refused${left}`,
+      );
+    }
+
+    try {
+      chmodSync(temporary, statSync(source).mode & 0o7777);
+      rmSync(backup, { force: true });
+      renameSync(source, backup);
+
+      try {
+        renameSync(temporary, source);
+      } catch (error) {
+        renameSync(backup, source);
+        throw error;
+      }
+
+      placed.push(c);
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      const left = undo();
+
+      return refuseAll(
+        c,
+        { refusedBy: "path", reason: `The copy could not be renamed into place: ${why}${left}` },
+        `${source} could not be renamed into place${left}`,
+      );
+    }
+  }
+
+  return passed.map((c) => ({
+    ...c.fields,
+    backup: backupOf(c.p.source),
+    written: true,
+    ms: ms(),
+  }));
 }
 
 /** The changed sheets' check of a copy that failed an earlier one. */

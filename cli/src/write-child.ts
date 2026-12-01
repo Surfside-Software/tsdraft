@@ -5,8 +5,8 @@
 // the edit, runs the checks of every job on what it made, and answers with the checks and the
 // bytes it wrote. Each message to the command is a length and JSON, on file descriptor 3.
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync, writeSync } from "node:fs";
-import { basename, dirname, extname, resolve } from "node:path";
+import { readFileSync, statSync, writeSync } from "node:fs";
+import { dirname, extname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
@@ -22,6 +22,7 @@ import {
   type FileEditor,
 } from "tsdraft";
 import { isFunction, isObject, isString } from "./guards.ts";
+import { locks } from "./locks.ts";
 
 /** What the process says, in order: the source, then the result. */
 export type WriteMessage =
@@ -45,6 +46,8 @@ export type WriteMessage =
       readonly kind: "refused";
       readonly warnings: readonly string[];
       readonly reason: string;
+      /** The check of the source that refused it: the SHA-256 the edit was planned on. */
+      readonly refusedBy?: "sha256";
       /** The errors `lintEdit` gives for the edit, when they are why it is refused. */
       readonly diagnostics?: readonly EditDiagnostic[];
     }
@@ -143,26 +146,23 @@ if (!go) process.exit(0);
 
 const editorModule = go.editor;
 
-/** A lock beside the source: its name with `.dwl` or `.dwl2` for its extension, in any case. */
-function locks(path: string): string[] {
-  const stem = basename(path, extname(path)).toLowerCase();
-
-  try {
-    return readdirSync(dirname(path)).filter((name) =>
-      [`${stem}.dwl`, `${stem}.dwl2`].includes(name.toLowerCase()),
-    );
-  } catch {
-    return [];
-  }
-}
-
 const warnings = locks(source).map(
   (lock) =>
     `${lock} beside the file says a CAD program has it open. The edited copy is written; the firm's file would not be`,
 );
 
-function refuse(reason: string, diagnostics?: readonly EditDiagnostic[]): never {
-  send({ kind: "refused", warnings, reason, ...(diagnostics && { diagnostics }) });
+function refuse(
+  reason: string,
+  diagnostics?: readonly EditDiagnostic[],
+  refusedBy?: "sha256",
+): never {
+  send({
+    kind: "refused",
+    warnings,
+    reason,
+    ...(refusedBy && { refusedBy }),
+    ...(diagnostics && { diagnostics }),
+  });
   process.exit(0);
 }
 
@@ -180,6 +180,8 @@ const hash = createHash("sha256").update(bytes).digest("hex");
 if (hash !== file.source.sha256.toLowerCase())
   refuse(
     `${file.source.file} has the SHA-256 ${hash}, not the ${file.source.sha256} the edit was planned on: it changed after the edit was planned`,
+    undefined,
+    "sha256",
   );
 
 let editor: FileEditor;

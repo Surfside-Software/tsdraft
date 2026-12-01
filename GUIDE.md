@@ -766,7 +766,8 @@ installed beside tsdraft.
   [docs/reading.md](docs/reading.md) says, but a new drawing takes nothing from a read, and
   tsdraft does not read DWG. To change a firm's DXF, write an edit file instead:
   `npx tsdraft write rev-1.edit.ts` writes an edited copy once its checks pass, and never writes
-  over the firm's file, as [docs/editing.md](docs/editing.md) says.
+  over the firm's file; `--in-place` writes into the firm's file once the checks pass and no lock
+  is beside it, keeping the old one as `<name>.bak`, as [docs/editing.md](docs/editing.md) says.
 
 When a drawing needs one of these, say so. Do not imitate it with something that will mislead
 whoever opens the file.

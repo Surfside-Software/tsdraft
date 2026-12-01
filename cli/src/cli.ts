@@ -26,7 +26,8 @@ const HELP = `Usage:
   For a DXF, a DWG or an edit file, either takes [--reader <package or folder>]
   tsdraft shows <drawing file> [--sheet <layout> | --layout <layout>]
                 [--near <x,y> [--within <d>]] [--xref <name>=<file>]... [--reader <package>]
-  tsdraft write <edit file>... [--out <dir>] [--root <dir>] [--reader <package>]
+  tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>]
+                [--reader <package>]
   tsdraft mcp
   tsdraft feedback --kind <kind> --subject <subject> [--expected <text>]
                    [--actual <text>] [--workaround <text>]
@@ -111,10 +112,15 @@ write   Makes the edited copy of the file each edit file names, and prints the
         the edits name. A source whose SHA-256 is not the edit's is refused; a
         lock beside it is a warning, and an edit lintEdit gives an error for is
         refused, with each error in files[].diagnostics. It never writes a
-        source's own path. Exits
-        0 when every copy was written, and 2 when any was not, with the reason
-        in files[].reason. A .dwg needs an installed package that edits it, or
-        --reader.
+        source's own path but with --in-place. Exits 0 when every copy was
+        written, and 2 when any was not, with the reason in files[].reason and
+        the check of the source that refused it in files[].refusedBy. A .dwg
+        needs an installed package that edits it, or --reader.
+        With --in-place, it writes each copy into the firm's file itself, and
+        every file of the job or none: a lock beside a source refuses it, and
+        once all pass, each source's lock and SHA-256 are checked again, the
+        source is renamed to <name>.bak, an older one removed first, and the
+        copy takes its place. The pictures still go to --out.
 
 --width    PNG width in pixels. Default 1600.
 --view     With render, draws one rectangle and nothing else, as <name>.view.svg
@@ -191,6 +197,7 @@ try {
       within: { type: "string" },
       xref: { type: "string", multiple: true },
       root: { type: "string" },
+      "in-place": { type: "boolean" },
       reader: { type: "string" },
       kind: { type: "string" },
       subject: { type: "string" },
@@ -331,6 +338,7 @@ if (command === "write") {
     readers,
     out: values.out,
     root: values.root,
+    inPlace: values["in-place"],
     reader: values.reader,
     cwd: process.cwd(),
   };
@@ -347,6 +355,8 @@ if (command === "write") {
 }
 
 if (values.root !== undefined) usage("--root goes with write.");
+
+if (values["in-place"]) usage("--in-place goes with write.");
 
 if (!target) usage("Give a drawing file.");
 
