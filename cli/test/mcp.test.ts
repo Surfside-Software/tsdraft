@@ -2,7 +2,18 @@
 // MCP to it on stdin and stdout, as a harness does.
 import assert from "node:assert/strict";
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
-import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
@@ -32,8 +43,27 @@ interface Reply {
     readonly protocolVersion?: string;
     readonly instructions?: string;
     readonly serverInfo?: { readonly name: string };
+    readonly supportedVersions?: readonly string[];
+    readonly capabilities?: JsonObject;
+    readonly resultType?: string;
+    readonly ttlMs?: number;
+    readonly cacheScope?: string;
+    readonly skills?: readonly SkillEntry[];
+    readonly skill?: SkillEntry;
+    readonly resources?: readonly { readonly uri: string; readonly size?: number }[];
+    readonly contents?: readonly { readonly uri: string; readonly text?: string }[];
   };
-  readonly error?: { readonly code: number; readonly message: string };
+  readonly error?: { readonly code: number; readonly message: string; readonly data?: JsonObject };
+}
+
+interface SkillEntry {
+  readonly uri: string;
+  readonly frontmatter: JsonObject;
+  readonly resources: readonly {
+    readonly uri: string;
+    readonly digest: string;
+    readonly size: number;
+  }[];
 }
 
 interface Block {
@@ -51,8 +81,15 @@ interface Server {
   readonly child: ChildProcessWithoutNullStreams;
 }
 
-/** Starts `tsdraft mcp` in `cwd`, initialized, and ends it once `use` settles. */
-async function withServer(cwd: string, use: (server: Server) => Promise<void>): Promise<void> {
+/**
+ * Starts `tsdraft mcp` in `cwd`, initialized unless `stateless`, as a client of 2026-07-28 talks
+ * to it, and ends it once `use` settles.
+ */
+async function withServer(
+  cwd: string,
+  use: (server: Server) => Promise<void>,
+  stateless = false,
+): Promise<void> {
   const child = spawn(process.execPath, [cli, "mcp"], { cwd, stdio: ["pipe", "pipe", "pipe"] });
   const lines: Reply[] = [];
   const waiting = new Map<number | string, (reply: Reply) => void>();
@@ -79,6 +116,8 @@ async function withServer(cwd: string, use: (server: Server) => Promise<void>): 
   };
 
   try {
+    if (stateless) return await use({ ask, write, lines, child });
+
     const init = await ask("initialize", {
       protocolVersion: "2025-06-18",
       capabilities: {},
@@ -152,7 +191,155 @@ test("initialize names the server, and tools/list gives render and execute", asy
       // A version the server does not speak is answered with its newest.
       assert.match(old.result?.protocolVersion ?? "", /^\d{4}-\d{2}-\d{2}$/);
       assert.notEqual(old.result?.protocolVersion, "1999-01-01");
-      assert.match(old.result?.instructions ?? "", /GUIDE\.md/);
+      assert.match(old.result?.instructions ?? "", /docs\/guide\.md/);
+    });
+  });
+});
+
+/** What a client of 2026-07-28 sends with each request, at `version`. */
+const metaAt = (version: string): JsonObject => ({
+  _meta: {
+    "io.modelcontextprotocol/protocolVersion": version,
+    "io.modelcontextprotocol/clientInfo": { name: "test", version: "0" },
+    "io.modelcontextprotocol/clientCapabilities": {
+      extensions: { "io.modelcontextprotocol/skills": {} },
+    },
+  },
+});
+
+const STATELESS = metaAt("2026-07-28");
+
+test("server/discover offers 2026-07-28 with the skills extension, and each answer is whole", async () => {
+  await inScratch(async (dir) => {
+    await withServer(
+      dir,
+      async (server) => {
+        const discover = await server.ask("server/discover", STATELESS);
+        assert.deepEqual(discover.result?.supportedVersions, ["2026-07-28"]);
+        assert.deepEqual(discover.result?.capabilities, {
+          tools: {},
+          resources: {},
+          extensions: { "io.modelcontextprotocol/skills": {} },
+        });
+        assert.match(discover.result?.instructions ?? "", /skill:\/\/draw\/SKILL\.md/);
+
+        const tools = await server.ask("tools/list", STATELESS);
+        assert.deepEqual(
+          tools.result?.tools?.map((tool) => tool.name),
+          ["render", "execute"],
+        );
+
+        for (const reply of [discover, tools]) {
+          assert.equal(reply.result?.resultType, "complete");
+          assert.equal(reply.result?.ttlMs, 0);
+          assert.equal(reply.result?.cacheScope, "private");
+        }
+
+        const run = await server.ask("tools/call", {
+          name: "execute",
+          arguments: { code: "return 6 * 7;" },
+          ...STATELESS,
+        });
+
+        assert.equal(run.result?.resultType, "complete");
+        assert.equal(textOf(run.result?.content ?? []).value, 42);
+      },
+      true,
+    );
+  });
+});
+
+test("a request at a version the server does not speak is refused with the ones it does", async () => {
+  await inScratch(async (dir) => {
+    await withServer(
+      dir,
+      async (server) => {
+        const refused = await server.ask("tools/list", metaAt("2099-01-01"));
+        assert.equal(refused.error?.code, -32022);
+        assert.deepEqual(refused.error?.data, {
+          supported: ["2026-07-28"],
+          requested: "2099-01-01",
+        });
+      },
+      true,
+    );
+  });
+});
+
+test("the skill draw is served whole, and each of its files is what its manifest says", async () => {
+  await inScratch(async (dir) => {
+    await withServer(
+      dir,
+      async (server) => {
+        const listed = await server.ask("skills/list", STATELESS);
+        assert.equal(listed.result?.resultType, "complete");
+        const [draw, ...others] = listed.result?.skills ?? [];
+        assert.equal(others.length, 0);
+        assert.equal(draw?.uri, "skill://draw/SKILL.md");
+        assert.deepEqual(
+          draw?.resources.map((r) => r.uri),
+          ["skill://draw/SKILL.md", "skill://draw/references/GUIDE.md"],
+        );
+
+        const texts = new Map<string, string>();
+
+        for (const { uri, digest, size } of draw?.resources ?? []) {
+          const read = await server.ask("resources/read", { uri, ...STATELESS });
+          const text = read.result?.contents?.[0]?.text ?? "";
+          const bytes = Buffer.from(text, "utf8");
+          assert.equal(bytes.length, size, uri);
+          assert.equal(`sha256:${createHash("sha256").update(bytes).digest("hex")}`, digest, uri);
+          texts.set(uri, text);
+        }
+
+        // A host compares the frontmatter it parses with the entry's, field by field.
+        const skill = texts.get("skill://draw/SKILL.md") ?? "";
+        const head = skill.split("\n---\n")[0]?.replace(/^---\n/, "") ?? "";
+        assert.deepEqual(
+          draw?.frontmatter,
+          Object.fromEntries(head.split("\n").map((line) => line.split(/: (.*)/s).slice(0, 2))),
+        );
+        assert.equal(draw?.frontmatter.name, "draw");
+        // A file the skill sends its reader to is one the manifest has.
+        assert.match(skill, /`references\/GUIDE\.md`/);
+        assert.equal(
+          texts.get("skill://draw/references/GUIDE.md"),
+          readFileSync(fileURLToPath(new URL("../../docs/guide.md", import.meta.url)), "utf8"),
+        );
+
+        const got = await server.ask("skills/get", { uri: "skill://draw/SKILL.md", ...STATELESS });
+        assert.deepEqual(got.result?.skill, draw);
+
+        const unknown = await server.ask("skills/get", {
+          uri: "skill://nope/SKILL.md",
+          ...STATELESS,
+        });
+
+        assert.equal(unknown.error?.code, -32602);
+      },
+      true,
+    );
+  });
+});
+
+test("after initialize, the skill's files are resources an older client can read", async () => {
+  await inScratch(async (dir) => {
+    await withServer(dir, async (server) => {
+      const listed = await server.ask("resources/list");
+      assert.deepEqual(
+        listed.result?.resources?.map((r) => r.uri),
+        ["skill://draw/SKILL.md", "skill://draw/references/GUIDE.md"],
+      );
+      // An older client gets the result it knows, with nothing of 2026-07-28 added.
+      assert.equal(listed.result?.resultType, undefined);
+
+      // A client that sees the resources capability may ask for templates too.
+      assert.equal((await server.ask("resources/templates/list")).error, undefined);
+
+      const read = await server.ask("resources/read", { uri: "skill://draw/SKILL.md" });
+      assert.match(read.result?.contents?.[0]?.text ?? "", /^---\nname: draw\n/);
+      const unknown = await server.ask("resources/read", { uri: "skill://draw/nope.md" });
+      assert.equal(unknown.error?.code, -32602);
     });
   });
 });
@@ -361,6 +548,100 @@ test("execute runs each program in a process of its own", async () => {
       const second = await call(server, "execute", { code: "return globalThis.left ?? null;" });
       assert.equal(textOf(second).value, null);
     });
+  });
+});
+
+test("execute runs a turn of the loop: edit, check with tsc, then render", async () => {
+  await inScratch(async (dir) => {
+    writeFileSync(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { module: "nodenext", strict: true, noEmit: true, types: [] },
+        include: ["*.ts"],
+      }),
+    );
+
+    writeFileSync(join(dir, "sheet.ts"), SHEET.replace("color: 7", 'color: "7"'));
+
+    await withServer(dir, async (server) => {
+      const answer = textOf(
+        await call(server, "execute", {
+          code: [
+            `const before = await check();`,
+            `edit({ file: "sheet.ts", find: 'color: "7"', replace: "color: 7" });`,
+            `const after = await check();`,
+            `const s = await render("sheet.ts");`,
+            `return { before: before.ok, at: before.diagnostics.map((d) => [d.file, d.line, d.code]), after: after.ok, typescript: typeof after.typescript, built: s.ok };`,
+          ].join("\n"),
+        }),
+      );
+
+      assert.deepEqual(answer, {
+        ok: true,
+        value: {
+          before: false,
+          at: [["sheet.ts", 4, "TS2322"]],
+          after: true,
+          typescript: "string",
+          built: true,
+        },
+      });
+    });
+  });
+});
+
+test("edit changes text found once, and check says when there is no TypeScript", async () => {
+  await inScratch(async (dir) => {
+    writeFileSync(join(dir, "a.ts"), "const a = 1;\nconst b = 1;\n");
+    const bare = mkdtempSync(join(tmpdir(), "tsdraft-check-"));
+
+    try {
+      await withServer(dir, async (server) => {
+        const run = async (code: string) => textOf(await call(server, "execute", { code }));
+
+        const message = async (code: string) => {
+          // SAFETY: a failed program's answer has its error so.
+          const error = (await run(code)).error as { message: string };
+
+          return error.message;
+        };
+
+        assert.match(
+          await message(`edit({ file: "a.ts", find: "= 1", replace: "= 2" });`),
+          /found "= 1" more than once in a\.ts/,
+        );
+        assert.match(
+          await message(`edit({ file: "a.ts", find: "= 3", replace: "= 2" });`),
+          /found no "= 3" in a\.ts/,
+        );
+        assert.equal(readFileSync(join(dir, "a.ts"), "utf8"), "const a = 1;\nconst b = 1;\n");
+        // A second place that overlaps the first counts.
+        writeFileSync(join(dir, "b.txt"), "aaaa");
+        assert.match(
+          await message(`edit({ file: "b.txt", find: "aaa", replace: "X" });`),
+          /more than once/,
+        );
+        assert.equal(readFileSync(join(dir, "b.txt"), "utf8"), "aaaa");
+        // A program's own names hide the helpers, as they did before there were these.
+        assert.equal((await run("const check = 1; const edit = 2; return check + edit;")).value, 3);
+        // And a program's own "use strict" holds.
+        assert.match(await message(`"use strict";\nwith ({}) {}`), /SyntaxError/);
+        // A replacement holds `$&` as written.
+        await run(`edit({ file: "a.ts", find: "a = 1", replace: "a = '$&'" });`);
+        assert.equal(readFileSync(join(dir, "a.ts"), "utf8"), "const a = '$&';\nconst b = 1;\n");
+      });
+
+      // A project with no TypeScript of its own.
+      await withServer(bare, async (server) => {
+        // SAFETY: a failed program's answer has its error so.
+        const error = textOf(await call(server, "execute", { code: "return await check();" }))
+          .error as { message: string };
+
+        assert.match(error.message, /none is installed/);
+      });
+    } finally {
+      rmSync(bare, { recursive: true, force: true });
+    }
   });
 });
 
@@ -715,7 +996,8 @@ test("a program that never yields ends with the server", async (t) => {
       params: {
         name: "execute",
         arguments: {
-          code: `const fs = await import("node:fs");\nfs.writeFileSync("pid", String(process.pid));\nfor (;;) {}`,
+          // Written whole under another name first, so that the test never reads it half written.
+          code: `const fs = await import("node:fs");\nfs.writeFileSync("pid.tmp", String(process.pid));\nfs.renameSync("pid.tmp", "pid");\nfor (;;) {}`,
         },
       },
     });
@@ -729,6 +1011,83 @@ test("a program that never yields ends with the server", async (t) => {
 
     for (let i = 0; i < 30 && existsSync(`/proc/${pid}`); i++) await settle(100);
     assert.equal(existsSync(`/proc/${pid}`), false);
+  });
+});
+
+test("a compiler check started, and what it started, end with the server", async (t) => {
+  if (!existsSync("/proc/self/stat")) return t.skip("no /proc to look for the process in");
+
+  await inScratch(async (dir) => {
+    // A TypeScript whose tsc starts the compiler as a process of its own, as a launcher may.
+    const typescript = join(dir, "node_modules", "typescript");
+    mkdirSync(typescript, { recursive: true });
+
+    writeFileSync(
+      join(typescript, "package.json"),
+      JSON.stringify({ name: "typescript", version: "0.0.0", bin: { tsc: "./tsc.cjs" } }),
+    );
+
+    writeFileSync(
+      join(typescript, "tsc.cjs"),
+      `const { spawn } = require("node:child_process");
+const compiler = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+require("node:fs").writeFileSync("pids.tmp", process.pid + " " + compiler.pid);
+require("node:fs").renameSync("pids.tmp", "pids");
+setInterval(() => {}, 1000);
+`,
+    );
+
+    const child = spawn(process.execPath, [cli, "mcp"], {
+      cwd: dir,
+      stdio: ["pipe", "ignore", "ignore"],
+    });
+
+    let pids: string[] = [];
+
+    // Nothing this test started outlives it, whatever fails.
+    t.after(() => {
+      child.kill("SIGKILL");
+
+      // Only a process's own id: 0 or a negative one would reach a whole group.
+      for (const pid of pids.map(Number).filter((n) => Number.isInteger(n) && n > 0)) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // It has ended.
+        }
+      }
+    });
+
+    const write = (message: JsonObject) =>
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+
+    write({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
+    write({
+      id: 2,
+      method: "tools/call",
+      params: { name: "execute", arguments: { code: "return await check();" } },
+    });
+
+    const file = join(dir, "pids");
+
+    for (let i = 0; i < 100 && !existsSync(file); i++) await settle(100);
+    pids = readFileSync(file, "utf8").split(" ");
+    assert.equal(pids.length, 2);
+    child.kill("SIGTERM");
+    await new Promise((resolve) => child.once("exit", resolve));
+
+    // A process that has ended may stay as a zombie where nothing reaps it, as in a container.
+    const alive = () =>
+      pids.filter((pid) => {
+        try {
+          return readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]?.[0] !== "Z";
+        } catch {
+          return false;
+        }
+      });
+
+    for (let i = 0; i < 30 && alive().length > 0; i++) await settle(100);
+    assert.deepEqual(alive(), []);
   });
 });
 

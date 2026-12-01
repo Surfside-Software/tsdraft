@@ -297,7 +297,7 @@ export function statementPlace(read: DrawingRead, statement: EditStatement): Edi
   const p = placesOf(read);
 
   // A stretch's box is where its entities were and where they would go moved whole.
-  const t = transformOf(statement);
+  const t = transformOf(statement, read);
 
   const handles =
     statement.kind === "vertices" || statement.kind === "change"
@@ -481,10 +481,13 @@ export function editPreview(read: DrawingRead, edit: Edit): EditPreview {
 
   const added = new Set<string>();
 
+  // A copy is drawn as an addition is: where it goes, at full strength.
   const addedIn = (space: string, entities: readonly ReadEntity[]): ReadEntity[] =>
     entities.filter((e) => {
       if (e.handle === undefined || (held.get(space)?.has(e.handle) ?? false)) return false;
       added.add(e.handle);
+
+      if (e.kind === "insert") blocks.add(e.block);
 
       return true;
     });

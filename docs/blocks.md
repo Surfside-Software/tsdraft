@@ -114,7 +114,10 @@ with 15 significant digits, for an insert's attribute or, without `placed`, for 
 `d.insert(block, at, options)` places a block with its base point at `at`, on the current
 layer.
 
-- `scale` is one number for both axes, or `[x, y]`. A negative scale mirrors the block.
+- `scale` is one number for both axes, or `[x, y]`. A negative scale mirrors the block. To
+  mirror an insert a file already holds, a door's hand or swing among them, keeping its handle,
+  its attributes and a dynamic block's state, an edit's `e.mirror` gives it a negative X scale:
+  see [Editing](editing.md#mirror).
 - `rotation` is in degrees counterclockwise, about `at`.
 - `id` names the insert, as it names any entity.
 - `attributes` holds a value for each tag to set.

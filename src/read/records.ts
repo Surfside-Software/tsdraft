@@ -8,6 +8,12 @@ export interface Rec {
   type: string;
   codes: number[];
   values: string[];
+  /**
+   * An OLE frame's data, of which the record keeps the groups 310 up to its head: where the reader
+   * is, 1 in the frame's subclass and 2 past its group 90; the digits held, whether all are
+   * hexadecimal, and the digits kept; and the count of groups counted but not kept.
+   */
+  ole?: { at: 0 | 1 | 2; digits: number; hex: boolean; kept: number; dropped: number };
 }
 
 export const first = (r: Rec, code: number): string | undefined => {

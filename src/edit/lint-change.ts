@@ -7,6 +7,7 @@ import type { DrawingRead, ReadEntity, ReadMtext, ReadViewport } from "../read/m
 import { changedEntity, changedViewport, layerNamed, linetypeNamed } from "./changed.ts";
 import type { EditRule } from "./lint.ts";
 import { canonicalHandle, type EditStatement } from "./model.ts";
+import { notePlacement } from "./note-change.ts";
 import type { ReadIndex } from "./reach.ts";
 import { breaksColumn, styleOf } from "./text-change.ts";
 
@@ -149,8 +150,23 @@ export function entityChangeProblems(
 
   const made = changedEntity(e, c, read);
 
-  if ("problem" in made) out.push(error("edit-change", `${h}: ${made.problem}`, h));
-  else if (
+  const note =
+    e.kind === "multileader" &&
+    (c.text !== undefined || c.height !== undefined || c.width !== undefined);
+
+  if ("problem" in made)
+    out.push(error(note ? "edit-multileader" : "edit-change", `${h}: ${made.problem}`, h));
+  else if (note && e.kind === "multileader" && made.kind === "multileader") {
+    const place = notePlacement(e, made, read);
+
+    if (isString(place))
+      out.push({
+        rule: "edit-multileader",
+        severity: "warning",
+        message: `${h}: the copy keeps the place the file stores for its note, which the leading CAD app does not work out again until the note is edited there: ${place}`,
+        handle: h,
+      });
+  } else if (
     made.kind === "mtext" &&
     (c.width !== undefined || c.text !== undefined || c.height !== undefined)
   ) {

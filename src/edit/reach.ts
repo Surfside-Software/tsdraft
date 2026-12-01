@@ -254,6 +254,8 @@ export interface EditReach {
   readonly erased: ReadonlyMap<string, number>;
   /** Each handle moved or given new points, what moves with it among them, by its statement. */
   readonly moved: ReadonlyMap<string, number>;
+  /** Each handle copied, what a copy takes with it among them, by its statement. */
+  readonly copied: ReadonlyMap<string, number>;
   /**
    * Each handle a change or a viewport's change reaches, the attributes it names among them, and
    * each layer a layer's change reaches as `layer:` and its name's key, by its statement.
@@ -267,13 +269,17 @@ export function editReach(edit: Edit, index: ReadIndex): EditReach {
   const erased = new Map<string, number>();
   const moved = new Map<string, number>();
   const changed = new Map<string, number>();
+  const copied = new Map<string, number>();
   const twice: [string, number, number][] = [];
-  const reached = (h: string): boolean => erased.has(h) || moved.has(h) || changed.has(h);
+
+  const reached = (h: string): boolean =>
+    erased.has(h) || moved.has(h) || changed.has(h) || copied.has(h);
 
   edit.statements.forEach((statement, i) => {
     let into = changed;
 
     if (statement.kind === "erase") into = erased;
+    else if (statement.kind === "copy") into = copied;
     else if (
       statement.kind === "move" ||
       statement.kind === "stretch" ||
@@ -282,12 +288,12 @@ export function editReach(edit: Edit, index: ReadIndex): EditReach {
       into = moved;
 
     for (const h of new Set(reachOf(index, statement, reached))) {
-      const first = erased.get(h) ?? moved.get(h) ?? changed.get(h);
+      const first = erased.get(h) ?? moved.get(h) ?? changed.get(h) ?? copied.get(h);
 
       if (first !== undefined) twice.push([h, first, i]);
       else into.set(h, i);
     }
   });
 
-  return { erased, moved, changed, twice };
+  return { erased, moved, changed, copied, twice };
 }

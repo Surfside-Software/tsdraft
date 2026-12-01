@@ -1,7 +1,7 @@
 # Development
 
 This page covers the tests and compilers behind `pnpm verify`, and how to
-release. The [README](../README.md#development) has the setup.
+release. The [README](README.md#development) has the setup.
 
 `src/` is the library and `cli/` is the `tsdraft` command. The library must run
 in a browser, so nothing in `src/` imports a Node module, a package or a file

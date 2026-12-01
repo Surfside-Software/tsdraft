@@ -3,13 +3,25 @@
   <img src="https://raw.githubusercontent.com/Surfside-Software/tsdraft/main/docs/assets/tsdraft-logo-light.svg" alt="tsdraft" width="292" height="64">
 </picture>
 
-Write 2D CAD drawings in TypeScript. tsdraft writes DXF for CAD programs and SVG
-for a preview, plots sheets to PDF, and reads DXF files to inspect them. Before it
-writes a DXF, it refuses a drawing that breaks a rule the leading CAD app holds a
-file to, such as a layer name that makes that app discard the whole file. `tsdraft dev`
-redraws the drawing on every save, so you, or an agent, can see each change.
+Building design, written as code, so agents can do it and engineers can check it.
 
-Working as an agent? Read [the guide for agents](GUIDE.md) first.
+tsdraft is the first part: an MIT TypeScript library that writes 2D CAD drawings. It
+writes DXF for CAD programs and SVG for a preview, plots sheets to PDF, and reads DXF
+files to inspect them. Before it writes a DXF, it refuses a drawing that breaks a rule
+the leading CAD app holds a file to, such as a layer name that makes that app discard
+the whole file. `tsdraft dev` redraws the drawing on every save, so you, or an agent,
+can see each change.
+
+**Can I generate a DXF from TypeScript?** Yes. `npm install tsdraft`, draw with
+`createDrawing`, and `toDXF(drawing)` returns the DXF as a string, R2018 by default or
+R12. It needs no CAD program and runs in Node or a browser.
+
+**Does tsdraft write DWG?** No. The library writes DXF, which CAD programs open. DWG
+writing is planned for tsdraft Pro, a paid hosted writer that is not part of the npm
+package. Pro is not for sale yet; it has a [waitlist](https://tsdraft.com/waitlist).
+
+Working as an agent? Connect tsdraft's MCP server, `npx tsdraft mcp` (in Claude Code,
+`claude mcp add tsdraft -- npx tsdraft mcp`), and read [the guide for agents](docs/guide.md) first.
 
 [![npm](https://img.shields.io/npm/v/tsdraft?color=1aafc8)](https://www.npmjs.com/package/tsdraft)
 [![CI](https://img.shields.io/github/actions/workflow/status/Surfside-Software/tsdraft/ci.yml?branch=main&label=CI)](https://github.com/Surfside-Software/tsdraft/actions/workflows/ci.yml)
@@ -329,15 +341,25 @@ included, can break code written for the one before. [CHANGELOG.md](CHANGELOG.md
 starts each breaking change with `Breaking:`.
 
 It draws layers, lines, polylines with arcs and widths, rectangles, revision clouds, donuts,
-circles, arcs, single-line text and paragraph text that wraps to a width, with lists, tab
-stops and columns, linetypes and lineweights, an entity's own color by index or as a true color, text styles and justification, blocks with attributes and inserts
-of them, references to DWG files as xrefs, linear and aligned dimensions in decimal units or
-feet and inches with stacked fractions, words below the line and text on a leader, leaders, layouts with a page setup and viewports, which can freeze their own
-layers or twist the view, and layers that are off, frozen, locked or not plotted. A firm's
-[standard](docs/standard.md) sets its layers, pens, text and sheets. It writes DXF, not DWG.
+circles, arcs, ellipses, splines, points, single-line text and paragraph text that wraps to a
+width, with lists, tab stops and columns, linetypes and lineweights, an entity's own color by
+index or as a true color and its own transparency, text styles and justification, blocks with
+attributes of one line or of paragraph text and inserts of them, references to DWG files as
+xrefs, hatches, wipeouts and masks, raster images, PDF underlays, tables, and leaders. Its
+dimensions are linear, aligned, radius, diameter, jogged radius, angular, arc length and
+ordinate, in decimal units or feet and inches with stacked fractions, with words below the
+line and text on a leader. It draws layouts with a page setup and viewports, which can freeze
+their own layers or twist the view, and layers that are off, frozen, locked or not plotted. A
+firm's [standard](docs/standard.md) sets its layers, pens, text and sheets. It writes DXF, not
+DWG.
 
-It does not yet have overlines in paragraph text, ellipses, splines or points, tables, PDF underlays,
-or the other kinds of dimension.
+Most of this is R2018 only, the default. An R12 drawing keeps to layers, lines, straight
+polylines, circles, arcs and single-line text, and `lint` refuses the rest.
+
+It does not yet have overlines in paragraph text, viewports that are not rectangles, attributes
+that are hidden or constant, papers in portrait, or colors of a color book.
+[Dimensions](docs/dimensions.md#what-is-not-drawn-yet) lists what its dimensions do not draw
+yet.
 
 `readDXF` reads an ASCII DXF into a model to inspect, which is not a drawing tsdraft can edit
 and write again. [Reading drawing files](docs/reading.md) has what it reads.
@@ -354,12 +376,17 @@ npm install tsdraft
 tsdraft is an ES module and needs Node 22 or later. The library imports nothing at run
 time, from npm or from Node.
 
-## The `tsdraft` command
+## The `tsdraft` command and its MCP server
 
 The package comes with a command that runs a drawing file and shows the drawing, with no CAD
-program:
+program. For an agent, `tsdraft mcp` serves it as an MCP server with two tools: `render` builds
+the file and answers with a short brief, each error and warning at the call that made it, and
+the pictures as images; `execute` runs a program over builds, so the agent reads only what it
+asks for. The server also serves the loop as a skill, `draw`, to a harness that loads skills from
+MCP servers.
 
 ```sh
+claude mcp add tsdraft -- npx tsdraft mcp   # the MCP server, for an agent in Claude Code
 npx tsdraft render plan.ts   # writes an SVG and a PNG, and prints JSON with what lint found
 npx tsdraft render plan.ts --pdf   # also plots each sheet, and the set, to PDF
 npx tsdraft dev plan.ts      # a live preview that redraws on every save
@@ -367,8 +394,8 @@ npx tsdraft dev plan.ts      # a live preview that redraws on every save
 
 A drawing file is a TypeScript module whose default export is a drawing. The command needs
 Node 22.18 or later, and the project's `package.json` must say `"type": "module"`.
-[docs/command.md](docs/command.md) describes the commands and the JSON, and
-[the guide for agents](GUIDE.md) describes the loop to work in.
+[docs/command.md](docs/command.md) describes the commands, the MCP server and the JSON, and
+[the guide for agents](docs/guide.md) describes the loop to work in.
 
 The PNG is drawn by `@resvg/resvg-js`, the package's one dependency. npm installs it, with a
 native build for the platform, unless optional packages are left out. Only the command and
@@ -443,59 +470,9 @@ lint(drawing, { version: "R12" }); // check a drawing against another version
 
 ## Reference
 
-- [Rules](docs/rules.md) lists what `lint` refuses and what it warns about.
-- [The Drawing format](docs/format.md) covers format 0, entity ids, `toJSON`
-  and `fromJSON`, and what a diagnostic carries.
-- [Layer names](docs/layer-names.md) explains how the leading CAD app compares layer and
-  linetype names, and lists the pairs `AUDIT` calls duplicates and the
-  characters it refuses.
-- [Blocks](docs/blocks.md) covers blocks, inserts and attributes: layers in a
-  block, names, handles and what the preview draws.
-- [Polylines](docs/polylines.md) covers arcs by their bulge, rounded corners, revision clouds,
-  widths and donuts, how a wide polyline plots, and what `lint` refuses of them.
-- [Ellipses and splines](docs/curves.md) covers ellipses and their arcs, splines through fit
-  points and by control points, how they plot and dash, and what `lint` refuses of them.
-- [Points](docs/points.md) covers points and the point style, how a figure plots and how big, and
-  what `lint` refuses of them.
-- [Paragraphs](docs/paragraphs.md) covers paragraph text: its width and box, the codes its
-  value takes, the helpers that write them, how it is laid out, and what `lint` refuses.
-- [Images](docs/images.md) covers raster images: the path and the pixels, clips, frames,
-  transparency, how the plot draws one, and what `lint` refuses.
-- [Underlays](docs/underlays.md) covers PDF underlays: the path, the page and its size, scale,
-  clips, fade, contrast and monochrome, frames, the page's picture the plot draws, and what `lint`
-  refuses.
-- [Fills, wipeouts and masks](docs/fills.md) covers hatches with holes, solid, of a pattern
-  file's patterns or of a gradient, wipeouts, the masks of paragraphs, leaders and dimensions, the draw order, and
-  what `lint` refuses.
-- [Colors](docs/colors.md) covers an entity's own color by index or as a true color, ByBlock in
-  a block, how each plots under a plot style table, and the color codes of paragraph text.
-- [Transparency](docs/transparency.md) covers an entity's own transparency, ByBlock in a block,
-  and how it plots when the plot asks for it.
-- [Dimensions](docs/dimensions.md) covers dimension styles, linear and aligned
-  dimensions, how a measurement is written, and what `lint` refuses.
-- [Xrefs](docs/xrefs.md) covers references to DWG files: the path, units, a
-  missing file, and how the preview draws a referenced drawing.
-- [Layouts](docs/layouts.md) covers sheets: the papers, the page setup, viewports and
-  their scale, names, and how the preview draws a sheet as it plots.
-- [Plotting](docs/plotting.md) covers `toPDF` and `svgToPDF`: a PDF for each sheet and for the
-  set, what a page holds, and the faces text is set in.
-- [Title blocks](docs/title-blocks.md) covers a title block whose fields are
-  attributes, and a firm's own border placed under a sheet as an xref.
-- [Text](docs/text.md) covers text styles, fonts and justification, how long a
-  text plots with `measureText`, the warnings of `inspectText` about text that
-  overlaps or leaves its border, what tsdraft escapes in text, and what the leading
-  CAD app does with it after a save.
-- [Standards](docs/standard.md) covers a firm's standard: the document,
-  `defineStandard`, the built-in standard, drawing to a standard, what `lint`
-  holds a drawing to, and the `standard` a drawing file exports.
-- [Checks of intent](docs/intent.md) covers `checkIntent`, which warns of a
-  footprint that crosses a setback, and the `intent` a drawing file exports.
-- [Reading drawing files](docs/reading.md) covers `readDXF`, the read model it gives of a
-  firm's DXF, and the readers a package adds for other formats.
-- [Editing a firm's drawing](docs/editing.md) covers the edit file, the edited copy of a DXF, the
-  checks of every job and `tsdraft write`.
-- [The `tsdraft` command](docs/command.md) covers `render`, `dev`, `write`, the JSON they
-  give, and what happens without the PNG renderer.
+[The docs](docs/README.md) list every page: the guide for agents first, then the drawing, text,
+sheets, standards, a firm's files and the command. They ship in the package, in
+`node_modules/tsdraft/docs/`, and are published at [tsdraft.com/docs](https://tsdraft.com/docs).
 
 ## Development
 
@@ -510,7 +487,7 @@ pnpm readme:drawing  # redraws the pictures in docs/assets/ from the examples
 pnpm bench           # times the command from a save to the redrawn picture
 ```
 
-[docs/development.md](docs/development.md) covers the package smoke test, the
+[DEVELOPMENT.md](DEVELOPMENT.md) covers the package smoke test, the
 TypeScript compilers and releasing.
 
 ## Contributing

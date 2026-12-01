@@ -3,7 +3,9 @@
 The `tsdraft` command comes with the package. It shows you a drawing within a fraction of a
 second of saving its file, with no CAD program. `tsdraft render` builds a drawing file once and
 gives its SVG, its PNG and a JSON object with what `lint` found. `tsdraft dev` serves a live
-preview. [GUIDE.md](../GUIDE.md) is the short version of this page, written for an agent.
+preview. `tsdraft mcp` serves the same builds to an agent whose harness speaks MCP, as
+[The MCP server](#the-mcp-server) says, and the guide works through it. [The guide for agents](guide.md)
+is the short version of this page, written for an agent.
 
 ```sh
 npm i -D tsdraft
@@ -74,8 +76,8 @@ the xrefs, images and pages found beside it. A file of another format needs its 
 editor. The edit of a model file draws through each sheet its `sheets` names as well, with the
 edited read in place of the sheet's xref of the file: each such entry of `outputs.layouts` is named
 `<sheet's file name>/<layout>` and gives the sheet's `file`. A second picture of each, the picture of changes, draws every entity the edit does not
-reach faint, each it erases dashed in red where it was, and each it moves or stretches dashed in
-amber where it was and at full strength where it goes. `render` writes it as `<name>.changes.svg` and `.png`, and
+reach faint, each it erases dashed in red where it was, each it moves or stretches dashed in
+amber where it was and at full strength where it goes, and each it copies or adds at full strength. `render` writes it as `<name>.changes.svg` and `.png`, and
 `<name>.layout-<layout>.changes.svg` and `.png` for each of the file's own sheets, in
 `outputs.changes`. `lintEdit`'s
 diagnostics come first in `diagnostics`, and its errors give exit code 2. A file whose SHA-256 is
@@ -215,22 +217,29 @@ held to the same rules. The brief gives:
 | `drawingJson` | The drawing's JSON, with `drawingJson`, or `drawingJsonError`, why it was not written                                                |
 
 `execute` runs a JavaScript program, the body of an async function, in a process of its own, and
-answers with only what the program returns: a build of a whole set never passes through the
-agent's context unless the program returns it. The program has `render(file, options)`, which
-builds as the tool does and gives the whole BuildState of [The JSON](#the-json), drawing a PNG of
-the first `pngs` pictures only, none unless it asks; `brief(state)`, the brief of a state `render` gave;
-`shows(file, options)`, the JSON of `tsdraft shows` with its flags as `sheet`, `layout`, `near`,
-`within`, `xrefs` and `reader`; `show(png)`, which attaches a PNG to the answer as an image, up to
-8; and `tsdraft`, the library. It answers `{"ok":true,"value":...,"logs":"..."}`, with what the
-program printed in `logs`, or `{"ok":false,"error":{"kind","message","line","column"}}`, whose
-`kind` is `SyntaxError`, `Uncaught`, `NotJSON`, `TooLarge`, `Timeout` or `Exit`. A value whose
-JSON is longer than 40,000 characters is refused, never cut, and the error says what it held. A
-program runs for 2 minutes unless `timeout` says otherwise, up to 10, and its process ends when it
-answers, so a timer it leaves does not outlive it, and no global of one program reaches the next.
-A program is no sandbox: it runs with the permissions of the user who started the server, as a
-drawing file does when it builds, so add the server only for an agent that may already run code
-there. A program that fails, like a build that fails, is answered with `isError` set, and a
-render that a program left waiting when it ended is not started.
+answers with only what the program returns: a build of a whole set never passes through the agent's
+context unless the program returns it. The program has `render(file, options)`, which builds as the
+tool does and gives the whole BuildState of [The JSON](#the-json), drawing a PNG of the first `pngs`
+pictures only, none unless it asks; `brief(state)`, the brief of a state `render` gave; `shows(file,
+options)`, the JSON of `tsdraft shows` with its flags as `sheet`, `layout`, `near`, `within`,
+`xrefs` and `reader`; `check()`, which runs the project's own TypeScript as `tsc --noEmit`, with the
+tsconfig.json of the folder the server runs in and never one above it, and gives `{ ok, typescript,
+diagnostics }`, each diagnostic with its `severity`, `code` and `message`, and its `file`, `line`
+and `column` unless it is about the project as a whole; `edit({ file, find, replace })`, which puts
+`replace` in the place of `find` and throws unless `find` is in the file exactly once; `show(png)`,
+which attaches a PNG to the answer as an image, up to 8; and `tsdraft`, the library. So one program
+can run a whole turn of the loop: edit the drawing, check it, render it and look closer at each
+diagnostic. `check` ends the compiler when the program ends, or after a minute. It answers
+`{"ok":true,"value":...,"logs":"..."}`, with what the program printed in `logs`, or
+`{"ok":false,"error":{"kind","message","line","column"}}`, whose `kind` is `SyntaxError`,
+`Uncaught`, `NotJSON`, `TooLarge`, `Timeout` or `Exit`. A value whose JSON is longer than 40,000
+characters is refused, never cut, and the error says what it held. A program runs for 2 minutes
+unless `timeout` says otherwise, up to 10, and its process ends when it answers, so a timer it
+leaves does not outlive it, and no global of one program reaches the next. A program is no sandbox:
+it runs with the permissions of the user who started the server, as a drawing file does when it
+builds, so add the server only for an agent that may already run code there. A program that fails,
+like a build that fails, is answered with `isError` set, and a render that a program left waiting
+when it ended is not started.
 
 ```js
 const s = await render("plan.ts", { pngs: 1 });
@@ -238,11 +247,36 @@ show(s.outputs.layouts[0].png);
 return s.drawing.layouts.map((l) => ({ name: l.name, scales: l.viewports.map((v) => v.ratio) }));
 ```
 
+```js
+edit({ file: "plan.ts", find: "d.circle([10, 5], 2)", replace: "d.circle([10, 5], 3)" });
+const types = await check();
+if (!types.ok) return types.diagnostics;
+const s = await render("plan.ts", { pngs: 1 });
+show(s.outputs.layouts[0]?.png ?? s.outputs.png);
+// A diagnostic in a block has its bounds in the block's own coordinates, which no view draws.
+for (const d of s.diagnostics.filter((d) => d.bounds && !d.block).slice(0, 3)) {
+  const { min, max } = d.bounds;
+  const view = [min[0] - 1, min[1] - 1, max[0] + 1, max[1] + 1];
+  const close = await render("plan.ts", { view, layout: d.layout, pngs: 1 });
+  show(close.outputs.view.png);
+}
+return brief(s);
+```
+
 Builds run one at a time. The server keeps a process waiting with the library loaded between
 calls, as `tsdraft dev` does, and ends with its input.
 
 While [agent feedback](#agent-feedback) is on, the server lists a third tool, `feedback`, and its
 instructions say when to call it.
+
+The server also serves how to use its tools, as the skill `draw` of MCP's
+[skills extension](https://modelcontextprotocol.io/extensions/skills/overview): `SKILL.md`, the
+loop of a drawing with `render` and `execute`, and `references/GUIDE.md`, the guide this package
+ships. A harness that loads skills from MCP servers offers it beside its own; Claude Code names it
+`tsdraft:draw` when the server is added as `tsdraft`. The extension needs MCP 2026-07-28, which
+has no `initialize`, and the server speaks it beside 2025-11-25, 2025-06-18 and 2024-11-05. A
+client that speaks an older version reads the same two files as resources, at
+`skill://draw/SKILL.md` and `skill://draw/references/GUIDE.md`.
 
 ## Agent feedback
 
@@ -535,7 +569,9 @@ handle's entity draws. Any other drawing file has no `edit`, and `outputs.change
 In `tsdraft dev`, `session` changes each time the server starts, and `pending` is the number of
 the build that is queued or running, or `null` when the state is the latest.
 
-## The loop
+## The loop without MCP
+
+This is the loop from the shell, with `tsdraft dev`. Through MCP, the guide's loop is shorter.
 
 1. Note `build` and `session` from the last state you read.
 2. Edit the drawing file, or any file it imports.
@@ -668,9 +704,10 @@ takes, in order:
 
 ## Writing an edited copy
 
-`tsdraft write <edit file>... [--out <dir>] [--root <dir>] [--reader <package>]` makes the edited
-copy of the file each edit file names, runs the checks of every job on it, and writes it only
-when they pass. The last check draws each sheet whose picture the job changes as a PNG and a PDF
+`tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>] [--reader <package>]` makes
+the edited copy of the file each edit file names, runs the checks of every job on it, and writes it
+only when they pass. With `--in-place` it writes into the firm's file itself, keeping the file it
+replaces as `<name>.bak`, and writes every file of the job or none. The last check draws each sheet whose picture the job changes as a PNG and a PDF
 beside the copies, and lists them in the check's `sheets`. [Editing a firm's drawing](editing.md#tsdraft-write) says how, and gives its
 limits. It finds the editor of a file of another format in the package that reads it, by the
 rules below, where that package names an editor too.

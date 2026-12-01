@@ -89,6 +89,16 @@ function firstOf(groups: readonly HeldGroup[], code: number): string | undefined
 }
 
 /** The handle of the entry `name` of the dictionary of record `i`, or undefined. */
+/** True when the record's extension dictionary holds its scale contexts: it is annotative. */
+function hasContexts(r: Records, i: number): boolean {
+  const groups = r.groups(i);
+  const at = groups.findIndex((g) => g.code === 102 && g.value.trim() === "{ACAD_XDICTIONARY");
+  const h = at >= 0 ? groups[at + 1]?.value.trim() : undefined;
+  const x = h === undefined ? undefined : r.byHandle.get(canonicalHandle(h));
+
+  return x !== undefined && dictionaryEntry(r, x, "AcDbContextDataManager") !== undefined;
+}
+
 function dictionaryEntry(r: Records, i: number, name: string): string | undefined {
   const groups = r.groups(i);
 
@@ -308,7 +318,7 @@ export function recordEdits(
       return;
     const into = s.kind === "erase" ? erased : moved;
 
-    transforms[statement] = transformOf(s);
+    transforms[statement] = transformOf(s, read);
 
     const take = (i: number): void => {
       const own = doc.handle(i);
@@ -478,6 +488,11 @@ export function recordEdits(
     const owner = r.kind(i) === "VERTEX" ? doc.owner(i) : undefined;
     const polyline = owner === undefined ? undefined : r.byHandle.get(canonicalHandle(owner));
 
+    if (transforms[statement]!.mirror !== undefined && hasContexts(r, i))
+      throw new EditError(
+        `${handleOf(r, i)} is annotative, and no mirror is made of its scale contexts`,
+        statement,
+      );
     let made: ReturnType<typeof moveRecord>;
 
     try {
@@ -741,10 +756,10 @@ function repointedAt(
   const one = (made: Splice[] | string): Map<number, Splice[]> =>
     isString(made) ? fail(made) : new Map([[i, made]]);
 
-  if (kind === "SOLID" && s.kind === "stretch" && facingOf(groups) !== 1)
-    return fail("the SOLID is not seen from above, +Z");
+  if ((kind === "SOLID" || kind === "TRACE") && s.kind === "stretch" && facingOf(groups) !== 1)
+    return fail(`the ${kind} is not seen from above, +Z`);
 
-  if ((kind === "LINE" || kind === "SOLID") && s.kind === "stretch")
+  if ((kind === "LINE" || kind === "SOLID" || kind === "TRACE") && s.kind === "stretch")
     return one(moveRecord(kind, groups, stretchApplied(s.window, s.by)));
 
   if (kind === "LWPOLYLINE" && entity.kind === "polyline")

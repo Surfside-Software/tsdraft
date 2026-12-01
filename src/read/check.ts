@@ -12,6 +12,8 @@ type Type =
   | "point"
   /** A point in space: three finite numbers. */
   | "point3"
+  /** Two points, such as an OLE frame's corners. */
+  | "corners"
   | "count"
   /** An entity's opacity: a whole number from 0 to 255, or `"ByBlock"`. */
   | "alpha"
@@ -19,7 +21,7 @@ type Type =
   | { readonly fields: Fields }
   | { readonly list: Type }
   | { readonly map: Type }
-  | { readonly oneOf: readonly (string | false)[] }
+  | { readonly oneOf: readonly (string | boolean)[] }
   /** The fields of one of these, named in a message as `named`. */
   | { readonly either: readonly Fields[]; readonly named: string };
 
@@ -405,7 +407,13 @@ const ENTITY: EntityFields = {
     arrowhead: "boolean",
     "note?": "string",
   },
-  solid: { ...BASE, kind: { oneOf: ["solid"] }, points: { list: "point" } },
+  solid: {
+    ...BASE,
+    kind: { oneOf: ["solid"] },
+    points: { list: "point" },
+    "trace?": { oneOf: [true] },
+  },
+  "ole-frame": { ...BASE, kind: { oneOf: ["ole-frame"] }, corners: "corners" },
   image: {
     ...BASE,
     kind: { oneOf: ["image"] },
@@ -450,7 +458,12 @@ const ENTITY: EntityFields = {
     "associative?": "boolean",
     loops: {
       list: {
-        fields: { points: { list: "point" }, "bulges?": { list: "number" }, flags: "number" },
+        fields: {
+          points: { list: "point" },
+          "bulges?": { list: "number" },
+          flags: "number",
+          "boundaries?": strings,
+        },
       },
     },
     "patternType?": "number",
@@ -523,7 +536,7 @@ const SPACE: Fields = {
   "drawOrder?": strings,
   "unread?": {
     list: {
-      fields: { handle: "string", kind: "string", layer: "string", "box?": { list: "point" } },
+      fields: { handle: "string", kind: "string", layer: "string" },
     },
   },
 };
@@ -678,6 +691,7 @@ const DRAWING_READ: Fields = {
         name: "string",
         base: "point",
         anonymous: "boolean",
+        "stateOf?": "string",
         attributeDefinitions: {
           list: {
             fields: {
@@ -907,6 +921,15 @@ export function checkDrawingRead(value: unknown): string[] {
         return;
       }
 
+      case "corners": {
+        const pair = plainList(v, 2);
+
+        if (pair === undefined || pair.length !== 2) say(at, "must be two points");
+        else pair.forEach((p, i) => check(p, "point", `${at}[${i}]`));
+
+        return;
+      }
+
       case "point": {
         const xy = plainList(v);
 
@@ -925,7 +948,7 @@ export function checkDrawingRead(value: unknown): string[] {
     if ("oneOf" in type) {
       const given: unknown = v;
 
-      if ((!isString(given) && given !== false) || !type.oneOf.includes(given)) {
+      if ((!isString(given) && !isBoolean(given)) || !type.oneOf.includes(given)) {
         say(at, `must be ${type.oneOf.map(shown).join(" or ")}`);
       }
     } else if ("list" in type) {

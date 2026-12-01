@@ -1,6 +1,6 @@
 {
   "name": "tsdraft",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "2D CAD drawings as TypeScript: write the drawing in code, export DXF, plot sheets to PDF, read DXF, and preview it live with the tsdraft command.",
   "keywords": [
     "2d",
@@ -29,6 +29,7 @@
     "cli/dist",
     "cli/assets",
     "GUIDE.md",
+    "docs/*.md",
     "CHANGELOG.md",
     "standard.json",
     "standard.schema.json"

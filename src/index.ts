@@ -610,6 +610,22 @@ export {
 } from "./edit/schedule.ts";
 
 export {
+  rectangleRoute,
+  type CloudAround,
+  type CloudPlacement,
+  type CloudRoute,
+  type CloudTarget,
+  type DeltaAt,
+  type DeltaPlacement,
+  type EditRevision,
+  type Revision,
+  type RevisionCloud,
+  type RevisionField,
+  type RevisionRecord,
+  type RevisionRowWhere,
+} from "./edit/revision.ts";
+
+export {
   drawnRecords,
   planAdditions,
   planRecord,
@@ -637,7 +653,17 @@ export {
 
 export { MARK_FORMAT, markGroups, markHash, markUnchanged, type Marks } from "./edit/marks.ts";
 
-export { editedRead, fileKind } from "./edit/edited.ts";
+export { copyPlanOf, editedRead, fileKind } from "./edit/edited.ts";
+
+export {
+  copies,
+  copyKey,
+  copyPlan,
+  isContext,
+  Refusals,
+  type CopiedEntity,
+  type CopyPlan,
+} from "./edit/copy.ts";
 
 export {
   changesPicture,
@@ -663,6 +689,13 @@ export {
 export { changedParagraph, placedText, paragraphReads } from "./edit/text-change.ts";
 
 export {
+  MOST_NOTE,
+  MOST_NOTE_LINE,
+  notePlacement,
+  type NotePlacement,
+} from "./edit/note-change.ts";
+
+export {
   editReach,
   indexRead,
   reachOf,
@@ -672,7 +705,15 @@ export {
   type ReadIndex,
 } from "./edit/reach.ts";
 
-export { applied, type Applied } from "./edit/transform.ts";
+export { applied, seenFromBelow, type Applied, type Ink, type Mirror } from "./edit/transform.ts";
+
+export {
+  mirroredAttachment,
+  mirroredText,
+  reverses,
+  type MirroredText,
+  type TextToMirror,
+} from "./edit/mirror.ts";
 
 export { ReadError } from "./read/groups.ts";
 

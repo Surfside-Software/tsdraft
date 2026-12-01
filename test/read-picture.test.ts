@@ -148,14 +148,14 @@ test("the notes count what a read keeps and the picture cannot draw as the file 
     textStyles: read.textStyles.map((s) =>
       s.name === "Standard" ? { ...s, font: "romans2.shx" } : s,
     ),
-    model: { ...read.model, other: { OLE2FRAME: 2 } },
+    model: { ...read.model, other: { AEC_WALL: 2 } },
   };
 
   const { notes } = readPicture(firm);
   assert.deepEqual(notes.fonts, [
     { style: "Standard", font: "romans2.shx", drawnIn: "romans.shx" },
   ]);
-  assert.equal(notes.notDrawn["OLE2FRAME"], 2);
+  assert.equal(notes.notDrawn["AEC_WALL"], 2);
 });
 
 test("a value that is not a read is refused with a RangeError", () => {

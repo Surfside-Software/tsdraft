@@ -5,10 +5,12 @@ import { isString } from "../guards.ts";
 import type { DxfDocument } from "../read/document.ts";
 import type { DrawingRead, ReadAttribute, ReadEntity } from "../read/model.ts";
 import { changedEntity, changedViewport, layerNamed, linetypeNamed } from "./changed.ts";
+import { notePlacement } from "./note-change.ts";
 import {
   boxSplices,
   headerSplice,
   layerSplices,
+  noteSplices,
   penSplices,
   penValues,
   textSplices,
@@ -197,7 +199,30 @@ export function changeSplices(r: ChangeRecords, edit: Edit, read: DrawingRead): 
           if (r.kind(k) !== "ATTRIB") add(k, penSplices(r.groups(k), pen), statement, h);
       const place = textPlace(kind);
 
-      if (c.text !== undefined || c.height !== undefined || c.width !== undefined) {
+      const note = c.text !== undefined || c.height !== undefined || c.width !== undefined;
+
+      if (note && before.kind === "multileader" && after.kind === "multileader") {
+        if (kind !== "MULTILEADER")
+          throw new EditError(`${h} is a ${kind}, which holds no note`, statement);
+
+        if (extensionOf(r, i, "AcDbContextDataManager") !== undefined)
+          throw new EditError(`${h} is annotative, with a note for each scale`, statement);
+
+        if (c.text !== undefined) fields(i, c.text, statement, h);
+        const placed = notePlacement(before, after, read);
+
+        add(
+          i,
+          noteSplices(r.groups(i), {
+            ...(after.text !== before.text && { text: after.text }),
+            ...(c.height !== undefined && { height: after.textHeight }),
+            ...(c.width !== undefined && { width: after.width }),
+            ...(!isString(placed) && { location: after.textAt, baseShift: placed.baseShift }),
+          }),
+          statement,
+          h,
+        );
+      } else if (note) {
         if (place === undefined)
           throw new EditError(`${h} is a ${kind}, which holds no text`, statement);
 
@@ -207,7 +232,8 @@ export function changeSplices(r: ChangeRecords, edit: Edit, read: DrawingRead): 
         add(i, textSplices(r.groups(i), place, textValues(before, after, c.text, c)), statement, h);
       }
 
-      if (c.boxHeight !== undefined) {
+      // A change of the note fits its box itself.
+      if (c.boxHeight !== undefined && !note) {
         if (kind !== "MULTILEADER")
           throw new EditError(`${h} is a ${kind}, which holds no note box`, statement);
 

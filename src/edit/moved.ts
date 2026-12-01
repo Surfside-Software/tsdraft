@@ -9,6 +9,7 @@ import type {
   ReadTextPlacement,
   ReadViewport,
 } from "../read/model.ts";
+import { mirroredEntity } from "./mirror.ts";
 import { knotScale, type Applied } from "./transform.ts";
 
 /** An angle in degrees from 0 up to 360. */
@@ -91,6 +92,8 @@ export const NOT_MOVED: ReadonlySet<ReadEntity["kind"]> = new Set(["3dsolid", "r
 /** The entity as the transform leaves it, or the entity itself for an identity. */
 export function movedEntity(e: ReadEntity, t: Applied): ReadEntity {
   if (t.identity) return e;
+
+  if (t.mirror !== undefined) return mirroredEntity(e, t);
 
   switch (e.kind) {
     case "line":
@@ -255,6 +258,8 @@ export function movedEntity(e: ReadEntity, t: Applied): ReadEntity {
     case "solid":
     case "wipeout":
       return { ...e, points: points(e.points, t) };
+    case "ole-frame":
+      return { ...e, corners: [t.point(e.corners[0]), t.point(e.corners[1])] };
     case "image":
       return {
         ...e,

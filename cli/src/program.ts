@@ -1,8 +1,17 @@
 // Runs one program for `tsdraft mcp`'s `execute`, in a process of its own that the server starts
 // and ends: a program that loops or throws takes nothing else with it, and what one leaves in a
 // global never reaches the next. The program is the body of an async function, in JavaScript.
-// `render` and `shows` cross to the server, which builds and reads; everything else runs here.
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+// `render`, `shows` and `check` cross to the server, which builds, reads and runs the compiler;
+// everything else runs here.
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+  writeFileSync,
+} from "node:fs";
 import { resolve } from "node:path";
 import vm from "node:vm";
 import { Worker } from "node:worker_threads";
@@ -26,10 +35,10 @@ export interface ProgramRequest {
   readonly code: string;
 }
 
-/** What `render` gives a program, its BuildState, or `shows`, its JSON. */
+/** What `render` gives a program, its BuildState, or `shows` or `check`, its JSON. */
 export type CallValue = BuildState | Json;
 
-/** The server's answer to a call of `render` or `shows`. */
+/** The server's answer to a call of `render`, `shows` or `check`. */
 export interface ProgramAnswer {
   readonly type: "answer";
   readonly id: number;
@@ -41,11 +50,14 @@ export interface ProgramAnswer {
   readonly message?: string;
 }
 
+export type CallName = "render" | "shows" | "check";
+
 export interface ProgramCall {
   readonly type: "call";
   readonly id: number;
-  readonly name: "render" | "shows";
-  readonly file: string;
+  readonly name: CallName;
+  /** The file of a render or a read. `check` takes none. */
+  readonly file?: string;
   /** The options as the program gave them, for the server to check. */
   readonly options: unknown;
 }
@@ -72,6 +84,9 @@ export interface ProgramError {
 }
 
 const FILENAME = "program.js";
+
+/** The server's folder, which this process starts in, before a program can change its own. */
+const SERVER_FOLDER = process.cwd();
 
 // The streams' own writes, kept before a program runs, since one may replace them.
 const writeOut = process.stdout.write.bind(process.stdout);
@@ -111,17 +126,16 @@ if (process.send) {
   const images: string[] = [];
   let calls = 0;
 
-  const call = async (
-    name: "render" | "shows",
-    file: unknown,
-    options: unknown,
-  ): Promise<CallValue> => {
-    if (!isString(file)) throw new TypeError(`${name}'s first argument is the path of a file`);
+  const call = async (name: CallName, file: unknown, options: unknown): Promise<CallValue> => {
+    if (name !== "check" && !isString(file)) {
+      throw new TypeError(`${name}'s first argument is the path of a file`);
+    }
+
     const id = ++calls;
 
     const answer = await new Promise<ProgramAnswer>((done) => {
       pending.set(id, done);
-      send({ type: "call", id, name, file, options: options ?? {} });
+      send({ type: "call", id, name, ...(isString(file) && { file }), options: options ?? {} });
     });
 
     if (answer.value === undefined) throw new Error(answer.message ?? `${name} failed`);
@@ -135,6 +149,8 @@ if (process.send) {
   const api = {
     render: async (file: unknown, options?: unknown) => call("render", file, options),
     shows: async (file: unknown, options?: unknown) => call("shows", file, options),
+    check: async () => call("check", undefined, {}),
+    edit,
     show: (picture: unknown): string => {
       const path = isString(picture)
         ? picture
@@ -151,7 +167,7 @@ if (process.send) {
       }
 
       // Read now: a render after this one may write over the file or take it away.
-      images.push(readPng(resolve(path)).toString("base64"));
+      images.push(readPng(resolve(SERVER_FOLDER, path)).toString("base64"));
 
       return path;
     },
@@ -169,8 +185,12 @@ if (process.send) {
     let program: unknown;
 
     try {
-      // The program's own lines keep their numbers: the wrapper's first line is line 0.
-      const script = new vm.Script(`(async (${Object.keys(api).join(", ")}) => {\n${code}\n})`, {
+      // The program's own lines keep their numbers: the wrapper's first line is line 0. The
+      // helpers are an outer function's parameters, so that a name the program declares, such as
+      // `check`, hides the helper, and its body is a function's own, so "use strict" holds.
+      const names = Object.keys(api).join(", ");
+
+      const script = new vm.Script(`((${names}) => async () => {\n${code}\n})`, {
         filename: FILENAME,
         lineOffset: -1,
         importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
@@ -185,7 +205,7 @@ if (process.send) {
 
     try {
       if (!isProgram(program)) throw new TypeError("The program did not compile to a function");
-      value = await program(...Object.values(api));
+      value = await program(...Object.values(api))();
     } catch (error) {
       return { type: "done", error: located("Uncaught", error), images };
     }
@@ -241,6 +261,42 @@ if (process.send) {
   send({ type: "ready" });
 }
 
+/**
+ * Puts `replace` in the place of `find` in a text file, as an agent's own edit tool does: `find`
+ * must be there exactly once, so an edit never lands somewhere unmeant, or nowhere without a word.
+ */
+function edit(change: unknown): string {
+  const file = isObject(change) && "file" in change ? change.file : null;
+  const find = isObject(change) && "find" in change ? change.find : null;
+  const replace = isObject(change) && "replace" in change ? change.replace : null;
+
+  if (!isString(file) || !isString(find) || !isString(replace)) {
+    throw new TypeError(
+      "edit takes { file, find, replace }: a file's path, the text to find and the text to put in its place",
+    );
+  }
+
+  if (find === "") throw new TypeError("edit takes text to find, and was given none");
+  // From the server's folder, as `render` and `check` take paths, whatever the program's own.
+  const path = resolve(SERVER_FOLDER, file);
+  const text = readFileSync(path, "utf8");
+  const at = text.indexOf(find);
+  const what = JSON.stringify(find.length > 80 ? `${find.slice(0, 80)}…` : find);
+
+  if (at === -1) throw new Error(`edit found no ${what} in ${file}`);
+
+  // From the next character, so that a second place that overlaps the first counts.
+  if (text.indexOf(find, at + 1) !== -1) {
+    throw new Error(
+      `edit found ${what} more than once in ${file}: give more of the text around the one to change, so that it is found once`,
+    );
+  }
+
+  writeFileSync(path, text.slice(0, at) + replace + text.slice(at + find.length));
+
+  return file;
+}
+
 /** The bytes of a PNG file, or why `show` cannot take it. */
 function readPng(path: string): Buffer {
   // Without waiting on a pipe or a device that would hold the open.
@@ -286,7 +342,8 @@ function answerOf(id: number, fields: ReadonlyMap<string, unknown>): ProgramAnsw
   return {
     type: "answer",
     id,
-    ...(value !== undefined && { value: jsonOf(value) }),
+    // SAFETY: the server sends a BuildState, or the JSON of `shows` or `check`, as `value`.
+    ...(value !== undefined && { value: value as CallValue }),
     ...(isString(message) && { message }),
     // SAFETY: the server makes a brief with `brief` alone, and sends it whole.
     ...(isObject(made) && { brief: made as Brief }),
@@ -294,19 +351,14 @@ function answerOf(id: number, fields: ReadonlyMap<string, unknown>): ProgramAnsw
 }
 
 /**
- * The async function a program compiles to. It should return what JSON holds; `run` writes what
- * it returns with `JSON.stringify`, which refuses anything else with a `NotJSON` error.
+ * What a program compiles to: a function of the helpers that gives the program, an async
+ * function. It should return what JSON holds; `run` writes what it returns with
+ * `JSON.stringify`, which refuses anything else with a `NotJSON` error.
  */
-type Program = (...api: readonly unknown[]) => Promise<Json | undefined>;
+type Program = (...api: readonly unknown[]) => () => Promise<Json | undefined>;
 
 function isProgram(value: unknown): value is Program {
   return typeof value === "function";
-}
-
-/** A value that came through the channel: what the server sent as a `CallValue`. */
-function jsonOf(value: unknown): CallValue {
-  // SAFETY: the server sends a BuildState or the JSON of `shows`, and nothing else, as `value`.
-  return value as CallValue;
 }
 
 /** The kind and message of an error, with where in the program it was thrown when its stack says. */

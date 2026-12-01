@@ -4,11 +4,14 @@ An edit changes a drawing file a firm already has, and keeps the rest of it as t
 It names the file by its path and by the SHA-256 of the bytes it was planned on, so it is never
 made on other bytes, and it is written to an edited copy, never over the firm's file.
 
-This version erases, moves, changes, stretches, sets a polyline's vertices, adds, and adds a row to
-a schedule: `e.erase(...handles)`, `e.move(handles, transform)`, `e.change(handle, changes)`,
+This version erases, moves, copies, mirrors, changes, stretches, sets a polyline's vertices, adds,
+and adds a row to a schedule: `e.erase(...handles)`, `e.move(handles, transform)`,
+`e.copy(handles, transform)`, `e.mirror(handles, line)`,
+`e.change(handle, changes)`,
 `e.layer(name, changes)`, `e.viewport(handle, changes)`, `e.stretch(handles, { window, by })`,
-`e.vertices(handle, { points, bulges })`, `e.model(draw)`, `e.layout(name, draw)` and
-`e.row(schedule, row)`. Later versions build on this footing.
+`e.vertices(handle, { points, bulges })`, `e.model(draw)`, `e.layout(name, draw)`,
+`e.row(schedule, row)`, and a revision's clouds, delta and row: `e.revision(record)`,
+`e.cloud(around, options)` and `e.delta(at, options)`. Later versions build on this footing.
 
 ## The edit file
 
@@ -62,30 +65,160 @@ table's picture, kept where another record names its block too, its extension di
 image's reactor and a text's fields. Each reference
 to what goes is taken out: from a group's list, which is kept when it is left empty, from a sort
 table, from another object's reactors, from a block's list of its inserts and from the list of
-fields. An `OLE2FRAME` a space's `unread` lists may be erased, and nothing else of a kind the
-reader does not read.
+fields. An `OLE2FRAME` a space's `unread` lists, whose data CAD programs would refuse or could not
+place, may be erased, and nothing else of a kind the reader does not read.
 
 `e.move(handles, transform)` scales each entity by `scale` and turns it by `rotate` degrees
 counterclockwise, both about `about`, then moves it by `by`. A turn or a scale names `about`. Every
 point, angle and size of the entity moves: an insert with its attributes, a 2D polyline with its
 vertices, a dimension with its picture, moved only, a multileader, a hatch with its loops and its pattern, an
-image and a wipeout with their vectors, and a viewport on its paper, moved only, with the entity
-that clips it. An entity of a named block the file inserts once is erased or moved in its block's
+image and a wipeout with their vectors, an OLE frame by the corners its data holds and its groups
+10 and 11, moved and scaled only, as CAD programs keep one upright, and a viewport on its paper,
+moved only, with the entity that clips it. An entity of a named block the file inserts once is erased or moved in its block's
 definition, in the block's coordinates, with the warning `edit-block-definition`.
 
 `lintEdit(edit, read)` gives the refusals the read can tell, and never throws: a handle two
-statements reach, one the read does not hold or keeps outside `only`, a move of one out of what
-`only` keeps, `edit-only`, an attribute or a picture's
+statements reach, one the read does not hold or keeps outside `only`, a move of one, or a change
+that takes one, out of what `only` keeps, `edit-only`, an attribute or a picture's
 entity named alone, an entity of a block inserted more than once, of an anonymous block or of an
 xref, by its name in any case or a name with `|`, or of a block whose inserts a read in part does not
 all list, a move of a dimension whose picture block is not its alone, a 3D solid, a region or a body, a turn or a scale of a dimension, since the leading CAD
-app draws its picture again, a scale of a table or of paragraph text whose codes set a height of its own, a turn or a
+app draws its picture again, a turn of an OLE frame, which the app keeps upright, a scale of a table or of paragraph text whose codes set a height of its own, a turn or a
 scale of an old leader with its note,
 an old leader and its note apart, and a turn or a scale of a viewport. An entity on a locked layer is erased or moved with the
 warning `edit-locked-layer`. The writers refuse besides what only the file's records tell: a move
 of what an associative dimension or hatch names, or of the dimension or hatch, apart from the
 other; an erasure of what an associative dimension names, the dimension kept; a reference to what
 goes that no rule takes out; a dynamic block's definition; and a handle the file holds twice.
+
+## Copy
+
+```ts
+// The sheet's design as it is, kept beside it before the client's revisions.
+e.copy(["4360A", "4360C", "4368F"], { by: [2400, 0] });
+```
+
+`e.copy(handles, transform)` leaves each entity where it is and adds a copy of it, transformed as
+`e.move` would transform it, as the leading CAD app's `COPY` makes one. A copy takes with it what
+the entity owns: an insert's attributes, a 2D polyline's vertices, each with its `SEQEND`, its
+extension dictionary and every record that owns, and a dimension's picture, as a block of its own,
+`*D` with the next number the file does not hold. It goes last in the entity's space, model space or
+a layout's paper, and a copy of an insert joins its block's list of inserts.
+
+A copy of an insert of an anonymous block, `*U` and a number, shows a copy of that block, with the
+next `*U` number, and of each such block it inserts; their copies insert one another. Each copy
+makes its blocks anew, so two copies of inserts of one block show two blocks, and a block's copy
+lists its own insert alone among its inserts. A block's copy whose source holds a sort table holds
+one too, which draws the copies in the order the source draws its entities. An associative
+array is such an insert, and the leading CAD app's `COPY` makes its blocks anew the same way, so
+the copy keeps its picture when the array changes. The copy holds no association: it is an insert
+of a block of its own, which no array changes.
+
+A copy refers to what the same statement copies by that one's copy, and to anything else, a layer,
+a style, a block, as the entity does. A reactor that names a record outside the copy is left out,
+so a copy joins no group. An associative hatch is copied associative only where the same statement
+copies every entity its loops are made from, which the read names in each loop's `boundaries`;
+otherwise its copy is a hatch of none, which the copies of its boundaries no longer name. A
+dimension or a multileader is copied with no association with what it measures or points at, as
+the leading CAD app copies one without that, even where the same statement copies all of it. Extended data is copied
+as it is, but for the mark of an addition: a copy is not what an edit added.
+
+Each record a copy makes takes the next handle from the file's `$HANDSEED`, in a fixed order:
+statement by statement, each handle in the order it names them, the copy, then its attributes,
+then its picture's block and its entities, then each anonymous block it shows and their entities,
+in the order of the file's blocks, as the read shows them; a block's attribute definitions come
+after its entities and their attributes. An edit's additions take theirs after
+those. What a copy takes that a read does not show, a `SEQEND`, a 2D polyline's vertices, an
+extension dictionary and what it owns, a block's `BLOCK` and `ENDBLK`, takes its handles last,
+after the additions and the edit's record. So `editedRead` gives each copy the handle both writers
+give it; its `header.handseed` is past the handles the read shows, and the file's own seed is past
+those it does not show too. A handle past `FFFFFFFFFFFFFFFF` is refused.
+
+`lintEdit` refuses, with `edit-copy`, a copy of an entity of a block's definition, a viewport, an
+image, an underlay, a table, a text whose field the read lists, an insert whose attribute shows
+one, an insert that shows a block whose `stateOf` the read gives, a dynamic block's state, or one
+that inserts such a block, since its copy would keep the dynamic block's data, an insert whose copy
+would make more than 1,000 anonymous blocks anew, and one whose copy would take the anonymous blocks
+the edit's copies make anew past 10,000, counted statement by statement and each handle in the
+order it names them, where a copy refused counts for none; with `edit-part`, a dimension whose picture block another record names too; with
+`edit-twice`, a handle a copy names twice, one the edit also erases, moves, stretches, sets the
+vertices of or changes, and an addition of an earlier edit of the same name, which the edit
+replaces; with `edit-unread-object`, an entity of a kind the reader does not read; and whatever a
+move of the same entity refuses: a 3D solid, a turn or a scale of a dimension, a turn of an OLE
+frame, a scale of an old leader with its note, an old leader and its note apart,
+`edit-leader-note`, and a copy out of what a read with `only` keeps, `edit-only`. The writers refuse
+besides what only the file's records tell, every one of a statement's at once: a record that holds a
+field, an annotative entity, whose scale contexts no copy is made of, an entity an associative
+network holds, but for an insert whose anonymous blocks the copy makes anew, in a format whose
+records are decoded, one that does not decode, and in DXF, a copy whose block's sort table would
+leave the file more sort tables or sort entries than a read keeps.
+
+## Mirror
+
+```ts
+// The door at 4371C hung on its other side, then swung out of the room: its wall runs along X.
+e.mirror(
+  ["4371C"],
+  [
+    [1204.5, 880],
+    [1204.5, 881],
+  ],
+);
+e.mirror(
+  ["4372A"],
+  [
+    [1180, 902.25],
+    [1181, 902.25],
+  ],
+);
+// A plan's restroom drawn again as its mirror beside it, the source kept.
+e.copy(["4380B", "4380C", "4380D"], {
+  mirror: [
+    [1300, 0],
+    [1300, 1],
+  ],
+});
+```
+
+`e.mirror(handles, line)` mirrors each entity in place across the line through the two points of
+`line`, as the leading CAD app's `MIRROR` does with `MIRRTEXT` 0 and its source erased, but each
+entity keeps its handle, and an insert keeps its attributes', so a dimension, a group or a later
+edit that names it still finds it. It is a move whose transform is `{ mirror: line }`; a copy whose
+transform is `{ mirror: line }` keeps the source and adds the mirror, as `MIRROR` keeps it. A
+transform that mirrors takes `by` too, a move after the mirror, and no `about`, `rotate` or
+`scale`; a line of two points too close to give one is refused.
+
+- An insert takes its X scale the other way and the turn of its mirror, as the leading CAD app
+  writes one: a door's hand or swing changes, and its block, its attributes and their values stay.
+  An insert of a dynamic block keeps its block, the anonymous `*U` block of a state it shows, its
+  extension dictionary and the dynamic block's data as they are, so the state and its grips stay
+  the insert's. One already mirrored, with a negative X scale, is mirrored back.
+- A text and an attribute stay readable. A text is placed where its ink lands mirrored: turned
+  about the end of its baseline where the mirror sends its direction the other way along X, or
+  along Y for one that runs up or down, and over its baseline otherwise. A text justified right on
+  its baseline, aligned or fitted, turned about the end of its baseline, takes its two points the
+  other way round. Its justification, its style and whether it is drawn backward or upside down
+  are kept. Paragraph text keeps its point, and its attachment changes left for right, or top for
+  bottom.
+- A line, a light or a 2D polyline, its bulges turned the other way, a circle, an arc, its ends
+  swapped, an ellipse and its parameters, a spline, a point and a 2D solid or a trace are mirrored
+  point by point.
+
+The ink of a text is found from the widths of its font's characters. Along the baseline they give
+it in every font of `FONTS`; up and down, only in an SHX font: a TrueType font's characters are held
+no higher than a capital's top and no lower than the baseline. `lintEdit` warns with
+`edit-mirror-text` of a text, or an insert's attribute, whose place the widths do not give as the
+leading CAD app's `MIRROR` places it, such as one in a TrueType font turned over its baseline, or in
+a font tsdraft does not have: it may sit off by a small part of its height.
+
+`lintEdit` refuses, with `edit-mirror`, a mirror of what the leading CAD app's `MIRROR` lays out
+again, or of what no case of it shows yet: a dimension, a multileader, an old leader, a hatch,
+whose pattern `MIRRHATCH` 0 keeps, a wipeout, an image, an underlay, an OLE frame, a table, a
+viewport, an xref's insert, an insert with a clip, a slanted text, paragraph text in columns, an
+insert whose attribute is of paragraph text, and a justified text whose file stores no start and
+whose start the widths do not give; and whatever a move of the same entity refuses. The writers
+refuse besides an annotative entity, whose scale contexts no mirror is made of. An insert in rows
+and columns is not read, so no edit names it.
 
 ## Stretch and vertices
 
@@ -110,7 +243,7 @@ e.vertices("1035F0F", {
 `STRETCH` does by a crossing window. `window` is two opposite corners, and a point on its edge is
 inside. What the window holds of an entity it does not name stays as it is.
 
-- A line, a light or a 2D polyline and a 2D solid: each point inside moves by `by`. A side of a
+- A line, a light or a 2D polyline, a 2D solid and a trace: each point inside moves by `by`. A side of a
   polyline whose one end moves keeps its arc's height, so its bulge is worked out again. Widths
   stay.
 - An arc whose one end is inside: that end moves, and the arc keeps its height. Its ends are
@@ -128,7 +261,9 @@ inside. What the window holds of an entity it does not name stays as it is.
 
 A stretch refuses, with `edit-stretch`: a dimension with some of its points inside, whose picture
 would be drawn again; an arc whose middle is inside and one end is not; an ellipse, a spline, a
-multileader, an old leader, a table, an image, a wipeout and an underlay; a viewport; and a side
+multileader, an old leader, a table, an image, a wipeout and an underlay; an OLE frame, which the
+leading CAD app's `STRETCH` resizes from its upper-left corner whatever the window holds of it; a
+viewport; and a side
 of a polyline, a hatch's loop or a 2D solid that would come to nothing. The entity that clips a
 viewport moves only with its viewport, so a stretch or vertices of it is refused with
 `edit-part`. The writers refuse a stretch in part of what an associative dimension names, unless
@@ -204,6 +339,24 @@ and every format its text does not replace.
   as the note before and after, so the change shows in no picture and the changed sheets do not
   list it. A multileader with no note, an annotative one, which holds a box for each scale, and a
   note in columns are refused.
+- A multileader's note takes `text`, `height` and `width` as paragraph text does, and keeps its
+  style, font, leader lines, arrowheads, landing, attachments, mask and frame. A whole value for a
+  note underlined line by line starts with its `\L`, as a CAD program holds one. The note moves as
+  the leading CAD app moves a note it changes: a note on the right of its landing keeps its left
+  side and one on the left its right side, each moved up or down as its attachment needs for its
+  new lines, and a note above or below keeps its middle and the side its landing meets. A note with
+  no leader lines, as a firm's general notes often are, keeps its place. Its box
+  is fitted to its text, as `boxHeight: 0` fits it, and a new `height` becomes the multileader's own.
+  The picture a CAD program saved with the multileader for programs that cannot draw one would
+  show the old note, so it goes, and the program that opens the copy draws it again. Where the note's
+  font is not one tsdraft measures, or its value holds a code whose size tsdraft estimates, the copy
+  keeps the place the file stores, with the warning `edit-multileader`. A multileader whose content is a block,
+  with attributes or without, one with no note, one with landings on both sides of its note, and
+  one whose landing, and so its note, is turned are refused with `edit-multileader`; an annotative
+  one, a note in columns, a turned note with no leader lines and one whose line spacing is not 1,
+  which only the file's records tell, the writers refuse. A note
+  holds at most 65,534 characters, and a line of it at most 5,000: the leading CAD app stops
+  when it opens a note with a line of 5,500.
 - `attributes` changes an insert's attributes by tag, each as `text` is.
 - `layer`, `color` (1 to 255, 0 for ByBlock, 256 for ByLayer), `trueColor` (0xRRGGBB, with the
   nearest index beside it), `linetype` (one the file holds, `ByLayer` or `ByBlock`), `lineweight`
@@ -373,6 +526,90 @@ and part of an ellipse. A single-line text given a value keeps its underline and
 schedule's window holds at most 20,000 entities, 200,000 sides and 250,000 cells, and the space
 around it at most 10,000,000 points.
 
+## A revision: clouds, a delta and a row
+
+A revision of a firm's sheet marks what it changed with clouds, puts the firm's delta with the
+revision's number beside each, and adds the revision's row to the title block. `e.revision` declares
+the revision and returns its `cloud`, `delta` and `row`:
+
+```ts
+export default editDrawing({ file: "./M-101.dwg", sha256: "9c1f…", name: "rev-2" }, (e, read) => {
+  const rev = e.revision({
+    number: "2",
+    date: "12/01/26",
+    description: "MEP COORDINATION",
+    by: "AI",
+  });
+
+  e.change("4361E", { text: 'NEW RTU-2 ON 14" CURB' });
+  rev.delta({ cloud: rev.cloud(["4361E"]) });
+  rev.row({ layout: "M-101" });
+});
+```
+
+- `rev.cloud(around, options)`, or `e.cloud`, draws a cloud around entities by handle or around
+  `{ window: [corner, corner] }`. A sheet's cloud around what its viewport shows is drawn on the
+  layout's paper through the viewport's view, a twisted one too, around the part the viewport shows:
+  one cloud for each viewport, or the paper, that shows them apart. The sheet is the layout the
+  handles are on, the one layout that shows them, or `options.layout`; with two layouts that show
+  them it is refused until `layout` names one. `model: true` draws it in model space. A window is in
+  the space the cloud is drawn in, so it takes `layout` or `model: true`.
+- A cloud is drawn once the edit's function returns, around each entity as the edit leaves it:
+  where a move puts it, a changed text at its new length, and an erased entity where it was. The
+  sheet it goes on is found then too, so a line moved from what one sheet shows to what another
+  shows is clouded on the other, and a cloud around a moved viewport goes where it now is. A line,
+  an arc, a circle or a polyline is clouded around the part a viewport shows of it, so a diagonal
+  that crosses one corner is clouded in that corner.
+- `arc` and `offset` are as plotted: 3/8 in arcs 1/8 in outside what the cloud goes around, or
+  10 mm and 3 mm on a sheet in millimetres. A cloud in model space scales them by the view of the
+  first viewport that shows it, or else by `$DIMSCALE`. On a sheet the cloud stays inside what the
+  paper draws, its border among it, and one that would go around the whole sheet is refused.
+- The cloud is one closed polyline of arcs that each turn 110 degrees and bulge out, as the leading
+  CAD app's `REVCLOUD` draws one, on the revision layer. `route` takes the place of the rectangle a
+  cloud follows, so a later version can route it clear of text.
+- `rev.delta(at, options)`, or `e.delta`, inserts the firm's delta block with the revision's number
+  in its attribute, on the revision layer: at a point, with `layout` or `model: true`, or at
+  `{ cloud }`, just outside the upper right corner of a cloud the edit draws. Its scale is that of
+  the block's inserts already in the space, or else 1 on a sheet and the cloud's scale in model
+  space. A file with no delta block is refused, and tsdraft draws no stand-in.
+- `rev.row(where)` writes the revision's row in one of two forms. `{ grid: { window, layout } }` is
+  a grid of closed cells, as `e.row` reads one: the row goes into the drawn empty row below the last
+  filled one, its texts copied from the row above, or is added below the last filled one with
+  `e.row`. The columns are found from the headings, such as `NO.`, `DATE`, `DESCRIPTION` and `BY`,
+  or given as `columns`. A row holds text when any cell that spans it does, merged ones among
+  them. `{ titleBlock: handle }` or `{ layout }` is a title block whose attributes hold the rows,
+  such as `REV1`, `DATE1`, `DESC1` and `BY1`: the row after the last numbered one is set with
+  `e.change`, or the tags `tags` gives. A tag is a field's only from its start, as `REV`, `REV_NO`,
+  `DATE`, `REV_DATE`, `DESC`, `DESCRIPTION`, `BY` or `INITIALS` with the row's number, so
+  `NOTE1`, `SHEETNO1` and `ISSUE_DATE1` are none.
+- The revision layer is `record.layer`, or the layer named for revisions, such as `G-ANNO-REVS`,
+  that holds the file's own clouds, or the layer of its deltas, or else the one layer named for
+  revisions. A cloud on a layer not named for revisions is no proof, as a shrub is drawn the same
+  way. A file that keeps a layer for each revision takes the one whose number is the revision's.
+  A file read in part takes `record.layer`, since a part not read could hold a cloud or a delta
+  on another layer. The delta block is `record.delta.block`, or the block named for a delta or a
+  revision that holds an attribute; its attribute is `record.delta.tag`, its one attribute, or the
+  one named for a number from its start, such as `REV` or `DELTA`, and not `SHEET_NO`.
+
+An edit makes one revision. `lintEdit` warns, as `edit-revision-cloud`, of each entity a statement
+erases, moves, copies, changes, stretches or reshapes that no cloud of the revision encloses on a
+sheet that shows it, through each viewport and on the paper apart, or in its own space when no
+sheet does. A cloud on a layer the edit turns off, freezes or keeps from plotting encloses nothing. A moved or copied entity is judged
+where it goes, an erased one where it was, and any other both where it was and where it is. The
+statements of the revision's own row are not judged. The `Edit` records the revision as
+`revision: { number, statements }`.
+
+It refuses, with an `EditError`: a cloud, a delta or a row before `e.revision`, a second revision,
+a cloud around no handle, handles on two layouts, a handle the sheet does not show, a window with no
+area or no space, a cloud that would have too many arcs or go around the whole sheet, a revision
+layer or a delta block it cannot find or tell apart, a revision layer on a file read in part, the
+deltas on a layer apart from the one named for revisions, a delta's number or a row's field with
+two tags that could hold it, a grid whose rows grow up from its heading or whose heading has empty
+rows above it and none filled, a row below the last numbered one that holds text, as a
+description carried on may, a field whose cell spans more than its row or another field's
+column, a second row in one grid or title block, a title block whose revision rows are all
+filled, and an argument of the wrong shape.
+
 ## The preview
 
 `tsdraft render` and `tsdraft dev` take an edit file as they take a drawing file, and draw the file
@@ -384,7 +621,8 @@ sheet's `file`; where two of its sheets share a file name, each is named by its 
 gives it. A sheet's xrefs of model space are read by the areas its layouts show of them. A second picture, the
 picture of changes, draws every entity the edit does not reach faint, each it erases dashed in red
 where it was, each it moves, stretches or changes dashed in amber where it was and at full strength
-where it goes, and each it adds at full strength, of the file's own model space and layouts. A
+where it goes, and each it copies or adds at full strength, of the file's own model space and
+layouts. A
 change of a layer draws every picture again.
 `dev` toggles between the two with the Changes button or the C key, and serves the second at
 `/drawing.svg?changes=1`. The JSON's `edit` gives each statement with its call, its handles and
@@ -415,6 +653,11 @@ count raised, an object at the end of `OBJECTS`, named in its dictionary, and a 
 `CLASSES`. A new insert of the file's block joins the block's list of its inserts, and `$HANDSEED`
 is raised past every handle added.
 
+A copy writes each record it takes again, at its new handle, with the references the copy makes
+of it and the points, angles and sizes of its transform: an entity and what follows it at the end of
+its space, a block record it copies at the end of its table, with the table's count raised, its
+`BLOCK`, entities and `ENDBLK` at the end of `BLOCKS`, and an object at the end of `OBJECTS`.
+
 A record an erasure leaves out is left out with its line ends. A record a move changes keeps every
 group but the values of its points, angles and sizes, each written in the fewest digits that read
 back as the same number; one the file leaves out at its default, such as an insert's rotation, is
@@ -424,7 +667,13 @@ An editor of another format, such as DWG, is a package, as a reader is: it names
 its `package.json` under `"tsdraft": { "editors": { ".dwg": "./dist/edit.js" } }`, beside its
 reader, and the module exports `editor`, a `FileEditor`: its read with geometry, its edit, its
 structure check, its records by key and what each record links to, its owner and the handles it
-refers to. `dxfEditor` is the core's own. Its `read` gives a `DrawingRead` in the read format of the tsdraft it
+refers to. `dxfEditor` is the core's own. An editor numbers a copy's records from `copyPlan(read,
+edit, seed)`, which gives each copy as the read shows it and each record's handle by
+`copyKey(statement, handle, of?)`, where `of` is the handle of the insert a copy is of, for a record
+of an anonymous block that copy makes anew, a `*U` block's record and its attribute definitions
+among them; `copyPlanOf(read, edit)` is the same plan from the read's own seed.
+`isContext` tells the kind of a scale context, and `Refusals` gathers what an editor refuses of the
+copies into one `EditError`. Its `read` gives a `DrawingRead` in the read format of the tsdraft it
 runs with, `READ_FORMAT`, which is 1: the command takes a read in format 0 from a reader built for
 an older tsdraft, but uses an editor's read as it is.
 
@@ -435,13 +684,13 @@ leaves it, each against the source as it was, so a defect the firm's file alread
 a new one. The fifth, the changed sheets, draws the job's sheets with every copy in place, so
 `tsdraft write` runs it once every copy of the job is made:
 
-| Check          | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `read-back`    | The written file reads, with no more of `unread.malformed` than the source                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `structure`    | The structure check finds no defect the source does not hold. `own` counts the source's                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `before-after` | Every record the edit does not reach is the source's, byte for byte, in its place. A record is gone only where the edit erases it or what owns it, and changes only where the edit moves it or what owns it, takes references to what it erases out of it, or gains references to what it adds. A new record takes a handle from the source's `$HANDSEED` on, and the header changes in its seed alone. The written file reads as `editedRead` says, to nine digits. The copy is read with the blocks the edit adds, `addedBlocks`, kept apart (`ReadOptions.blocks`), so a file read in part reads them whole; one still past its limit is held to the edit's count of entities and listed in `notCompared` |
-| `lint`         | `lintEdit`'s errors, those of the additions among them                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `sheets`       | Each layout of the file, and of each sheet the edit names, whose picture the copies change, drawn as it plots with every copy of the job that passed the other checks in place of its source, as a PNG and a PDF, listed in `sheets`. A sheet it cannot draw fails it                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Check          | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read-back`    | The written file reads, with no more of `unread.malformed` than the source                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `structure`    | The structure check finds no defect the source does not hold. `own` counts the source's                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `before-after` | Every record the edit does not reach is the source's, byte for byte, in its place. A record is gone only where the edit erases it or what owns it, and changes only where the edit moves it or what owns it, takes references to what it erases out of it, or gains references to what it adds. A new record takes a handle from the source's `$HANDSEED` on, and the header changes in its seed alone. The written file reads as `editedRead` says, to nine digits, and counts no more objects of a kind the reader does not read than the source and the new records hold. The copy is read with the blocks the edit adds, `addedBlocks`, kept apart (`ReadOptions.blocks`), so a file read in part reads them whole; one still past its limit is held to the edit's count of entities and listed in `notCompared` |
+| `lint`         | `lintEdit`'s errors, those of the additions among them                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `sheets`       | Each layout of the file, and of each sheet the edit names, whose picture the copies change, drawn as it plots with every copy of the job that passed the other checks in place of its source, as a PNG and a PDF, listed in `sheets`. A sheet it cannot draw fails it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 `dxfStructure(bytes)` is the structure check of a DXF, as the leading CAD app's `AUDIT` would find a
 fault: every handle once and below `$HANDSEED`, every owner and pointer, groups 330 to 369, 390 to
@@ -453,8 +702,8 @@ defect, `unreadable`.
 
 ## `tsdraft write`
 
-`tsdraft write <edit file>... [--out <dir>] [--root <dir>]` makes the edited copy of each file the
-edit files name, as one job, and prints the job as JSON. For each edit file:
+`tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>]` makes the edited copy of
+each file the edit files name, as one job, and prints the job as JSON. For each edit file:
 
 1. It loads the edit file and finds the file it names.
 2. It looks for a lock beside the file: one named as it with `.dwl` or `.dwl2` for its extension,
@@ -487,7 +736,7 @@ edit files name, as one job, and prints the job as JSON. For each edit file:
 
 A copy that fails a check is not written, and its JSON says which check and why; one that fails
 one of the first four has its source drawn in its place, and its `sheets` check says it was not
-run. It never writes a source's own path or a sheet's, by any path to it, and refuses two edits of
+run. Without `--in-place` it never writes a source's own path or a sheet's, by any path to it. It refuses two edits of
 one file in one job. It keeps a record, `.tsdraft-write.json` in the out folder, of each copy and
 picture it wrote and its SHA-256, a picture with the sheet it is of, and replaces a file at a copy's or a picture's path only when the
 record names it with the bytes it holds: so a second run replaces its own copies, and never a file
@@ -495,7 +744,36 @@ it did not make or a copy a person changed. A picture no written copy lists is t
 is a recorded picture of a layout of the job's files that no longer changes. A machine with no PNG
 renderer writes nothing, and says so at once. It exits 0 when every copy was written and 2 when
 any was not. A `.dwg` needs an installed package that edits it, found as a
-reader is ([Which reader](command.md#which-reader)), or `--reader`.
+reader is ([Which reader](command.md#which-reader)), or `--reader`. A refusal of a source says
+which check made it in `refusedBy`: `sha256` for a file that changed after the edit was planned,
+and with `--in-place` also `lock`, `path` and `job`, below.
+
+### Writing into the firm's file: `--in-place`
+
+With `--in-place`, the edited file is written into the firm's file itself, and the firm's file is
+kept beside it as `<name>.bak`, as the leading CAD app keeps its last copy. The job writes every
+file or none:
+
+1. A lock beside a source refuses it before its edit runs, where without `--in-place` it is a
+   warning: `refusedBy` is `lock`.
+2. So does a path a rename would not write as the firm's file, `refusedBy` `path`: a link, which
+   the rename would replace and leave the file it leads to as it was; one of two or more names of
+   one file; a read-only file, or a folder that cannot be written; a `.bak` that is there and is no
+   file, or is another file of the job; and two edits that reach one file, or one `.bak`, as
+   `PLAN.dwg` and `PLAN.dxf` would, by different paths.
+3. Each edit runs and its copy is checked as above, in a temporary file in the source's own
+   folder, so the rename never leaves its file system.
+4. Once every file of the job has passed all five checks, each source's lock and then its SHA-256
+   are checked again. Then at once the source is renamed to its `.bak`, an older `.bak` removed
+   first, and the copy, with the source's mode, into its place. If that second rename fails, the
+   `.bak` is renamed back, and so is each file of the job already written.
+
+A file that fails a check, or is refused, leaves every source of the job as it was, and each other
+file's `refusedBy` is `job`. Each written file gives its `backup`, and `copy` is the source's own
+path. The pictures of the changed sheets still go to `--out`. A drafter who opens a file in the
+moment between the last check and the rename is not seen: no check on a shared folder closes that
+moment, and the `.bak` keeps the file they opened. The same edit file cannot run twice in place,
+since the file it was planned on is then the `.bak`.
 
 | Limit of one edit's process                   | Default |
 | --------------------------------------------- | ------- |

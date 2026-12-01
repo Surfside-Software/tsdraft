@@ -261,7 +261,7 @@ function fieldsFile(): string {
         [8, "NOTES"],
       ],
       [
-        [0, "OLE2FRAME"],
+        [0, "AEC_WALL"],
         [8, "NOTES"],
         [310, "00FF"],
       ],
@@ -321,13 +321,13 @@ test("readDXF keeps fields, the heights MTEXT sets, and counts what it does not 
   const [text] = read.model.census.texts;
   assert.deepEqual(text?.inlineHeights, [0.2, 0.30000000000000004]);
   assert.deepEqual(plain(JSON.stringify(read.model.census.layers.NOTES)), {
-    kinds: { MTEXT: 1, SPLINE: 1, OLE2FRAME: 1 },
+    kinds: { MTEXT: 1, SPLINE: 1, AEC_WALL: 1 },
     ownColor: 1,
     ownLinetype: 0,
     ownLineweight: 1,
     lineweights: { "35": 1 },
   });
-  assert.deepEqual(plain(JSON.stringify(read.unread.entities)), { OLE2FRAME: 1 });
+  assert.deepEqual(plain(JSON.stringify(read.unread.entities)), { AEC_WALL: 1 });
   assert.deepEqual(plain(JSON.stringify(read.unread.objects)), { ACAD_PROXY_OBJECT: 1 });
   // No text value of model space is kept.
   assert.ok(!JSON.stringify(read).includes("big"));

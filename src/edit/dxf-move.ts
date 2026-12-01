@@ -6,6 +6,9 @@ import type { Point } from "../drawing.ts";
 import { degrees360 } from "./moved.ts";
 import { numberAs, shortest, type HeldGroup, type Splice } from "./dxf-groups.ts";
 import { knotScale, type Applied } from "./transform.ts";
+import { oleDataOf } from "../read/ole.ts";
+import { MOST_TRANSFORM } from "./bound.ts";
+import { mirrorRecord } from "./dxf-mirror.ts";
 
 /**
  * What a group holds: a point in the world's coordinates or the entity's own (its X, with Y and Z
@@ -183,7 +186,12 @@ const OPTIONAL: ReadonlyMap<string, readonly Optional[]> = new Map(
 );
 
 /** The kinds a DXF move writes. */
-export const MOVED_KINDS: ReadonlySet<string> = new Set([...KINDS.keys(), "HATCH", "MULTILEADER"]);
+export const MOVED_KINDS: ReadonlySet<string> = new Set([
+  ...KINDS.keys(),
+  "HATCH",
+  "MULTILEADER",
+  "OLE2FRAME",
+]);
 
 /** The extrusion of a record, +1 for +Z, -1 for -Z, and 0 for any other. */
 export function facingOf(groups: readonly HeldGroup[]): 1 | -1 | 0 {
@@ -391,9 +399,13 @@ export function moveRecord(
   // A comment, 999, may sit between a point's X and its Y: the splices go by place, so it is left out.
   const groups = held.some((g) => g.code === 999) ? held.filter((g) => g.code !== 999) : held;
 
+  if (t.mirror !== undefined) return mirrorRecord(kind, groups, t, owner);
+
   if (kind === "HATCH") return moveHatch(groups, t);
 
   if (kind === "MULTILEADER") return moveMultileader(groups, t);
+
+  if (kind === "OLE2FRAME") return moveOleFrame(groups, t);
   const table = KINDS.get(kind);
 
   if (table === undefined) return `a ${kind} is not moved by this version of tsdraft`;
@@ -724,4 +736,60 @@ function blockMatrix(m: Mover, cells: readonly HeldGroup[]): void {
     set(4 + j, y);
     set(8 + j, m.t.size(a[8 + j]!));
   }
+}
+
+/**
+ * An OLE frame moved: the corners its data holds, in the groups 310 of its `AcDbOle2Frame`
+ * subclass, and its groups 10 and 11 made from the first and third, as the leading CAD app writes
+ * them.
+ */
+function moveOleFrame(groups: readonly HeldGroup[], t: Applied): Splice[] | string {
+  const held = oleDataOf(
+    groups.length,
+    (i) => groups[i]!.code,
+    (i) => groups[i]!.value,
+  );
+
+  if (held === undefined) return "the OLE frame's data is not one CAD programs place";
+
+  const corners = held.corners.map(([x, y, z]) => [...t.point([x!, y!]), t.size(z!)]);
+
+  // A reader leaves a frame unread past the bound, so the edit would write one it cannot read.
+  if (!corners.flat().every((n) => Math.abs(n) <= MOST_TRANSFORM))
+    return `the OLE frame's corners would pass ${MOST_TRANSFORM}, past which a read leaves a frame unread`;
+  const head = held.head.slice();
+  const view = new DataView(head.buffer);
+
+  corners.forEach((c, k) => c.forEach((n, a) => view.setFloat64(2 + 24 * k + 8 * a, n, true)));
+  let made = "";
+
+  for (const b of head) made += b.toString(16).padStart(2, "0");
+
+  if (!held.lower) made = made.toUpperCase();
+  const out: Splice[] = [];
+  let at = 0;
+
+  // The head may run over groups of any length, an empty one among them.
+  for (const i of held.data) {
+    if (at >= made.length) break;
+    const g = groups[i]!;
+    const take = Math.min(g.value.length, made.length - at);
+    const value = made.slice(at, at + take) + g.value.slice(take);
+
+    if (value !== g.value) out.push({ from: g.valueStart, to: g.valueEnd, text: value });
+    at += take;
+  }
+
+  for (const [code, k] of [
+    [10, 0],
+    [11, 2],
+  ] as const)
+    for (let a = 0; a < 3; a++) {
+      const i = held.place.get(code + 10 * a);
+
+      if (i !== undefined && Number(groups[i]!.value) !== corners[k]![a])
+        out.push(numberAs(groups[i]!, corners[k]![a]!));
+    }
+
+  return out;
 }

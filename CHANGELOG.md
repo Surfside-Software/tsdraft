@@ -2,6 +2,134 @@
 
 ## Unreleased
 
+## 0.6.2
+
+This release has a breaking change, though its number is a patch's. A project that depends on
+`^0.6.0` gets it on its next install. It brings editing a firm's own file in place: `tsdraft write
+--in-place`, copy, mirror, a multileader's note changed in place and the revision kit. It also
+reads OLE frames and traces, gives `tsdraft mcp`'s programs `check()` and `edit()`, and ships the
+docs in the package.
+
+- Breaking: `ReadUnreadEntity` no longer has `box`. An OLE frame and a `TRACE`, the entities it
+  gave a box for, are read as kinds of their own, `ole-frame` and a `solid` marked `trace`, and are
+  no longer listed under `unread`, so a read lists fewer unread entities.
+- `tsdraft write --in-place` writes each edited file into the firm's own file, once every file of
+  the job has passed the checks of every job. The file it replaces is kept beside it as
+  `<name>.bak`, as CAD programs keep their last copy, and an older `.bak` is replaced. The job
+  writes every file or none. A lock beside a source (`.dwl` or `.dwl2`) refuses it, and so do a
+  symlink, a file with several names, a read-only file, and a `.bak` that is not a plain file. Just
+  before the renames, each source's lock and SHA-256 are checked again, so a file opened or saved
+  while the edit ran is left as it was. Each refusal says which check made it in
+  `files[].refusedBy`: `lock`, `sha256`, `path` or `job`. Each written file gives its `backup`.
+  Without `--in-place`, `write` still writes copies to `--out` and never touches the source.
+- An edit mirrors: `e.mirror(handles, line)` mirrors each entity in place across a line, keeping
+  its handle, as the leading CAD app's `MIRROR` does with `MIRRTEXT` 0, and a move or a copy takes
+  `{ mirror: line }` in its transform, a copy keeping the source. An insert takes a negative X
+  scale, so a door's hand or swing changes with its block, its attributes and a dynamic block's
+  state kept; each text and attribute stays readable, placed by its ink; an arc swaps its ends, and a
+  polyline's bulges turn the other way. `lintEdit` refuses with `edit-mirror` a mirror of a dimension, a
+  leader, a hatch, a wipeout, an image, a table, a viewport, an xref, a clipped insert, a slanted
+  text and paragraph text in columns, and warns with `edit-mirror-text` of a text whose place its
+  font's widths do not give exactly. A missing handle that is an insert in rows and columns says so.
+- An edit changes a multileader's note in place: `e.change(handle, { text })` takes a whole value
+  or one replacement, as paragraph text does, and `height` and `width` change its text height and
+  the width it wraps at. The multileader keeps its style, font, leader lines, arrowheads, landing,
+  attachments, mask and frame. Its note moves as the leading CAD app moves a note it changes: a
+  left-hand note keeps its right side, a note moves up or down as its attachment needs for its
+  new lines, and a note above or below its landing keeps its middle. Its box is fitted to its text.
+  Where the note's font is not one tsdraft measures, the copy keeps the place the file stores, with
+  the warning `edit-multileader`. `lintEdit` refuses with `edit-multileader` a multileader whose
+  content is a block, with attributes or without, one with no note, and one with landings on both
+  sides of its note, and a note with a line of more than 5,000 characters, which the leading CAD
+  app stops on when it opens the file. The writers refuse an annotative one, a note in columns, a turned note and one
+  whose line spacing is not 1. Before, a note's words changed only by erasing the multileader and
+  adding another.
+- `notePlacement(before, after, read)` gives how far a changed note's place and its content base
+  move. `MOST_NOTE` is the most characters a note holds, and `MOST_NOTE_LINE` the most a line of
+  it holds.
+- A program of `tsdraft mcp`'s `execute` can run a whole turn of the loop in one call. `check()`
+  runs the project's own TypeScript as `tsc --noEmit` and gives its diagnostics as data, each with
+  its file, line, column and code. `edit({ file, find, replace })` changes text found exactly once in
+  a file, and throws otherwise. With `render` and `show`, one program can edit a drawing, check
+  it, build it and look closer at each diagnostic.
+- An edit copies: `e.copy(handles, transform)` leaves each entity where it is and adds a copy of
+  it, transformed as `e.move` would transform it, as the leading CAD app's `COPY` makes one: an
+  insert with its attributes, a 2D polyline with its vertices, a dimension with a picture of its
+  own, each with its extension dictionary, and an insert of an anonymous `*U` block, such as an
+  associative array, with a copy of the block. A copy refers to what the same statement copies by
+  that one's copy and joins no group; an associative hatch stays associative only where the
+  statement copies what it is tied to, and a dimension or a multileader is copied with no
+  association. Each copy
+  takes the next handle from the file's `$HANDSEED`, before the edit's additions, and `editedRead`,
+  `lintEdit`, both checks and the preview hold it. `lintEdit` refuses with `edit-copy` a copy of an
+  entity of a block's definition, a viewport, an image, an underlay, a table, and a text or an
+  attribute that shows a field the read lists, and with `edit-twice` a copy of an earlier addition
+  the edit replaces. The writer lists every copy it refuses at once, an annotative entity among
+  them.
+- A read gives each loop of an associative hatch its `boundaries`, the handles of the entities it
+  is made from.
+- A read gives a `TRACE` as a `solid` marked `trace`, and an OLE frame, such as an embedded
+  spreadsheet, as the kind `ole-frame` with its upper-left and lower-right `corners`, where it was
+  listed under `unread`. Both readers read a frame by the corners its data holds, as CAD programs
+  place it, and leave under `unread` one whose data does not start with its mark and four corners
+  within 1e15 or is not exactly as long as it says, which an edit may still erase. The picture draws a frame's
+  outline. An edit erases, moves, scales and copies both, and stretches a trace; a copy of an OLE
+  frame keeps its object and moves the corners its data holds with groups 10 and 11. `lintEdit`
+  refuses a turn of a frame with `edit-transform`, since CAD programs keep one upright, and a
+  stretch of one with `edit-stretch`, which CAD programs make a resize. A space's `unread` list no
+  longer gives a box.
+- `tsdraft mcp` serves how to use its tools with them: the skill `draw`, the loop of a drawing with
+  `render` and `execute`, with this package's guide beside it, through MCP's skills extension.
+  A harness that loads skills from MCP servers, as Claude Code does, offers it as
+  `tsdraft:draw`. The server speaks MCP 2026-07-28, which the extension needs, beside the versions
+  it spoke, and an older client can read the same files as resources.
+- An edit marks a revision of a firm's sheet. `e.revision({ number, date, description, by })`
+  declares it and returns its `cloud`, `delta` and `row`; `e.cloud` and `e.delta` do the same.
+  `rev.cloud(around, options)` draws a cloud around entities by handle or around `{ window }`, on
+  the sheet's paper through its viewport's view, twisted ones too, around the part each viewport
+  shows, a viewport clipped by an outline too, or in model space with `model: true`. It is drawn
+  once the edit's function returns, around each entity as the edit leaves it, on the sheet that
+  then shows it, and around where a changed, stretched or reshaped entity was too, so a shrink is
+  clouded. The cloud is the closed polyline of 110-degree arcs the leading CAD app's `REVCLOUD`
+  writes, 3/8 in arcs 1/8 in outside as plotted, on the firm's revision layer: the one given, or
+  else the one layer named for revisions by `REV`, `REVISION`, `REVCLOUD` or `DELTA` as a word that
+  holds the file's clouds, or that holds its deltas; else the one layer named `CLOUD` that holds
+  clouds, when no layer is named for revisions; else the one empty layer named for revisions. A
+  layer that looks like landscape, starting `L-` or naming plants, trees or shrubs, is never
+  picked, and a layer that is off, frozen or does not plot is refused. `route` replaces the
+  rectangle it follows. `rev.delta(at | { cloud })` inserts the firm's delta block
+  with the number set, at a point or just outside a cloud's upper right corner, and refuses a
+  file with no delta block. `rev.row(where)` writes the revision's row in a grid of closed cells,
+  with or without a title band above its heading or a footer below its rows, into its drawn empty
+  row or as a row added with `e.row`, or in a title block's attributes, such
+  as `REV2`, `DATE2`, `DESC2` and `BY2`, with `e.change`. Where the file does not make the layer,
+  the block's tag, the row or a field's cell clear, it refuses with an `EditError` that names the
+  option to give. `lintEdit` warns, as `edit-revision-cloud`, of each entity a statement changes
+  that no cloud of the revision encloses on a sheet that shows it, judging a copy where its copy
+  is. Only the clouds `rev.cloud` draws count, and a cloud in model space covers nothing through a
+  viewport that freezes its layer. The `Edit` records
+  `revision: { number, statements }`.
+- Fixed: after `e.change` set an attribute that was empty, a layout's list of inserts still said
+  the tag was unset.
+
+- The README opens with what tsdraft is for and answers whether it writes DXF from TypeScript
+  and whether it writes DWG. Its status lists ellipses, splines, points, tables, PDF underlays,
+  images, fills, transparency and every kind of dimension with what tsdraft draws, says which
+  of them an R12 drawing has, and names what it does not have yet: overlines in paragraph text,
+  viewports that are not rectangles, hidden or constant attributes, papers in portrait and
+  colors of a color book. The guide no
+  longer lists a viewport's own frozen layers, its twist or an attribute of paragraph text with
+  what tsdraft cannot draw.
+- The guide for agents works through the MCP server: setup connects `tsdraft mcp`, the loop is
+  `render` and its brief, with a real brief shown, `execute` has a section of its own, and the
+  command's loop follows as the way to work without MCP. The README says how to connect the
+  server, and `docs/command.md` names its shell loop the loop without MCP.
+- The docs ship in the package: `docs/` holds the guide for agents, now `docs/guide.md`, an index,
+  `docs/README.md`, and every reference page, and `node_modules/tsdraft/docs/` has them all, so
+  the guide's links work offline. `GUIDE.md` at the root only points there. The MCP server's
+  instructions and its skill `draw` serve `docs/guide.md`. The README's reference list is the
+  index now, and the notes on development moved to `DEVELOPMENT.md`.
+
 ## 0.6.1
 
 This release has breaking changes, though its number is a patch's. A project that depends on

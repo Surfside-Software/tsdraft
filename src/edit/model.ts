@@ -2,6 +2,7 @@
 // `Edit` round-trips through JSON as a `Drawing` does, so a worker of its own, or a service,
 // can take one with the file's bytes.
 import { canonical } from "../json.ts";
+import { MOST_TRANSFORM } from "./bound.ts";
 import { holdCall, readCall, type CallSite, type HeldCall } from "../callsite.ts";
 import {
   createDrawingInFile,
@@ -13,10 +14,23 @@ import {
 } from "../drawing.ts";
 import { isFunction, isRecord, isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
-import type { DrawingRead, ReadPart } from "../read/model.ts";
+import { canonicalHandle, type DrawingRead, type ReadPart } from "../read/model.ts";
 import type { Standard } from "../standard/document.ts";
+import { editedRead } from "./edited.ts";
 import { fileTables, type FileTables } from "./file-tables.ts";
 import { drawCopy, rowPlan, type ScheduleRow, type ScheduleWhere } from "./schedule.ts";
+import {
+  revisionKit,
+  revisionProblem,
+  type CloudAround,
+  type CloudPlacement,
+  type DeltaAt,
+  type DeltaPlacement,
+  type EditRevision,
+  type Revision,
+  type RevisionCloud,
+  type RevisionRecord,
+} from "./revision.ts";
 import {
   copyTextChange,
   entityChangesProblem,
@@ -43,11 +57,14 @@ export interface Edit {
   readonly only?: ReadPart;
   readonly statements: readonly EditStatement[];
   readonly additions?: EditAdditions;
+  /** The revision the edit makes, which `lintEdit` holds its changes to the clouds of. */
+  readonly revision?: EditRevision;
 }
 
 export type EditStatement =
   | { readonly kind: "erase"; readonly handles: readonly string[] }
   | { readonly kind: "move"; readonly handles: readonly string[]; readonly transform: Transform }
+  | { readonly kind: "copy"; readonly handles: readonly string[]; readonly transform: Transform }
   | { readonly kind: "change"; readonly handle: string; readonly changes: EntityChanges }
   | { readonly kind: "layer"; readonly name: string; readonly changes: LayerChanges }
   | { readonly kind: "viewport"; readonly handle: string; readonly changes: ViewportChanges }
@@ -79,13 +96,18 @@ export interface Vertices {
   readonly bulges?: readonly number[];
 }
 
-/** Scale and turn about `about`, then move by `by`. */
+/**
+ * Scale and turn about `about`, then move by `by`. Or mirror across the line through the two
+ * points of `mirror`, as the leading CAD app's MIRROR does with MIRRTEXT 0, then move by `by`: a
+ * mirror takes no `about`, `rotate` or `scale`.
+ */
 export interface Transform {
   readonly by?: Point;
   readonly about?: Point;
   /** Degrees counterclockwise. */
   readonly rotate?: number;
   readonly scale?: number;
+  readonly mirror?: readonly [Point, Point];
 }
 
 export interface EntityChanges {
@@ -195,6 +217,22 @@ export interface EditBuilder {
    */
   move(handles: readonly string[], transform: Transform): void;
   /**
+   * Leaves each entity where it is and adds a copy of it, transformed as `move` would transform it,
+   * as the leading CAD app's COPY makes one: an insert's copy with its attributes, a 2D polyline's
+   * with its vertices, a dimension's with a picture of its own, and each with its extension
+   * dictionary. A copy refers to what the same statement copies by that one's copy, and joins no
+   * group.
+   */
+  copy(handles: readonly string[], transform: Transform): void;
+  /**
+   * Mirrors each entity in place across the line through the two points of `line`, as the leading
+   * CAD app's MIRROR does with MIRRTEXT 0 and the source erased, but keeping each handle: a move
+   * with `{ mirror: line }`. An insert takes a negative X scale, so a door's hand or swing changes
+   * and its block, its attributes and a dynamic block's state stay; each text and attribute stays
+   * readable. `copy(handles, { mirror: line })` keeps the source and adds the mirror.
+   */
+  mirror(handles: readonly string[], line: readonly [Point, Point]): void;
+  /**
    * Draws additions in model space, with the drawing builder over the file's own layers, styles
    * and blocks, in the file's units. A name the file holds is the file's: an addition uses it as
    * the file defines it, and a name it lacks is defined by the edit.
@@ -229,6 +267,26 @@ export interface EditBuilder {
    * It makes a move, a stretch and additions, read again from the file by the schedule's window.
    */
   row(schedule: ScheduleWhere, row: ScheduleRow): void;
+  /**
+   * Declares the revision the edit makes, its number and its row's fields, with the firm's
+   * revision layer and delta block, found from the file when not given. It returns the revision's
+   * `cloud`, `delta` and `row`. An edit makes one revision, and `lintEdit` warns of each entity it
+   * changes that no cloud of the revision encloses.
+   */
+  revision(record: RevisionRecord): Revision;
+  /**
+   * Draws a cloud of the declared revision around entities, by handle, or a window. A sheet's
+   * cloud around what its viewport shows is drawn on the paper, through the viewport's view: one
+   * for each viewport that shows them apart. `layout` names the sheet where the handles do not, and
+   * `model: true` draws it in model space. It goes on the revision layer, as REVCLOUD draws one,
+   * and around each entity as the edit leaves it, so it is drawn once the function returns.
+   */
+  cloud(around: CloudAround, options?: CloudPlacement): RevisionCloud;
+  /**
+   * Inserts the firm's delta block with the declared revision's number, at a point or at a cloud's
+   * upper right corner, on the revision layer. Refused when the file has no such block.
+   */
+  delta(at: DeltaAt, options?: DeltaPlacement): void;
 }
 
 /** The drawing builder an edit's additions are drawn with, over the file's definitions. */
@@ -328,7 +386,23 @@ export function editDrawing(
         return d;
       };
 
+      const kit = revisionKit({
+        read: loadedRead,
+        drawing,
+        fail,
+        count: () => statements.length,
+        recall: (from, call) => {
+          for (let i = from; i < calls.length; i++) calls[i] = call;
+        },
+        hold: holdCall,
+        row: (where, row) => builder.row(where, row),
+        change: (handle, attributes) => builder.change(handle, { attributes }),
+      });
+
       const builder: EditBuilder = {
+        revision: kit.revision,
+        cloud: kit.cloud,
+        delta: kit.delta,
         erase(...handles) {
           const list = handlesOf(handles, "erase");
           calls.push(holdCall(builder.erase));
@@ -341,6 +415,30 @@ export function editDrawing(
           if (problem !== undefined) fail(`move: ${problem}`);
           calls.push(holdCall(builder.move));
           statements.push({ kind: "move", handles: list, transform: copyTransform(transform) });
+        },
+        mirror(handles, line) {
+          const list = handlesOf(handles, "mirror");
+
+          const problem =
+            line === undefined
+              ? "give the line to mirror across, two points apart"
+              : transformProblem({ mirror: line });
+
+          if (problem !== undefined) fail(`mirror: ${problem}`);
+          calls.push(holdCall(builder.mirror));
+          statements.push({
+            kind: "move",
+            handles: list,
+            transform: copyTransform({ mirror: line }),
+          });
+        },
+        copy(handles, transform) {
+          const list = handlesOf(handles, "copy");
+          const problem = transformProblem(transform);
+
+          if (problem !== undefined) fail(`copy: ${problem}`);
+          calls.push(holdCall(builder.copy));
+          statements.push({ kind: "copy", handles: list, transform: copyTransform(transform) });
         },
         model(draw) {
           draw(drawing(undefined));
@@ -454,8 +552,22 @@ export function editDrawing(
       };
 
       edit(builder, isFunction(read) ? lazy(loadedRead) : read);
+      kit.finish(
+        () =>
+          statements.length === 0
+            ? loadedRead()
+            : editedRead(loadedRead(), {
+                format: EDIT_FORMAT,
+                file: source.file,
+                sha256: loadedRead().sha256,
+                name: source.name,
+                statements,
+              }),
+        statements,
+      );
       statementCalls.set(statements, calls);
       const additions = spaces.size === 0 ? undefined : additionsOf(spaces, tables!);
+      const revision = kit.record();
 
       return {
         format: EDIT_FORMAT,
@@ -467,6 +579,7 @@ export function editDrawing(
         ...(source.only !== undefined && { only: source.only }),
         statements,
         ...(additions !== undefined && { additions }),
+        ...(revision !== undefined && { revision }),
       };
     },
   };
@@ -589,9 +702,7 @@ export function statementCall(edit: Edit, index: number): CallSite | undefined {
   return readCall(statementCalls.get(edit.statements)?.[index]);
 }
 
-/** A handle as its digits, in capitals and with no leading zero. */
-export const canonicalHandle = (handle: string): string =>
-  handle.replace(/^0+(?=.)/, "").toUpperCase();
+export { canonicalHandle };
 
 /** A handle's number, or undefined for a value that is not 1 to 16 hexadecimal digits. */
 export const handleNumber = (handle: string): bigint | undefined =>
@@ -603,16 +714,34 @@ const finite = (value: unknown): value is number =>
 const pointLike = (value: unknown): value is Point =>
   Array.isArray(value) && value.length === 2 && finite(value[0]) && finite(value[1]);
 
-/** The most a transform's numbers may be: past it a point would not be written. */
-export const MOST_TRANSFORM = 1e15;
-
 /** What is wrong with a value meant as a `Transform`, or undefined when nothing is. */
 export function transformProblem(value: Transform): string | undefined {
   if (!isRecord(value)) return "the transform is not an object";
 
   for (const key in value)
-    if (!["by", "about", "rotate", "scale"].includes(key))
-      return `the transform holds ${JSON.stringify(key.slice(0, 40))}, which is not by, about, rotate or scale`;
+    if (!["by", "about", "rotate", "scale", "mirror"].includes(key))
+      return `the transform holds ${JSON.stringify(key.slice(0, 40))}, which is not by, about, rotate, scale or mirror`;
+  const line: unknown = value["mirror"];
+
+  if (line !== undefined) {
+    if (
+      !Array.isArray(line) ||
+      line.length !== 2 ||
+      !withinTransform(line[0]) ||
+      !withinTransform(line[1])
+    )
+      return `the transform's mirror is not a line of two points of finite numbers within ${MOST_TRANSFORM}`;
+    // SAFETY: both items were just checked to be points.
+    const [a, b] = line as [Point, Point];
+    const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+
+    if (!(dx * dx + dy * dy > 0))
+      return "the transform's mirror has two points too close to give a line: give two points apart";
+
+    for (const key of ["about", "rotate", "scale"] as const)
+      if (value[key] !== undefined)
+        return `the transform mirrors and holds ${key}: a mirror takes its line and by alone, so turn or scale in another edit`;
+  }
 
   for (const key of ["by", "about"] as const) {
     const p = value[key];
@@ -701,6 +830,12 @@ export function verticesProblem(value: Vertices): string | undefined {
 export const MOST_BULGE = 1e6;
 
 const copyTransform = (t: Transform): Transform => ({
+  ...(t.mirror !== undefined && {
+    mirror: [
+      [t.mirror[0][0], t.mirror[0][1]],
+      [t.mirror[1][0], t.mirror[1][1]],
+    ] satisfies [Point, Point],
+  }),
   ...(t.by !== undefined && { by: [t.by[0], t.by[1]] satisfies Point }),
   ...(t.about !== undefined && { about: [t.about[0], t.about[1]] satisfies Point }),
   ...(t.rotate !== undefined && { rotate: t.rotate }),
@@ -766,6 +901,7 @@ const UNITS: ReadonlySet<string> = new Set(["in", "ft", "mm", "cm", "m"]);
 const KINDS: ReadonlySet<string> = new Set([
   "erase",
   "move",
+  "copy",
   "change",
   "layer",
   "viewport",
@@ -777,6 +913,7 @@ const KINDS: ReadonlySet<string> = new Set([
 export const MADE_KINDS: ReadonlySet<string> = new Set([
   "erase",
   "move",
+  "copy",
   "change",
   "layer",
   "viewport",
@@ -862,7 +999,7 @@ export function checkEdit(value: unknown): string[] {
 
       const list = s["handles"];
 
-      if (kind === "erase" || kind === "move" || kind === "stretch") {
+      if (kind === "erase" || kind === "move" || kind === "copy" || kind === "stretch") {
         if (!Array.isArray(list) || (handles += list.length) > EDIT_LIMITS.handles) {
           problems.push(`statement ${i}'s handles are not a list within the edit's limit`);
           continue;
@@ -871,7 +1008,7 @@ export function checkEdit(value: unknown): string[] {
         if (!everyOf(list, isHandle))
           problems.push(`statement ${i} names a handle that is not 1 to 16 hexadecimal digits`);
 
-        if (s["kind"] === "move") {
+        if (kind === "move" || kind === "copy") {
           // SAFETY: transformProblem checks each field at run time, whatever the value given.
           const problem = transformProblem(s["transform"] as Transform);
 
@@ -920,6 +1057,16 @@ export function checkEdit(value: unknown): string[] {
         if (p !== undefined) problems.push(`statement ${i}: ${p}`);
       }
     }
+  }
+
+  const revision = value["revision"];
+
+  if (revision !== undefined) {
+    const p = isRecord(revision)
+      ? revisionProblem(revision, Array.isArray(statements) ? statements.length : 0)
+      : "revision is not { number, statements }";
+
+    if (p !== undefined) problems.push(p);
   }
 
   const additions = value["additions"];

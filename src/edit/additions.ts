@@ -26,6 +26,7 @@ import type { DrawingRead } from "../read/model.ts";
 import { fileTables, isStandIn, type FileTables } from "./file-tables.ts";
 import { EditError, type Edit } from "./model.ts";
 import { placeId } from "./replaced.ts";
+import { copyPlan } from "./copy.ts";
 
 /** A record of the drawing the additions of a space are written as. */
 export interface DrawnRecord {
@@ -523,22 +524,6 @@ function namedPaths(records: readonly DrawnRecord[]): Map<string, string> {
   return out;
 }
 
-/** The anonymous block names the file holds, by their letter, the highest number of each. */
-function anonymousHigh(read: DrawingRead): Map<string, number> {
-  const high = new Map<string, number>();
-
-  for (const b of read.blocks) {
-    const m = /^\*([A-Za-z])(\d{1,9})$/.exec(b.name);
-
-    if (m) {
-      const letter = m[1]!.toUpperCase();
-      high.set(letter, Math.max(high.get(letter) ?? 0, Number(m[2])));
-    }
-  }
-
-  return high;
-}
-
 /**
  * The plan of an edit's additions in a file: what each space's drawing writes, which of its
  * records the file takes and with what handle, and what of the file's own records changes.
@@ -551,8 +536,10 @@ export function planAdditions(
 ): AdditionsPlan {
   const drawings = drawnSpaces(read, edit);
   const layouts = spaceNames.get(drawings) ?? [];
-  const high = anonymousHigh(read);
-  let seed = file.handseed;
+  // The additions' handles and names continue from the copies'.
+  const copied = copyPlan(read, edit, file.handseed);
+  const high = new Map(copied.anonymous);
+  let seed = copied.next;
   const next = (): string => hexOf(seed++);
 
   // What earlier spaces made new, by table and name, so a later space takes the same record.

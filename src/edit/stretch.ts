@@ -3,11 +3,18 @@
 // leading CAD app's STRETCH moves each point inside its crossing window, its edge among it, and a
 // side whose one end moves keeps its arc's height (docs/roadmap/editing.md, section 3).
 import type { Point } from "../drawing.ts";
-import type { ReadArc, ReadEntity, ReadHatchLoop, ReadPolyline } from "../read/model.ts";
+import type {
+  DrawingRead,
+  ReadArc,
+  ReadEntity,
+  ReadHatchLoop,
+  ReadPolyline,
+} from "../read/model.ts";
 import { isString } from "../guards.ts";
 import { canonicalHandle, MOST_BULGE, type Edit, type EditStatement } from "./model.ts";
 import { degrees360 } from "./moved.ts";
 import type { ReadIndex } from "./reach.ts";
+import { inkOf } from "./mirror.ts";
 import { applied, type Applied } from "./transform.ts";
 
 export type Window = readonly [Point, Point];
@@ -237,6 +244,14 @@ export function stretchedEntity(e: ReadEntity, w: Window, by: Point): Stretched 
       return { kind: "points", entity: { ...e, points: run.points } };
     }
 
+    // The leading CAD app's STRETCH resizes a frame from its upper-left corner by the move's X,
+    // whatever the window holds of it.
+    case "ole-frame":
+      return {
+        kind: "refused",
+        why: "it is an OLE frame, which the leading CAD app's STRETCH resizes rather than stretches: move it",
+      };
+
     case "arc":
       return stretchedArc(e, w, by);
     case "circle":
@@ -443,9 +458,13 @@ export function stretchPlan(edit: Edit, index: ReadIndex): StretchPlan {
   return plan;
 }
 
-/** The transform a move or a stretch moves what it moves whole by, or undefined for another. */
-export function transformOf(s: EditStatement): Applied | undefined {
-  if (s.kind === "move") return applied(s.transform);
+/**
+ * The transform a move or a stretch moves what it moves whole by, or undefined for another. A
+ * mirror places a text by its ink in `read`, the edit's read of the source.
+ */
+export function transformOf(s: EditStatement, read?: DrawingRead): Applied | undefined {
+  if (s.kind === "move" || s.kind === "copy")
+    return applied(s.transform, read === undefined ? undefined : inkOf(read));
 
   if (s.kind === "stretch") return applied({ by: s.by });
 

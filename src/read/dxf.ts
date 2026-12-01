@@ -19,6 +19,7 @@ import {
   underlayInWorld,
   MAX_TAGS,
   nameCost,
+  oleFrameCorners,
   placementOf,
   readingOf,
   sidesOf,
@@ -46,8 +47,10 @@ import {
   type Facing,
   type Rec,
 } from "./records.ts";
+import { isHex, OLE_HEAD } from "./ole.ts";
 import {
   BLOCK_ITEMS,
+  canonicalHandle,
   CENSUS_LIMIT,
   GEOMETRY_ITEMS,
   READ_FORMAT,
@@ -310,6 +313,30 @@ function feeder(
 /** Groups no reading needs and that can be long: binary data, and long xdata strings. */
 const DROPPED = new Set([310, 311, 1004]);
 
+/**
+ * For a group 310 of an OLE frame's data, which the record counts the digits of, as `oleDataOf`
+ * reads them, whether the record keeps it: only those up to the data's head that hold digits.
+ * Undefined for any other group.
+ */
+function oleDataGroup(r: Rec, code: number, value: string): boolean | undefined {
+  const o = (r.ole ??= { at: 0, digits: 0, hex: true, kept: 0, dropped: 0 });
+
+  if (code === 100) o.at = value === "AcDbOle2Frame" ? 1 : 0;
+  else if (code === 1001) o.at = 0;
+  else if (code === 90 && o.at === 1) o.at = 2;
+  else if (code === 310 && o.at === 2) {
+    o.digits += value.length;
+    o.hex &&= isHex(value);
+
+    if (value === "" || o.kept >= 2 * OLE_HEAD) return false;
+    o.kept += value.length;
+
+    return true;
+  }
+
+  return undefined;
+}
+
 /** The most fields the walks from every MTEXT look at in all. */
 const FIELD_WORK = 1_000_000;
 
@@ -350,6 +377,7 @@ const BLOCK_READS = new Set([
   "LWPOLYLINE",
   "MTEXT",
   "MULTILEADER",
+  "OLE2FRAME",
   "PDFUNDERLAY",
   "POINT",
   "POLYLINE",
@@ -358,12 +386,16 @@ const BLOCK_READS = new Set([
   "SOLID",
   "SPLINE",
   "TEXT",
+  "TRACE",
   "VERTEX",
   "VIEWPORT",
   "WIPEOUT",
 ]);
 
-/** The kinds a space reads whole without `geometry`. */
+/**
+ * The kinds a space reads whole without `geometry`: an OLE frame among them, whose data tells
+ * whether it counts as unread.
+ */
 const SPACE_READS = new Set([
   "ATTRIB",
   "DIMENSION",
@@ -372,6 +404,7 @@ const SPACE_READS = new Set([
   "LARGE_RADIAL_DIMENSION",
   "ARC_DIMENSION",
   "MTEXT",
+  "OLE2FRAME",
   "PDFUNDERLAY",
   "POLYLINE",
   "SEQEND",
@@ -400,7 +433,7 @@ function sortedOrder(
   const keyed: { handle: string; sort: string; at: number }[] = [];
   entities.forEach((e, at) => {
     if (e.handle === undefined) return;
-    const own = e.handle.toUpperCase();
+    const own = canonicalHandle(e.handle);
     keyed.push({ handle: e.handle, sort: table.get(own) ?? own, at });
   });
   keyed.sort((a, b) => handleOrder(a.sort, b.sort) || a.at - b.at);
@@ -587,7 +620,31 @@ interface BlockDraft extends Target {
   name: string;
   base: Point;
   anonymous: boolean;
+  stateOf?: string;
   attributeDefinitions: ReadAttributeDefinition[];
+}
+
+const BLOCK_REP_APP = layerKey("AcDbBlockRepBTag");
+
+/**
+ * The dynamic block a block record is a state of: the record its `AcDbBlockRepBTag` data names,
+ * the application's name compared as the leading CAD app compares names. A handle of 0 names none.
+ */
+function stateOf(r: Rec): string | undefined {
+  let i = r.codes.findIndex(
+    (c, k) => c === 1001 && layerKey(r.values[k]!.trim()) === BLOCK_REP_APP,
+  );
+
+  if (i < 0) return undefined;
+
+  for (i++; i < r.codes.length && r.codes[i] !== 1001; i++)
+    if (r.codes[i] === 1005) {
+      const named = r.values[i]!.trim();
+
+      return HANDLE.test(named) && !/^0+$/.test(named) ? canonicalHandle(named) : undefined;
+    }
+
+  return undefined;
 }
 
 interface PendingMtext {
@@ -727,6 +784,8 @@ class DxfReader {
   readonly dimensionStyles: DimensionStyleDraft[] = [];
   /** Each block record's name, by its handle. */
   readonly blockRecords = new Map<string, string>();
+  /** The dynamic block each block record that is a state of one is of, by the record's handle. */
+  readonly #states = new Map<string, string>();
   readonly blocks: BlockDraft[] = [];
   readonly xrefs: ReadXref[] = [];
   readonly spaces = new Map<string, Space>();
@@ -842,6 +901,8 @@ class DxfReader {
    */
   readonly #sortTables = new Map<string, Map<string, string>>();
   #sortEntries = 0;
+  /** Each block record's handle, without leading zeros and in capitals. */
+  readonly #recordHandles = new Set<string>();
   /** The dictionary's entries, in its order: each definition's name and handle. */
   readonly #imageEntries: (readonly [name: string, handle: string])[] = [];
   /** Each image definition, by its handle. */
@@ -931,10 +992,24 @@ class DxfReader {
 
     const keep = this.#keep;
 
-    if (!r || keep === NOTHING || DROPPED.has(code) || (keep !== ALL && !keep.has(code))) return;
+    if (!r) return;
+    // An OLE frame's data counts toward the most groups a record keeps, kept or not.
+    const ole = r.type === "OLE2FRAME" && keep === ALL ? oleDataGroup(r, code, value) : undefined;
 
-    if (r.codes.length >= MAX_GROUPS) {
+    if (
+      ole === undefined &&
+      (keep === NOTHING || DROPPED.has(code) || (keep !== ALL && !keep.has(code)))
+    )
+      return;
+
+    if (r.codes.length + (r.ole?.dropped ?? 0) >= MAX_GROUPS) {
       this.#overflow = true;
+
+      return;
+    }
+
+    if (ole === false) {
+      r.ole!.dropped++;
 
       return;
     }
@@ -1201,7 +1276,13 @@ class DxfReader {
       case "BLOCK_RECORD":
         this.#listRoom(this.blockRecords.size, "block records");
 
-        if (handle !== undefined) this.blockRecords.set(handle, recordName);
+        if (handle !== undefined) {
+          this.blockRecords.set(handle, recordName);
+          this.#recordHandles.add(canonicalHandle(handle));
+          const state = stateOf(r);
+
+          if (state !== undefined) this.#states.set(canonicalHandle(handle), state);
+        }
 
         return;
       case "VPORT":
@@ -1246,12 +1327,14 @@ class DxfReader {
         this.#inDimensionPicture = true;
       } else {
         const handle = ownerOf(r);
+        const state = handle === undefined ? undefined : this.#states.get(canonicalHandle(handle));
 
         this.#block = {
           handle,
           name: blockName,
           base: point(r, 10),
           anonymous: (flags & 1) !== 0 || blockName.startsWith("*"),
+          ...(state !== undefined && { stateOf: state }),
           attributeDefinitions: [],
           entities: [],
           other: map(),
@@ -1451,7 +1534,11 @@ class DxfReader {
       return;
     }
 
-    if (!READ_ENTITIES.has(r.type)) add(this.unread.entities, r.type);
+    // An OLE frame CAD programs refuse or cannot place stays unread, so it may still be erased.
+    const unread =
+      !READ_ENTITIES.has(r.type) || (r.type === "OLE2FRAME" && oleFrameCorners(r) === undefined);
+
+    if (unread) add(this.unread.entities, r.type);
     const handle = handleAt(r, 5);
     const space = this.#space;
     space?.census.count(r, layer);
@@ -1632,7 +1719,7 @@ class DxfReader {
     for (const pending of this.#settle(kept, target)) this.#starts.push(pending);
 
     if (reading === undefined) {
-      if (isSpace(target) && !READ_ENTITIES.has(r.type) && handle !== undefined)
+      if (isSpace(target) && unread && handle !== undefined)
         this.#unreadEntity(target, r, handle, layer);
       else add(target.other, r.type);
     } else if ("other" in reading) add(target.other, reading.other);
@@ -1652,11 +1739,7 @@ class DxfReader {
 
     this.#geometryItems += cost;
     add(space.other, kind);
-    // An OLE frame's corners, upper left and lower right, in the world's coordinates.
-    const a = kind === "OLE2FRAME" ? point(r, 10) : undefined;
-    const b = kind === "OLE2FRAME" ? point(r, 11) : undefined;
-    const box = a && b && [...a, ...b].every(Number.isFinite) ? ([a, b] as const) : undefined;
-    space.unread.push({ handle, kind, layer, ...(box && { box }) });
+    space.unread.push({ handle, kind, layer });
   }
 
   /** A table, whose style and rows of title and header are named once the file is read. */
@@ -2040,13 +2123,12 @@ class DxfReader {
         const table = inSubclass(r, "AcDbSortentsTable");
         const at = table.codes.indexOf(330);
         const named = at < 0 ? undefined : table.values[at]!.trim();
-        const owner = named !== undefined && HANDLE.test(named) ? named.toUpperCase() : undefined;
+
+        const owner =
+          named !== undefined && HANDLE.test(named) ? canonicalHandle(named) : undefined;
 
         // One no block record of the file holds is not read, and counted, as readDWG counts it.
-        if (
-          owner === undefined ||
-          !(this.blockRecords.has(owner) || this.blockRecords.has(named!))
-        ) {
+        if (owner === undefined || !this.#recordHandles.has(owner)) {
           add(this.unread.objects, r.type);
 
           return;
@@ -2067,7 +2149,7 @@ class DxfReader {
 
           if (this.#sortEntries >= this.#limits.geometryItems) break;
           this.#sortEntries++;
-          entries.set(entity.toUpperCase(), sort.toUpperCase());
+          entries.set(canonicalHandle(entity), canonicalHandle(sort));
         }
 
         return;
@@ -2334,7 +2416,7 @@ class DxfReader {
 
     for (const [handle, recordName] of this.blockRecords) {
       if (recordName.length <= LONGEST_NAME && !recordOf.has(recordName.toUpperCase()))
-        recordOf.set(recordName.toUpperCase(), handle.toUpperCase());
+        recordOf.set(recordName.toUpperCase(), canonicalHandle(handle));
     }
 
     // A block's entities are read with geometry and without, and a space's with it alone.
