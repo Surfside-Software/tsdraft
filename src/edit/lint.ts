@@ -10,6 +10,7 @@ import { addedOf, readAdditionsFile, type Added } from "./added.ts";
 import { changedEntity } from "./changed.ts";
 import { canonicalHandle, checkEdit, MADE_KINDS, statementCall, type Edit } from "./model.ts";
 import { replacement, writesAdditions } from "./replaced.ts";
+import { revisionProblems } from "./revision.ts";
 import { movedEntity, NOT_MOVED, NOT_SCALED } from "./moved.ts";
 import { editReach, indexRead, ownPicture, type Located, type ReadIndex } from "./reach.ts";
 import { looseTexts, notMirrored } from "./mirror.ts";
@@ -188,6 +189,8 @@ export type EditRule =
   | "edit-layer"
   /** A viewport's change it cannot make, or a viewport named by another kind of statement. */
   | "edit-viewport"
+  /** An entity a revision changes that no cloud of the revision encloses, a warning. */
+  | "edit-revision-cloud"
   | "edit-limit";
 
 export interface EditDiagnostic {
@@ -864,6 +867,8 @@ export function lintEdit(
       }
 
     if (writesAdditions(read, edit)) lintAdditions(edit, read, report);
+
+    for (const p of revisionProblems(edit, read)) report(p);
   } catch (error) {
     report({
       rule: "edit-malformed",

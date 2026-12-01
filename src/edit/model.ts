@@ -16,8 +16,21 @@ import { isFunction, isRecord, isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
 import { canonicalHandle, type DrawingRead, type ReadPart } from "../read/model.ts";
 import type { Standard } from "../standard/document.ts";
+import { editedRead } from "./edited.ts";
 import { fileTables, type FileTables } from "./file-tables.ts";
 import { drawCopy, rowPlan, type ScheduleRow, type ScheduleWhere } from "./schedule.ts";
+import {
+  revisionKit,
+  revisionProblem,
+  type CloudAround,
+  type CloudPlacement,
+  type DeltaAt,
+  type DeltaPlacement,
+  type EditRevision,
+  type Revision,
+  type RevisionCloud,
+  type RevisionRecord,
+} from "./revision.ts";
 import {
   copyTextChange,
   entityChangesProblem,
@@ -44,6 +57,8 @@ export interface Edit {
   readonly only?: ReadPart;
   readonly statements: readonly EditStatement[];
   readonly additions?: EditAdditions;
+  /** The revision the edit makes, which `lintEdit` holds its changes to the clouds of. */
+  readonly revision?: EditRevision;
 }
 
 export type EditStatement =
@@ -252,6 +267,26 @@ export interface EditBuilder {
    * It makes a move, a stretch and additions, read again from the file by the schedule's window.
    */
   row(schedule: ScheduleWhere, row: ScheduleRow): void;
+  /**
+   * Declares the revision the edit makes, its number and its row's fields, with the firm's
+   * revision layer and delta block, found from the file when not given. It returns the revision's
+   * `cloud`, `delta` and `row`. An edit makes one revision, and `lintEdit` warns of each entity it
+   * changes that no cloud of the revision encloses.
+   */
+  revision(record: RevisionRecord): Revision;
+  /**
+   * Draws a cloud of the declared revision around entities, by handle, or a window. A sheet's
+   * cloud around what its viewport shows is drawn on the paper, through the viewport's view: one
+   * for each viewport that shows them apart. `layout` names the sheet where the handles do not, and
+   * `model: true` draws it in model space. It goes on the revision layer, as REVCLOUD draws one,
+   * and around each entity as the edit leaves it, so it is drawn once the function returns.
+   */
+  cloud(around: CloudAround, options?: CloudPlacement): RevisionCloud;
+  /**
+   * Inserts the firm's delta block with the declared revision's number, at a point or at a cloud's
+   * upper right corner, on the revision layer. Refused when the file has no such block.
+   */
+  delta(at: DeltaAt, options?: DeltaPlacement): void;
 }
 
 /** The drawing builder an edit's additions are drawn with, over the file's definitions. */
@@ -351,7 +386,23 @@ export function editDrawing(
         return d;
       };
 
+      const kit = revisionKit({
+        read: loadedRead,
+        drawing,
+        fail,
+        count: () => statements.length,
+        recall: (from, call) => {
+          for (let i = from; i < calls.length; i++) calls[i] = call;
+        },
+        hold: holdCall,
+        row: (where, row) => builder.row(where, row),
+        change: (handle, attributes) => builder.change(handle, { attributes }),
+      });
+
       const builder: EditBuilder = {
+        revision: kit.revision,
+        cloud: kit.cloud,
+        delta: kit.delta,
         erase(...handles) {
           const list = handlesOf(handles, "erase");
           calls.push(holdCall(builder.erase));
@@ -501,8 +552,22 @@ export function editDrawing(
       };
 
       edit(builder, isFunction(read) ? lazy(loadedRead) : read);
+      kit.finish(
+        () =>
+          statements.length === 0
+            ? loadedRead()
+            : editedRead(loadedRead(), {
+                format: EDIT_FORMAT,
+                file: source.file,
+                sha256: loadedRead().sha256,
+                name: source.name,
+                statements,
+              }),
+        statements,
+      );
       statementCalls.set(statements, calls);
       const additions = spaces.size === 0 ? undefined : additionsOf(spaces, tables!);
+      const revision = kit.record();
 
       return {
         format: EDIT_FORMAT,
@@ -514,6 +579,7 @@ export function editDrawing(
         ...(source.only !== undefined && { only: source.only }),
         statements,
         ...(additions !== undefined && { additions }),
+        ...(revision !== undefined && { revision }),
       };
     },
   };
@@ -991,6 +1057,16 @@ export function checkEdit(value: unknown): string[] {
         if (p !== undefined) problems.push(`statement ${i}: ${p}`);
       }
     }
+  }
+
+  const revision = value["revision"];
+
+  if (revision !== undefined) {
+    const p = isRecord(revision)
+      ? revisionProblem(revision, Array.isArray(statements) ? statements.length : 0)
+      : "revision is not { number, statements }";
+
+    if (p !== undefined) problems.push(p);
   }
 
   const additions = value["additions"];

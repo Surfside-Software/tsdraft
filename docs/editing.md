@@ -9,8 +9,9 @@ and adds a row to a schedule: `e.erase(...handles)`, `e.move(handles, transform)
 `e.copy(handles, transform)`, `e.mirror(handles, line)`,
 `e.change(handle, changes)`,
 `e.layer(name, changes)`, `e.viewport(handle, changes)`, `e.stretch(handles, { window, by })`,
-`e.vertices(handle, { points, bulges })`, `e.model(draw)`, `e.layout(name, draw)` and
-`e.row(schedule, row)`. Later versions build on this footing.
+`e.vertices(handle, { points, bulges })`, `e.model(draw)`, `e.layout(name, draw)`,
+`e.row(schedule, row)`, and a revision's clouds, delta and row: `e.revision(record)`,
+`e.cloud(around, options)` and `e.delta(at, options)`. Later versions build on this footing.
 
 ## The edit file
 
@@ -524,6 +525,90 @@ when its font is not the one tsdraft measures `Standard` in; a paragraph with a 
 and part of an ellipse. A single-line text given a value keeps its underline and overline. A
 schedule's window holds at most 20,000 entities, 200,000 sides and 250,000 cells, and the space
 around it at most 10,000,000 points.
+
+## A revision: clouds, a delta and a row
+
+A revision of a firm's sheet marks what it changed with clouds, puts the firm's delta with the
+revision's number beside each, and adds the revision's row to the title block. `e.revision` declares
+the revision and returns its `cloud`, `delta` and `row`:
+
+```ts
+export default editDrawing({ file: "./M-101.dwg", sha256: "9c1f…", name: "rev-2" }, (e, read) => {
+  const rev = e.revision({
+    number: "2",
+    date: "12/01/26",
+    description: "MEP COORDINATION",
+    by: "AI",
+  });
+
+  e.change("4361E", { text: 'NEW RTU-2 ON 14" CURB' });
+  rev.delta({ cloud: rev.cloud(["4361E"]) });
+  rev.row({ layout: "M-101" });
+});
+```
+
+- `rev.cloud(around, options)`, or `e.cloud`, draws a cloud around entities by handle or around
+  `{ window: [corner, corner] }`. A sheet's cloud around what its viewport shows is drawn on the
+  layout's paper through the viewport's view, a twisted one too, around the part the viewport shows:
+  one cloud for each viewport, or the paper, that shows them apart. The sheet is the layout the
+  handles are on, the one layout that shows them, or `options.layout`; with two layouts that show
+  them it is refused until `layout` names one. `model: true` draws it in model space. A window is in
+  the space the cloud is drawn in, so it takes `layout` or `model: true`.
+- A cloud is drawn once the edit's function returns, around each entity as the edit leaves it:
+  where a move puts it, a changed text at its new length, and an erased entity where it was. The
+  sheet it goes on is found then too, so a line moved from what one sheet shows to what another
+  shows is clouded on the other, and a cloud around a moved viewport goes where it now is. A line,
+  an arc, a circle or a polyline is clouded around the part a viewport shows of it, so a diagonal
+  that crosses one corner is clouded in that corner.
+- `arc` and `offset` are as plotted: 3/8 in arcs 1/8 in outside what the cloud goes around, or
+  10 mm and 3 mm on a sheet in millimetres. A cloud in model space scales them by the view of the
+  first viewport that shows it, or else by `$DIMSCALE`. On a sheet the cloud stays inside what the
+  paper draws, its border among it, and one that would go around the whole sheet is refused.
+- The cloud is one closed polyline of arcs that each turn 110 degrees and bulge out, as the leading
+  CAD app's `REVCLOUD` draws one, on the revision layer. `route` takes the place of the rectangle a
+  cloud follows, so a later version can route it clear of text.
+- `rev.delta(at, options)`, or `e.delta`, inserts the firm's delta block with the revision's number
+  in its attribute, on the revision layer: at a point, with `layout` or `model: true`, or at
+  `{ cloud }`, just outside the upper right corner of a cloud the edit draws. Its scale is that of
+  the block's inserts already in the space, or else 1 on a sheet and the cloud's scale in model
+  space. A file with no delta block is refused, and tsdraft draws no stand-in.
+- `rev.row(where)` writes the revision's row in one of two forms. `{ grid: { window, layout } }` is
+  a grid of closed cells, as `e.row` reads one: the row goes into the drawn empty row below the last
+  filled one, its texts copied from the row above, or is added below the last filled one with
+  `e.row`. The columns are found from the headings, such as `NO.`, `DATE`, `DESCRIPTION` and `BY`,
+  or given as `columns`. A row holds text when any cell that spans it does, merged ones among
+  them. `{ titleBlock: handle }` or `{ layout }` is a title block whose attributes hold the rows,
+  such as `REV1`, `DATE1`, `DESC1` and `BY1`: the row after the last numbered one is set with
+  `e.change`, or the tags `tags` gives. A tag is a field's only from its start, as `REV`, `REV_NO`,
+  `DATE`, `REV_DATE`, `DESC`, `DESCRIPTION`, `BY` or `INITIALS` with the row's number, so
+  `NOTE1`, `SHEETNO1` and `ISSUE_DATE1` are none.
+- The revision layer is `record.layer`, or the layer named for revisions, such as `G-ANNO-REVS`,
+  that holds the file's own clouds, or the layer of its deltas, or else the one layer named for
+  revisions. A cloud on a layer not named for revisions is no proof, as a shrub is drawn the same
+  way. A file that keeps a layer for each revision takes the one whose number is the revision's.
+  A file read in part takes `record.layer`, since a part not read could hold a cloud or a delta
+  on another layer. The delta block is `record.delta.block`, or the block named for a delta or a
+  revision that holds an attribute; its attribute is `record.delta.tag`, its one attribute, or the
+  one named for a number from its start, such as `REV` or `DELTA`, and not `SHEET_NO`.
+
+An edit makes one revision. `lintEdit` warns, as `edit-revision-cloud`, of each entity a statement
+erases, moves, copies, changes, stretches or reshapes that no cloud of the revision encloses on a
+sheet that shows it, through each viewport and on the paper apart, or in its own space when no
+sheet does. A cloud on a layer the edit turns off, freezes or keeps from plotting encloses nothing. A moved or copied entity is judged
+where it goes, an erased one where it was, and any other both where it was and where it is. The
+statements of the revision's own row are not judged. The `Edit` records the revision as
+`revision: { number, statements }`.
+
+It refuses, with an `EditError`: a cloud, a delta or a row before `e.revision`, a second revision,
+a cloud around no handle, handles on two layouts, a handle the sheet does not show, a window with no
+area or no space, a cloud that would have too many arcs or go around the whole sheet, a revision
+layer or a delta block it cannot find or tell apart, a revision layer on a file read in part, the
+deltas on a layer apart from the one named for revisions, a delta's number or a row's field with
+two tags that could hold it, a grid whose rows grow up from its heading or whose heading has empty
+rows above it and none filled, a row below the last numbered one that holds text, as a
+description carried on may, a field whose cell spans more than its row or another field's
+column, a second row in one grid or title block, a title block whose revision rows are all
+filled, and an argument of the wrong shape.
 
 ## The preview
 

@@ -610,6 +610,22 @@ export {
 } from "./edit/schedule.ts";
 
 export {
+  rectangleRoute,
+  type CloudAround,
+  type CloudPlacement,
+  type CloudRoute,
+  type CloudTarget,
+  type DeltaAt,
+  type DeltaPlacement,
+  type EditRevision,
+  type Revision,
+  type RevisionCloud,
+  type RevisionField,
+  type RevisionRecord,
+  type RevisionRowWhere,
+} from "./edit/revision.ts";
+
+export {
   drawnRecords,
   planAdditions,
   planRecord,

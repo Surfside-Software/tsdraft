@@ -63,6 +63,34 @@
   A harness that loads skills from MCP servers, as Claude Code does, offers it as
   `tsdraft:draw`. The server speaks MCP 2026-07-28, which the extension needs, beside the versions
   it spoke, and an older client can read the same files as resources.
+- An edit marks a revision of a firm's sheet. `e.revision({ number, date, description, by })`
+  declares it and returns its `cloud`, `delta` and `row`; `e.cloud` and `e.delta` do the same.
+  `rev.cloud(around, options)` draws a cloud around entities by handle or around `{ window }`, on
+  the sheet's paper through its viewport's view, twisted ones too, around the part each viewport
+  shows, a viewport clipped by an outline too, or in model space with `model: true`. It is drawn
+  once the edit's function returns, around each entity as the edit leaves it, on the sheet that
+  then shows it, and around where a changed, stretched or reshaped entity was too, so a shrink is
+  clouded. The cloud is the closed polyline of 110-degree arcs the leading CAD app's `REVCLOUD`
+  writes, 3/8 in arcs 1/8 in outside as plotted, on the firm's revision layer: the one given, or
+  else the one layer named for revisions by `REV`, `REVISION`, `REVCLOUD` or `DELTA` as a word that
+  holds the file's clouds, or that holds its deltas; else the one layer named `CLOUD` that holds
+  clouds, when no layer is named for revisions; else the one empty layer named for revisions. A
+  layer that looks like landscape, starting `L-` or naming plants, trees or shrubs, is never
+  picked, and a layer that is off, frozen or does not plot is refused. `route` replaces the
+  rectangle it follows. `rev.delta(at | { cloud })` inserts the firm's delta block
+  with the number set, at a point or just outside a cloud's upper right corner, and refuses a
+  file with no delta block. `rev.row(where)` writes the revision's row in a grid of closed cells,
+  with or without a title band above its heading or a footer below its rows, into its drawn empty
+  row or as a row added with `e.row`, or in a title block's attributes, such
+  as `REV2`, `DATE2`, `DESC2` and `BY2`, with `e.change`. Where the file does not make the layer,
+  the block's tag, the row or a field's cell clear, it refuses with an `EditError` that names the
+  option to give. `lintEdit` warns, as `edit-revision-cloud`, of each entity a statement changes
+  that no cloud of the revision encloses on a sheet that shows it, judging a copy where its copy
+  is. Only the clouds `rev.cloud` draws count, and a cloud in model space covers nothing through a
+  viewport that freezes its layer. The `Edit` records
+  `revision: { number, statements }`.
+- Fixed: after `e.change` set an attribute that was empty, a layout's list of inserts still said
+  the tag was unset.
 
 - The README opens with what tsdraft is for and answers whether it writes DXF from TypeScript
   and whether it writes DWG. Its status lists ellipses, splines, points, tables, PDF underlays,

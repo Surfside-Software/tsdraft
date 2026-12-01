@@ -407,8 +407,10 @@ function layout(l: ReadLayout, plan: Plan): ReadLayout {
 
         if ("problem" in after || after.kind !== "insert") return i;
         insertsChanged = true;
+        // An attribute set from empty, or emptied, changes which tags the insert sets.
+        const now = edited.entities?.find((e) => e.kind === "insert" && e.handle === i.handle);
 
-        return after;
+        return now?.kind === "insert" ? { ...after, tags: now.tags } : after;
       }
 
       if (what === "erased") return i;
