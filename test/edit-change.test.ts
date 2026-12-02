@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   changedParagraph,
+  checkEditedCopy,
   createDrawing,
+  dxfEditor,
   editDXF,
   editedRead,
   EditError,
@@ -13,7 +15,11 @@ import {
   toDXF,
   type Edit,
   type EditStatement,
+  type FileEditor,
+  type ReadPart,
 } from "../src/index.ts";
+import { READ_LIMITS, readDXFWithin } from "../src/read/dxf.ts";
+import { costOf } from "../src/read/entities.ts";
 import { placedText } from "../src/edit/text-change.ts";
 import { isString } from "../src/guards.ts";
 import { sha256 } from "../src/sha256.ts";
@@ -351,5 +357,73 @@ test("an aligned or fit text whose two points are one takes no size", () => {
 
     assert.equal(placedText(text, "AB", 1, wrong(styles)), undefined);
     assert.ok(placedText({ ...text, alignAt: [4, 0] }, "AB", 1, wrong(styles)) !== undefined);
+  }
+});
+
+test("a text made shorter in a file that does not read whole fails the check, and passes read with only", async () => {
+  // 64 characters: the read pays 2 items for the paragraph's text, and 1 for its first 40.
+  const words = "A NOTE THAT THE CHANGE MAKES SHORTER OR LONGER THAN IT WAS: 64 C";
+  const d = createDrawing({ units: "ft" });
+  d.paragraph(words, { at: [0, 0], height: 1, width: 40 });
+
+  for (let i = 0; i < 20; i++) d.line([0, i + 2], [10, i + 2]);
+  const bytes = new TextEncoder().encode(toDXF(d.build()));
+  const [paragraph, line] = (await readDXF(bytes, { geometry: true })).model.entities!;
+
+  // The paragraph and ten lines, with less to spare than a line costs: the shorter text lets the
+  // copy's read keep one line more.
+  const limits = { ...READ_LIMITS, geometryItems: costOf(paragraph!) + 10 * costOf(line!) + 2 };
+
+  const editor: FileEditor = {
+    ...dxfEditor,
+    read: (b, only, blocks) =>
+      readDXFWithin(
+        b,
+        { geometry: true, ...(only && { only }), ...(blocks && { blocks }) },
+        limits,
+      ),
+  };
+
+  // The paragraph's area alone, which reads whole.
+  const around: ReadPart = {
+    areas: [
+      [
+        [-1, -5],
+        [41, 1.5],
+      ],
+    ],
+  };
+
+  for (const only of [undefined, around]) {
+    const edit: Edit = {
+      format: 0,
+      file: "plan.dxf",
+      sha256: sha256(bytes),
+      name: "rev-1",
+      ...(only && { only }),
+      statements: [
+        {
+          kind: "change",
+          handle: paragraph!.handle!,
+          changes: { text: { replace: [words, words.slice(0, 40)] } },
+        },
+      ],
+    };
+
+    const read = await editor.read(bytes, only);
+    const checks = await checkEditedCopy(editor, bytes, read, edit, editDXF(bytes, edit, read));
+    const failed = checks.filter((c) => !c.passed).map((c) => [c.check, ...c.problems]);
+
+    if (only !== undefined) assert.deepEqual(failed, []);
+    else {
+      assert.deepEqual(
+        failed.map(([check]) => check),
+        ["before-after"],
+      );
+      assert.match(
+        failed[0]![1]!,
+        /^the written file reads otherwise than the edit says: read\.model\.entities: .*\. The file holds more than one read keeps, .* changes which entities the read of the copy keeps\. .* name in the edit's only the areas .* only does not change that\.$/,
+      );
+    }
   }
 });

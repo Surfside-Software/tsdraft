@@ -397,6 +397,20 @@ const content = (read: DrawingRead): CopyContent => {
   };
 };
 
+/** True when a read counts entities past its limit of items in a space or a block. */
+const pastLimit = (read: DrawingRead): boolean =>
+  [read.model, ...read.layouts, ...read.blocks].some((s) => (s.other?.["past the limit"] ?? 0) > 0);
+
+/** A possible cause of a difference where a read counts past its limit, and what to do. */
+const PAST_LIMIT =
+  "The file holds more than one read keeps, so the cause may be the limit and not the copy: an " +
+  "edit that changes what an entity costs, such as a text made shorter or longer, an erasure or " +
+  "an addition, changes which entities the read of the copy keeps. Read only the part the edit " +
+  "works on: name in the edit's only the areas of model space around what it changes, or the " +
+  "layouts that show it. That settles a difference in model space or a layout. Where the " +
+  "difference is in a block's entities, the file's blocks are past their limit, and only does " +
+  "not change that.";
+
 /** The edited read held to the copy's limit, and the blocks it holds to a count alone. */
 interface WithinLimit {
   readonly read: DrawingRead;
@@ -725,7 +739,10 @@ export async function checkEditedCopy(
     const difference = firstDifferenceNear(content(limited.read), content(back));
 
     if (difference !== undefined)
-      problems.push(`the written file reads otherwise than the edit says: ${difference}`);
+      problems.push(
+        `the written file reads otherwise than the edit says: ${difference}` +
+          (pastLimit(read) || pastLimit(back) ? `. ${PAST_LIMIT}` : ""),
+      );
 
     // A copy may take objects the reader does not read, such as a DIMASSOC: as many more of a kind
     // as the new records hold of it.

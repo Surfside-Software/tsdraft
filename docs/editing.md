@@ -692,6 +692,17 @@ a new one. The fifth, the changed sheets, draws the job's sheets with every copy
 | `lint`         | `lintEdit`'s errors, those of the additions among them                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `sheets`       | Each layout of the file, and of each sheet the edit names, whose picture the copies change, drawn as it plots with every copy of the job that passed the other checks in place of its source, as a PNG and a PDF, listed in `sheets`. A sheet it cannot draw fails it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
+A file that does not read whole, where a read counts entities past its limit of items, is edited
+with the edit's `only`: `{ areas }` of model space around what the edit works on, or `{ layouts }`
+by name. A read keeps each entity that fits what is left of its limit, in the order of the file, so
+an edit that changes what an entity costs, such as a text made shorter or longer, an erasure or an
+addition, changes which entities the read of the copy keeps, and the two reads can differ though
+the copy is right. `before-after` fails a copy whose reads differ, names the first difference, and
+where either read counts past its limit, adds this as a possible cause and says to read with
+`only`. `only` settles a difference in model space or a layout. Where the difference is in a
+block's entities, the file's blocks are past their limit, and `only` does not change that: it
+reads the blocks whole, and they spend `BLOCK_ITEMS` as they would without it.
+
 `dxfStructure(bytes)` is the structure check of a DXF, as the leading CAD app's `AUDIT` would find a
 fault: every handle once and below `$HANDSEED`, every owner and pointer, groups 330 to 369, 390 to
 399, 480 and 481, naming a record, every layer naming its plot style, every entity's layer,

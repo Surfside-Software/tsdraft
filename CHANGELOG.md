@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Where the job's before-and-after check finds that the written file reads otherwise than the
+  edit says, and either read counts entities past its limit of items, the problem names the first
+  difference as before and then gives a possible cause and what to do. An edit that changes what
+  an entity costs, such as a text made shorter or longer, an erasure or an addition, changes which
+  entities the read of the copy keeps, so the reads can differ though the copy is right. Reading
+  only the part the edit works on, with the edit's `only` by `areas` or `layouts`, settles a
+  difference in model space or a layout. Where the difference is in a block's entities, the
+  file's blocks are past their limit, and `only` does not change that.
+
 ## 0.6.2
 
 This release has a breaking change, though its number is a patch's. A project that depends on
