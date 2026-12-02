@@ -186,3 +186,7 @@
   or the setup changes, and run the guide's commands and snippets again. Both tell an agent
   to fit text with `measureText`, to act on the `text-` warnings, and to read small text with
   `--view`: the pictures show what the plot shows, and no page may say otherwise.
+- A command, an option or an argument of an MCP tool that the skill or the guide stops using keeps
+  working, hidden if need be, for 30 days after the release that stopped using it, since agents
+  and their saved prompts keep using what an older skill taught. The pull request that removes it
+  after the 30 days says so. [agent-text.md](../docs/agents/agent-text.md) has the rules for the text itself.
