@@ -319,6 +319,37 @@ and every format its text does not replace.
   and `}` escaped and each line's end as `\P`. A group or a stack inside the replaced part goes
   with it, and a code that would change the characters after it is refused. A whole value of
   paragraph text is refused where `parseParagraph` does not lay it out.
+- A control character a text holds as itself, such as a bare line feed (U+000A) a file can store in
+  paragraph text, reads as nothing in paragraph text, as tsdraft lays paragraph text out, in a
+  stack too: `\P` is the line's end. A single-line text keeps it in the place the file gives it. A
+  replacement elsewhere in the text keeps it where it is, and one that would remove it is refused,
+  in a single-line text too, so replace the characters on each side of it. A replacement is
+  checked as it will be written, its line's ends as `\P`, and one that would cut a pair of
+  surrogates in two is refused. A whole value holds no control character but a tab, and the
+  refusal names the character by its code point. A form feed, U+000C, is most often a `\f` typed
+  in a string that does not escape it: write `\\f` there.
+- A whole value of paragraph text may keep a `\f` or `\F` code whose font is not one of `FONTS`
+  when the file already holds that code as it is written: the same letter, the same name and the
+  same options, such as `|b0|i0|c0|p34`, character for character. That is what an edit of a firm's
+  text needs: take the value as the file holds it, change the words, and keep the codes. A text
+  style's font authorizes no code: for a font only a style names, write the text in that style
+  with no font code. Nothing else is taken: no name in another case, with or without a folder or
+  an extension, or by another name of the same font, and never a code with no name, such as
+  `\f;`. A name of `FONTS` keeps its rules. The refusal says what may be kept, and, where it
+  applies, that the file holds the name with other options or under the other letter, that a text
+  style of the file sets that font, so a text in that style needs no font code, that the name is
+  longer than the 255 characters the scan keeps, or that the scan stopped at its limit before it
+  read every text. The copy keeps the code as given, and `lintEdit` gives one
+  `edit-font` warning for the statement, naming each font and the font of `FONTS` that stands in
+  for it in the pictures: for a `\f` code the font nearest it, and for a `\F` code an SHX font,
+  the one around it when that is one, else `simplex.shx`. The stand-in decides only how the text
+  is drawn and measured, never what is refused. A new drawing takes only the fonts of `FONTS`.
+- The codes the file holds are those the paragraph parser finds in what the read keeps: the
+  paragraph texts, attributes, multileader notes, table cells and dimension texts of model space,
+  the layouts and the blocks, but not a stack's parts, where `\F` is two characters. A code held
+  only outside an edit's `only`, or past a read's limit, is not one the file is known to hold. The
+  scan reads texts of 256 characters or more up to 64 Mi characters in all, and one that many
+  places share once.
 - A text that shows a field takes a whole value only: the field goes with its objects, and the
   text holds the value, as a CAD program's conversion of a field to text leaves it. A replacement
   in one is refused, since the field writes its own value back over it.
@@ -721,8 +752,11 @@ each file the edit files name, as one job, and prints the job as JSON. For each 
    in any case. A lock is a warning, since a copy writes nothing of the firm's.
 3. It checks the file's SHA-256 against the edit's. Another is refused: the file changed after
    the edit was planned.
-4. It reads the file and makes the edit. An edit `lintEdit` gives an error for is refused, and
-   its JSON gives each error with the call of its statement in `diagnostics`.
+4. It reads the file and makes the edit. An edit `lintEdit` gives an error for is refused. The
+   file's `diagnostics` gives what `lintEdit` gives, errors first, each with the call of its
+   statement: the errors of a refused edit, and the warnings of any edit, such as `edit-font`,
+   which says the pictures draw a text in another font than the copy names. A warning refuses
+   nothing and does not change the exit code.
 5. It makes the copy and runs the first four checks of every job on what it made, in a
    process of its own, under the limits below.
 6. It writes the copy to a temporary file in the folder it goes to and checks that the bytes on

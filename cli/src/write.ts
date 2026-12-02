@@ -83,7 +83,10 @@ export interface WriteResult {
   readonly reason?: string;
   /** The check of the source that refused it, when one did: see `RefusedBy`. */
   readonly refusedBy?: RefusedBy;
-  /** The errors `lintEdit` gives for the edit, with the call of each, when they are the reason. */
+  /**
+   * What `lintEdit` gives for the edit, errors first, each with the call of its statement: its
+   * warnings for a copy it made, and its errors and warnings when its errors are the reason.
+   */
   readonly diagnostics?: readonly EditDiagnostic[];
   readonly ms: number;
 }
@@ -851,6 +854,7 @@ export async function writeEdits(
             copy,
             written: false,
             warnings: m.warnings,
+            ...(m.diagnostics && { diagnostics: m.diagnostics }),
             checks: [...m.checks, NOT_RUN],
             reason: `The written file failed the check ${failed.map((c) => c.check).join(", ")}`,
           });
@@ -889,6 +893,7 @@ export async function writeEdits(
             copy,
             written: false,
             warnings: m.warnings,
+            ...(m.diagnostics && { diagnostics: m.diagnostics }),
             checks: [...m.checks, NOT_RUN],
             reason: `The copy could not be written: ${error instanceof Error ? error.message : String(error)}`,
           });
@@ -939,6 +944,7 @@ export async function writeEdits(
           source: p.source,
           copy: p.copy,
           warnings: p.done.warnings,
+          ...(p.done.diagnostics && { diagnostics: p.done.diagnostics }),
           checks,
         };
 

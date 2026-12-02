@@ -111,11 +111,14 @@ write   Makes the edited copy of the file each edit file names, and prints the
         --root, or the deepest folder that holds every source and every sheet
         the edits name. A source whose SHA-256 is not the edit's is refused; a
         lock beside it is a warning, and an edit lintEdit gives an error for is
-        refused, with each error in files[].diagnostics. It never writes a
-        source's own path but with --in-place. Exits 0 when every copy was
-        written, and 2 when any was not, with the reason in files[].reason and
-        the check of the source that refused it in files[].refusedBy. A .dwg
-        needs an installed package that edits it, or --reader.
+        refused. files[].diagnostics holds what lintEdit gives, errors first:
+        each error of a refused edit, and the warnings of any, such as a font
+        the pictures draw in another. A warning never changes the exit code. It
+        never writes a source's own path but with --in-place. Exits 0 when every
+        copy was written, and 2 when any was not, with the reason in
+        files[].reason and the check of the source that refused it in
+        files[].refusedBy. A .dwg needs an installed package that edits it, or
+        --reader.
         With --in-place, it writes each copy into the firm's file itself, and
         every file of the job or none: a lock beside a source refuses it, and
         once all pass, each source's lock and SHA-256 are checked again, the

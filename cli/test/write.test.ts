@@ -16,7 +16,7 @@ import {
 import { join } from "node:path";
 import { test } from "node:test";
 import sheet from "../../examples/site-plan.ts";
-import { toDXF } from "../../src/index.ts";
+import { createDrawing, toDXF } from "../../src/index.ts";
 import { inScratch } from "./scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -105,6 +105,86 @@ test("write makes the edited copy of a DXF under out, at its path from the root,
 
     assert.equal(again.status, 0);
     assert.equal(again.job.files[0].copy, join(dir, "copies/1_Model/PLAN.dxf"));
+  });
+});
+
+test("write gives lintEdit's warnings in the diagnostics of a copy it made", async () => {
+  await inScratch((dir) => {
+    const d = createDrawing({ units: "ft" });
+    d.paragraph("{\\fArial;FIRM}", { at: [0, 0], height: 1, width: 20 });
+    d.paragraph("PLAIN", { at: [0, 10], height: 1, width: 20 });
+    // The firm's own font, which FONTS does not hold, goes in after the builder.
+    const bytes = Buffer.from(toDXF(d.build()).replace("{\\fArial;FIRM}", "{\\fFirm Hand;FIRM}"));
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    writeFileSync(join(dir, "PLAN.dxf"), bytes);
+
+    writeFileSync(
+      join(dir, "font.edit.ts"),
+      `import { editDrawing } from "tsdraft";\n` +
+        `export default editDrawing({ file: "PLAN.dxf", sha256: ${JSON.stringify(sha)}, name: "rev-1" }, (e, read) => {\n` +
+        `  const plain = read.model.entities.find((x) => x.kind === "mtext" && x.value === "PLAIN");\n` +
+        `  e.change(plain.handle, { text: "{\\\\fFirm Hand;NEW}" });\n` +
+        `});\n`,
+    );
+
+    const { status, job } = write(dir, "font.edit.ts");
+    assert.equal(status, 0, JSON.stringify(job));
+    assert.equal(job.files[0].written, true);
+    assert.deepEqual(
+      job.files[0].diagnostics.map(
+        (f: { severity: string; rule: string }) => `${f.severity} ${f.rule}`,
+      ),
+      ["warning edit-font"],
+    );
+  });
+});
+
+test("write keeps lintEdit's warnings in the diagnostics of a copy the writer refused after lint passed", async () => {
+  await inScratch((dir) => {
+    const d = createDrawing({ units: "ft" });
+    d.paragraph("{\\fArial;FIRM}", { at: [0, 0], height: 1, width: 20 });
+    d.paragraph("PLAIN", { at: [0, 10], height: 1, width: 20 });
+    d.text([10, 5], "LOT 12", { height: 1, align: "right" });
+    let dxf = toDXF(d.build()).replace("{\\fArial;FIRM}", "{\\fFirm Hand;FIRM}");
+    // The right-justified text turned to face down, which the writer does not place again.
+    const at = dxf.indexOf("LOT 12");
+    const record = dxf.slice(dxf.lastIndexOf("TEXT", at), dxf.indexOf("AcDbText", at));
+
+    dxf = dxf.replace(
+      record,
+      record
+        .replace("\r\n10\r\n10\r\n", "\r\n10\r\n-10\r\n")
+        .replace("\r\n11\r\n10\r\n", "\r\n11\r\n-10\r\n")
+        .replace(
+          "\r\n72\r\n2\r\n",
+          "\r\n72\r\n2\r\n71\r\n2\r\n210\r\n0\r\n220\r\n0\r\n230\r\n-1\r\n",
+        ),
+    );
+
+    const bytes = Buffer.from(dxf);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    writeFileSync(join(dir, "PLAN.dxf"), bytes);
+
+    writeFileSync(
+      join(dir, "font.edit.ts"),
+      `import { editDrawing } from "tsdraft";\n` +
+        `export default editDrawing({ file: "PLAN.dxf", sha256: ${JSON.stringify(sha)}, name: "rev-1" }, (e, read) => {\n` +
+        `  const of = (kind, value) => read.model.entities.find((x) => x.kind === kind && x.value === value).handle;\n` +
+        `  e.change(of("mtext", "PLAIN"), { text: "{\\\\fFirm Hand;NEW}" });\n` +
+        `  e.change(of("text", "LOT 12"), { text: "LOT 123" });\n` +
+        `});\n`,
+    );
+
+    const { status, job } = write(dir, "font.edit.ts");
+    assert.equal(status, 2, JSON.stringify(job));
+    const [file] = job.files;
+    assert.equal(file.written, false);
+    assert.match(file.reason, /seen from below/);
+    assert.deepEqual(
+      file.diagnostics.map((f: { severity: string; rule: string }) => `${f.severity} ${f.rule}`),
+      ["warning edit-font"],
+    );
+    assert.equal(existsSync(join(dir, "out/PLAN.dxf")), false);
   });
 });
 

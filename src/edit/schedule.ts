@@ -565,14 +565,47 @@ function edgesOf(values: readonly number[], tolerance: number): number[] {
   return out;
 }
 
-/** The text of a paragraph's value without its codes, each paragraph a line. */
+/** Whether a character is a control character but a tab. */
+const isControl = (c: string): boolean => (c < " " && c !== "\t") || c === "\u007f";
+
+/**
+ * A stack's parts from after its `\S` to its first `;`, with the first `#` or `^` read as `/`.
+ * A control character reads as nothing, and so does a backslash before one, as the layout reads
+ * them. Gives the text and where the stack's `;` is, or the value's length when it has none.
+ */
+function stackPlain(value: string, from: number) {
+  const semicolon = value.indexOf(";", from);
+  const end = semicolon < 0 ? value.length : semicolon;
+  const parts = value.slice(from, end).replace(/[#^]/, "/");
+  let text = "";
+
+  for (let k = 0; k < parts.length; k++) {
+    const c = parts[k]!;
+    const next = parts[k + 1];
+
+    if (isControl(c)) continue;
+
+    if (c === "\\" && next !== undefined) {
+      if (!isControl(next)) text += c + next;
+      k++;
+    } else text += c;
+  }
+
+  return { text, end };
+}
+
+/**
+ * The text of a paragraph's value without its codes, each paragraph a line. A control character
+ * the value holds as itself reads as nothing, as the picture draws it.
+ */
 export function paragraphPlain(value: string): string {
   let out = "";
 
   for (let i = 0; i < value.length; i++) {
     const c = value[i]!;
 
-    if (c === "{" || c === "}") continue;
+    // A control character but a tab, which the value holds as itself, reads as nothing.
+    if (c === "{" || c === "}" || isControl(c)) continue;
 
     if (c !== "\\") {
       out += c;
@@ -587,11 +620,12 @@ export function paragraphPlain(value: string): string {
     if (code === "P") out += "\n";
     else if (code === "~") out += " ";
     else if ("\\{}".includes(code)) out += code;
-    else if ("ACcfFHQTWpS".includes(code)) {
+    else if (code === "S") {
+      const stacked = stackPlain(value, i + 1);
+      out += stacked.text;
+      i = stacked.end;
+    } else if ("ACcfFHQTWp".includes(code)) {
       const end = value.indexOf(";", i);
-
-      if (code === "S")
-        out += value.slice(i + 1, end < 0 ? value.length : end).replace(/[#^]/, "/");
       i = end < 0 ? value.length : end;
     } else if (code === "U" && value[i + 1] === "+") {
       const hex = value.slice(i + 2, i + 6);

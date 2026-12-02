@@ -423,7 +423,14 @@ Each kind the readers keep is drawn by the code that draws a drawing's:
   from its points, with its dimension style's arrow size.
 - A text starts where that app starts it, `at`. A text justified to `fit` or `aligned` is fitted
   between its two points. A text in a font tsdraft does not have is measured and drawn in the
-  nearest font of `FONTS`, as `nearestFont` picks it.
+  nearest font of `FONTS`, as `nearestFont` picks it, and so is the part of paragraph text that a
+  `\f` code sets in one. The part a `\F` code sets in an SHX font tsdraft does not have is drawn
+  in an SHX font: the one around it when that is an SHX font, else `simplex.shx`. That font only
+  stands in for the drawing and the measure; an edit may keep such a code only as a text of the
+  file writes it, never because a text style names the font, as
+  [Editing a firm's drawing](editing.md) says. A control character paragraph text holds as itself,
+  such as a bare line feed, draws nothing and takes no room, in a stack too, as tsdraft lays
+  paragraph text out; a single-line text keeps it in the place the file gives it.
 - An insert draws its block and each attribute that shows, where the file places it. A constant
   attribute draws in every insert of its block.
 - A solid draws as a filled outline, a hatch with the lines of its pattern as the file holds

@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- A replacement in a text that holds a bare line feed works. A file can store a line feed (U+000A)
+  in paragraph text as itself, and every `{ replace: [from, to] }` of such a text was refused as if
+  it would split a pair of surrogates. That character now reads as nothing in paragraph text, as
+  tsdraft lays paragraph text out, in a stack too, and a single-line text keeps it in the place the
+  file gives it; a replacement elsewhere keeps it, and one that would remove it is refused, in a
+  single-line text too. A replacement is checked as it will be written, so one whose line's end
+  would split a pair of surrogates is refused.
+- A whole value that holds a control character is refused with the character's code point, and a
+  form feed is named as what a `\f` in a string that does not escape it gives.
+- An edit's whole value of paragraph text may keep a `\f` or `\F` code whose font is not one of
+  `FONTS` when the file already holds that code as it is written: the same letter, name and
+  options, character for character. A text style's font authorizes no code. Nothing else is taken:
+  no other case, folder, extension or name of the same font, and never a code with no name. A name
+  of `FONTS` keeps its rules. A refusal says what may be kept, and, where it applies, that the file
+  holds the name with other options or under the other letter, that a text style sets that font so
+  a text in that style needs no font code, that the name is longer than the scan keeps, or that
+  the scan of the file's text stopped at its limit. `lintEdit` gives one warning for the statement with the new rule `edit-font`,
+  which names each font and the font of `FONTS` that stands in for it in the pictures. A new
+  drawing still takes only `FONTS`.
+- Paragraph text a file holds that names a font tsdraft does not have is laid out in a font of
+  `FONTS`: in a `\f` code, the one nearest it; in a `\F` code, an SHX font, the one around it when
+  that is an SHX font, else `simplex.shx`. Both were laid out in the font around the code. The
+  font that stands in decides only how the text is drawn and measured, never what is refused.
+  `RunFormat` gains the optional `standIn`, true where a font stands in for one tsdraft does not
+  have.
+- A control character in a stack's part draws nothing and takes no room, as it does outside one.
+- `lintEdit`'s `edit-limit`, which counts the diagnostics past `most`, is an error only when an
+  error is among them, so a full list of warnings no longer refuses an edit.
+- `tsdraft write` gives what `lintEdit` gives for each file's edit in its `diagnostics`: its
+  warnings for a copy it made or one the writer refused after `lintEdit` passed it, and its errors
+  and warnings for one its errors refused. A warning does not change the exit code.
 - Where the job's before-and-after check finds that the written file reads otherwise than the
   edit says, and either read counts entities past its limit of items, the problem names the first
   difference as before and then gives a possible cause and what to do. An edit that changes what

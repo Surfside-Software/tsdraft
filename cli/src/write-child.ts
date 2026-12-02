@@ -41,6 +41,8 @@ export type WriteMessage =
       readonly bytes: number;
       /** The blocks the edit adds, by handle, which a read of the copy keeps apart. */
       readonly blocks: readonly string[];
+      /** The warnings `lintEdit` gives for the edit, when it gives any. */
+      readonly diagnostics?: readonly EditDiagnostic[];
     }
   | {
       readonly kind: "refused";
@@ -48,7 +50,10 @@ export type WriteMessage =
       readonly reason: string;
       /** The check of the source that refused it: the SHA-256 the edit was planned on. */
       readonly refusedBy?: "sha256";
-      /** The errors `lintEdit` gives for the edit, when they are why it is refused. */
+      /**
+       * What `lintEdit` gives for the edit: errors first when its errors are why it is refused, and
+       * its warnings when the writer refuses the copy after lint passes.
+       */
       readonly diagnostics?: readonly EditDiagnostic[];
     }
   | { readonly kind: "error"; readonly error: string };
@@ -200,20 +205,26 @@ else {
   }
 }
 
+/** The warnings `lintEdit` gave, which a refusal after it keeps. */
+let warned: readonly EditDiagnostic[] = [];
+
 try {
   const read = await editor.read(bytes, file.source.only);
   const edit = file.build(read);
 
-  const errors = lintEdit(edit, read)
-    .filter((d) => d.severity === "error")
-    .map((d) => (d.call ? { ...d, call: { ...d.call, file: toPath(d.call.file) } } : d));
+  const found = lintEdit(edit, read).map((d) =>
+    d.call ? { ...d, call: { ...d.call, file: toPath(d.call.file) } } : d,
+  );
+
+  const errors = found.filter((d) => d.severity === "error");
+  warned = found.filter((d) => d.severity !== "error");
 
   if (errors.length > 0) {
     const [first] = errors;
     const at = first!.call ? ` (${first!.call.file}:${first!.call.line})` : "";
     refuse(
       `lintEdit gives ${errors.length === 1 ? "an error" : `${errors.length} errors`} for the edit, the first ${first!.rule}${at}: ${first!.message}`,
-      errors,
+      [...errors, ...warned],
     );
   }
 
@@ -227,11 +238,13 @@ try {
       sha256: createHash("sha256").update(written).digest("hex"),
       bytes: written.length,
       blocks: addedBlocks(read, editedRead(read, edit)),
+      ...(warned.length > 0 && { diagnostics: warned }),
     },
     written,
   );
 } catch (error) {
-  if (error instanceof EditError || isNamed(error, "EditError")) refuse(message(error));
+  if (error instanceof EditError || isNamed(error, "EditError"))
+    refuse(message(error), warned.length > 0 ? warned : undefined);
 
   if (isNamed(error, "ReadError")) refuse(`The file does not read: ${message(error)}`);
   fail(`The edit failed: ${message(error)}`);

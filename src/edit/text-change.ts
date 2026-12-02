@@ -5,9 +5,10 @@ import { nearestFont } from "../fonts.ts";
 import { isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
 import { layoutText } from "../measure.ts";
-import { parseParagraph, PERCENT_CODES } from "../paragraph-codes.ts";
+import { parseParagraphIn, PERCENT_CODES } from "../paragraph-codes.ts";
 import type { Point } from "../drawing.ts";
 import type { ReadTextPlacement, ReadTextStyle } from "../read/model.ts";
+import { namedIn, type FileFonts } from "./file-fonts.ts";
 import type { TextChange } from "./model.ts";
 
 /** A piece of a paragraph's value: characters as it reads, or a code that draws none. */
@@ -16,9 +17,15 @@ interface Token {
   readonly text: string;
   readonly start: number;
   readonly end: number;
-  /** For a code: a brace, or a code that changes the characters after it until its group ends. */
-  readonly code?: "open" | "close" | "lasting";
+  /**
+   * For a code: a brace, a code that changes the characters after it until its group ends, or a
+   * control character the value holds as itself.
+   */
+  readonly code?: "open" | "close" | "lasting" | "control";
 }
+
+/** A control character but a tab, which a paragraph draws as nothing. */
+const isControl = (c: string): boolean => (c < " " && c !== "\t") || c === "\u007f";
 
 /** The codes that change the characters after them until their group ends. */
 const LASTING = new Set([
@@ -72,6 +79,12 @@ function tokens(value: string): Token[] {
       continue;
     }
 
+    if (isControl(c)) {
+      out.push({ text: "", start: i, end: i + 1, code: "control" });
+      i++;
+      continue;
+    }
+
     if (c !== "\\" || i + 1 >= n) {
       out.push({ text: c, start: i, end: i + 1 });
       i++;
@@ -105,11 +118,12 @@ function tokens(value: string): Token[] {
       let k = i + 2;
       let text = "";
 
+      // A control character it holds reads as nothing, as anywhere else.
       while (k < n && value[k] !== ";") {
-        if (value[k] === "\\" && k + 1 < n) {
-          text += value[k + 1];
-          k += 2;
-        } else text += value[k++];
+        const taken = value[k] === "\\" && k + 1 < n ? value[++k]! : value[k]!;
+        k++;
+
+        if (!isControl(taken)) text += taken;
       }
 
       out.push({ text, start: i, end: Math.min(n, k + 1) });
@@ -136,7 +150,10 @@ export function breaksColumn(value: string): boolean {
   return tokens(value).some((t) => value.slice(t.start, t.end) === "\\N");
 }
 
-/** How a paragraph reads, codes left out and each `\P` a line's end. */
+/**
+ * How a paragraph reads, codes left out and each `\P` a line's end. A control character the value
+ * holds as itself, such as a bare line feed, reads as nothing, as the paragraph draws it.
+ */
 export function paragraphReads(value: string): string {
   return tokens(value)
     .map((t) => t.text)
@@ -160,33 +177,77 @@ function places(text: string, from: string): number[] {
 export const paragraphText = (to: string): string =>
   to.replaceAll("\\", "\\\\").replaceAll("{", "\\{").replaceAll("}", "\\}").replaceAll("\n", "\\P");
 
+/** A control character but a tab, or half of a pair of surrogates, which no file's encoding writes. */
+const UNHELD =
+  /[\u0000-\u0008\u000a-\u001f\u007f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+
+/** The names of the control characters a value most often holds by mistake. */
+const CONTROL_NAMES: ReadonlyMap<number, string> = new Map([
+  [0x0a, ", a line feed"],
+  [0x0c, ", a form feed"],
+  [0x0d, ", a carriage return"],
+]);
+
+/** A character by its code point, as U+000A. */
+const codePoint = (c: number): string => `U+${c.toString(16).toUpperCase().padStart(4, "0")}`;
+
 /**
- * True for what a value cannot hold: a control character but a tab, and half of a pair of
- * surrogates, which no file's encoding writes.
+ * Why a value a change gives holds a character no text may, `what` it is called, or undefined. A
+ * line's end in a paragraph is `\P`, and a form feed is most often a `\f` in a string that does
+ * not escape it.
  */
-const controls = (value: string): boolean =>
-  /[\u0000-\u0008\u000a-\u001f\u007f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(
-    value,
-  );
+function unheld(value: string, what: string, paragraph: boolean): string | undefined {
+  const found = UNHELD.exec(value);
+
+  if (found === null) return undefined;
+  const c = found[0].charCodeAt(0);
+  const where = paragraph ? "a paragraph's value" : "a single-line text";
+
+  if (c >= 0xd800)
+    return `${what} holds half of a pair of surrogates, ${codePoint(c)}, at ${found.index}, which ${where} cannot hold`;
+
+  const hint =
+    c === 0x0c
+      ? ": a string that does not escape \\f gives one, so write \\\\f where a font code was meant"
+      : paragraph && (c === 0x0a || c === 0x0d)
+        ? ": write \\P for a line's end"
+        : "";
+
+  return `${what} holds the control character ${codePoint(c)}${CONTROL_NAMES.get(c) ?? ""}, at ${found.index}, which ${where} cannot hold${hint}`;
+}
+
+/** Why a replacement may not take the stored characters from `start` to `end`, or undefined. */
+function removedProblem(value: string, start: number, end: number): string | undefined {
+  for (let k = start; k < end; k++)
+    if (isControl(value[k]!))
+      return `the replaced part holds the control character ${codePoint(value.charCodeAt(k))}, which the text holds as itself and reads as nothing: replace the characters on each side of it`;
+
+  return splitsPair(value, start) || splitsPair(value, end)
+    ? "the replacement would split a pair of surrogates"
+    : undefined;
+}
+
+/** Whether a cut of `value` at `at` falls between the two halves of a pair of surrogates. */
+const splitsPair = (value: string, at: number): boolean => {
+  const before = value.charCodeAt(at - 1);
+  const after = value.charCodeAt(at);
+
+  return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
+};
 
 /**
  * The value a change makes of a single-line text's value, `%%` codes as written, or why it cannot:
  * `from` is found once and only once.
  */
 export function changedLine(value: string, change: TextChange): string | { problem: string } {
-  if (isString(change)) {
-    if (controls(change))
-      return {
-        problem: "a single-line text cannot hold a line's end or another control character",
-      };
+  const wrong = isString(change)
+    ? unheld(change, "the new value", false)
+    : unheld(change.replace[1], "the replacement", false);
 
-    return change;
-  }
+  if (wrong !== undefined) return { problem: wrong };
 
+  if (isString(change)) return change;
   const [from, to] = change.replace;
-
-  if (controls(to))
-    return { problem: "a single-line text cannot hold a line's end or another control character" };
   const found = places(value, from);
 
   if (found.length !== 1)
@@ -194,9 +255,12 @@ export function changedLine(value: string, change: TextChange): string | { probl
       problem: `${JSON.stringify(from.slice(0, 64))} is found ${found.length === 0 ? "nowhere" : "more than once"} in ${JSON.stringify(value.slice(0, 64))}: a replacement is made in one place`,
     };
 
-  const made = value.slice(0, found[0]) + to + value.slice(found[0]! + from.length);
+  const [start, end] = [found[0]!, found[0]! + from.length];
 
-  return controls(made) ? { problem: "the replacement would split a pair of surrogates" } : made;
+  // The value keeps what it holds outside the replaced part.
+  const problem = removedProblem(value, start, end);
+
+  return problem === undefined ? value.slice(0, start) + to + value.slice(end) : { problem };
 }
 
 /**
@@ -204,24 +268,36 @@ export function changedLine(value: string, change: TextChange): string | { probl
  * its codes, and refused where `parseParagraph` does not lay it out. A replacement finds `from` in
  * the characters as the paragraph reads, once and only once; `to` takes the format in force at the
  * first character it replaces. A code that opens and closes inside the replaced part goes with it,
- * and one that would change the characters after it is refused.
+ * and one that would change the characters after it is refused, as is a stored control character.
  */
 export function changedParagraph(value: string, change: TextChange): string | { problem: string } {
+  return changedParagraphIn(value, change);
+}
+
+/**
+ * `changedParagraph` in an edit of a file, whose whole value may keep a font code of `fonts`, the
+ * codes the file holds, as written.
+ */
+export function changedParagraphIn(
+  value: string,
+  change: TextChange,
+  fonts?: FileFonts,
+): string | { problem: string } {
   if (isString(change)) {
-    if (controls(change))
-      return {
-        problem:
-          "a paragraph's value holds no line's end, other control character but a tab, or half of a pair of surrogates: write \\P for a line's end",
-      };
-    const problem = parseParagraph(change).problem;
+    const wrong = unheld(change, "the new value", true);
+
+    if (wrong !== undefined) return { problem: wrong };
+    const problem = parseParagraphIn(change, fonts && namedIn(fonts)).problem;
 
     return problem === undefined ? change : { problem: `the new value: ${problem}` };
   }
 
   const [from, to] = change.replace;
+  // The replacement as it will be written, so a line's end it holds is `\P`.
+  const written = paragraphText(to);
+  const wrong = unheld(written, "the replacement as written", true);
 
-  if (controls(to.replaceAll("\n", "")))
-    return { problem: "the replacement holds a control character or half of a pair of surrogates" };
+  if (wrong !== undefined) return { problem: wrong };
   const list = tokens(value);
   const reads = list.map((t) => t.text).join("");
   const found = places(reads, from);
@@ -292,10 +368,11 @@ export function changedParagraph(value: string, change: TextChange): string | { 
   const start = list[a]!.start;
   const end = list[close]!.end;
 
-  const made = value.slice(0, start) + paragraphText(to) + value.slice(end);
+  // What it removes is checked as stored, codes and stacks included.
+  const problem = removedProblem(value, start, end);
 
-  if (controls(made.replaceAll("\t", "")))
-    return { problem: "the replacement would split a pair of surrogates" };
+  if (problem !== undefined) return { problem };
+  const made = value.slice(0, start) + written + value.slice(end);
 
   // A `%%` code the replacement holds, or makes where it joins the rest, reads as what it draws.
   return paragraphReads(made) === reads.slice(0, first) + to + reads.slice(last)

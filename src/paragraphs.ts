@@ -1053,8 +1053,11 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
   // The faces of the call, by font and weight. A paragraph names at most the fonts of `FONTS`.
   const faces = new Map<string, Face>();
 
+  // A `\F` code's SHX font tsdraft does not have, in a paragraph whose own font is not SHX.
+  const fallback = fontInfo(ownFont)?.file.endsWith(".shx") === true ? ownFont : "simplex.shx";
+
   const faceFor = (format: RunFormat): Face => {
-    const font = format.font ?? ownFont;
+    const font = format.font ?? (format.standIn === true ? fallback : ownFont);
     const metrics = font === ownFont ? own.metrics : FONT_METRICS[font]!;
     const bold = format.bold && metrics.bold !== undefined;
     const key = `${font}|${bold}`;

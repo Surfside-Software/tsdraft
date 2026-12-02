@@ -185,6 +185,12 @@ export type EditRule =
    * copy keeps the place the file stores for a note in a font tsdraft does not measure.
    */
   | "edit-multileader"
+  /**
+   * A warning, one for a statement, that its whole values of paragraph text keep font codes the file
+   * holds whose fonts `FONTS` does not hold, so the pictures draw and measure them in fonts of
+   * `FONTS`.
+   */
+  | "edit-font"
   /** A layer's change it cannot make: a layer the file holds no record of. */
   | "edit-layer"
   /** A viewport's change it cannot make, or a viewport named by another kind of statement. */
@@ -205,7 +211,10 @@ export interface EditDiagnostic {
 }
 
 export interface LintEditOptions {
-  /** The most diagnostics listed; past them one more says how many there were. Default 1000. */
+  /**
+   * The most diagnostics listed; past them one more, `edit-limit`, says how many there were, an
+   * error only when one of them is. Default 1000.
+   */
   readonly most?: number;
 }
 
@@ -632,21 +641,26 @@ export function lintEdit(
   const most = options.most ?? 1000;
   const out: EditDiagnostic[] = [];
   let past = 0;
+  let errorPast = false;
 
   const report = (d: EditDiagnostic): void => {
     if (out.length < most) {
       const call = d.statement === undefined ? undefined : statementCall(edit, d.statement);
       out.push(call === undefined ? d : { ...d, call });
-    } else past++;
+    } else {
+      past++;
+      errorPast ||= d.severity === "error";
+    }
   };
 
-  // What goes past the limit is one error, which the list ends with.
+  // What goes past the limit is one diagnostic, which the list ends with: an error only when an
+  // error is among them, so a full list never makes a warning refuse the edit.
   const finish = (): EditDiagnostic[] => {
     if (past > 0)
       out.push({
         rule: "edit-limit",
-        severity: "error",
-        message: `${past} more diagnostics past the ${most} listed`,
+        severity: errorPast ? "error" : "warning",
+        message: `${past} more diagnostics past the ${most} listed${errorPast ? ", an error among them" : ", all warnings"}`,
       });
 
     return out;

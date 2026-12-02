@@ -1,7 +1,7 @@
 // The inline codes of a paragraph's value, as the DXF Reference gives them for MTEXT: what each
 // one draws, read in one pass, and what tsdraft refuses to write. The layout and the writers read
 // a value through `parseParagraph`.
-import { FONTS, isFont, type Font } from "./fonts.ts";
+import { FONTS, isFont, nearestFont, type Font } from "./fonts.ts";
 import { isString } from "./guards.ts";
 
 /** How deep a paragraph's braces may nest. */
@@ -136,6 +136,14 @@ export interface RunFormat {
   readonly bold: boolean;
   /** The font of `FONTS` a `\f` or `\F` code set, or undefined for the paragraph's own. */
   readonly font: Font | undefined;
+  /**
+   * True where a `\f` or `\F` code named a font that is not one of `FONTS`, so `font` stands in
+   * for it, to draw and measure the run: for a `\f` code the font of `FONTS` nearest it, and for a
+   * `\F` code an SHX font, the one around it when that is an SHX font. Where `font` is undefined,
+   * the stand-in is the paragraph's own font when that is an SHX font, else `simplex.shx`. A
+   * stand-in decides how the run is drawn, never what is refused.
+   */
+  readonly standIn?: boolean;
   /** The height as a share of the paragraph's, which `\H` with an `x` sets. */
   readonly size: number;
   /**
@@ -374,6 +382,7 @@ function sameFormat(a: RunFormat, b: RunFormat): boolean {
     a.overline === b.overline &&
     a.strikeThrough === b.strikeThrough &&
     a.bold === b.bold &&
+    (a.standIn ?? false) === (b.standIn ?? false) &&
     a.font === b.font &&
     a.size === b.size &&
     a.height === b.height &&
@@ -384,13 +393,62 @@ function sameFormat(a: RunFormat, b: RunFormat): boolean {
   );
 }
 
+/** A format with no stand-in, which a font code of `FONTS` gives. */
+function withoutStandIn(format: RunFormat): RunFormat {
+  const { standIn, ...rest } = format;
+
+  return standIn === undefined ? format : rest;
+}
+
 /**
  * Reads a paragraph's value in one pass, in time and memory in proportion to its length, with a
  * stack of its own for its braces that holds at most `PARAGRAPH_NESTING` formats: a brace past
  * that is counted and changes nothing. It never throws, and reads any string: what it refuses
- * is `problem`, the first it met. The text of a dimension's picture is read alike.
+ * is `problem`, the first it met. The text of a dimension's picture is read alike. A `\f` code
+ * that names a font not in `FONTS` sets the font of `FONTS` nearest it, as a text style in such a
+ * font is drawn. A `\F` code that names one sets an SHX font: the font around it when that is an
+ * SHX font, else `simplex.shx`.
  */
 export function parseParagraph(value: string): ParsedParagraph {
+  return parseParagraphIn(value);
+}
+
+/**
+ * The longest code of a font a file names that an edit may keep, its name and its options between
+ * its letter and its `;`: a file's code past it is not kept, and an edit's is refused.
+ */
+export const LONGEST_FONT_CODE = 320;
+
+/**
+ * The answer of the file an edit is of for a `\f` or `\F` code whose font is not one of `FONTS`:
+ * true when the edit may keep the code, or a sentence that says why it may not. `code` is what
+ * stands between the letter and the `;`, its name and its options, as written.
+ */
+export type FileFont = (letter: "f" | "F", code: string) => true | string;
+
+/** A font a code names that `FONTS` does not hold, taken because the edit's file names it. */
+export interface FileFontUse {
+  readonly letter: "f" | "F";
+  readonly name: string;
+  /**
+   * The font of `FONTS` that stands in for it, to draw and measure its text, or undefined for the
+   * paragraph's own font when that is an SHX font and `simplex.shx` when it is not.
+   */
+  readonly drawn: Font | undefined;
+}
+
+/** `parseParagraph`'s answer, with the fonts it took from the edit's file. */
+export interface ParsedInFile extends ParsedParagraph {
+  readonly fileFonts: readonly FileFontUse[];
+}
+
+/**
+ * `parseParagraph`, with the fonts an edit takes from the file it edits: a code whose font is not
+ * one of `FONTS` is no problem when `fileFont` answers true for it, and its refusal says what
+ * `fileFont` answers otherwise. A name of `FONTS` is held to its rules alone.
+ */
+export function parseParagraphIn(value: string, fileFont?: FileFont): ParsedInFile {
+  const fileFonts: FileFontUse[] = [];
   const pieces: ParagraphPiece[] = [];
   let problem: string | undefined;
 
@@ -407,7 +465,8 @@ export function parseParagraph(value: string): ParsedParagraph {
   let columnBreak = false;
 
   const flush = (): void => {
-    if (diameter) {
+    // A stand-in's diameter sign is drawn as approximate, and refused for none.
+    if (diameter && format.standIn !== true) {
       if (format.font === undefined) ownDiameter = true;
       else if (FONTS[format.font].file.endsWith(".shx")) fail(PARAGRAPH_SHX_DIAMETER);
     }
@@ -486,7 +545,7 @@ export function parseParagraph(value: string): ParsedParagraph {
 
   if (saved.length > 0 || deeper > 0) fail(PARAGRAPH_NEVER_CLOSED);
 
-  return { pieces, problem, ownDiameter, columnBreak };
+  return { pieces, problem, ownDiameter, columnBreak, fileFonts };
 
   /** Reads the code after a backslash at `at`, and gives where the value goes on after it. */
   function code(at: number): number {
@@ -626,11 +685,29 @@ export function parseParagraph(value: string): ParsedParagraph {
       return n;
     }
 
-    const parts = value.slice(at, end).split("|");
+    const code = value.slice(at, end);
+    const parts = code.split("|");
     const name = parts[0]!;
     const known = isFont(name) ? name : undefined;
+    const answer = known === undefined ? fileFont?.(letter, code) : undefined;
+    const taken = answer === true;
 
-    if (!known) fail(paragraphUnknownFont(letter, name));
+    if (known === undefined && !taken) {
+      const why = paragraphUnknownFont(letter, name);
+      fail(answer === undefined ? why : `${why}. ${answer}`);
+    }
+
+    // What stands in for a font tsdraft does not have: for a `\f` code the font nearest it, and
+    // for a `\F` code an SHX font, the one around it when that is one.
+    const nearest = known === undefined ? nearestFont(name) : undefined;
+    const around = format.font;
+    const aroundShx = around !== undefined && FONTS[around].file.endsWith(".shx");
+    const shx = aroundShx ? around : around === undefined ? undefined : "simplex.shx";
+
+    const drawn: Font | undefined =
+      known ?? (nearest!.exact || letter === "f" ? nearest!.font : shx);
+
+    if (taken) fileFonts.push({ letter, name, drawn });
     let bold = false;
     /** The letters of the options given so far, a bit each. */
     let given = 0;
@@ -655,7 +732,15 @@ export function parseParagraph(value: string): ParsedParagraph {
       given |= bit;
     }
 
-    set({ ...format, font: known ?? format.font, bold });
+    // A font not in `FONTS` drawn in an SHX font has no bold face to draw.
+    set({
+      ...withoutStandIn(format),
+      font: drawn,
+      ...(known === undefined && { standIn: true }),
+      bold:
+        bold &&
+        (known !== undefined || (drawn !== undefined && !FONTS[drawn].file.endsWith(".shx"))),
+    });
 
     return end + 1;
   }
@@ -699,6 +784,10 @@ export function parseParagraph(value: string): ParsedParagraph {
       const wrong = characterProblem(taken.charCodeAt(0), true);
 
       if (wrong) fail(wrong);
+      const drawn = taken.charCodeAt(0);
+
+      // A control character but a tab draws nothing, in a stack as anywhere else.
+      if ((drawn < 0x20 && drawn !== TAB) || drawn === 0x7f) continue;
 
       if (separator === undefined) top += taken;
       else bottom += taken;

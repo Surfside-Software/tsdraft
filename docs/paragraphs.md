@@ -167,9 +167,15 @@ message names the code.
 - A code tsdraft does not know, such as `\Z`, and a backslash at the end of the value.
 - A code with no `;` to end it, such as `\fArial` with nothing after it.
 - A font in `\f` or `\F` that is not one of `FONTS`, since the leading CAD app draws a font it does
-  not have in another font. Italic, `\f...|i1;`, since tsdraft has no widths for italic letters.
-  Bold in an SHX font, which has no bold. An option other than `b0`, `b1`, `i0`, and `c` or `p`
-  with digits after it, and an option given twice, as `\fArial|b1|b0;`.
+  not have in another font. A file's paragraph that names one is laid out in a font of `FONTS`: a
+  `\f` code's in the one nearest it, and a `\F` code's in an SHX font, the one around it when that
+  is an SHX font, else `simplex.shx`, as the leading CAD app draws an SHX font it lacks in an SHX
+  font. That font only stands in, to draw and measure the text, and decides nothing `lint`
+  refuses. An edit's whole value may keep a font code a text of the file already holds, exactly as
+  it is written; a text style's font authorizes none, as [Editing a firm's drawing](editing.md)
+  says. Italic, `\f...|i1;`, since tsdraft has no widths
+  for italic letters. Bold in an SHX font, which has no bold. An option other than `b0`, `b1`,
+  `i0`, and `c` or `p` with digits after it, and an option given twice, as `\fArial|b1|b0;`.
 - `%%c` in an SHX font, the style's or one a `\f` code sets, which draws a diameter sign of its
   own, narrower than `Ø`, that tsdraft does not lay out yet. A TrueType font draws it as `Ø`, and
   keeps it. The type of a literal value refuses it in a font a `\f` or `\F` code sets, as far as

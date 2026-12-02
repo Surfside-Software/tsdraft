@@ -7,7 +7,8 @@ import { isString } from "../guards.ts";
 import { layoutParagraph, paragraphInStyle } from "../paragraphs.ts";
 import type { DrawingRead, ReadMultileader } from "../read/model.ts";
 import type { EntityChanges } from "./model.ts";
-import { changedParagraph, paragraphReads, styleOf } from "./text-change.ts";
+import { fileFonts } from "./file-fonts.ts";
+import { changedParagraphIn, paragraphReads, styleOf } from "./text-change.ts";
 
 /** The most characters a note holds: a DWG counts a text's characters in 16 bits, less one. */
 export const MOST_NOTE = 0xfffe;
@@ -72,7 +73,7 @@ export function changedNote(
   let text = e.text;
 
   if (c.text !== undefined) {
-    const made = changedParagraph(e.text, c.text);
+    const made = changedParagraphIn(e.text, c.text, fileFonts(read));
 
     if (!isString(made)) return made;
     text =

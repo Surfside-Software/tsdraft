@@ -2,11 +2,13 @@
 // tell, beside those `handleProblem` gives every statement that names a handle.
 import { isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
+import { parseParagraphIn } from "../paragraph-codes.ts";
 import { layoutMtext } from "../read/mtext.ts";
 import type { DrawingRead, ReadEntity, ReadMtext, ReadViewport } from "../read/model.ts";
 import { changedEntity, changedViewport, layerNamed, linetypeNamed } from "./changed.ts";
+import { fileFonts, namedIn } from "./file-fonts.ts";
 import type { EditRule } from "./lint.ts";
-import { canonicalHandle, type EditStatement } from "./model.ts";
+import { canonicalHandle, type EditStatement, type EntityChanges } from "./model.ts";
 import { notePlacement } from "./note-change.ts";
 import type { ReadIndex } from "./reach.ts";
 import { breaksColumn, styleOf } from "./text-change.ts";
@@ -175,6 +177,13 @@ export function entityChangeProblems(
     if (why !== undefined) out.push(error("edit-change", `${h} cannot be changed so: ${why}`, h));
   }
 
+  if (!("problem" in made)) {
+    const warning = fontWarning(e, c, read);
+
+    if (warning !== undefined)
+      out.push({ rule: "edit-font", severity: "warning", message: `${h}: ${warning}`, handle: h });
+  }
+
   return out;
 }
 
@@ -335,4 +344,50 @@ export function viewportChangeProblems(
   }
 
   return out;
+}
+
+/** The most fonts an `edit-font` warning names; it counts the rest. */
+const FONTS_NAMED = 4;
+
+/**
+ * What the `edit-font` warning of a change says: the fonts its whole values of paragraph text keep,
+ * in codes the file holds, that `FONTS` does not hold, and each font that stands in for one in the
+ * pictures. Undefined for a change whose values keep none.
+ */
+function fontWarning(e: ReadEntity, c: EntityChanges, read: DrawingRead): string | undefined {
+  const values = [
+    ...(isString(c.text) && (e.kind === "mtext" || e.kind === "multileader") ? [c.text] : []),
+    ...(e.kind === "insert"
+      ? Object.entries(c.attributes ?? {}).flatMap(([tag, t]) =>
+          isString(t) &&
+          e.attributes?.some(
+            (a) => a.paragraph !== undefined && a.tag.toUpperCase() === tag.toUpperCase(),
+          )
+            ? [t]
+            : [],
+        )
+      : []),
+  ];
+
+  if (values.length === 0) return undefined;
+  const fonts = namedIn(fileFonts(read));
+  // Each font and the font of `FONTS` that stands in for it, once; a name is a few hundred
+  // characters at most, as a code the file holds is.
+  const drawn = new Map<string, string>();
+
+  for (const value of values)
+    for (const use of parseParagraphIn(value, fonts).fileFonts) {
+      const font = use.drawn ?? "the text's own font when that is an SHX font, else simplex.shx";
+      drawn.set(
+        `${use.letter}${use.name}\u0000${font}`,
+        `${JSON.stringify(use.name)} (\\${use.letter}) in ${font}`,
+      );
+    }
+
+  if (drawn.size === 0) return undefined;
+  const listed = [...drawn.values()].slice(0, FONTS_NAMED);
+
+  const more = drawn.size - listed.length;
+
+  return `the new value keeps font codes the file holds whose fonts FONTS does not hold, so the copy keeps them as written and the pictures draw and measure ${listed.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 }

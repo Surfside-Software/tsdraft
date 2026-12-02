@@ -708,7 +708,9 @@ takes, in order:
 the edited copy of the file each edit file names, runs the checks of every job on it, and writes it
 only when they pass. With `--in-place` it writes into the firm's file itself, keeping the file it
 replaces as `<name>.bak`, and writes every file of the job or none. The last check draws each sheet whose picture the job changes as a PNG and a PDF
-beside the copies, and lists them in the check's `sheets`. [Editing a firm's drawing](editing.md#tsdraft-write) says how, and gives its
+beside the copies, and lists them in the check's `sheets`. Each file's `diagnostics` gives what
+`lintEdit` gives for its edit, errors first, as `render` gives the edit file's: the errors that
+refused it, and the warnings of any edit, which do not change the exit code. [Editing a firm's drawing](editing.md#tsdraft-write) says how, and gives its
 limits. It finds the editor of a file of another format in the package that reads it, by the
 rules below, where that package names an editor too.
 
