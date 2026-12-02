@@ -4329,6 +4329,19 @@ export class DrawingBuilder<
     return this.#add(DrawingBuilder.prototype.polyline, options, () => {
       if (points.length < 2) refuse("geometry", "A polyline needs at least 2 points");
 
+      // An options object here is the commonest wrong call, and lint would only see a bad `closed`.
+      // What JavaScript, or a value cast past the types, passed in the place of the boolean.
+      const given: unknown = closed;
+
+      if (!isBoolean(given)) {
+        const meant = isKeyed(given) && isBoolean(given.closed) ? given.closed : false;
+
+        refuse(
+          "geometry",
+          `polyline's second argument is closed, true or false, and its options go third: d.polyline(points, ${meant}, { ... })`,
+        );
+      }
+
       return this.#polyline(points.map(pt), closed, options);
     });
   }

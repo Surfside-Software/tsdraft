@@ -98,6 +98,23 @@ test("a radius rounds each corner with an arc tangent to both sides, and refuses
   );
 });
 
+test("polyline refuses options in the place of closed, with the call it meant", () => {
+  const d = createDrawing({ units: "m" });
+
+  assert.throws(
+    () =>
+      d.polyline(
+        [
+          [0, 0],
+          [5, 0],
+        ],
+        // @ts-expect-error The second argument is a boolean.
+        { closed: true },
+      ),
+    /second argument is closed, true or false, and its options go third: d\.polyline\(points, true, /,
+  );
+});
+
 test("a cloud's arcs turn 110 degrees, bulge out of its outline, and stay beside their stretch", () => {
   const square: Point[] = [
     [0, 0],

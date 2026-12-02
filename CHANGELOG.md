@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `d.polyline(points, { closed: true })` is refused at the call, with the form it takes:
+  `d.polyline(points, true, { ... })`, with the `closed` the options held. The second argument is `closed`, true or false, and an
+  options object there built a polyline that only `lint` refused, as `closed must be true or
+  false`, with no word of where the options go.
 - A view of model space far from the origin draws as one near it. `toSVG` wrote a `view` in the
   drawing's own coordinates, and the PNG renderer, like a browser, keeps numbers in single
   precision, which near 37,000,000 units steps by 4: the texts of a title block there drew on top
