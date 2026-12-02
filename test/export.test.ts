@@ -404,8 +404,9 @@ test("SVG draws a view in place of the whole of model space", () => {
   const d = createDrawing().line([0, 0], [100, 50]);
   d.text([10, 10], "NOTE", { height: 2 });
   const drawing = d.build();
-  assert.match(toSVG(drawing, { view: [5, 8, 25, 14] }), /viewBox="5 -14 20 6"/);
-  assert.match(toSVG(drawing, { view: [5, 8, 25, 14], margin: 1 }), /viewBox="4 -15 22 8"/);
+  // A view is written from its lower-left corner.
+  assert.match(toSVG(drawing, { view: [5, 8, 25, 14] }), /viewBox="0 -6 20 6"/);
+  assert.match(toSVG(drawing, { view: [5, 8, 25, 14], margin: 1 }), /viewBox="-1 -7 22 8"/);
   // What lies far from the view is left out, and what crosses it is kept.
   const far = toSVG(d.line([1e8, 0], [1e8 + 1, 0]).build(), { view: [0, 0, 10, 10] });
   assert.deepEqual(
@@ -420,6 +421,38 @@ test("SVG draws a view in place of the whole of model space", () => {
     [0, 0, 1],
   ] as const) {
     assert.throws(() => toSVG(drawing, { view: wrong(view) }), RangeError, `${view}`);
+  }
+});
+
+test("SVG keeps two texts apart in single precision, in a view far from the origin and through a viewport", () => {
+  const [x, y] = [37_496_366, 22_110_894];
+  const d = createDrawing({ units: "ft" });
+  d.text([x + 0.1, y], "A", { height: 0.2 });
+  d.text([x + 0.6, y], "B", { height: 0.2 });
+  d.layout("S", { paper: "ARCH D" }, (page) => {
+    page.viewport([1, 1], 4, 4, { center: [x + 0.5, y], ratio: 1 / 4 });
+  });
+  const drawing = d.build();
+
+  for (const svg of [
+    toSVG(drawing, { view: [x, y - 1, x + 1, y + 1] }),
+    toSVG(drawing, { layout: "S" }),
+  ]) {
+    // A renderer may keep each number in single precision, which at 3.7e7 steps by 4.
+    const starts = [...svg.matchAll(/<text transform="translate\((\S+) /g)].map((m) =>
+      Math.fround(Number(m[1])),
+    );
+
+    assert.equal(starts.length, 2);
+    assert.ok(Math.abs(starts[1]! - starts[0]! - 0.5) < 1e-4, `${starts}`);
+
+    const largest = Math.max(
+      ...[...svg.replace(/xmlns="[^"]*"/, "").matchAll(/-?\d+(?:\.\d+)?/g)].map((m) =>
+        Math.abs(Number(m[0])),
+      ),
+    );
+
+    assert.ok(largest < 100, `${largest}`);
   }
 });
 

@@ -1105,3 +1105,38 @@ test("a program's log keeps its end, however much it printed", async () => {
     });
   });
 });
+
+test("a warning to a closed stderr never ends the server after it has answered", async () => {
+  await inScratch(async (dir) => {
+    // Without the optional PNG renderer, a render warns on stderr.
+    const without = fileURLToPath(new URL("fixtures/without-renderer.cjs", import.meta.url));
+    const sheet = fileURLToPath(new URL("../../examples/site-plan.ts", import.meta.url));
+
+    const child = spawn(process.execPath, ["--require", without, cli, "mcp"], {
+      cwd: dir,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+
+    child.stderr.destroy();
+
+    const write = (message: JsonObject) =>
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+
+    const answers: Reply[] = [];
+
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      // SAFETY: every line the server writes is JSON-RPC.
+      const reply = JSON.parse(line) as Reply;
+      answers.push(reply);
+
+      if (reply.id === 2) child.stdin.end();
+    });
+
+    write({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
+    write({ method: "notifications/initialized" });
+    write({ id: 2, method: "tools/call", params: { name: "render", arguments: { file: sheet } } });
+    const status = await new Promise((done) => child.once("close", done));
+    assert.equal(status, 0);
+    assert.ok(answers.some((reply) => reply.id === 2 && reply.result?.content?.length));
+  });
+});

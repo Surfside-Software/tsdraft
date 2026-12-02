@@ -396,7 +396,9 @@ export interface SvgOptions {
   /**
    * The part to draw, in place of the whole: the rectangle `[x0, y0, x1, y1]` from its
    * lower-left corner to its upper-right, in drawing units, or in paper units with `layout`.
-   * `margin` then defaults to 0.
+   * `margin` then defaults to 0. A view of model space is written from its lower-left corner,
+   * which is 0,0 in the picture, so a renderer that keeps numbers in single precision draws a
+   * view far from the origin as it draws one near it.
    */
   readonly view?: readonly [x0: number, y0: number, x1: number, y1: number];
   /**
@@ -680,7 +682,7 @@ function flatOf(curve: Curve): Flat {
  * An ellipse, or an arc of one, where `matrix` puts it: the image of an ellipse under the matrix
  * is an ellipse, whose axes come from the images of its two semi-axes, as `rounded` finds them.
  */
-function ellipseToSvg(d: DrawnEllipse, matrix: Matrix | undefined, s: string): string {
+function ellipseToSvg(d: DrawnEllipse, matrix: Placing | undefined, s: string): string {
   const [mx, my] = d.majorAxis;
   const minor: Point = [-my * d.ratio, mx * d.ratio];
 
@@ -689,7 +691,7 @@ function ellipseToSvg(d: DrawnEllipse, matrix: Matrix | undefined, s: string): s
 
   const [a, b] = [linear(d.majorAxis), linear(minor)];
   const round = rounded(1, [a[0], a[1], b[0], b[1], 0, 0]);
-  const at = (p: Point): Point => (matrix ? mapPoint(matrix, p) : p);
+  const at = (p: Point): Point => placePoint(matrix, p);
 
   if (d.start === undefined) return roundToSvg(at(d.center), round, s);
   const turn = unturned(d.end! - d.start);
@@ -712,11 +714,11 @@ function ellipseToSvg(d: DrawnEllipse, matrix: Matrix | undefined, s: string): s
  * drawn exactly, as lines or cubic Bézier pieces, a quadratic piece raised to a cubic; any other
  * as the points of its flat.
  */
-function splinePath(curve: Curve, matrix: Matrix | undefined): string {
+function splinePath(curve: Curve, matrix: Placing | undefined): string {
   const spline = curve.spline!;
 
   const place = ([x, y]: Point): string => {
-    const [px, py] = matrix ? mapPoint(matrix, [x, y]) : [x, y];
+    const [px, py] = placePoint(matrix, [x, y]);
 
     return `${fmt(px)} ${fmt(py)}`;
   };
@@ -1156,9 +1158,10 @@ export function svgWithin(
    * The id of a gradient's picture where `matrix` puts it, held in the definitions, or undefined
    * when the picture has no room for it.
    */
-  const shade = (picture: GradientPicture, matrix: Matrix | undefined): string | undefined => {
+  const shade = (picture: GradientPicture, matrix: Placing | undefined): string | undefined => {
     const id = `tsdraft-gradient-${scope}${gradients++}`;
-    const frame = (matrix ? compose(matrix, picture.frame) : picture.frame).map(precise).join(" ");
+    const [a, b, c, d, e, f] = matrix ? compose(inDrawing(matrix), picture.frame) : picture.frame;
+    const frame = [a, b, c, d, ...rebased(matrix, [e, f], preciseValue)].map(precise).join(" ");
 
     const stops = picture.stops
       .map(({ offset, color }) => `<stop offset="${precise(offset)}" stop-color="${hex(color)}"/>`)
@@ -1274,10 +1277,9 @@ export function svgWithin(
     pen: Pen,
     look: Look,
     from: Referenced | undefined,
-    matrix: Matrix | undefined,
+    matrix: Placing | undefined,
     room: number,
   ): string => {
-    const at = (p: Point): Point => (matrix ? mapPoint(matrix, p) : p);
     const raster = rasterOf(e, from);
 
     const shown =
@@ -1288,16 +1290,22 @@ export function svgWithin(
     // A closed outline, back to its first point, as a path of moves and lines.
     const ring = (points: readonly Point[]) =>
       [...points, points[0]!]
-        .map(at)
+        .map((p) => rebased(matrix, inDrawingPoint(matrix, p), preciseValue))
         .map(([x, y], i) => `${i === 0 ? "M" : "L"} ${precise(x)} ${precise(y)}`)
         .join(" ");
 
     if (shown !== null) {
       const [c0, c1, , c3] = imageCorners(e);
-      const [p0, p1, p3] = [at(c0), at(c1), at(c3)];
+
+      const [p0, p1, p3] = [
+        inDrawingPoint(matrix, c0),
+        inDrawingPoint(matrix, c1),
+        inDrawingPoint(matrix, c3),
+      ];
 
       // The unit square of the picture's image, its top row first, onto the image's corners.
-      const place = [p1[0] - p0[0], p1[1] - p0[1], p0[0] - p3[0], p0[1] - p3[1], p3[0], p3[1]]
+      const place = [p1[0] - p0[0], p1[1] - p0[1], p0[0] - p3[0], p0[1] - p3[1]]
+        .concat(rebased(matrix, p3, preciseValue))
         .map(precise)
         .join(" ");
 
@@ -1479,14 +1487,12 @@ export function svgWithin(
     pen: Pen,
     look: Look,
     from: Referenced | undefined,
-    matrix: Matrix | undefined,
+    matrix: Placing | undefined,
     room: number,
   ): string => {
-    const at = (p: Point): Point => (matrix ? mapPoint(matrix, p) : p);
-
     const ring = (points: readonly Point[]) =>
       [...points, points[0]!]
-        .map(at)
+        .map((p) => rebased(matrix, inDrawingPoint(matrix, p), preciseValue))
         .map(([x, y], i) => `${i === 0 ? "M" : "L"} ${precise(x)} ${precise(y)}`)
         .join(" ");
 
@@ -1496,9 +1502,15 @@ export function svgWithin(
 
     if (shown !== null) {
       const [c0, c1, , c3] = underlayCorners(e);
-      const [p0, p1, p3] = [at(c0), at(c1), at(c3)];
 
-      const place = [p1[0] - p0[0], p1[1] - p0[1], p0[0] - p3[0], p0[1] - p3[1], p3[0], p3[1]]
+      const [p0, p1, p3] = [
+        inDrawingPoint(matrix, c0),
+        inDrawingPoint(matrix, c1),
+        inDrawingPoint(matrix, c3),
+      ];
+
+      const place = [p1[0] - p0[0], p1[1] - p0[1], p0[0] - p3[0], p0[1] - p3[1]]
+        .concat(rebased(matrix, p3, preciseValue))
         .map(precise)
         .join(" ");
 
@@ -1552,9 +1564,10 @@ export function svgWithin(
     drawnPen: Pen,
     look: Look,
     from?: Referenced,
-    matrix?: Matrix,
+    placed?: Matrix,
   ): string => {
     const room = longest - length;
+    const matrix = fromOrigin(look.origin, placed);
 
     if (e.kind === "paragraph") {
       const style = styleOf(e, from);
@@ -2375,7 +2388,8 @@ export function svgWithin(
     // SAFETY: only the picture of a read sets `MODEL_DASHES`, as true; no caller can name it.
     const modelDashes = (drawing as { readonly [MODEL_DASHES]?: true })[MODEL_DASHES] === true;
 
-    const plotted = (scale: number, indent: string, points: PointLook): Look => ({
+    const plotted = (scale: number, indent: string, points: PointLook, origin?: Point): Look => ({
+      ...(origin !== undefined && { origin }),
       color,
       dashScale: modelDashes ? linetypeScale : linetypeScale / scale,
       chord: (paper.units === "in" ? 1 : 25.4) / 1200 / scale,
@@ -2464,9 +2478,21 @@ export function svgWithin(
       // turned by the twist about the origin as the file holds the view, with its center
       // turned too. The scale is written in full: six decimals leave a drawing in millimetres
       // at 1:1000, whose scale is 0.0000393701, two digits.
+      // Model space is written from the view's center to six decimals, so the group turns and
+      // scales numbers near 0, and a point written to six decimals keeps all of them when moved.
+      // What that rounding took off the center goes back in, turned, as a move written in full.
       const [cx, cy] = view.displayCenter;
+      const [cos, sin] = turning(view.twist);
+      const center: Point = [written(view.center[0]), written(view.center[1])];
+
+      const shift = [
+        center[0] * cos - center[1] * sin - cx,
+        center[0] * sin + center[1] * cos - cy,
+      ].map(precise);
+
+      const back = shift.every((v) => v === "0") ? "" : ` translate(${shift.join(" ")})`;
       const turn = view.twist === 0 ? "" : ` rotate(${fmt(view.twist)})`;
-      const place = `translate(${fmt(view.paperCenter[0])} ${fmt(view.paperCenter[1])}) scale(${precise(view.scale)}) translate(${fmt(-cx)} ${fmt(-cy)})${turn}`;
+      const place = `translate(${fmt(view.paperCenter[0])} ${fmt(view.paperCenter[1])}) scale(${precise(view.scale)})${back}${turn}`;
       // The layers frozen in this viewport alone: the drawing's own, and an xref's by the name the
       // drawing holds it by, the xref's name, a bar and the layer's.
       const frozenKeys = new Set(filled(viewport.frozenLayers ?? []).map(key));
@@ -2498,8 +2524,6 @@ export function svgWithin(
         Math.fround(seen[1]) < Math.fround(seen[3]);
 
       // The box of the same rectangle in model space, turned back by the twist.
-      const [cos, sin] = turning(view.twist);
-
       const corners = [0, 2].flatMap((i) =>
         [1, 3].map((j) => {
           const u = cx + (seen[i]! - view.paperCenter[0]) / view.scale;
@@ -2524,13 +2548,18 @@ export function svgWithin(
 
       const inside = elements(
         near,
-        plotted(view.scale, "        ", {
-          style: pointStyle,
-          height: view.height / view.scale,
-          // Up the sheet, in model space: the view's twist turned back.
-          up: [Math.sin((view.twist * Math.PI) / 180), Math.cos((view.twist * Math.PI) / 180)],
-          dot: ` stroke-width="${precise((perHundredth * (2540 / 600)) / view.scale)}"`,
-        }),
+        plotted(
+          view.scale,
+          "        ",
+          {
+            style: pointStyle,
+            height: view.height / view.scale,
+            // Up the sheet, in model space: the view's twist turned back.
+            up: [Math.sin((view.twist * Math.PI) / 180), Math.cos((view.twist * Math.PI) / 180)],
+            dot: ` stroke-width="${precise((perHundredth * (2540 / 600)) / view.scale)}"`,
+          },
+          center,
+        ),
         `model space in ${at}`,
         frozenHere,
         modelRun(index),
@@ -2623,6 +2652,8 @@ export function svgWithin(
     ) ?? [0, 0, 1, 1];
 
   const margin = options.margin ?? (view ? 0 : Math.max(maxX - minX, maxY - minY, 1) * 0.02);
+  // A view is written from its lower-left corner, the whole of model space from the origin.
+  const origin: Point | undefined = view ? [written(minX), written(minY)] : undefined;
   const x = minX - margin;
   const y = -(maxY + margin);
   const w = maxX - minX + margin * 2;
@@ -2649,6 +2680,7 @@ export function svgWithin(
     chord: 1 / 1200,
     indent: "    ",
     points: { style: pointStyle, height: h, up: [0, 1] },
+    ...(origin !== undefined && { origin }),
     stroke: (lineweight) =>
       `${
         lineweight === DEFAULT_LINEWEIGHT
@@ -2661,7 +2693,7 @@ export function svgWithin(
   const body = elements(shown, onScreen, "model space", undefined, run).join("\n    ");
 
   const head = [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${fmt(x)} ${fmt(y)} ${fmt(w)} ${fmt(h)}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${fmt(written(x) - (origin?.[0] ?? 0))} ${fmt(written(y) + (origin?.[1] ?? 0))} ${fmt(w)} ${fmt(h)}">`,
     `  <g transform="scale(1 -1)" fill="none" stroke-width="${fmt(stroke)}" vector-effect="non-scaling-stroke">`,
   ];
 
@@ -2685,7 +2717,7 @@ export function svgWithin(
  * short. SVG reads the exponent a very small one is printed with.
  */
 function precise(value: number): string {
-  return String(Number(value.toPrecision(12)));
+  return String(preciseValue(value));
 }
 
 /** The color a layer gives what draws ByLayer: its index, or the true color a read layer holds. */
@@ -2744,6 +2776,11 @@ interface Look {
   readonly indent: string;
   /** How the space's points plot: the drawing's style, and the view they are seen in. */
   readonly points: PointLook;
+  /**
+   * The point of the space written as 0,0. A view is written from a point near it, so that a
+   * renderer that keeps numbers in single precision draws it anywhere as it does at the origin.
+   */
+  readonly origin?: Point;
 }
 
 /**
@@ -2888,12 +2925,12 @@ function leaderToSvg(
   mark: string,
   pen: Pen,
   look: Look,
-  matrix: Matrix | undefined,
+  matrix: Placing | undefined,
   room: number,
   sides: Known,
 ): string {
   if (picture === undefined) return `<g ${mark}/>`;
-  const at = (p: Point): Point => (matrix ? mapPoint(matrix, p) : p);
+  const at = (p: Point): Point => placePoint(matrix, p);
   let parts: string[] = [];
   /** The parts that stay opaque when the leader fades. */
   const solid: string[] = [];
@@ -3008,14 +3045,14 @@ function tableToSvg(
   mark: string,
   pen: Pen,
   look: Look,
-  matrix: Matrix | undefined,
+  matrix: Placing | undefined,
   room: number,
   sides: Known,
 ): string {
   if (picture === undefined) return `<g ${mark}/>`;
-  const placed = matrix ? compose(matrix, tableMatrix(e)) : tableMatrix(e);
   const own = tableMatrix(e);
-  const at = (p: Point): Point => mapPoint(placed, p);
+  const placed = matrix ? compose(inDrawing(matrix), own) : own;
+  const at = (p: Point): Point => rebased(matrix, mapPoint(placed, p));
   const inSpace = (p: Point): Point => mapPoint(own, p);
   const parts: string[] = [];
   let left = room;
@@ -3088,11 +3125,11 @@ function paragraphToSvg(
   mark: string,
   pen: Pen,
   look: Look,
-  matrix: Matrix | undefined,
+  matrix: Placing | undefined,
   room: number,
 ): string {
   const place = placer(e);
-  const at = (p: Point): Point => (matrix ? mapPoint(matrix, p) : p);
+  const at = (p: Point): Point => placePoint(matrix, p);
   const parts: string[] = [];
   let left = room - e.value.length;
 
@@ -3197,7 +3234,7 @@ function hatchToSvg(
   mark: string,
   pen: Pen,
   look: Look,
-  matrix: Matrix | undefined,
+  matrix: Placing | undefined,
   room: number,
   patternOf: (name: string) => HatchPattern | undefined,
   sizesOf: (pattern: HatchPattern) => PatternSizes | undefined,
@@ -3217,7 +3254,7 @@ function hatchToSvg(
   }
 
   const place = (x: number, y: number): string => {
-    const [px, py] = matrix ? mapPoint(matrix, [x, y]) : [x, y];
+    const [px, py] = placePoint(matrix, [x, y]);
 
     return `${fmt(px)} ${fmt(py)}`;
   };
@@ -3310,12 +3347,12 @@ function patternToSvg(
   mark: string,
   pen: Pen,
   look: Look,
-  matrix: Matrix | undefined,
+  matrix: Placing | undefined,
   room: number,
   step: (cost: number) => boolean,
 ): string {
   const place = ([x, y]: Point): string => {
-    const [px, py] = matrix ? mapPoint(matrix, [x, y]) : [x, y];
+    const [px, py] = placePoint(matrix, [x, y]);
 
     return `${fmt(px)} ${fmt(py)}`;
   };
@@ -3356,10 +3393,10 @@ function wipeoutToSvg(
   mark: string,
   pen: Pen,
   look: Look,
-  matrix: Matrix | undefined,
+  matrix: Placing | undefined,
   frame: boolean,
 ): string {
-  const corners = filled(e.points).map((p) => (matrix ? mapPoint(matrix, p) : p));
+  const corners = filled(e.points).map((p) => placePoint(matrix, p));
 
   if (corners.length < 3) return `<g ${mark}/>`;
   const points = corners.map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(" ");
@@ -3390,12 +3427,12 @@ function dimensionToSvg(
   mark: string,
   pen: Pen,
   look: Look,
-  matrix: Matrix | undefined,
+  matrix: Placing | undefined,
   room: number,
 ): string {
   if (style === undefined) return `<g ${mark}/>`;
   const picture = dimensionPicture(e, style, textStyle);
-  const at = (p: Point): Point => (matrix ? mapPoint(matrix, p) : p);
+  const at = (p: Point): Point => placePoint(matrix, p);
   // A style's lineweight, as group 370 holds it, over the dimension's own.
   const weighed = (code: number): Pen => (code < 0 ? pen : { ...pen, lineweight: code });
 
@@ -3511,7 +3548,7 @@ interface Rounded {
  * What a matrix makes of a circle: an ellipse with these two radii, the first turned by `turn`
  * degrees, drawn counterclockwise when `sweep` is 1. With no matrix it is the circle.
  */
-function rounded(radius: number, m: Matrix | undefined): Rounded {
+function rounded(radius: number, m: Placing | undefined): Rounded {
   if (!m) return { rx: radius, ry: radius, turn: 0, sweep: 1 };
   // The two stretches of the matrix, and the turn it gives the first.
   const [e, f, g, h] = [(m[0] + m[3]) / 2, (m[0] - m[3]) / 2, (m[1] + m[2]) / 2, (m[1] - m[2]) / 2];
@@ -3652,7 +3689,7 @@ function pointToSvg(
   mark: string,
   pen: Pen,
   look: Look,
-  matrix: Matrix | undefined,
+  matrix: Placing | undefined,
 ): string {
   const { style, height, up } = look.points;
   // A point `lint` refuses draws nothing.
@@ -3677,7 +3714,7 @@ function pointToSvg(
 
   const at = ([x, y]: Point): string => {
     const local: Point = [e.at[0] + x * cos - y * sin, e.at[1] + x * sin + y * cos];
-    const [px, py] = matrix ? mapPoint(matrix, local) : local;
+    const [px, py] = placePoint(matrix, local);
 
     return `${fmt(px)} ${fmt(py)}`;
   };
@@ -3708,6 +3745,53 @@ function pointToSvg(
 }
 
 /**
+ * Where an entity's points land: an insert's matrix, in the drawing's coordinates, and in a picture
+ * written from an origin, that origin after it.
+ */
+type Placing = Matrix | readonly [...Matrix, ox: number, oy: number];
+
+/** An insert's matrix, perhaps none, written from `origin`. */
+function fromOrigin(origin: Point | undefined, matrix: Matrix | undefined): Placing | undefined {
+  if (origin === undefined) return matrix;
+
+  const [a, b, c, d, e, f] = matrix ?? [1, 0, 0, 1, 0, 0];
+
+  return [a, b, c, d, e, f, origin[0], origin[1]];
+}
+
+/** What a placing does in the drawing's coordinates, without its origin. */
+function inDrawing(m: Placing): Matrix {
+  return m.length === 6 ? m : [m[0], m[1], m[2], m[3], m[4], m[5]];
+}
+
+/**
+ * A point of the drawing as the picture writes it. It is rounded in the drawing's coordinates, as
+ * a picture with no origin rounds it, and only then is the origin, of six decimals, taken off: the
+ * difference of two numbers of six decimals is exact, so the point moves and never rounds the
+ * other way. `round` is how the point is written, six decimals unless given.
+ */
+function rebased(m: Placing | undefined, p: Point, round = written): Point {
+  if (m === undefined || m.length === 6) return p;
+
+  return [round(p[0]) - m[6], round(p[1]) - m[7]];
+}
+
+/** A point of an entity where `m` puts it in the drawing's coordinates, before any origin. */
+function inDrawingPoint(m: Placing | undefined, p: Point): Point {
+  return m ? mapPoint(inDrawing(m), p) : p;
+}
+
+/** A point of an entity, where `m` puts it, as the picture writes it. */
+function placePoint(m: Placing | undefined, p: Point): Point {
+  return m ? rebased(m, mapPoint(inDrawing(m), p)) : p;
+}
+
+/** A number as `precise` writes it. */
+function preciseValue(value: number): number {
+  return Number(value.toPrecision(12));
+}
+
+/**
  * @param mark - The data attributes of the element.
  * @param matrix - Where an insert puts the entity, for one that a block holds.
  * @param room - The characters left in the picture. Dashes stop once they pass it.
@@ -3719,13 +3803,13 @@ function entityToSvg(
   pen: Pen,
   look: Look,
   style: TextStyle | undefined,
-  matrix: Matrix | undefined,
+  matrix: Placing | undefined,
   room: number,
   sides: Known = knowing(),
 ): string {
   // A lineweight of 0 draws as the thinnest line, as in the leading CAD app.
   const s = `stroke="${pen.color}"${look.stroke(pen.lineweight)} ${mark}`;
-  const at = (p: Point): Point => (matrix ? mapPoint(matrix, p) : p);
+  const at = (p: Point): Point => placePoint(matrix, p);
 
   if (e.kind === "point") return pointToSvg(e, mark, pen, look, matrix);
   const plan = e.kind === "polyline" ? planOf(e, sides) : undefined;
@@ -3818,7 +3902,7 @@ function textToSvg(
   style: TextStyle | undefined,
   pen: Pen,
   mark: string,
-  matrix: Matrix | undefined,
+  matrix: Placing | undefined,
   decode: boolean,
   run?: {
     readonly start: number;
@@ -3828,11 +3912,19 @@ function textToSvg(
   },
 ): string {
   // Undo the group's Y flip so the text reads upright, then apply CAD rotation.
-  let t = `translate(${fmt(e.at[0])} ${fmt(e.at[1])}) scale(1 -1)${e.rotation ? ` rotate(${fmt(-e.rotation)})` : ""}`;
+  const turn = `scale(1 -1)${e.rotation ? ` rotate(${fmt(-e.rotation)})` : ""}`;
+  // The text's point goes through an insert's matrix here, so the picture holds where it lands,
+  // never a far point and a far move that a renderer would add in single precision.
+  const [ax, ay] = placePoint(matrix, e.at);
+  const [a, b, c, d] = matrix ?? [1, 0, 0, 1];
+  const moved = a === 1 && b === 0 && c === 0 && d === 1;
 
-  // An insert's matrix is applied last, so it comes first. Its scale and turn multiply the
-  // text's own coordinates, so they keep the digits a point mapped through them would.
-  if (matrix) t = `matrix(${matrix.map((v, i) => (i < 4 ? precise(v) : fmt(v))).join(" ")}) ${t}`;
+  // An insert's scale and turn multiply the text's own coordinates, so they keep the digits a
+  // point mapped through them would.
+  let t = moved
+    ? `translate(${fmt(ax)} ${fmt(ay)}) ${turn}`
+    : `matrix(${[a, b, c, d].map(precise).join(" ")} ${fmt(ax)} ${fmt(ay)}) ${turn}`;
+
   const named = style?.font ?? STANDARD_FONT;
   const font = fontInfo(named);
   const width = style?.widthFactor ?? 1;
@@ -4001,7 +4093,7 @@ function alternating(pattern: readonly number[]): { runs: number[]; trail: numbe
 function dashedPath(
   e: Exclude<Figure, { kind: "text" }>,
   pattern: Dashes,
-  matrix: Matrix | undefined,
+  matrix: Placing | undefined,
   room: number,
   known: Known,
   wide?: { readonly fills: string[]; readonly ends: string[] },
@@ -4014,7 +4106,7 @@ function dashedPath(
   if (!(total > 0)) return undefined;
 
   const place = (px: number, py: number): string => {
-    const [mx, my] = matrix ? mapPoint(matrix, [px, py]) : [px, py];
+    const [mx, my] = placePoint(matrix, [px, py]);
 
     return `${fmt(mx)} ${fmt(my)}`;
   };
@@ -4428,7 +4520,7 @@ function dashedPath(
 
       if (matrix && !similar) {
         known.readAgain([flat.points]);
-        const placed = flat.points.map((p) => mapPoint(matrix, p));
+        const placed = flat.points.map((p) => inDrawingPoint(matrix, p));
         const measured = [0];
 
         for (let i = 1; i < placed.length; i++) {
@@ -4440,7 +4532,7 @@ function dashedPath(
       }
 
       const put = (p: Point): string => {
-        const [x, y] = matrix && similar ? mapPoint(matrix, p) : p;
+        const [x, y] = rebased(matrix, similar ? inDrawingPoint(matrix, p) : p);
 
         return `${fmt(x)} ${fmt(y)}`;
       };
@@ -4506,7 +4598,8 @@ function lettersOf(pen: Pen, look: Look): Letters | undefined {
 
   return {
     out: [],
-    text: (t, style) => textToSvg(t, style, pen, "", undefined, false),
+    // A mark's text is placed in the drawing's coordinates, and written from the picture's origin.
+    text: (t, style) => textToSvg(t, style, pen, "", fromOrigin(look.origin, undefined), false),
     glyph: (d) => `<path d="${d}" ${stroked}/>`,
   };
 }
@@ -4686,7 +4779,7 @@ function pieceTrace(
   t0: number,
   t1: number,
   place: (x: number, y: number) => string,
-  matrix: Matrix | undefined,
+  matrix: Placing | undefined,
 ): string {
   if (!arc) {
     const at = (t: number) =>
@@ -4728,7 +4821,7 @@ function letterAt(
   m: ScaledMark,
   p: Point,
   t: Point,
-  matrix: Matrix | undefined,
+  matrix: Placing | undefined,
   letters: Letters,
 ): string | undefined {
   const mark = m.mark;
@@ -4736,7 +4829,8 @@ function letterAt(
   if (m.glyph !== undefined && "glyph" in mark) return glyphAt(m, m.glyph, p, t, matrix, letters);
 
   if (!("text" in mark) || !isString(mark.text)) return undefined;
-  const [px, py] = matrix ? mapPoint(matrix, p) : p;
+  // Placed in the drawing's coordinates: `letters.text` writes the text from the picture's origin.
+  const [px, py] = inDrawingPoint(matrix, p);
 
   let [tx, ty] = matrix
     ? [matrix[0] * t[0] + matrix[2] * t[1], matrix[1] * t[0] + matrix[3] * t[1]]
@@ -4779,7 +4873,7 @@ function glyphAt(
   glyph: ShxGlyph,
   p: Point,
   t: Point,
-  matrix: Matrix | undefined,
+  matrix: Placing | undefined,
   letters: Letters,
 ): string | undefined {
   const mark = m.mark;
@@ -4788,7 +4882,7 @@ function glyphAt(
   if (!("glyph" in mark)) return undefined;
 
   if (glyph.outlines.length === 0) return undefined;
-  const [px, py] = matrix ? mapPoint(matrix, p) : p;
+  const [px, py] = inDrawingPoint(matrix, p);
 
   let [tx, ty] = matrix
     ? [matrix[0] * t[0] + matrix[2] * t[1], matrix[1] * t[0] + matrix[3] * t[1]]
@@ -4813,7 +4907,13 @@ function glyphAt(
 
   const size = mark.scale * k;
   const [c, s] = [Math.cos(rotation) * size, Math.sin(rotation) * size];
-  const place = ([u, v]: Point): string => `${fmt(x + u * c - v * s)} ${fmt(y + u * s + v * c)}`;
+
+  const place = ([u, v]: Point): string => {
+    const [px, py] = rebased(matrix, [x + u * c - v * s, y + u * s + v * c]);
+
+    return `${fmt(px)} ${fmt(py)}`;
+  };
+
   const parts: string[] = [];
 
   for (const { points, bulges } of glyph.outlines) {
@@ -4852,7 +4952,7 @@ function bandPiece(
   t0: number,
   t1: number,
   place: (x: number, y: number) => string,
-  matrix: Matrix | undefined,
+  matrix: Placing | undefined,
 ): string {
   const half = (t: number): number => (side.startWidth + (side.endWidth - side.startWidth) * t) / 2;
 
@@ -4924,12 +5024,12 @@ function polylineToSvg(
   mark: string,
   pen: Pen,
   look: Look,
-  matrix: Matrix | undefined,
+  matrix: Placing | undefined,
   room: number,
   known: Known,
 ): string {
   const place = (px: number, py: number): string => {
-    const [mx, my] = matrix ? mapPoint(matrix, [px, py]) : [px, py];
+    const [mx, my] = placePoint(matrix, [px, py]);
 
     return `${fmt(mx)} ${fmt(my)}`;
   };

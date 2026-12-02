@@ -54,7 +54,7 @@ import type {
   StandardSummary,
   XrefSummary,
 } from "./state.ts";
-import { framed } from "./framed.ts";
+import { fitted, framed } from "./framed.ts";
 import { LEFT_OUT, without } from "./omit.ts";
 import { fileVersion } from "./version.ts";
 import { isFunction, isNumber, isObject, isString } from "./guards.ts";
@@ -79,6 +79,8 @@ export interface BuildRequest {
     | undefined;
   /** Writes the drawing of a drawing file as `toJSON` gives it, in `drawingJson`. */
   readonly drawingJson?: boolean;
+  /** The width in pixels its PNGs are drawn at, which `picture-far-from-origin` judges by. */
+  readonly width?: number;
 }
 
 /** What the build of an edit file gives: its edit, as data, and the file it names. */
@@ -102,6 +104,7 @@ export interface PreviewRequest {
   readonly plan: EditPlan;
   readonly drawNoPlot?: boolean;
   readonly view?: BuildRequest["view"];
+  readonly width?: number;
   /** Whether to draw the pictures of changes now. Otherwise `ChangesRequest` asks for them. */
   readonly changes?: boolean;
   readonly reader?: string;
@@ -1190,6 +1193,83 @@ function xrefParts(
   };
 }
 
+/**
+ * The spacing of 32-bit floats at a size, which has 24 significant bits. `Math.log2` may round up
+ * to the next power of two just under one, so the power is checked against the size itself.
+ */
+function floatStep(size: number): number {
+  if (!(size > 0) || !Number.isFinite(size)) return 0;
+  let power = Math.floor(Math.log2(size));
+
+  if (2 ** power > size) power--;
+  else if (2 ** (power + 1) <= size) power++;
+
+  return 2 ** (power - 23);
+}
+
+/** The width in pixels a picture is judged at when the request names none: the command's own. */
+const PICTURE_WIDTH = 1600;
+
+/**
+ * The warning of a picture written in the drawing's own coordinates, `svg`, whose drawing reaches
+ * from `min` to `max`, when single precision steps there by more than half a pixel. A renderer
+ * keeps numbers in single precision, whose step at the farthest coordinate is the spacing of
+ * 32-bit floats there. A pixel is the picture's width over the width its PNG is drawn, as `toPNG`
+ * fits it to `width`; past half of one, lines may draw out of place and texts on top of each other.
+ * `older` is a view a copy of tsdraft that writes every picture in the drawing's coordinates drew.
+ */
+function farFromOrigin(
+  min: readonly number[],
+  max: readonly number[],
+  svg: string,
+  width = PICTURE_WIDTH,
+  older = false,
+): BuildDiagnostic[] {
+  const reach = Math.max(...[...min, ...max].map(Math.abs));
+  const drawn = fitted(svg, width);
+  const pixel = drawn.across / drawn.width;
+  const step = floatStep(reach);
+
+  if (!(step > pixel / 2)) return [];
+  const far = Math.round(reach).toLocaleString("en-US");
+  const size = Number(pixel.toPrecision(2));
+
+  const why = `A renderer keeps the picture's numbers in single precision, whose step there is ${step}, more than half a pixel: its PNG is ${drawn.width} pixels across, each ${size}, so lines may draw out of place and texts on top of each other`;
+
+  return [
+    {
+      rule: "picture-far-from-origin",
+      severity: "warning",
+      message: older
+        ? `The copy of tsdraft this drawing imports writes a view in the drawing's own coordinates, and this one is ${far} from the origin. ${why}. Update it: a newer copy writes a view from its own corner`
+        : `Model space reaches ${far} from the origin, and its whole picture is written in the drawing's own coordinates. ${why}. Look at a closer view of the part you need, which is written from its own corner`,
+      bounds: { min: [min[0] ?? 0, min[1] ?? 0], max: [max[0] ?? 0, max[1] ?? 0] },
+    },
+  ];
+}
+
+/**
+ * Whether a copy of tsdraft writes a view of model space from its own corner, which a copy from
+ * before it does not: it draws a view of an empty drawing of its own and reads where the picture
+ * starts. It reads nothing of the build's drawing, and a throw is taken as yes, so it never warns
+ * where it cannot tell and never fails a build.
+ */
+function writesViewsNearOrigin(library: Library): boolean {
+  try {
+    const empty: Drawing = {
+      format: 0,
+      units: "ft",
+      dxf: "R2018",
+      layers: [{ name: "0", color: 7 }],
+      entities: [],
+    };
+
+    return /viewBox="0 /.test(String(library.toSVG(empty, { view: [1, 1, 2, 2] })));
+  } catch {
+    return true;
+  }
+}
+
 /** The summary of a read file's drawing, as the picture of its read makes it. */
 function readSummary(
   library: Library,
@@ -1278,6 +1358,7 @@ async function buildRead({
   file,
   drawNoPlot,
   view,
+  width,
   reader: named,
   cwd,
 }: BuildRequest): Promise<WorkerResult> {
@@ -1317,6 +1398,7 @@ async function buildRead({
     let svg: string | null = null;
     let min: [number, number] = [0, 0];
     let max: [number, number] = [0, 0];
+    let far: BuildDiagnostic[] = [];
     const sheets: { name: string; svg: string; fonts: string[]; blank?: true }[] = [];
 
     if (view) {
@@ -1329,6 +1411,7 @@ async function buildRead({
       viewed = { layout: view.layout ?? null, svg: one, fonts: fontsOf(one) };
     } else {
       ({ svg, min, max } = framed(library.readPicture(read, { ...options, margin: 0 }).svg));
+      far = farFromOrigin(min, max, svg, width);
 
       const blank = blankLayouts(read);
 
@@ -1349,8 +1432,8 @@ async function buildRead({
       ok: true,
       files: readFiles(file),
       timings,
-      drawing: readSummary(library, read, shown, { min, max }, diagnostics.length),
-      diagnostics,
+      drawing: readSummary(library, read, shown, { min, max }, diagnostics.length + far.length),
+      diagnostics: [...diagnostics, ...far],
       svg,
       fonts: svg === null ? [] : fontsOf(svg),
       layouts: sheets,
@@ -1369,7 +1452,7 @@ async function buildRead({
 }
 
 async function buildCode(request: BuildRequest): Promise<WorkerResult> {
-  const { file, root, drawNoPlot, view, drawingJson } = request;
+  const { file, root, drawNoPlot, view, drawingJson, width } = request;
   const timings: Timings = {};
 
   const fail = (error: BuildError, cause?: unknown): WorkerResult => ({
@@ -1535,6 +1618,10 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
         }),
       );
 
+      // A view is drawn from its own corner, so only the whole picture can draw out of place,
+      // unless the copy of tsdraft is from before that, which the view's own drawing judges.
+      if (!view) diagnostics.push(...farFromOrigin(min, max, svg, width));
+
       // Each layout's sheet. A copy of tsdraft from before layouts would draw model space for
       // each, so it draws none. Two layouts of one name are one picture, the first's.
       const drawnNames = new Set<string>();
@@ -1585,6 +1672,20 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
         });
 
         viewed = { layout: view.layout ?? null, svg: one, fonts: fontsOf(one) };
+
+        // A copy of tsdraft from before views were written from their corner draws one where the
+        // drawing is: a view of model space is judged by its rectangle, one of a sheet by model
+        // space's whole picture.
+        if (!writesViewsNearOrigin(library)) {
+          const [x0, y0, x1, y1] = view.box;
+          const model = view.layout === undefined;
+
+          diagnostics.push(
+            ...(model
+              ? farFromOrigin([x0, y0], [x1, y1], one, width, true)
+              : farFromOrigin(min, max, svg, width, true)),
+          );
+        }
       }
 
       timings.svg = now() - t;
@@ -1999,6 +2100,7 @@ async function preview({
   plan,
   drawNoPlot = false,
   view,
+  width,
   changes: changesNow = true,
   reader: named,
   cwd,
@@ -2170,6 +2272,7 @@ async function preview({
           : library.editedPicture(model, { ...change, drawn: drawnModel! });
 
       ({ svg, min, max } = framed(modelSvg));
+      diagnostics.push(...farFromOrigin(min, max, svg, width));
       toDraw.push({ name: null, before: model, drawn: drawnModel });
 
       for (const [name, before] of layouts) {

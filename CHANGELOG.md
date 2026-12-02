@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- A view of model space far from the origin draws as one near it. `toSVG` wrote a `view` in the
+  drawing's own coordinates, and the PNG renderer, like a browser, keeps numbers in single
+  precision, which near 37,000,000 units steps by 4: the texts of a title block there drew on top
+  of each other and its lines out of place. A `view` of model space is now written from its
+  lower-left corner, which is 0,0 in the picture, model space in a viewport from the view's
+  center, and a text in an insert from where the insert puts it. The pictures look the same near
+  the origin; their numbers change. The SVG of a view of model space starts at `box.min`, and
+  `outputs.view.box` and a diagnostic's `bounds` stay in the drawing's coordinates. Each point is
+  rounded where the drawing puts it before it is moved, so a picture holds the same points it did.
+  The whole of model space keeps the drawing's coordinates, and `render` warns
+  `picture-far-from-origin` when the step of single precision at model space's farthest
+  coordinate is more than half a pixel of the PNG as it is drawn; `--view` draws true there. A
+  text in a scaled insert is rounded once, where the insert puts it, so it may sit up to about a
+  millionth of a unit times the insert's scale from where it did, nearer its true place.
+- The command prints the whole of its JSON into a pipe. `shows`, `write`, `feedback` and a misuse
+  ended the process before a pipe had taken more than 64 KB, so `tsdraft shows file.dwg | jq` read
+  a cut answer. They now end once their output has left them, and so does `mcp` when its client
+  closes stdin, once its last answers have left stdout. A command whose stdout cannot be written,
+  as to a full disk, now exits 1 with the error on stderr; a reader that closes the pipe early, as
+  `head` does, still ends it quietly. A failure to write stderr alone never changes the exit code,
+  and a warning to a closed stderr no longer costs the JSON on stdout, or ends `tsdraft mcp`.
+  `tsdraft dev` keeps its own way: a failed write to either stream ends it with exit code 1.
 - A replacement in a text that holds a bare line feed works. A file can store a line feed (U+000A)
   in paragraph text as itself, and every `{ replace: [from, to] }` of such a text was refused as if
   it would split a pair of surrogates. That character now reads as nothing in paragraph text, as

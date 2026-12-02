@@ -51,7 +51,12 @@ file, and prints one JSON object. With `--view`, it writes one rectangle of the 
 no other picture: see [A closer look](#a-closer-look). It exits 0 when the drawing built with no lint errors, 2 when `lint` reported
 errors, and 1 when the build failed before `lint` could report or a picture could not be
 written. Wrong usage prints help to stderr
-and exits 64, so stdout only ever holds the JSON. Read the pictures at the paths in `outputs`. A
+and exits 64, so stdout only ever holds the JSON. The command ends once its output has left it.
+When stdout cannot take it, as on a full disk, it exits 1 with the error on stderr; a reader that
+closes the pipe early, as `head` does, ends it quietly with its own exit code, and so does a
+failure to write stderr alone. `tsdraft dev` serves until it is stopped and does not end this way:
+a write to stdout or stderr that fails ends it with exit code 1. Read the pictures at the paths in
+`outputs`. A
 picture this run does not write, because the build failed or there is no PNG renderer, is
 removed from the default `out/` folder, so a file there is never from an earlier run. In a
 folder named with `--out` the command removes nothing: a `<name>.svg` or `<name>.png` it did not
@@ -189,6 +194,10 @@ project's folder:
 ```sh
 claude mcp add tsdraft -- npx tsdraft mcp
 ```
+
+When its client closes stdin, the server ends once its last answers have left stdout. A client
+that closes stdin and leaves stdout unread keeps it waiting until it reads or closes stdout, which
+ends the server at once.
 
 It has two tools. Paths in either are from the folder it was started in.
 
@@ -378,6 +387,28 @@ them in `outputs.view`, with the `layout` and the `box`. It draws no other pictu
 the rectangle shows it, and a rectangle that misses every viewport shows the sheet's own
 entities alone. A layout the drawing does not have fails the build, with exit code 1.
 
+`outputs.view.box` and the `bounds` of every diagnostic stay in the drawing's own coordinates,
+or the sheet's paper units with `--layout`. The SVG of a view of model space is written from its
+lower-left corner, so its own numbers start at `box.min`: a point at `x,y` in the drawing is at
+`x - box.min[0], y - box.min[1]` in the SVG. A sheet's SVG keeps paper units, and the model space
+in each of its viewports is written from the view's center.
+
+A renderer, the command's and a browser's, keeps the numbers of a picture in single precision,
+whose step grows with the distance from the origin: 1/16 at 1,000,000, and 4 near 37,000,000.
+What matters is that step against the size of a pixel. The picture of the whole of model space is
+written in the drawing's own coordinates, so it draws true as long as model space is large
+against its distance from the origin, as a plan on state plane coordinates usually is, and may
+draw lines out of place and texts on top of each other when it is small and far off. The run gives
+a `picture-far-from-origin` warning when the step of single precision at the farthest coordinate
+of model space, the spacing of 32-bit floats there, is more than half a pixel of the PNG: the
+picture's width, with its margin, over the width in pixels it is drawn, which is `--width` unless
+a tall picture is drawn narrower to stay within 16 million pixels. Ten feet at 900,000, where the
+step is 1/16 and a pixel 0.0065, gets it; a 600 by 450 foot site at 1,300,000, where the step is
+1/8 and a pixel 0.39, does not. Then read model space with `--view`. With a copy of tsdraft that writes them from their own corners, as this one does, a
+view and a sheet draw true anywhere. A copy from before that writes them in the drawing's own
+coordinates too, and a `--view` with it gives the same warning when its rectangle is far off for
+its size: update the copy.
+
 Give `--view` the `bounds` of a diagnostic, a little larger, to see what the diagnostic is
 about, and read a sheet's title block and notes with it. `--view` limits only the pictures:
 with `--drawing-json` the run still writes the whole drawing as JSON. `tsdraft dev` has no such flag: its
@@ -491,6 +522,13 @@ other. After them comes `standard-unchecked`, a warning of the command's own, wh
 tsdraft the drawing imports is from before standards and has no `defineStandard`: the drawing
 was not held to the export, and `drawing.standard.checked` is false. It never changes the exit
 code.
+
+A run that draws the whole of model space gives `picture-far-from-origin`, a warning of the
+command's own, when model space lies so far from the origin for its size that its picture may
+draw out of place: its `bounds` are model space's extents, and a `--view` draws true there, as
+[A closer look](#a-closer-look) says, which also gives the rule. A `--view` gets it only from a
+copy of tsdraft that writes a view in the drawing's own coordinates, with the rectangle's
+`bounds`. It never changes the exit code.
 
 After what `lint` returned come the warnings of `inspectText`, about text as it plots: a rule
 of `text-overlaps-text`, `text-leaves-boundary` or `text-off-paper`, which

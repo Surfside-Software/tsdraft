@@ -53,7 +53,7 @@ export async function render(file: string, options: RenderOptions): Promise<Rend
   if (options.pngs !== 0) startRenderer();
 
   let pngMs: number | undefined;
-  const building = builder.build(file, projectRoot(file));
+  const building = builder.build(file, projectRoot(file), width);
   // The machine's fonts are looked for while the drawing is built.
   faces();
   const outcome = await building;

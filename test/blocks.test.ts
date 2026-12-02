@@ -447,7 +447,7 @@ test("an insert gives an attribute of paragraph text the paragraph the leading C
   assert.deepEqual(lint(drawing), []);
   const svg = toSVG(drawing);
   assert.match(svg, /scale\(3\.7488 1\)/);
-  assert.match(svg, /matrix\(-1 0 0 1 0 0\)/);
+  assert.match(svg, /matrix\(-1 0 0 1 19.975495 0.928418\) scale\(1 -1\)/);
 
   const [plain, narrow, backward] = drawing.entities.map((e) =>
     extents([e], drawing.textStyles, drawing.blocks)!,
@@ -658,12 +658,31 @@ test("a text in a block scaled far down stays where its block's lines put it", (
   const svg = toSVG(d.build());
   const x1 = Number(/<line x1="([^"]+)"/.exec(svg)![1]);
 
-  const [a, , , , e] = /matrix\(([^)]+)\) translate\(100000 0\)/
+  const [a, b, c, d2, e] = /<text transform="matrix\(([^)]+)\) scale\(1 -1\)/
     .exec(svg)![1]!
     .split(" ")
     .map(Number);
 
-  assert.ok(Math.abs(a! * 100_000 + e! - x1) < 1e-5, `${a! * 100_000 + e!} and ${x1}`);
+  // The text starts where the line does, at the block's scale, with no turn.
+  assert.ok(Math.abs(e! - x1) < 1e-5, `${e} and ${x1}`);
+  assert.deepEqual(
+    [a, b, c, d2],
+    [1 / 304.8, 0, 0, 1 / 304.8].map((v) => Number(v.toPrecision(12))),
+  );
+});
+
+test("a text in a scaled insert lands where the insert puts it, rounded once", () => {
+  const d = createDrawing({ units: "ft" });
+  d.block("TINY", {}, () => d.text([0.00000149, 0], "A", { height: 0.0001 }));
+  d.insert("TINY", [0.3, 0.2], { scale: [10_000, 10_000] });
+
+  const [e, f] = /<text transform="matrix\(10000 0 0 10000 (\S+) (\S+)\)/
+    .exec(toSVG(d.build()))!
+    .slice(1)
+    .map(Number);
+
+  // 0.3 + 10000 × 0.00000149, rounded to six decimals, and not the text's point rounded first.
+  assert.deepEqual([e, f], [0.3149, 0.2]);
 });
 
 test("an entity with a NaN leaves the others' extents as they are", () => {

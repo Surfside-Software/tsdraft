@@ -133,8 +133,11 @@ export class Builder {
     this.#refill();
   }
 
-  /** Builds a file. Resolves `undefined` when `cancel()` stopped it. */
-  async build(file: string, root: string): Promise<Outcome | undefined> {
+  /**
+   * Builds a file, whose PNGs are drawn `width` pixels wide when given. Resolves `undefined` when
+   * `cancel()` stopped it.
+   */
+  async build(file: string, root: string, width?: number): Promise<Outcome | undefined> {
     const started = now();
     // A spare that died while it waited is replaced; so is any child the request cannot reach.
     // A build that a warmed spare must not run goes to the spare that holds nothing.
@@ -160,6 +163,7 @@ export class Builder {
             root,
             drawNoPlot: this.#drawNoPlot,
             view: this.#view,
+            ...(width !== undefined && { width }),
             ...(this.#drawingJson && { drawingJson: true }),
             ...(this.#reader !== undefined && { reader: this.#reader, cwd: process.cwd() }),
           },
@@ -180,7 +184,7 @@ export class Builder {
 
         if (isObject(outcome) && outcome.plan) {
           const cancels = this.#cancels;
-          const drawn = await this.#preview(outcome, outcome.plan, started);
+          const drawn = await this.#preview(outcome, outcome.plan, started, width);
 
           if (cancels !== this.#cancels) return undefined;
           outcome = drawn;
@@ -316,7 +320,12 @@ export class Builder {
    * Draws the pictures of an edit in the process that keeps the reads, and gives the build's
    * outcome with them. The files both read are watched.
    */
-  async #preview(built: Outcome, plan: EditPlan, started: number): Promise<Outcome> {
+  async #preview(
+    built: Outcome,
+    plan: EditPlan,
+    started: number,
+    width: number | undefined,
+  ): Promise<Outcome> {
     let child = this.#previewer;
 
     if (!child || child.process.exitCode !== null || child.process.signalCode !== null) {
@@ -332,6 +341,7 @@ export class Builder {
       plan,
       drawNoPlot: this.#drawNoPlot,
       view: this.#view,
+      ...(width !== undefined && { width }),
       changes: !this.#changesLater,
       ...(this.#reader !== undefined && { reader: this.#reader, cwd: process.cwd() }),
     };

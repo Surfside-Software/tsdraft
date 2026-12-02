@@ -132,7 +132,11 @@ own file tools.
    small to read. Call `render` again with `view`, `[x0, y0, x1, y1]` from the lower-left corner
    to the upper-right, and `layout` for a rectangle of a sheet in paper units; without `layout`
    it is a rectangle of model space in drawing units. A diagnostic's `bounds` is in that form:
-   give it to `view`, a little larger. Read the title block and the notes this way.
+   give it to `view`, a little larger. Read the title block and the notes this way. A renderer
+   keeps a picture's numbers in single precision, so when model space is small and far from the
+   origin, its whole picture may draw lines out of place and texts on top of each other, and
+   the build warns `picture-far-from-origin`. Look at model space there with `view`, which
+   draws true anywhere with this copy of tsdraft, as a sheet does.
 6. Repeat from step 1.
 
 For the file above, `render` answers with this brief, then the PNG of model space as an image:

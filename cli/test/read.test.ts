@@ -438,3 +438,22 @@ test("shows says when an xref given lies deeper than it follows", async () => {
   // SAFETY: shows answers with an object, which has xrefsCapped when it stopped short.
   assert.equal((json as { xrefsCapped?: boolean }).xrefsCapped, true);
 });
+
+test("shows prints the whole of a long answer into a pipe", () => {
+  const dir = tempDir();
+  const d = createDrawing({ units: "ft" });
+
+  for (let i = 0; i < 1500; i++) d.text([i * 10, 0], `NOTE ${i}`, { height: 1 });
+  writeFileSync(join(dir, "long.dxf"), toDXF(d.build()));
+  const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+
+  const run = spawnSync(process.execPath, [cli, "shows", join(dir, "long.dxf")], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(run.stdout.length > 4 * 65_536, `${run.stdout.length} characters`);
+  // SAFETY: shows prints an object with the entities it found.
+  assert.equal((JSON.parse(run.stdout) as { entities: unknown[] }).entities.length, 1500);
+});

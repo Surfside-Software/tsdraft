@@ -26,6 +26,11 @@ export function isFunction(value: unknown): value is (...args: never[]) => void 
   return typeof value === "function";
 }
 
+/** Whether a write failed because the reader closed its end of the pipe. */
+export function readerGone(error: Error): boolean {
+  return "code" in error && error.code === "EPIPE";
+}
+
 /** An object JSON can hold. */
 export type JsonObject = { readonly [key: string]: Json };
 

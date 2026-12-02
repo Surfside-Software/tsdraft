@@ -9,6 +9,28 @@ fonts or dashes. [AGENTS.md](../../AGENTS.md) has the rules that hold for every 
   no width or no height as written, the view is the empty group with no clip. `toSVG` also
   takes it to have none when its two sides are one number in single precision, which is how
   a renderer may read them.
+- A picture writes numbers near 0 wherever it is seen. resvg and browsers keep a number in single
+  precision, which at 3.7e7 steps by 4, so a view far from the origin written in the drawing's
+  own coordinates draws its texts on top of each other and its lines out of place. A `view` of
+  model space is written from its lower-left corner, its `viewBox` starting at 0,0 less the
+  margin, and model space in a viewport from the view's center, its center turned back by the
+  twist. Each origin is rounded to six decimals, as `written` rounds: a viewport's group puts back
+  what the rounding took off its center, turned, as a move written in full, and is otherwise a
+  move, a scale and a turn alone. The origin reaches every entity with the `matrix` of `drawn`, as a
+  `Placing`, after any insert's. A point is placed in double precision and rounded in the drawing's
+  own coordinates, as a picture with no origin rounds it, and only then is the origin taken off,
+  by `rebased`: the difference of two numbers of six decimals is exact, so a rebased picture holds
+  the same points as one in the drawing's coordinates, moved, and none rounds the other way.
+  Never round a point after the origin is off, and never work out a point from one already
+  rebased: place it in the drawing's coordinates, as `inDrawingPoint` does, and rebase it last.
+  Never write a far point beside a transform that moves it back: a text's point goes through its
+  matrix before it is written. The whole of model space keeps
+  the drawing's own coordinates: the command reads its extents and every diagnostic's `bounds`
+  from its `viewBox`, `tsdraft dev`'s page shows its cursor in them, an edit's picture joins
+  fragments of two of them, and the drawing's own copy of tsdraft may be newer than the command.
+  The command warns `picture-far-from-origin` instead, when the step of single precision at the
+  farthest coordinate is more than half a pixel of the PNG: the picture's width over the width
+  `toPNG` draws it, which `fitted` in `cli/src/framed.ts` gives to both.
 - The first element of every clipped group is that rectangle, hidden. Never write a clipped
   group without it. resvg, the command's PNG renderer, takes the box of a clipped group's
   elements before it clips them, and stops the whole process when that box lies wholly more

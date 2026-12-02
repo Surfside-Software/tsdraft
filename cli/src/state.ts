@@ -313,6 +313,13 @@ export interface PngFont {
  * `standard-unchecked` is a warning of the command's own, among lint's: the file exports a
  * standard, and the copy of tsdraft the drawing loaded is from before standards, so `lint` held
  * the drawing to none of it.
+ *
+ * `picture-far-from-origin` is a warning of the command's own: model space lies so far from the
+ * origin for its size that its whole picture, in the drawing's own coordinates, may draw wrong in a
+ * renderer that keeps numbers in single precision, whose step at the farthest coordinate is more
+ * than half a pixel of the PNG as it is drawn. `bounds` is model space's extents. A `--view` is drawn from its own corner and draws
+ * true, unless the drawing's copy of tsdraft is from before that: it then gets the warning too,
+ * with the view's rectangle as `bounds`.
  */
 export interface BuildDiagnostic extends Omit<Diagnostic, "rule"> {
   readonly rule:
@@ -321,6 +328,7 @@ export interface BuildDiagnostic extends Omit<Diagnostic, "rule"> {
     | IntentWarning["rule"]
     | "standard-unchecked"
     | "read-picture"
+    | "picture-far-from-origin"
     | EditRule;
   /** For a diagnostic of `lintEdit`, the place of its statement in the edit, counted from 0. */
   readonly statement?: number;

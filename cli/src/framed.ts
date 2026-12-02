@@ -1,4 +1,32 @@
-// The frame the command gives a model-space picture, which `tsdraft/png` gives it too.
+// The frame the command gives a model-space picture, which `tsdraft/png` gives it too, and the
+// size its PNG is drawn at.
+
+/** The most pixels one PNG may have: 16 million, 64 MB while it is drawn. */
+export const MAX_PIXELS = 16_000_000;
+
+/** How a picture is drawn as a PNG: the width it is drawn, and its `viewBox`'s width and height. */
+export interface Fitted {
+  /** The width in pixels it is drawn, which is NaN when it fits within `MAX_PIXELS` at none. */
+  readonly width: number;
+  readonly across: number;
+  readonly down: number;
+}
+
+/**
+ * The width a PNG of the SVG asked for `width` pixels wide is drawn, its height following the
+ * picture's proportions: narrower when that would make more than `MAX_PIXELS`.
+ */
+export function fitted(svg: string, width: number): Fitted {
+  const [, , across = 1, down = 1] = (/viewBox="([^"]+)"/.exec(svg)?.[1] ?? "")
+    .split(" ")
+    .map(Number);
+
+  const aspect = Math.max(down, 1e-9) / Math.max(across, 1e-9);
+  const drawn = Math.max(1, Math.min(width, Math.floor(Math.sqrt(MAX_PIXELS / aspect))));
+
+  // Too tall even one pixel wide, or a box that is not numbers.
+  return { width: drawn * drawn * aspect <= MAX_PIXELS ? drawn : NaN, across, down };
+}
 
 /** An SVG with the margin `toSVG` gives by default, and the extents of what it draws. */
 export interface Framed {
