@@ -314,6 +314,12 @@ export {
 } from "./inspect-dimensions.ts";
 
 export {
+  inspectReadText,
+  type ReadTextOptions,
+  type ReadTextWarning,
+} from "./inspect-read-text.ts";
+
+export {
   checkIntent,
   type Intent,
   type IntentOccurrence,

@@ -276,8 +276,11 @@ Without MCP, `npx tsdraft render plan.ts` with no `--brief` prints the whole bui
 | What the drawing holds     | `execute` (MCP) or the whole JSON: inserts, attributes, dimensions, layouts        |                                                                     |
 | The DXF you hand over      | Writing it: `toDXF` refuses a drawing with lint errors                             | How a CAD program draws it beyond the rules tsdraft holds           |
 
-A `text-` warning is about a text as it plots: it lies over another text, runs past the border,
-cell or room it starts in, or runs off the paper. Fit it with `measureText`. A `footprint-`
+A `text-` warning is about a text as it plots: it lies over another text, a leader passes
+through it, it runs past the border, cell or room it starts in, or it runs off the paper. Fit it
+with `measureText`. The render of an edit file gives these for what the edit adds or moves,
+against the firm's text and leaders and its own, and never for the firm's own; it does not
+say whether a note sits on the firm's linework, which only the picture shows. A `footprint-`
 warning says a building crosses a setback. When the model is small and far from the origin, the
 build warns `picture-far-from-origin`: look at it with `view`, which draws true anywhere.
 

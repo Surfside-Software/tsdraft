@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- The render of an edit file warns of the text the edit adds or moves that plots over the file's
+  text or over other text it adds, and of a leader through a text, the edit's through the firm's
+  or the firm's through the edit's: a note, a schedule's cells, a tag, a dimension's label or a
+  multileader's note, laid over the firm's notes, dimensions or labels. Filling in an attribute
+  is judged by the attribute alone. It never warns of the file's own text or leaders. It gave no
+  text warnings for an edit before. `inspectReadText(read, { handles })` makes the check for any
+  read file.
+- `inspectText` has a new rule, `text-crossed-by-leader`: a leader's line passes through a text
+  that is not its own note. A leader pointing into the text it names does not warn. `TextRule`
+  gains it, and `render` and the preview give it for every drawing.
+
 - A read keeps a `RAY` and an `XLINE` as a `ray`, a `MLINE` as an `mline` with its elements, and a
   `MINSERT` as an `insert` with its `array`. The picture draws a multiline's elements and each
   copy of an array, and leaves a ray out as the leading CAD app leaves it out of the extents. A

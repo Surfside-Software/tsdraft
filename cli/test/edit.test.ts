@@ -270,6 +270,194 @@ test("render --dxf of an edit file whose build fails leaves the source as it was
     assert.deepEqual(readFileSync(source), before);
   }));
 
+test("render warns of text an edit adds that lands on the file's text, and never of the file's own", () =>
+  inScratch((dir) => {
+    const d = createDrawing({ units: "in" });
+    d.text([0, 0], "GENERAL NOTES", { height: 6 });
+    // The firm's own two notes touch, as a firm's sheet often has them.
+    d.text([0, -10], "1. DIMENSIONS ARE TO THE FACE OF STUD", { height: 4.5 });
+    d.text([2, -11], "2. SEE SHEET A-601", { height: 4.5 });
+    const bytes = new TextEncoder().encode(toDXF(d.build()));
+    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    const file = join(dir, "rev-1.edit.ts");
+    writeFileSync(
+      file,
+      editFile(
+        sha,
+        `e.model((d) => {`,
+        `  d.text([10, 1], "3 TON AIR HANDLER", { height: 4.5 });`,
+        `  d.text([0, -200], "EQUIPMENT SCHEDULE", { height: 6 });`,
+        `});`,
+      ),
+    );
+    const { status, state } = render(file, dir);
+    assert.equal(status, 0, JSON.stringify(state.error ?? state.diagnostics));
+    const warned = state.diagnostics.filter((w) => w.rule === "text-overlaps-text");
+    assert.equal(warned.length, 1, JSON.stringify(state.diagnostics));
+    assert.match(warned[0]!.message, /3 TON AIR HANDLER/);
+    assert.ok(warned[0]!.handle);
+  }));
+
+test("an edit that fills in a title block's attribute hears nothing of the block's own touching text", () =>
+  inScratch(async (dir) => {
+    const d = createDrawing({ units: "in" });
+    d.block("TB", {}, () => {
+      d.rect([0, 0], 60, 20);
+      // The firm's block lays two labels over each other, as a title block may.
+      d.text([2, 12], "OWNER", { height: 3 });
+      d.text([4, 12.5], "PROJECT NAME", { height: 3 });
+      d.attribute("REV", [2, 2], { value: "0", height: 3 });
+      d.attribute("BY", [40, 2], { value: "SCF", height: 3 });
+    });
+    d.insert("TB", [0, 0], { attributes: { REV: "0", BY: "SCF" } });
+    const bytes = new TextEncoder().encode(toDXF(d.build()));
+    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const read = await readDXF(bytes, { geometry: true });
+    const [tb] = (read.model.entities ?? []).map((e) => e.handle!);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    const file = join(dir, "rev-1.edit.ts");
+    writeFileSync(
+      file,
+      editFile(sha, `e.change(${JSON.stringify(tb)}, { attributes: { REV: "1" } });`),
+    );
+    const quiet = render(file, dir);
+    assert.equal(quiet.status, 0, JSON.stringify(quiet.state.error ?? quiet.state.diagnostics));
+    assert.deepEqual(
+      quiet.state.diagnostics.filter((w) => w.rule.startsWith("text-")),
+      [],
+    );
+
+    // A value long enough to run into the next attribute is the edit's, and is heard of.
+    writeFileSync(
+      file,
+      editFile(
+        sha,
+        `e.change(${JSON.stringify(tb)}, { attributes: { REV: "1 - ISSUED FOR PERMIT REVIEW" } });`,
+      ),
+    );
+    const loud = render(file, dir);
+    const heard = loud.state.diagnostics.filter((w) => w.rule.startsWith("text-"));
+    assert.ok(
+      heard.some((w) => w.rule === "text-overlaps-text" && /SCF/.test(w.message)),
+      JSON.stringify(heard),
+    );
+  }));
+
+test("an edit that moves an insert hears nothing of its block's own overlaps, and one that moves a text in a block's definition hears of where it lands", () =>
+  inScratch(async (dir) => {
+    const d = createDrawing({ units: "in" });
+    d.block("STAMP", {}, () => {
+      // The firm's block lays two labels over each other.
+      d.text([0, 0], "SEAL", { height: 3 });
+      d.text([1, 0.5], "ENGINEER", { height: 3 });
+    });
+    d.block("LBL", {}, () => d.text([0, 0], "TAG", { height: 4.5 }));
+    d.text([0, 0], "GENERAL NOTES", { height: 6 });
+    d.insert("STAMP", [0, 100]);
+    d.insert("LBL", [200, 0]);
+    const bytes = new TextEncoder().encode(toDXF(d.build()));
+    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const read = await readDXF(bytes, { geometry: true });
+    const [, stamp] = (read.model.entities ?? []).map((e) => e.handle!);
+    const tag = read.blocks.find((b) => b.name === "LBL")?.entities?.[0]?.handle;
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    const file = join(dir, "rev-1.edit.ts");
+
+    const heard = (...statements: string[]) => {
+      writeFileSync(file, editFile(sha, ...statements));
+      const { state } = render(file, dir);
+
+      return state.diagnostics.filter((w) => w.rule.startsWith("text-")).map((w) => w.rule);
+    };
+
+    assert.deepEqual(heard(`e.move([${JSON.stringify(stamp)}], { by: [0, 50] });`), []);
+    assert.ok(tag);
+    assert.deepEqual(heard(`e.move([${JSON.stringify(tag)}], { by: [-198, 1] });`), [
+      "text-overlaps-text",
+    ]);
+  }));
+
+test("an edit's own insert hears of its block's overlaps, a moved firm insert of none of them, and a change of color of nothing", () =>
+  inScratch(async (dir) => {
+    const d = createDrawing({ units: "in" });
+    d.block("TAG", {}, () => {
+      d.text([0, 0], "EQUIP", { height: 3 });
+      d.attribute("MARK", [1, 0.5], { value: "X", height: 3 });
+    });
+    d.block("CELL", {}, () => {
+      // The firm's block runs a label past its own cell.
+      d.rect([0, 0], 10, 6);
+      d.text([1, 2], "MECHANICAL ROOM", { height: 3 });
+    });
+    d.text([0, 0], "FIRM A", { height: 4.5 });
+    d.text([2, 0.5], "FIRM B", { height: 4.5 });
+    d.insert("CELL", [0, 100]);
+    const bytes = new TextEncoder().encode(toDXF(d.build()));
+    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const read = await readDXF(bytes, { geometry: true });
+    const [firmA, , cell] = (read.model.entities ?? []).map((e) => e.handle!);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    const file = join(dir, "rev-1.edit.ts");
+
+    const heard = (...statements: string[]) => {
+      writeFileSync(file, editFile(sha, ...statements));
+      const { state } = render(file, dir);
+
+      return state.diagnostics.filter((w) => w.rule.startsWith("text-")).map((w) => w.rule);
+    };
+
+    assert.deepEqual(
+      heard(`e.model((d) => d.insert("TAG", [300, 0], { attributes: { MARK: "AHU-1" } }));`),
+      ["text-overlaps-text"],
+    );
+    assert.deepEqual(heard(`e.move([${JSON.stringify(cell)}], { by: [0, 50] });`), []);
+    assert.deepEqual(heard(`e.change(${JSON.stringify(firmA)}, { color: 3 });`), []);
+  }));
+
+test("a block's definition edited: a line moved hears nothing of what its text already touched, a text moved onto its sibling does, and so does a hidden text made to plot", () =>
+  inScratch(async (dir) => {
+    const d = createDrawing({ units: "in" });
+    d.layer("HIDDEN", { plot: false }).layer("SHOW", {});
+    d.block("TB", {}, () => {
+      d.line([0, -5], [60, -5]);
+      d.text([0, 0], "ROOM", { height: 3 });
+      d.text([0, 20], "PROJECT", { height: 3 });
+      d.text([0, 10], "SHEET TITLE", { height: 3 });
+    });
+    // The firm's own note already lies under the block's ROOM.
+    d.text([1, 0.5], "FIRM NOTE", { height: 3 });
+    d.layer("HIDDEN", {}, () => d.text([300, 0], "OLD NOTE", { height: 3 }));
+    d.text([301, 0.5], "FAR AWAY", { height: 3 });
+    d.insert("TB", [0, 0]);
+    const bytes = new TextEncoder().encode(toDXF(d.build()));
+    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const read = await readDXF(bytes, { geometry: true });
+    const [, hidden] = (read.model.entities ?? []).map((e) => e.handle!);
+
+    const [line, , project] = (read.blocks.find((b) => b.name === "TB")?.entities ?? []).map(
+      (e) => e.handle!,
+    );
+
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    const file = join(dir, "rev-1.edit.ts");
+
+    const heard = (...statements: string[]) => {
+      writeFileSync(file, editFile(sha, ...statements));
+      const { state } = render(file, dir);
+
+      return state.diagnostics.filter((w) => w.rule.startsWith("text-")).map((w) => w.rule);
+    };
+
+    assert.deepEqual(heard(`e.move([${JSON.stringify(line)}], { by: [0, -2] });`), []);
+    assert.deepEqual(heard(`e.move([${JSON.stringify(project)}], { by: [1, -9.5] });`), [
+      "text-overlaps-text",
+    ]);
+    assert.deepEqual(heard(`e.change(${JSON.stringify(hidden)}, { layer: "SHOW" });`), [
+      "text-overlaps-text",
+    ]);
+  }));
+
 test("render warns of a dimension an edit adds that measures blank paper, and never of the file's own", () =>
   inScratch(async (dir) => {
     const d = createDrawing({ units: "ft" });

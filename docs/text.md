@@ -143,18 +143,27 @@ shapes and may be a little taller or shorter than they plot. The
 `inspectText(drawing)` returns warnings about text that plots badly, which no rule of the file
 forbids, so `lint` does not report them and `toDXF` writes the file all the same:
 
-| Rule                   | The text                                                                     |
-| ---------------------- | ---------------------------------------------------------------------------- |
-| `text-overlaps-text`   | Lies over another text, by more than a tenth of the smaller one's height     |
-| `text-leaves-boundary` | Has its point inside a closed polyline, or on it, and runs past the polyline |
-| `text-off-paper`       | Is on a layout and runs off its paper                                        |
+| Rule                     | The text                                                                     |
+| ------------------------ | ---------------------------------------------------------------------------- |
+| `text-overlaps-text`     | Lies over another text, by more than a tenth of the smaller one's height     |
+| `text-leaves-boundary`   | Has its point inside a closed polyline, or on it, and runs past the polyline |
+| `text-off-paper`         | Is on a layout and runs off its paper                                        |
+| `text-crossed-by-leader` | Has a leader's shaft pass through it, by more than a tenth of its height     |
 
 The boundary of a text is the smallest closed polyline around its point: the border of a
 sheet, the outline of a room, the cell of a table drawn as a rectangle. Four separate lines
 bound nothing. A text may pass its boundary, or the paper, by a tenth of its height, measured
-square to its baseline at the top and bottom, and along the baseline at the start and end. Each warning has `bounds`, the box of the text
-as it plots, or of both texts of an overlap, in the coordinates of its space, and `other`,
-which names the other text or the polyline. `entity` is the index of the entity in model
+square to its baseline at the top and bottom, and along the baseline at the start and end. A
+leader's shaft runs from its arrowhead's tip through its bends to where it meets its landing or
+note, for a leader that `leader()` draws and for one a file read holds alike. It passes through
+a text when it reaches more than a tenth of the text's height inside the text's box, unless it
+points at that text: its tip is within a tenth of the text's height of the box of the whole
+paragraph, label or cell the line belongs to, so a leader may point at any line of the note it
+names. An old leader a file read holds, whose note is a text of its own, may also end in a text,
+whichever text that is, and a leader never counts against its own note. Each warning has `bounds`, the box of the text as it plots,
+or of both texts of an overlap, or of the text and the piece of the shaft through it, in the
+coordinates of its space, and `other`, which names the other text, the polyline or the leader.
+`entity` is the index of the entity in model
 space, or in the layout that `layout` names. For a dimension's text it is the dimension's
 index. For a text an insert draws it is the insert's index, with the tag in `attribute` when
 the text is one of the insert's attributes.
@@ -176,6 +185,18 @@ its length. Each insert takes its first 64 steps free, and the walks of all the 
 many more free as one walk of every block and xref, so a large xref placed once is checked in
 full. `inspectText` takes the `xrefs` that `toSVG` takes, and like it may throw on a drawing
 `lint` reports an error for.
+
+`inspectReadText(read, { handles })` makes the same checks on a file a reader read with
+`geometry`, as its picture draws it: a paragraph, an attribute, a dimension's label and a
+multileader's note are all text there, and a multileader and an old leader are leaders. With
+`handles`, it judges only what concerns them: a text one of them names, an overlap with one, or
+a leader one of them names passing through a text, each with the `handle` of its text and the
+`otherHandle` of the other text or the leader. A collision the file already has never hides one
+of theirs. An insert's attribute counts as its insert, and two texts of one insert that overlap
+as its block lays them out, or a text and its block's own leader or outline, are not its warning
+unless `drawn` holds the insert, as one an edit adds, or `handles` names one of them itself, as an
+attribute an edit changed. That is how the render of an edit file hears of the text and leaders
+it adds or moves landing on the firm's, and never of the firm's own.
 
 ## Escapes
 

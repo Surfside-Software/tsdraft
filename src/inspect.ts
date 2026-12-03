@@ -13,7 +13,8 @@ import {
 } from "./blocks.ts";
 import { callOf, type CallSite } from "./callsite.ts";
 import { dimensionPicture, pictureTexts, isDimension } from "./dimensions.ts";
-import { leaderPicture } from "./leaders.ts";
+import { leaderBlock, leaderPicture } from "./leaders.ts";
+import { outlineWithin } from "./leader-outline.ts";
 import { leaderRepeats } from "./leader-walks.ts";
 import { boxer, type Boxer } from "./extents.ts";
 import { tableMeasures, tableParagraph, tablePicture, type TablePicture } from "./tables.ts";
@@ -40,6 +41,7 @@ import {
   paragraphMeasurer,
 } from "./paragraphs.ts";
 import { paperInfo } from "./papers.ts";
+import { READ_PAPER, type ReadPaperLayout } from "./picture-marks.ts";
 import { shown, tableProblem } from "./rules.ts";
 import { filled, Strings } from "./shape.ts";
 import { visibility } from "./svg.ts";
@@ -50,6 +52,7 @@ export type TextRule =
   | "text-overlaps-text"
   | "text-leaves-boundary"
   | "text-off-paper"
+  | "text-crossed-by-leader"
   | "text-check-capped";
 
 /** What names a text, or the outline it left, among the entities of its space. */
@@ -72,11 +75,12 @@ export interface TextWarning extends Partial<TextOccurrence> {
   /** The layer the entity names. */
   readonly layer?: string;
   /**
-   * The box around the text as it plots, and around the other text too when two overlap, in
-   * the coordinates of its space: drawing units in model space, paper units on a layout.
+   * The box around the text as it plots, and around the other text too when two overlap, or the
+   * piece of a leader's shaft that passes through it, in the coordinates of its space: drawing
+   * units in model space, paper units on a layout.
    */
   readonly bounds?: { readonly min: Point; readonly max: Point };
-  /** The other text of an overlap, or the closed polyline a text leaves. */
+  /** The other text of an overlap, the closed polyline a text leaves, or the leader through it. */
   readonly other?: TextOccurrence;
   /** The call that drew the entity, when the drawing's builder recorded calls. */
   readonly call?: CallSite;
@@ -112,8 +116,10 @@ const TOLERANCE = 0.1;
 
 /**
  * The most work one drawing is checked for, counted in what the checks look at: each box the
- * grid looks at, the eight corners of two texts held against each other, and each point of an
- * outline held against a text, eight times over for the four sides of its box. The walk of an
+ * grid looks at, the eight corners of two texts held against each other, each point of an
+ * outline held against a text, eight times over for the four sides of its box, and `CROSSING` for
+ * each piece of a leader's shaft held against a text. Each place of a leader counts its shafts'
+ * points, one for each eight. The walk of an
  * insert counts `WALKED` for each block it enters and each item it reads there, and as much for
  * each 32 characters of a text it reads there, or of what a dimension's label reads, and of the
  * lines of a leader's note with their characters. Each insert
@@ -121,6 +127,9 @@ const TOLERANCE = 0.1;
  * walk of every block and xref would take.
  */
 const MAX_WORK = 16_000_000;
+
+/** What holding one piece of a leader's shaft against a text counts, against `MAX_WORK`. */
+const CROSSING = 16;
 
 /** The shortest value or list of points a call reads once, however many places share it. */
 const LONG = 256;
@@ -154,6 +163,32 @@ interface PlacedText extends Placed {
   readonly inner: readonly Point[];
   readonly height: number;
   readonly box: Box;
+  /** For a line of a leader's note, the place of that leader, as `Shaft.owner` names it. */
+  readonly owner: number | undefined;
+  /** Which place of an entity drew it, the same for every line of one paragraph. */
+  readonly group: number;
+}
+
+/** A shaft of a leader where it is drawn: from its tip, through its bends, to its landing or note. */
+interface Shaft extends Placed {
+  /** Which place of a leader drew it, counted from 0 in its space. */
+  readonly owner: number;
+  readonly tip: Point;
+  readonly end: Point;
+  /**
+   * Whether its end may point into a text, as the end of an old leader, which has no note of its
+   * own, meets the text it names. A leader with a note or a block ends beside that.
+   */
+  readonly endPoints: boolean;
+}
+
+/** One straight piece of a leader's shaft. */
+interface Piece {
+  /** The index of its shaft. */
+  readonly shaft: number;
+  readonly from: Point;
+  readonly to: Point;
+  readonly box: Box;
 }
 
 interface Outline extends Placed {
@@ -174,6 +209,14 @@ interface Outline extends Placed {
  *   `other` names: a note past the sheet's border, a label out of its room, a field out of
  *   its cell.
  * - `text-off-paper`: on a layout, a text whose box reaches that far past the paper.
+ * - `text-crossed-by-leader`: a text that a leader's shaft passes through, from its tip through
+ *   its bends to where it meets its landing or note, reaching more than a tenth of the text's
+ *   height inside its box, when its tip is not within a tenth of the text's height of the box: a
+ *   leader may point at a text. The box is around every line of a paragraph, so a tip anywhere in
+ *   one, between its lines too, points at each line. An old leader, with no note of its own, may
+ *   end at a text the same way; a leader with a note or a block ends beside it, and its end in
+ *   another text is no excuse. The earliest such leader is named by `other`, and a leader never
+ *   counts against its own note.
  *
  * A text's box is the one `measureText` gives: its capitals, turned and leaned as the text
  * is. A dimension's text counts as a text, where the dimension's picture puts it, and so does
@@ -192,11 +235,34 @@ export function inspectText(drawing: Drawing, options: InspectOptions = {}): Tex
   return inspectWithin(drawing, options, MAX_WORK);
 }
 
-/** `inspectText` with `most` units of work. */
+/**
+ * Internal, not part of the library's interface: whether the caller wants to hear about a text or
+ * a leader, by its space, `layout` undefined for model space, and by the entity as a warning names
+ * it: its index in its space, with `attribute` for an insert's attribute text.
+ */
+export type TextConcerns = (layout: string | undefined, at: TextOccurrence) => boolean;
+
+/**
+ * Internal, not part of the library's interface: `inspectText` that makes only the warnings that
+ * concern the caller. A text gets a warning for each text before it that it overlaps and each
+ * leader through it, where the text or the other concerns the caller, so a warning the caller
+ * wants is never hidden by another; the rules about the text alone warn only for a text that
+ * concerns it.
+ */
+export function inspectTextConcerning(
+  drawing: Drawing,
+  options: InspectOptions,
+  concerns: TextConcerns,
+): TextWarning[] {
+  return inspectWithin(drawing, options, MAX_WORK, concerns);
+}
+
+/** `inspectText` with `most` units of work, and only what `concerns` says, when it is given. */
 export function inspectWithin(
   drawing: Drawing,
   options: InspectOptions,
   most: number,
+  concerns?: TextConcerns,
 ): TextWarning[] {
   const { tablesOf, hidden, frozen, styleOf, key } = visibility(drawing, options.drawNoPlot);
   const out: TextWarning[] = [];
@@ -245,13 +311,24 @@ export function inspectWithin(
     return found;
   };
 
-  const { blocks, xrefs, steps } = looked(
-    blocksByKey(drawing.blocks),
-    referencedByKey(drawing, options.xrefs),
-    hidden,
-    frozen,
-    (value) => blank(value, "the texts of the blocks"),
+  const allBlocks = blocksByKey(drawing.blocks);
+  const referenced = referencedByKey(drawing, options.xrefs);
+
+  const { blocks, xrefs, steps } = looked(allBlocks, referenced, hidden, frozen, (value) =>
+    blank(value, "the texts of the blocks"),
   );
+
+  /**
+   * Every block of each xref the walk follows, as `toSVG` finds a leader's block in: the walk's
+   * own are cut to what the checks keep, which leaves a block of linework empty.
+   */
+  const xrefBlocks = new Map<Referenced, ReadonlyMap<string, Block>>();
+
+  for (const [name, cut] of xrefs) {
+    const whole = referenced.get(name);
+
+    if (whole) xrefBlocks.set(cut, whole.blocks);
+  }
 
   /** The steps the walks have left free of the limit, besides each insert's own. */
   let pool = steps;
@@ -271,14 +348,26 @@ export function inspectWithin(
 
   /**
    * The lines of each leader's note that hold a character, as texts where its picture puts them,
-   * worked out once, with what reading them again costs.
+   * and its shafts, each from its tip, worked out once, with what reading them again costs.
    */
   const repeats = leaderRepeats();
 
-  const notes = new WeakMap<
-    Leader,
-    { style: LeaderStyle; textStyle: TextStyle | undefined; texts: Paragraph[]; cost: number }
-  >();
+  interface LeaderParts {
+    readonly style: LeaderStyle;
+    readonly textStyle: TextStyle | undefined;
+    /** The blocks its content block was found in. */
+    readonly blocks: ReadonlyMap<string, Block>;
+    readonly texts: Paragraph[];
+    /** Whether it draws a note or a block of its own, which its shafts end beside. */
+    readonly noted: boolean;
+    readonly shafts: readonly (readonly Point[])[];
+    /** What reading the note again costs, as `walk` counts it. */
+    readonly cost: number;
+    /** How many points the shafts hold. */
+    readonly points: number;
+  }
+
+  const notes = new WeakMap<Leader, LeaderParts>();
 
   /** The box of each block a table's cell holds, by its drawing, boxed once for the call. */
   const blockBoxes = new Map<
@@ -350,18 +439,83 @@ export function inspectWithin(
     return picture;
   };
 
-  /** A leader's note, as the paragraph it is laid out as, where its picture holds it. */
-  const noteOf = (leader: Leader, style: LeaderStyle, textStyle: TextStyle | undefined) => {
+  /**
+   * A leader's note, as the paragraph it is laid out as, where its picture holds it, and its
+   * shafts as its picture draws them, each from its tip: the arrowhead draws the stretch from
+   * there to where the shaft's line starts. Its content block is found in the drawing it is in,
+   * `from` or this one, as `toSVG` finds it, so its far root starts past the block's far edge.
+   */
+  const noteOf = (
+    leader: Leader,
+    style: LeaderStyle,
+    textStyle: TextStyle | undefined,
+    from: Referenced | undefined,
+  ): LeaderParts => {
+    const inner = (from && xrefBlocks.get(from)) ?? allBlocks;
     const known = notes.get(leader);
 
-    if (known?.style === style && known.textStyle === textStyle) return known;
+    if (known?.style === style && known.textStyle === textStyle && known.blocks === inner) {
+      return known;
+    }
+
+    const findBlock = (name: string) => inner.get(key(name));
     // A leader that shares its shafts or its note with another is read again, and paid for.
     const again = repeats(leader);
+    const content = leaderBlock(leader, style);
+    const block = isString(content) ? findBlock(content) : undefined;
 
-    if (again > 0 && !walk(again)) return { style, textStyle, texts: [], cost: 0 };
-    const note = leaderPicture(leader, style, textStyle).note;
+    // A block in place of the note is placed by its outline, which is paid for as it is read the
+    // first time, however many blocks share what it holds.
+    if (
+      (again > 0 && !walk(again)) ||
+      (block !== undefined && outlineWithin(block, findBlock, spend) === undefined)
+    ) {
+      return {
+        style,
+        textStyle,
+        blocks: inner,
+        texts: [],
+        noted: false,
+        shafts: [],
+        cost: 0,
+        points: 0,
+      };
+    }
+
+    const picture = leaderPicture(leader, style, textStyle, findBlock);
+    const { note } = picture;
     const texts = note.value.trim() === "" ? [] : [note];
-    const result = { style, textStyle, texts, cost: Math.floor(note.value.length / 32) };
+
+    // The picture draws each shaft that has a tip, the far root's once it has one, in order.
+    const tips = [
+      ...filled(leader.shafts),
+      ...(picture.farConnection === undefined ? [] : filled(leader.farShafts)),
+    ].flatMap((shaft) => filled(shaft).slice(0, 1));
+
+    let points = 0;
+
+    const shafts = picture.shafts.map((drawn, i) => {
+      const tip = tips[i];
+      const start = drawn[0];
+      points += drawn.length + 1;
+
+      if (tip === undefined || start === undefined) return drawn;
+      const at: Point = [written(tip[0]), written(tip[1])];
+
+      return at[0] === start[0] && at[1] === start[1] ? drawn : [at, ...drawn];
+    });
+
+    const result: LeaderParts = {
+      style,
+      textStyle,
+      blocks: inner,
+      texts,
+      noted: texts.length > 0 || picture.block !== undefined,
+      shafts,
+      cost: Math.floor(note.value.length / 32),
+      points,
+    };
+
     notes.set(leader, result);
 
     return result;
@@ -370,8 +524,17 @@ export function inspectWithin(
   const space = (entities: readonly Entity[], layout?: string, paper?: Box): void => {
     const texts: PlacedText[] = [];
     const outlines: Outline[] = [];
+    const shafts: Shaft[] = [];
+    const pieces: Piece[] = [];
+    /** The places of leaders kept so far. */
+    let leaders = 0;
+    /** The places of entities that kept texts so far. */
+    let groups = 0;
 
-    /** Keeps what the rules look at: a text with something to draw, or a closed polyline. */
+    /**
+     * Keeps what the rules look at: a text with something to draw, a closed polyline, or a
+     * leader's shafts. `owner` is the place of the leader whose note a text is.
+     */
     const keep = (
       drawn: Exclude<Entity, Insert>,
       index: number,
@@ -379,9 +542,11 @@ export function inspectWithin(
       from?: Referenced,
       attribute?: string,
       made?: boolean,
+      owner?: number,
     ): void => {
       const { id, layer } = entities[index]!;
       const place = (p: Point): Point => (matrix ? mapPoint(matrix, p) : p);
+      const group = groups++;
 
       const keepText = (value: string, corners: readonly Point[], anchor?: () => Point): void => {
         const placed = matrix ? corners.map(place) : corners;
@@ -399,6 +564,8 @@ export function inspectWithin(
           inner: inner.corners,
           height: inner.height,
           box: boxOf(placed),
+          owner,
+          group,
         });
       };
 
@@ -410,12 +577,42 @@ export function inspectWithin(
         if (style === undefined) return;
         const named = drawn.textStyle ?? style.textStyle;
         const textStyle = named === undefined ? undefined : tables.textStyles.get(key(named));
-        const note = noteOf(drawn, style, textStyle);
+        const note = noteOf(drawn, style, textStyle, from);
 
-        // The note is read again for each place it is drawn.
-        if (!walk(note.cost)) return;
+        // The note and the shafts are read again for each place they are drawn.
+        if (!walk(note.cost) || !spend(Math.floor(note.points / 8))) return;
+        const placing = leaders++;
 
-        for (const text of note.texts) keep(text, index, matrix, from, attribute);
+        for (const text of note.texts) {
+          keep(text, index, matrix, from, attribute, undefined, placing);
+        }
+
+        for (const listed of note.shafts) {
+          const points = matrix ? listed.map(place) : listed;
+          const tip = points[0];
+          const end = points[points.length - 1];
+
+          if (tip === undefined || end === undefined) continue;
+          const shaft = shafts.length;
+          shafts.push({
+            entity: index,
+            attribute,
+            id,
+            layer,
+            owner: placing,
+            tip,
+            end,
+            endPoints: !note.noted,
+          });
+
+          for (let i = 1; i < points.length; i++) {
+            const piece = { shaft, from: points[i - 1]!, to: points[i]! };
+            const box = boxOf([piece.from, piece.to]);
+
+            // A point the picture cannot place, as of a leader the rules refuse, crosses nothing.
+            if (box.every((n) => Number.isFinite(n))) pieces.push({ ...piece, box });
+          }
+        }
 
         return;
       }
@@ -578,7 +775,8 @@ export function inspectWithin(
 
     /**
      * Adds a warning. Its message quotes texts, tags and names, `quoted` characters in all, and
-     * holds them, so it pays a unit for each before it is put into words.
+     * holds them, so it pays a unit for each before it is put into words. Its bounds hold the
+     * text, the other text of an overlap, and the points `reach` names.
      */
     const warn = (
       rule: TextRule,
@@ -586,11 +784,13 @@ export function inspectWithin(
       message: () => string,
       quoted: number,
       other?: Placed,
+      reach?: readonly Point[],
     ): void => {
       if (!spend(quoted)) return;
+      let box = text.box;
 
-      const box =
-        other && isPlacedText(other) ? boxOf([...text.corners, ...other.corners]) : text.box;
+      if (other && isPlacedText(other)) box = boxOf([...text.corners, ...other.corners]);
+      else if (reach) box = boxOf([...text.corners, ...reach]);
 
       const call = callOf(entities, text.entity);
       const warning: WarningMade = { rule, severity: "warning", message: message() };
@@ -614,6 +814,15 @@ export function inspectWithin(
       out.push(warning);
     };
 
+    /**
+     * Whether each text and each shaft concerns the caller, asked once each when `concerns` is
+     * given, with whether any of the space does: a text that does not looks only for those that do.
+     */
+    const textConcerned = concerns && texts.map((t) => concerns(layout, occurrence(t)));
+    const shaftConcerned = concerns && shafts.map((s) => concerns(layout, occurrence(s)));
+    const anyText = textConcerned?.includes(true) ?? true;
+    const anyShaft = shaftConcerned?.includes(true) ?? true;
+
     const nearText = grid(
       texts.map((t) => t.box),
       spend,
@@ -624,18 +833,92 @@ export function inspectWithin(
       spend,
     );
 
-    /** The earliest text before this one that it overlaps. */
-    const earliest = (text: PlacedText, index: number): PlacedText | undefined => {
-      let over = -1;
+    /**
+     * The texts before this one that it overlaps, in order: the earliest alone, or with `concerns`
+     * each of those that concern the caller, or every one when this one does.
+     */
+    const overlapped = (text: PlacedText, index: number, mine: boolean): PlacedText[] => {
+      const found: number[] = [];
       nearText(
         text.box,
         (other) => {
-          if ((over < 0 || other < over) && spend(8) && overlap(text, texts[other]!)) over = other;
+          if (
+            (concerns !== undefined || found.length === 0 || other < found[0]!) &&
+            (mine || textConcerned?.[other] === true) &&
+            spend(8) &&
+            overlap(text, texts[other]!)
+          ) {
+            if (concerns === undefined) found[0] = other;
+            else found.push(other);
+          }
         },
         index,
       );
 
-      return texts[over];
+      // The grid gives each cell's texts in order, but the cells one after another.
+      return found.sort((a, b) => a - b).map((i) => texts[i]!);
+    };
+
+    const nearPiece = grid(
+      pieces.map((p) => p.box),
+      spend,
+    );
+
+    /**
+     * For each text, the box a leader may point into it by: around every line its entity's place
+     * drew, so a tip anywhere in a paragraph, between its lines too, points at all of them.
+     */
+    const aimed: Aimed[] = [];
+
+    for (let first = 0; first < texts.length;) {
+      const group = texts[first]!.group;
+      let last = first + 1;
+
+      while (last < texts.length && texts[last]!.group === group) last++;
+      const box = around(texts, first, last);
+
+      for (let i = first; i < last; i++) aimed.push(box);
+      first = last;
+    }
+
+    /**
+     * The earliest piece of a leader's shaft that passes through the text, of a leader that does
+     * not point into its paragraph, nor end in it with no note of its own, and whose note it is
+     * not; of a leader that concerns the caller unless the text does.
+     */
+    const crossing = (text: PlacedText, index: number, mine: boolean): Piece[] => {
+      let by = -1;
+      /** With `concerns`, the earliest piece through the text of each place of a leader. */
+      const byLeader = new Map<number, number>();
+
+      nearPiece(text.box, (other) => {
+        if (by >= 0 && other > by) return;
+        const piece = pieces[other]!;
+        const shaft = shafts[piece.shaft]!;
+        const earlier = byLeader.get(shaft.owner);
+
+        if (earlier !== undefined && earlier < other) return;
+
+        if (shaft.owner === text.owner || !(mine || shaftConcerned?.[piece.shaft] === true)) return;
+
+        if (!spend(CROSSING)) return;
+
+        const aim = aimed[index]!;
+        const into = (p: Point): boolean => holds(aim.box, p) || holds(aim.grown, p);
+
+        if (
+          !into(shaft.tip) &&
+          !(shaft.endPoints && into(shaft.end)) &&
+          reachesInto(text.inner, piece.from, piece.to)
+        ) {
+          if (concerns === undefined) by = other;
+          else byLeader.set(shaft.owner, other);
+        }
+      });
+
+      if (concerns === undefined) return by < 0 ? [] : [pieces[by]!];
+
+      return [...byLeader.values()].sort((a, b) => a - b).map((i) => pieces[i]!);
     };
 
     /** The smallest closed polyline the text's point is in, when the text runs past it. */
@@ -665,9 +948,10 @@ export function inspectWithin(
     texts.forEach((text, index) => {
       at.insert = entities[text.entity]!.kind === "insert";
       at.index = text.entity;
-      const over = capped ? undefined : earliest(text, index);
+      const mine = textConcerned?.[index] ?? true;
+      const overs = capped || !(mine || anyText) ? [] : overlapped(text, index, mine);
 
-      if (over) {
+      for (const over of overs) {
         warn(
           "text-overlaps-text",
           text,
@@ -678,7 +962,7 @@ export function inspectWithin(
         );
       }
 
-      const around = capped ? undefined : left(text);
+      const around = capped || !mine ? undefined : left(text);
 
       if (around) {
         warn(
@@ -691,13 +975,26 @@ export function inspectWithin(
         );
       }
 
-      if (paper && !boxed(text.inner, paper)) {
+      if (mine && paper && !boxed(text.inner, paper)) {
         warn(
           "text-off-paper",
           text,
           () =>
             `${named(text)} runs off the paper of layout ${shown(layout)}, which is ${paper[2]} by ${paper[3]}`,
           quotes(text) + (layout?.length ?? 0),
+        );
+      }
+
+      const throughs = capped || !(mine || anyShaft) ? [] : crossing(text, index, mine);
+
+      for (const through of throughs) {
+        warn(
+          "text-crossed-by-leader",
+          text,
+          () => `A leader passes through ${named(text, false)}. Move the text or the leader`,
+          quotes(text),
+          shafts[through.shaft],
+          [through.from, through.to],
         );
       }
     });
@@ -707,7 +1004,10 @@ export function inspectWithin(
 
   for (const layout of filled(drawing.layouts)) {
     if (!Array.isArray(layout?.entities)) continue;
-    const paper = isString(layout.paper) ? paperInfo(layout.paper) : undefined;
+    // SAFETY: only the picture of a read sets `READ_PAPER`, as the layout's own paper, which
+    // `toSVG` plots it on; no caller can name it.
+    const own = (layout as ReadPaperLayout)[READ_PAPER];
+    const paper = own ?? (isString(layout.paper) ? paperInfo(layout.paper) : undefined);
     space(layout.entities, layout.name, paper && [0, 0, paper.width, paper.height]);
   }
 
@@ -1109,6 +1409,131 @@ function boxed(points: readonly Point[], box: Box): boolean {
   }
 
   return true;
+}
+
+/**
+ * A point in the frame of a text's box, a parallelogram from its first corner: how far along the
+ * baseline and how far up the side, each 0 to 1 inside it. Undefined for a box with no area.
+ */
+function framed(box: readonly Point[]): ((p: Point) => Point) | undefined {
+  const o = box[0]!;
+  const ux = box[1]![0] - o[0];
+  const uy = box[1]![1] - o[1];
+  const vx = box[3]![0] - o[0];
+  const vy = box[3]![1] - o[1];
+  const det = ux * vy - uy * vx;
+
+  if (!(det !== 0 && Number.isFinite(det))) return undefined;
+
+  return (p) => {
+    const dx = p[0] - o[0];
+    const dy = p[1] - o[1];
+
+    return [(dx * vy - dy * vx) / det, (ux * dy - uy * dx) / det];
+  };
+}
+
+/** Where a leader's tip points into the lines of one place of an entity: in either box. */
+interface Aimed {
+  /** Around every line, in the frame of the first. */
+  readonly box: readonly Point[];
+  /**
+   * The same, larger on every side by a tenth of the height, measured as `innerBox` measures it,
+   * so a lean moves no edge sideways. Its slanted sides lean less, so `box` holds what it leaves.
+   */
+  readonly grown: readonly Point[];
+}
+
+/**
+ * The box around the texts from `first` up to `last`, the lines of one place of an entity, in the
+ * frame of the first's: from the least to the most of their corners along its baseline and up its
+ * side, and that box grown by what a text may reach past an outline, a tenth of its height.
+ */
+function around(texts: readonly PlacedText[], first: number, last: number): Aimed {
+  const lead = texts[first]!;
+  const frame = framed(lead.corners);
+
+  if (!frame) return { box: lead.corners, grown: lead.corners };
+  let minS = Infinity;
+  let minT = Infinity;
+  let maxS = -Infinity;
+  let maxT = -Infinity;
+
+  for (let i = first; i < last; i++) {
+    for (const corner of texts[i]!.corners) {
+      const [s, t] = frame(corner);
+      minS = Math.min(minS, s);
+      minT = Math.min(minT, t);
+      maxS = Math.max(maxS, s);
+      maxT = Math.max(maxT, t);
+    }
+  }
+
+  const o = lead.corners[0]!;
+  const ux = lead.corners[1]![0] - o[0];
+  const uy = lead.corners[1]![1] - o[1];
+  const vx = lead.corners[3]![0] - o[0];
+  const vy = lead.corners[3]![1] - o[1];
+  const at = (s: number, t: number): Point => [o[0] + s * ux + t * vx, o[1] + s * uy + t * vy];
+  const reach = TOLERANCE * lead.height;
+  // Along the baseline at the start and end, and square to it at the top and bottom, as
+  // `innerBox` measures, so a lean moves no edge sideways.
+  const e: Point = [ux / Math.hypot(ux, uy), uy / Math.hypot(ux, uy)];
+  const slide = e[0] * vx + e[1] * vy;
+  const crossX = vx - slide * e[0];
+  const crossY = vy - slide * e[1];
+  const cross = Math.hypot(crossX, crossY);
+  const a: Point = [reach * e[0], reach * e[1]];
+  const c: Point = [(reach * crossX) / cross, (reach * crossY) / cross];
+
+  const move = (p: Point, i: number, j: number): Point => [
+    p[0] + i * a[0] + j * c[0],
+    p[1] + i * a[1] + j * c[1],
+  ];
+
+  const box = [at(minS, minT), at(maxS, minT), at(maxS, maxT), at(minS, maxT)];
+
+  return {
+    box,
+    grown: [move(box[0]!, -1, -1), move(box[1]!, 1, -1), move(box[2]!, 1, 1), move(box[3]!, -1, 1)],
+  };
+}
+
+/** Whether a point is in a text's box, or on its edge, within what the arithmetic can tell. */
+function holds(box: readonly Point[], p: Point): boolean {
+  const at = framed(box)?.(p);
+
+  if (!at) return false;
+  const slack = 1e-9;
+
+  return at[0] >= -slack && at[0] <= 1 + slack && at[1] >= -slack && at[1] <= 1 + slack;
+}
+
+/** Whether the segment from `a` to `b` reaches inside a text's box, past its edges. */
+function reachesInto(box: readonly Point[], a: Point, b: Point): boolean {
+  const frame = framed(box);
+
+  if (!frame) return false;
+  const p = frame(a);
+  const q = frame(b);
+  // The share of the way from `a` to `b` where it is inside, cut down by each pair of sides.
+  let enters = 0;
+  let leaves = 1;
+
+  for (let axis = 0; axis < 2; axis++) {
+    const from = p[axis]!;
+    const step = q[axis]! - from;
+
+    if (step === 0) {
+      if (!(from > 0 && from < 1)) return false;
+      continue;
+    }
+
+    enters = Math.max(enters, ((step > 0 ? 0 : 1) - from) / step);
+    leaves = Math.min(leaves, ((step > 0 ? 1 : 0) - from) / step);
+  }
+
+  return enters < leaves;
 }
 
 /** Which side of the line from `a` to `b` the point `p` is on: positive on its left. */

@@ -363,8 +363,16 @@ export interface BuildDiagnostic extends Omit<Diagnostic, "rule"> {
     | EditRule;
   /** For a diagnostic of `lintEdit`, the place of its statement in the edit, counted from 0. */
   readonly statement?: number;
-  /** For a diagnostic of `lintEdit`, the handle it is about. */
+  /**
+   * For a diagnostic of `lintEdit`, the handle it is about; for a warning of an edit's render, the
+   * handle of the dimension or text it is about.
+   */
   readonly handle?: string;
+  /**
+   * For a text warning of an edit's render, the handle of the other text of an overlap, of the
+   * leader through the text, or of the outline it leaves.
+   */
+  readonly otherHandle?: string;
   readonly kind?: Entity["kind"];
   /** The box around the entity, in drawing units, worked out as `extents` is. */
   readonly bounds?: Box;

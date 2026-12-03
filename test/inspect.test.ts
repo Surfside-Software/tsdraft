@@ -1,7 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDrawing, inspectText, measureText, type Drawing } from "../src/index.ts";
-import { wrong } from "./values.ts";
+import {
+  createDrawing,
+  inspectText,
+  measureText,
+  pictureDrawing,
+  readDXF,
+  toDXF,
+  type Block,
+  type Drawing,
+  type Entity,
+  type Leader,
+  type Point,
+} from "../src/index.ts";
+import { isString } from "../src/guards.ts";
+import { inspectTextConcerning, inspectWithin, type TextConcerns } from "../src/inspect.ts";
+import { hasKey, wrong } from "./values.ts";
 
 /** Each warning as its rule, its text and what it names beside it. */
 const found = (drawing: Drawing, options?: Parameters<typeof inspectText>[1]) =>
@@ -245,6 +259,419 @@ test("a text off the paper of a layout is warned about, and each space is checke
     ],
   );
   assert.match(warnings[0]!.message, /runs off the paper of layout "A-1", which is 36 by 24$/);
+});
+
+/** A drawing with the leader style `NOTES`, its notes as tall as the tests' texts. */
+const noted = () => {
+  const d = createDrawing();
+  d.leaderStyle({ name: "NOTES", textHeight: 1, arrowSize: 0.5, landing: 1, gap: 0.5 });
+
+  return d;
+};
+
+test("a leader whose shaft passes through a text warns, a multileader's and an old leader's alike", () => {
+  const d = noted();
+  d.text([0, 0], "GENERAL NOTES", { height: 1, id: "notes" });
+  // From below the text, up through it to where its own note starts, clear of the text.
+  d.leader("SEE DETAIL", { style: "NOTES", at: [5, 4], to: [3, -3], id: "callout" });
+  const built = d.build();
+  const [warning, ...rest] = inspectText(built);
+
+  assert.deepEqual(rest, []);
+  assert.deepEqual(
+    [warning!.rule, warning!.entity, warning!.id, warning!.other],
+    ["text-crossed-by-leader", 0, "notes", { entity: 1, id: "callout" }],
+  );
+  assert.equal(
+    warning!.message,
+    'A leader passes through text "GENERAL NOTES". Move the text or the leader',
+  );
+  // The bounds hold the text and the piece of the shaft through it, up to the landing.
+  const { length } = measureText({ value: "GENERAL NOTES", height: 1 });
+  assert.equal(warning!.bounds!.min[0], 0);
+  assert.ok(warning!.bounds!.min[1] < 0);
+  assert.deepEqual(warning!.bounds!.max, [Number(length.toFixed(6)), 4]);
+
+  // A leader as a file's old LEADER is read: a shaft and no note of its own.
+  const old: Drawing = {
+    ...built,
+    entities: [
+      built.entities[0]!,
+      { kind: "leader", layer: "0", style: "NOTES", at: [5, 4], shafts: [[[3, -3]]] },
+    ],
+  };
+
+  assert.deepEqual(found(old), [["text-crossed-by-leader", 0, 1]]);
+});
+
+test("a leader that points its tip into a text, or bends to it, does not warn", () => {
+  const d = noted();
+  d.text([0, 0], "GENERAL NOTES", { height: 1 });
+  d.leader("THIS NOTE", { style: "NOTES", at: [5, 4], to: [2, 0.5] });
+  // A shaft that bends below the text on its way up into it.
+  d.leader("THAT NOTE", {
+    style: "NOTES",
+    at: [12, -4],
+    to: [
+      [
+        [3, 0.5],
+        [3, -2],
+      ],
+    ],
+  });
+  assert.deepEqual(found(d.build()), []);
+});
+
+test("a leader never warns against its own note, but would against a text where it is", () => {
+  const d = noted();
+  // The shaft comes back from past the note's far end, through the note, to the landing.
+  d.leader("LONG NOTE TEXT", { style: "NOTES", at: [0, 0], to: [30, 0.2], side: "right" });
+  assert.deepEqual(found(d.build()), []);
+
+  // A text where that note is, and a leader along the same line with its note on the other side.
+  const e = noted();
+  e.text([1.5, -0.5], "LONG NOTE TEXT", { height: 1 });
+  e.leader("NOTE", { style: "NOTES", at: [0, 0], to: [30, 0.2], side: "left" });
+  assert.deepEqual(found(e.build()), [["text-crossed-by-leader", 0, 1]]);
+});
+
+test("a leader that points anywhere into a paragraph, or within a tenth of its height of it, warns of none of its lines", () => {
+  // Lines from y -1 to 0, -2.67 to -1.67 and -4.33 to -3.33, as wide as 9 and more.
+  const crossed = (tip: Point) => {
+    const d = noted();
+    d.paragraph("FIRST LINE\\PSECOND LINE\\PTHIRD LINE", { at: [0, 0], height: 1 });
+    // Up from the tip, through every line above it, to a note clear of the paragraph.
+    d.leader("NOTE", { style: "NOTES", at: [6, 6], to: tip });
+
+    return found(d.build());
+  };
+
+  // On the second line, on the third, between the first two, and just below the last.
+  assert.deepEqual(crossed([4, -2.2]), []);
+  assert.deepEqual(crossed([4, -3.8]), []);
+  assert.deepEqual(crossed([4, -1.3]), []);
+  assert.deepEqual(crossed([4, -4.38]), []);
+  // A quarter of the height below it, the leader passes through all three.
+  assert.deepEqual(crossed([4, -4.6]), [
+    ["text-crossed-by-leader", 0, 1],
+    ["text-crossed-by-leader", 0, 1],
+    ["text-crossed-by-leader", 0, 1],
+  ]);
+});
+
+test("a tip within a tenth of the height above a leaning text's top points at it, wherever along the top", () => {
+  const crossed = (tip: Point, at: Point = [20, -20]) => {
+    const d = noted();
+    // Its top runs from 37.32 to 83.99 at 10, its start leaning 75 degrees.
+    d.text([0, 0], "LABEL", {
+      height: 10,
+      style: { name: "LEAN", font: "txt.shx", obliqueAngle: 75 },
+    });
+    // From the tip through the text, to a note well clear of it.
+    d.leader("NOTE", { style: "NOTES", at, to: tip });
+
+    return found(d.build());
+  };
+
+  // Straight above the top's start by 0.9, and by 1.2.
+  assert.deepEqual(crossed([37.8, 10.9]), []);
+  assert.deepEqual(crossed([37.8, 11.2]), [["text-crossed-by-leader", 0, 1]]);
+  // Inside it by its leaning start, which the grown box, its sides leaning less, leaves out.
+  assert.deepEqual(crossed([1.5, 0.1], [100, 12]), []);
+});
+
+test("a leader with a note of its own that ends in another text warns, an old leader that ends there does not", () => {
+  const d = noted();
+  d.text([4, 0], "GENERAL NOTES", { height: 1 });
+  // Up into the text from below, to a landing whose note is to the left, clear of it.
+  d.leader("NOTE", { style: "NOTES", at: [5, 0.5], to: [5, -5], side: "left" });
+  const built = d.build();
+  assert.deepEqual(found(built), [["text-crossed-by-leader", 0, 1]]);
+
+  // A file's old LEADER ends at the text it names.
+  const old: Drawing = {
+    ...built,
+    entities: [
+      built.entities[0]!,
+      { kind: "leader", layer: "0", style: "NOTES", at: [5, 0.5], shafts: [[[5, -5]]] },
+    ],
+  };
+
+  assert.deepEqual(found(old), []);
+});
+
+test("a leader that only grazes a text, by less than a tenth of its height, does not warn", () => {
+  const { length } = measureText({ value: "GENERAL NOTES", height: 1 });
+
+  const crossed = (y: number) => {
+    const d = noted();
+    d.text([0, 0], "GENERAL NOTES", { height: 1 });
+    // Level along the text, from before its start to past its end.
+    d.leader("NOTE", { style: "NOTES", at: [length + 5, y], to: [-5, y] });
+
+    return found(d.build());
+  };
+
+  // Into the top of its capitals by a twentieth of its height, and along its baseline.
+  assert.deepEqual(crossed(0.95), []);
+  assert.deepEqual(crossed(0), []);
+  assert.deepEqual(crossed(-0.05), []);
+  // By three twentieths it passes through.
+  assert.deepEqual(crossed(0.85), [["text-crossed-by-leader", 0, 1]]);
+});
+
+test("a leader whose content is a block draws its far root from past the block, and is checked along it", () => {
+  const d = noted();
+  // A tag bubble 6 across, of linework alone.
+  d.block("TAG", {}, () => d.circle([0, 0], 3));
+  // Clear of the far root as drawn, but across the line it would take from where a note would end.
+  d.text([3.5, 4], "AB", { height: 1, id: "clear" });
+  // Across the far root as drawn, from above straight down to past the bubble's far side.
+  d.text([6, 10], "WIDE LABEL", { height: 1, id: "crossed" });
+  d.leader(
+    { block: "TAG" },
+    { style: "NOTES", at: [0, 0], to: [-5, -5], toFarSide: [8, 20], side: "right", id: "tag" },
+  );
+  const built = d.build();
+  assert.deepEqual(found(built), [["text-crossed-by-leader", 1, "tag"]]);
+});
+
+test("a leader whose content is a block is checked along its far root after a round trip", async () => {
+  const d = noted();
+  d.block("TAG", {}, () => d.circle([0, 0], 3));
+  d.text([3.5, 4], "AB", { height: 1 });
+  d.text([6, 10], "WIDE LABEL", { height: 1 });
+  d.leader(
+    { block: "TAG" },
+    { style: "NOTES", at: [0, 0], to: [-5, -5], toFarSide: [8, 20], side: "right" },
+  );
+  const read = await readDXF(toDXF(d.build()), { geometry: true });
+  const warnings = inspectText(pictureDrawing(read).drawing);
+  assert.deepEqual(
+    warnings.map((w) => [w.rule, w.entity, w.other?.entity]),
+    [["text-crossed-by-leader", 1, 2]],
+  );
+});
+
+test("a read layout on a paper of its own size warns off the paper as one of the stock papers does", async () => {
+  const d = createDrawing({ units: "in" });
+  d.layout("A-1", { paper: "ARCH D" }, () => {
+    d.text([33, 23.9], "OFF THE TOP", { height: 0.25 });
+    d.text([10, 10], "ON THE SHEET", { height: 0.25 });
+  });
+  const read = await readDXF(toDXF(d.build()), { geometry: true });
+
+  const warned = (r: typeof read) =>
+    inspectText(pictureDrawing(r).drawing).map((w) => [w.rule, w.layout, w.entity]);
+
+  assert.deepEqual(warned(read), [["text-off-paper", "A-1", 0]]);
+
+  // The plotter's own media of the same size, which no stock paper names.
+  const custom = {
+    ...read,
+    layouts: read.layouts.map((l) => ({
+      ...l,
+      media: "PLOTTER_36X24",
+      paperSize: [914.4, 609.6] as const,
+      paperUnits: 0,
+      plotRotation: 0,
+    })),
+  };
+
+  assert.deepEqual(warned(custom), [["text-off-paper", "A-1", 0]]);
+});
+
+/** The warnings `inspectTextConcerning` makes when it is concerned with the entities given, by index. */
+const concerning = (drawing: Drawing, ...entities: number[]) =>
+  inspectTextConcerning(drawing, {}, (_, at) => entities.includes(at.entity)).map((w) => [
+    w.rule,
+    w.entity,
+    w.other?.entity,
+  ]);
+
+test("a leader that concerns the caller is named through a text an earlier leader crosses too", () => {
+  const d = noted();
+  d.text([0, 0], "GENERAL NOTES", { height: 1 });
+  // The firm's leader through the text, and the edit's, later, through it too.
+  d.leader("EXISTING", { style: "NOTES", at: [5, 4], to: [3, -3] });
+  d.leader("ADDED", { style: "NOTES", at: [-3, 6], to: [7, -3], side: "left" });
+  const built = d.build();
+
+  assert.deepEqual(found(built), [["text-crossed-by-leader", 0, 1]]);
+  assert.deepEqual(concerning(built, 2), [["text-crossed-by-leader", 0, 2]]);
+  // A text that concerns it hears of each leader through it.
+  assert.deepEqual(concerning(built, 0), [
+    ["text-crossed-by-leader", 0, 1],
+    ["text-crossed-by-leader", 0, 2],
+  ]);
+  assert.deepEqual(concerning(built, 1), [["text-crossed-by-leader", 0, 1]]);
+});
+
+test("a text that concerns the caller is named by a later text that overlaps an earlier one too", () => {
+  const d = createDrawing();
+  d.text([0, 0], "FIRST", { height: 1 });
+  // What an edit moved, clear of the first, and the firm's label over both.
+  d.text([6, 0], "MOVED", { height: 1 });
+  d.text([3, 0.5], "LABEL", { height: 1 });
+  const built = d.build();
+
+  assert.deepEqual(found(built), [["text-overlaps-text", 2, 0]]);
+  assert.deepEqual(concerning(built, 1), [["text-overlaps-text", 2, 1]]);
+  assert.deepEqual(concerning(built, 2), [
+    ["text-overlaps-text", 2, 0],
+    ["text-overlaps-text", 2, 1],
+  ]);
+  // Two texts that concern nobody are not held against each other.
+  assert.deepEqual(concerning(built), []);
+});
+
+test("a text that concerns the caller gets a warning for each text it overlaps and each leader through it", () => {
+  const d = noted();
+  d.text([0, 0], "FIRST", { height: 1 });
+  d.text([10, 0], "SECOND", { height: 1 });
+  // An edit lengthened this one: it overlapped the first, and now reaches the second too.
+  d.text([3, 0.5], "LENGTHENED LABEL", { height: 1 });
+  // Two leaders up through it, each to a note above.
+  d.leader("ONE", { style: "NOTES", at: [6, 6], to: [5, -3], side: "left" });
+  d.leader("TWO", { style: "NOTES", at: [9.5, 12], to: [8.5, -3], side: "right" });
+  const built = d.build();
+
+  assert.deepEqual(found(built), [
+    ["text-overlaps-text", 2, 0],
+    ["text-crossed-by-leader", 2, 3],
+  ]);
+
+  assert.deepEqual(concerning(built, 2), [
+    ["text-overlaps-text", 2, 0],
+    ["text-overlaps-text", 2, 1],
+    ["text-crossed-by-leader", 2, 3],
+    ["text-crossed-by-leader", 2, 4],
+  ]);
+
+  // A text that does not concern it hears of each that does.
+  assert.deepEqual(concerning(built, 0, 1, 4), [
+    ["text-overlaps-text", 2, 0],
+    ["text-overlaps-text", 2, 1],
+    ["text-crossed-by-leader", 2, 4],
+  ]);
+});
+
+test("the outline of a leader's block is paid for, however many blocks share what it holds", () => {
+  const built = noted().build();
+  let reads = 0;
+  const points = Array.from({ length: 16_000 }, (_, i): Point => [i, i % 2]);
+
+  // Every block's polyline is this one list, which counts each item read.
+  const counted: Point[] = new Proxy(points, {
+    get: (t, k) => {
+      if (isString(k)) reads++;
+
+      return hasKey(t, k) ? t[k] : undefined;
+    },
+  });
+
+  const blocks = Array.from({ length: 64 }, (_, i): Block => ({
+    name: `TAG${i}`,
+    base: [0, 0],
+    entities: [{ kind: "polyline", layer: "0", points: counted, closed: false }],
+  }));
+
+  const drawing: Drawing = {
+    ...built,
+    blocks,
+    entities: blocks.map((b, i) => ({
+      kind: "leader",
+      layer: "0",
+      style: "NOTES",
+      block: b.name,
+      at: [i * 100, 0],
+      shafts: [[[i * 100 - 5, -5]]],
+    })),
+  };
+
+  const warned = inspectWithin(drawing, {}, 1000).map((w) => w.rule);
+  assert.deepEqual(warned, ["text-check-capped"]);
+  assert.ok(reads < points.length, `${reads} items read`);
+});
+
+test("the outline of a leader's block pays for a nested block's list before it reads it", () => {
+  const built = noted().build();
+  let reads = 0;
+
+  const lines = Array.from({ length: 16_000 }, (_, i): Entity => ({
+    kind: "line",
+    layer: "0",
+    from: [i, 0],
+    to: [i, 1],
+  }));
+
+  const counted: Entity[] = new Proxy(lines, {
+    get: (t, k) => {
+      if (isString(k) && k !== "length") reads++;
+
+      return hasKey(t, k) ? t[k] : undefined;
+    },
+  });
+
+  /** The items of the list one check reads, of a leader that places `TAG` or one with a note. */
+  const readBy = (placed: boolean) => {
+    const leader: Leader = {
+      kind: "leader",
+      layer: "0",
+      style: "NOTES",
+      at: [0, 0],
+      shafts: [[[-5, -5]]],
+    };
+
+    const drawing: Drawing = {
+      ...built,
+      blocks: [
+        {
+          name: "TAG",
+          base: [0, 0],
+          entities: [{ kind: "insert", layer: "0", block: "LONG", at: [0, 0] }],
+        },
+        { name: "LONG", base: [0, 0], entities: counted },
+      ],
+      entities: [placed ? { ...leader, block: "TAG" } : { ...leader, text: ["NOTE"] }],
+    };
+
+    reads = 0;
+    const rules = inspectWithin(drawing, {}, 1).map((w) => w.rule);
+
+    return { rules, reads };
+  };
+
+  // The walk reads the blocks once whatever it checks; the outline, with no room, reads none of
+  // the nested list, where it read 4,097 of it.
+  const placed = readBy(true);
+  assert.deepEqual(placed.rules, ["text-check-capped"]);
+  assert.equal(placed.reads, readBy(false).reads);
+});
+
+test("the rules about a text alone warn only for a text that concerns the caller, on its space", () => {
+  const d = createDrawing({ units: "in" });
+  d.rect([0, 0], 4, 2);
+  d.text([0.5, 0.5], "PAST THE ROOM", { height: 1 });
+  d.layout("A-1", { paper: "ARCH D" }, () => d.text([33, 23.9], "OFF THE TOP", { height: 0.25 }));
+  const built = d.build();
+  const asked: [string | undefined, number][] = [];
+
+  const concerns: TextConcerns = (layout, at) => {
+    asked.push([layout, at.entity]);
+
+    return layout === undefined ? at.entity === 0 : false;
+  };
+
+  assert.deepEqual(inspectTextConcerning(built, {}, concerns), []);
+  assert.deepEqual(asked, [
+    [undefined, 1],
+    ["A-1", 0],
+  ]);
+  assert.deepEqual(concerning(built, 0, 1), [
+    ["text-leaves-boundary", 1, 0],
+    ["text-off-paper", 0, undefined],
+  ]);
 });
 
 /** The rules of the warnings a drawing gets, and how long `inspectText` took over it. */
