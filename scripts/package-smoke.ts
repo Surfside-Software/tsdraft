@@ -361,7 +361,7 @@ try {
         jsonrpc: "2.0",
         id: 2,
         method: "resources/read",
-        params: { uri: "skill://draw/references/GUIDE.md", _meta: meta },
+        params: { uri: "skill://draw/SKILL.md", _meta: meta },
       },
     ]
       .map((message) => `${JSON.stringify(message)}\n`)
@@ -376,10 +376,14 @@ try {
 
   const listed = answers.find((a) => a.id === 1)?.result?.skills?.[0];
   assert.equal(listed?.uri, "skill://draw/SKILL.md", served.stderr);
-  assert.equal(listed?.resources.length, 2);
-  assert.equal(
-    answers.find((a) => a.id === 2)?.result?.contents?.[0]?.text,
-    readFileSync(join(installed, "docs", "guide.md"), "utf8"),
+  assert.ok((listed?.resources.length ?? 0) > 10, "the skill serves the pages beside the guide");
+  assert.ok(
+    answers
+      .find((a) => a.id === 2)
+      ?.result?.contents?.[0]?.text?.endsWith(
+        readFileSync(join(installed, "docs", "guide.md"), "utf8"),
+      ),
+    "the skill is the installed guide",
   );
 
   // The library's PNG of the same drawing is the command's, and the script ends by itself.

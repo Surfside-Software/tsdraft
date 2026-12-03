@@ -1080,13 +1080,9 @@ function packageVersion(): string {
 function instructions(cwd: string): string {
   const guide = existsSync(guidePath) ? guidePath : "docs/guide.md in the tsdraft package";
 
-  return `tsdraft draws 2D CAD drawings in TypeScript and writes DXF. A drawing file is a TypeScript module whose default export is a Drawing, or a function that returns one; it may also be a DXF, or a DWG a reader in the project reads. Read ${guide} before your first drawing: it shows how a drawing is built and checked. The server also serves the guide and the loop below as the skill draw, at skill://draw/SKILL.md.
+  return `tsdraft draws 2D CAD drawings in TypeScript and writes DXF. Read ${guide} before your first drawing: it is short, has the loop of write, check, look and hand over, and names the page to read for each task. The same text is the skill draw, at skill://draw/SKILL.md.
 
-Write and edit the drawing file with your own file tools. Then run \`tsc --noEmit\` before the first render, and again after you change how a call is made: an argument of the wrong type, such as an options object where tsdraft takes a boolean, is caught there with the type it expects, and a build shows it only as a format error. Then:
-- render builds it and answers with a brief: the counts, each error and warning at the call that made it, and the pictures, the first of them as images. Fix the errors first. To read small text, render again with view set to a diagnostic's bounds.
-- execute runs a JavaScript program over the same builds, and over DXF and DWG files read as data. Use it for what the brief leaves out, such as inserts, dimensions or a layout's viewports, or what a file shows near a point, and return only what you need. It can also run a whole turn of the loop in one call: edit the file, check it with tsc, render it and look closer at each diagnostic.
-
-The tsdraft command does the rest: \`tsdraft dev <file>\` for a live preview in a browser, \`tsdraft write\` for the edited copy of a file, and \`tsc --noEmit\` for the rules tsdraft holds as types. Paths are from ${cwd}.`;
+Write and edit the drawing file with your own file tools. render builds it and answers with a brief, each error and warning at the call that made it, and the pictures; with check it also runs the project's tsc, which catches a wrong argument or a misspelt option a build cannot see. execute runs a JavaScript program over builds and DXF or DWG files, and answers with only what it returns. Paths are from ${cwd}.`;
 }
 
 function tools(cwd: string): JsonObject[] {

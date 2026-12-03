@@ -321,13 +321,13 @@ While [agent feedback](#agent-feedback) is on, the server lists a third tool, `f
 instructions say when to call it.
 
 The server also serves how to use its tools, as the skill `draw` of MCP's
-[skills extension](https://modelcontextprotocol.io/extensions/skills/overview): `SKILL.md`, the
-loop of a drawing with `render` and `execute`, and `references/GUIDE.md`, the guide this package
-ships. A harness that loads skills from MCP servers offers it beside its own; Claude Code names it
-`tsdraft:draw` when the server is added as `tsdraft`. The extension needs MCP 2026-07-28, which
-has no `initialize`, and the server speaks it beside 2025-11-25, 2025-06-18 and 2024-11-05. A
-client that speaks an older version reads the same two files as resources, at
-`skill://draw/SKILL.md` and `skill://draw/references/GUIDE.md`.
+[skills extension](https://modelcontextprotocol.io/extensions/skills/overview): `SKILL.md` is
+[the guide](guide.md) with the skill's frontmatter, and each page beside the guide is a file of
+the skill under its own name, such as `dimensions.md`, so the guide's links resolve. A harness that
+loads skills from MCP servers offers it beside its own; Claude Code names it `tsdraft:draw` when
+the server is added as `tsdraft`. The extension needs MCP 2026-07-28, which has no `initialize`,
+and the server speaks it beside 2025-11-25, 2025-06-18 and 2024-11-05. A client that speaks an
+older version reads the same files as resources, from `skill://draw/SKILL.md`.
 
 ## Agent feedback
 

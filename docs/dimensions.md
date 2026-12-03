@@ -145,7 +145,8 @@ Both take `style`, the name of the dimension style, and optionally:
 
 - `text`, a text to draw in place of the measurement. `<>` in it stands for the measurement
   as the style writes it, so `"<> TYP"` adds to it and `"VARIES"` replaces it. Only the first
-  `<>` is the measurement.
+  `<>` is the measurement. Never write feet and inches here: a style's `units: "architectural"`
+  writes them, and a written length stays as it is when a drafter stretches the dimension.
 - `textBelow`, words under the dimension line, opposite the text: `{ textBelow: "WINDOW HEAD
   HT." }` writes the measurement over the line and the words under it. The first `<>` of
   `text` and `textBelow` together is the measurement. With words below, a centered text stands a

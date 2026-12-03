@@ -1,10 +1,11 @@
 # The text an agent reads
 
-Rules for agents who change what an agent using tsdraft reads: the skill in
-`cli/assets/skills/draw/SKILL.md`, the guide in `docs/guide.md`, which `tsdraft mcp` serves beside
-it as `references/GUIDE.md` (`cli/src/skills.ts`), the MCP server's instructions and its tools'
-descriptions (`cli/src/mcp.ts`), each command's `--help`, and the messages of a refusal or a
-diagnostic. [AGENTS.md](../../AGENTS.md) has the rules that hold for every change.
+Rules for agents who change what an agent using tsdraft reads: the guide in `docs/guide.md`,
+which is also the skill `draw`, since `tsdraft mcp` serves it as `SKILL.md` under the frontmatter
+in `cli/assets/skills/draw/SKILL.md`, with the pages beside the guide as the skill's other files
+(`cli/src/skills.ts`); the MCP server's instructions and its tools' descriptions
+(`cli/src/mcp.ts`); each command's `--help`; and the messages of a refusal or a diagnostic.
+[AGENTS.md](../../AGENTS.md) has the rules that hold for every change.
 
 ## What the text is for
 
@@ -28,8 +29,8 @@ the guide and the questions after it still apply.
 1. **Can the tool say it instead?** A refusal or a diagnostic is read at the moment it matters,
    by the agent it concerns. Fix the tool; the text then needs a clause at most.
 2. **Is it said already?** Each fact has one home. Everywhere else links to it.
-3. **Does only some work need it?** Then it goes in a section of the guide, not in `SKILL.md`,
-   which every run reads whole.
+3. **Does only some work need it?** Then it goes in the page the guide's first table sends that
+   work to, not in the guide, which every run reads whole.
 4. **Would a capable agent do it right anyway?** Then leave it out.
 5. **What is the evidence?** The pull request names what an agent did wrong without the line:
    a transcript, an eval run or a note from a trial. With none, the line waits.
@@ -40,10 +41,10 @@ When a line goes in, look for one to take out.
 
 | What                                                  | Where                                |
 | ----------------------------------------------------- | ------------------------------------ |
-| What every drawing needs: setup, the loop, the checks | `SKILL.md`                           |
+| What every drawing needs: setup, the loop, the checks | `docs/guide.md`, which is the skill  |
 | What every MCP run needs before the skill is read     | The server's instructions            |
 | What one tool or argument does                        | Its description in `cli/src/mcp.ts`  |
-| What some drawings need: a kind of entity, sheets     | A section of `docs/guide.md`         |
+| What some drawings need: a kind of entity, sheets     | Its page, routed from the guide      |
 | A command's arguments and what it prints              | `docs/command.md`; `--help` is short |
 | What to do when a call is wrong                       | The refusal or diagnostic itself     |
 | How tsdraft works inside                              | A page in `docs/agents/`             |
@@ -62,8 +63,8 @@ When a line goes in, look for one to take out.
 
 ## A rewrite
 
-A rewrite is `SKILL.md` or a section of the guide written again, a method changed, or a section
-cut. Check it two ways before it merges.
+A rewrite is the guide or a section of it written again, a method changed, or a section cut.
+Check it two ways before it merges.
 
 1. **An A/B run in the eval**, old text against new on the same tasks. The eval lives outside
    this package, and running it is its own job.

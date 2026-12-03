@@ -165,6 +165,17 @@ export default d.build();
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
 
+const DOCS = new URL("../../docs/", import.meta.url);
+
+/** The skill draw's files: `SKILL.md`, then each page beside the guide. */
+const SKILL_FILES = [
+  "skill://draw/SKILL.md",
+  ...readdirSync(DOCS)
+    .filter((name) => name.endsWith(".md"))
+    .sort()
+    .map((name) => `skill://draw/${name}`),
+];
+
 test("initialize names the server, and tools/list gives render and execute", async () => {
   await inScratch(async (dir) => {
     await withServer(dir, async (server) => {
@@ -279,7 +290,7 @@ test("the skill draw is served whole, and each of its files is what its manifest
         assert.equal(draw?.uri, "skill://draw/SKILL.md");
         assert.deepEqual(
           draw?.resources.map((r) => r.uri),
-          ["skill://draw/SKILL.md", "skill://draw/references/GUIDE.md"],
+          SKILL_FILES,
         );
 
         const texts = new Map<string, string>();
@@ -301,12 +312,12 @@ test("the skill draw is served whole, and each of its files is what its manifest
           Object.fromEntries(head.split("\n").map((line) => line.split(/: (.*)/s).slice(0, 2))),
         );
         assert.equal(draw?.frontmatter.name, "draw");
-        // A file the skill sends its reader to is one the manifest has.
-        assert.match(skill, /`references\/GUIDE\.md`/);
-        assert.equal(
-          texts.get("skill://draw/references/GUIDE.md"),
-          readFileSync(fileURLToPath(new URL("../../docs/guide.md", import.meta.url)), "utf8"),
-        );
+        // The skill is the guide, and every page the guide links to is a file of the skill.
+        assert.ok(skill.endsWith(readFileSync(new URL("guide.md", DOCS), "utf8")));
+
+        for (const [, page] of skill.matchAll(/\]\(([\w-]+\.md)(#[\w-]*)?\)/g)) {
+          assert.ok(texts.has(`skill://draw/${page}`), `The skill links to ${page}`);
+        }
 
         const got = await server.ask("skills/get", { uri: "skill://draw/SKILL.md", ...STATELESS });
         assert.deepEqual(got.result?.skill, draw);
@@ -329,7 +340,7 @@ test("after initialize, the skill's files are resources an older client can read
       const listed = await server.ask("resources/list");
       assert.deepEqual(
         listed.result?.resources?.map((r) => r.uri),
-        ["skill://draw/SKILL.md", "skill://draw/references/GUIDE.md"],
+        SKILL_FILES,
       );
       // An older client gets the result it knows, with nothing of 2026-07-28 added.
       assert.equal(listed.result?.resultType, undefined);

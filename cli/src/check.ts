@@ -182,7 +182,7 @@ function typescriptOf(from: string): Typescript {
     manifest = createRequire(join(from, "package.json")).resolve("typescript/package.json");
   } catch {
     throw new Error(
-      `check runs the project's own TypeScript, and none is installed from ${from}: install typescript and @types/node, as the guide's "Rules as compile errors" says`,
+      `check runs the project's own TypeScript, and none is installed from ${from}: install typescript and @types/node, as the guide's "Setup" says`,
     );
   }
 
