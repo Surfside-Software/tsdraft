@@ -12,8 +12,15 @@ import {
   type PicturePiece,
   type PictureRun,
 } from "../picture-marks.ts";
-import { runKey, runsOf, type PictureInPieces } from "../read/kept.ts";
-import type { DrawingRead, ReadCensus, ReadEntity, ReadViewport } from "../read/model.ts";
+import { runKey, runsOf, xrefRunKey, type PictureInPieces } from "../read/kept.ts";
+import {
+  handleKey,
+  handleKeys,
+  type DrawingRead,
+  type ReadCensus,
+  type ReadEntity,
+  type ReadViewport,
+} from "../read/model.ts";
 import { sheetShows, spaceShows, viewportToPaper } from "../read/questions.ts";
 import { editedRead } from "./edited.ts";
 import { canonicalHandle, type Edit, type EditStatement } from "./model.ts";
@@ -67,13 +74,14 @@ const round = (n: number): number => Number(n.toPrecision(6));
  * fragments of the picture and of `drawn`.
  */
 export function changesPicture(kept: PictureInPieces, change: PictureChanges): string {
-  const erased = change.erased ?? new Set<string>();
-  const moved = change.moved ?? new Set<string>();
-  const added = change.added ?? new Set<string>();
+  const erased = handleKeys(change.erased ?? []);
+  const moved = handleKeys(change.moved ?? []);
+  const added = handleKeys(change.added ?? []);
   const sizes = change.read ? sizesOf(change.read) : undefined;
 
   const dashes = (handle: string | undefined): string => {
-    const size = handle === undefined ? undefined : sizes?.get(canonicalHandle(handle));
+    const key = handleKey(handle);
+    const size = key === undefined ? undefined : sizes?.get(key);
 
     return size === undefined || !(size > 0)
       ? ""
@@ -83,11 +91,12 @@ export function changesPicture(kept: PictureInPieces, change: PictureChanges): s
   /** The group a fragment is drawn in: as erased, as where a moved one was, or faint. */
   const markOf = (f: PictureFragment): string => {
     const h = f.handle;
+    const key = handleKey(h);
 
-    if (h !== undefined && erased.has(h))
+    if (key !== undefined && erased.has(key))
       return `<g class="tsdraft-erased"${dashes(h)} data-change="erased">`;
 
-    if (h !== undefined && moved.has(h))
+    if (key !== undefined && moved.has(key))
       return `<g class="tsdraft-moved-from"${dashes(h)} data-change="moved-from">`;
 
     return FAINT_GROUP;
@@ -118,12 +127,14 @@ export function changesPicture(kept: PictureInPieces, change: PictureChanges): s
     const fragments = run.fragments.map((f) => wrap(f, markOf(f)));
 
     for (const f of drawn?.fragments ?? []) {
+      const key = handleKey(f.handle);
+
       const kind =
-        f.handle === undefined
+        key === undefined
           ? undefined
-          : moved.has(f.handle)
+          : moved.has(key)
             ? "moved"
-            : added.has(f.handle)
+            : added.has(key)
               ? "added"
               : undefined;
 
@@ -148,7 +159,7 @@ export function changesPicture(kept: PictureInPieces, change: PictureChanges): s
         f.run?.xref === xref
           ? {
               ...f,
-              run: marked(f.run, drawnRuns.get(`${key}|${xref}|${f.handle ?? `#${f.index}`}`)),
+              run: marked(f.run, drawnRuns.get(xrefRunKey(key, xref, f))),
             }
           : wrap(f, FAINT_GROUP),
       );

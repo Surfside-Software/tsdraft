@@ -54,6 +54,7 @@ import type {
   DrawingRead,
   ReadAttribute,
   ReadAttributeParagraph,
+  ReadBlock,
   ReadEntity,
   ReadEntityBase,
   ReadHatch,
@@ -64,6 +65,7 @@ import type {
   ReadTextStyle,
   ReadViewport,
 } from "./model.ts";
+import { handleKey } from "./model.ts";
 import { edgesInPlan, penOf } from "./plan.ts";
 
 /** What the picture of a read file could not draw as the file holds it. */
@@ -224,8 +226,9 @@ const UNITS = new Map<number, Units>([
 const MADE = "\u0001";
 
 /**
- * A handle as the readers make one: 1 to 16 hexadecimal digits. Only such a handle keys a map or
- * scopes an id; another, which a reader of another format may give, is passed over.
+ * A handle as the readers make one: 1 to 16 hexadecimal digits. Only such a handle scopes an id,
+ * and only its `handleKey` keys a map; another, which a reader of another format may give, is
+ * passed over.
  */
 const handleOf = (handle: string | undefined): string | undefined =>
   handle !== undefined && /^[0-9A-Fa-f]{1,16}$/.test(handle) ? handle : undefined;
@@ -354,6 +357,8 @@ function drawingOf(
 
   // The blocks, each by a name of its own: two anonymous records of one name stay apart by handle.
   const blockNames = new Map<string, string>();
+  const blocksByHandle = new Map<string, { readonly drawn: string; readonly key: string }>();
+  const ownBlockNames = new WeakMap<ReadBlock, string>();
   const taken = new Set<string>();
 
   for (const block of read.blocks) {
@@ -362,18 +367,31 @@ function drawingOf(
 
     if (taken.has(nameKey(name))) name = `${drawnName(block.name)}${MADE}${handle ?? taken.size}`;
     taken.add(nameKey(name));
+    ownBlockNames.set(block, name);
+    const key = handleKey(handle);
 
-    if (handle !== undefined) blockNames.set(handle, name);
+    if (key !== undefined && !blocksByHandle.has(key))
+      blocksByHandle.set(key, { drawn: name, key: nameKey(block.name) });
 
     if (!blockNames.has(`${MADE}${nameKey(block.name)}`)) {
       blockNames.set(`${MADE}${nameKey(block.name)}`, name);
     }
   }
 
-  const blockOf = (name: string, handle: string | undefined): string =>
-    (handleOf(handle) !== undefined ? blockNames.get(handle!) : undefined) ??
-    blockNames.get(`${MADE}${nameKey(name)}`) ??
-    drawnName(name);
+  const blockOf = (name: string, handle: string | undefined): string => {
+    const key = handleKey(handle);
+
+    const hit = key === undefined ? undefined : blocksByHandle.get(key);
+
+    return (
+      (hit?.key === nameKey(name) ? hit.drawn : undefined) ??
+      blockNames.get(`${MADE}${nameKey(name)}`) ??
+      drawnName(name)
+    );
+  };
+
+  const ownBlockOf = (block: ReadBlock): string =>
+    ownBlockNames.get(block) ?? drawnName(block.name);
 
   const patterns: HatchPattern[] = [];
   const readLayers = new Map<string, ReadLayer>();
@@ -382,9 +400,13 @@ function drawingOf(
     if (!readLayers.has(nameKey(layer.name))) readLayers.set(nameKey(layer.name), layer);
   }
 
-  const definitions = new Map(
-    read.images.flatMap((d) => (handleOf(d.handle) === undefined ? [] : [[d.handle!, d] as const])),
-  );
+  const definitions = new Map<string, (typeof read.images)[number]>();
+
+  for (const d of read.images) {
+    const key = handleKey(d.handle);
+
+    if (key !== undefined && !definitions.has(key)) definitions.set(key, d);
+  }
 
   /** The blocks the picture makes, beside the file's. */
   const madeBlocks: Block[] = [];
@@ -1125,8 +1147,8 @@ function drawingOf(
         };
 
         // One the file hides, or whose definition is not loaded, shows its frame alone.
-        const definition =
-          handleOf(e.definition) === undefined ? undefined : definitions.get(e.definition!);
+        const definitionKey = handleKey(e.definition);
+        const definition = definitionKey === undefined ? undefined : definitions.get(definitionKey);
 
         const shown: Entity =
           e.hidden || definition?.loaded === false
@@ -1341,15 +1363,16 @@ function drawingOf(
     if (order !== undefined && order.length > 0) {
       const at = new Map<string, number>();
       list.forEach((e, i) => {
-        const handle = handleOf(e.handle);
+        const key = handleKey(e.handle);
 
-        if (handle !== undefined && !at.has(handle)) at.set(handle, i);
+        if (key !== undefined && !at.has(key)) at.set(key, i);
       });
       const placed = new Set<number>();
       const sorted: number[] = [];
 
       for (const handle of order) {
-        const i = handleOf(handle) === undefined ? undefined : at.get(handle);
+        const key = handleKey(handle);
+        const i = key === undefined ? undefined : at.get(key);
 
         if (i !== undefined && !placed.has(i)) {
           placed.add(i);
@@ -1398,15 +1421,16 @@ function drawingOf(
     if (block.drawOrder !== undefined && block.drawOrder.length > 0) {
       const at = new Map<string, number>();
       block.entities.forEach((e, i) => {
-        const handle = handleOf(e.handle);
+        const key = handleKey(e.handle);
 
-        if (handle !== undefined && !at.has(handle)) at.set(handle, i);
+        if (key !== undefined && !at.has(key)) at.set(key, i);
       });
       const seen = new Set<number>();
       const sorted: number[] = [];
 
       for (const h of block.drawOrder) {
-        const i = handleOf(h) === undefined ? undefined : at.get(h);
+        const key = handleKey(h);
+        const i = key === undefined ? undefined : at.get(key);
 
         if (i !== undefined && !seen.has(i)) {
           seen.add(i);
@@ -1417,7 +1441,7 @@ function drawingOf(
       order = [...sorted, ...order.filter((i) => !seen.has(i))];
     }
 
-    const cells = cellBlocks.has(blockOf(block.name, block.handle));
+    const cells = cellBlocks.has(ownBlockOf(block));
 
     for (const i of order) {
       for (const made of entitiesOf(block.entities[i]!, undefined, false)) {
@@ -1444,7 +1468,7 @@ function drawingOf(
     }
 
     return {
-      name: blockOf(block.name, block.handle),
+      name: ownBlockOf(block),
       base: block.base,
       entities,
     };
@@ -1465,7 +1489,7 @@ function drawingOf(
   });
 
   // A multileader's block keeps its attribute definitions, whose values the leader sets.
-  const readBlocks = new Map(read.blocks.map((b) => [blockOf(b.name, b.handle), b]));
+  const readBlocks = new Map(read.blocks.map((b) => [ownBlockOf(b), b]));
   const builtBlocks = new Map(blocks.map((b) => [nameKey(b.name), b]));
 
   for (const { name, content } of contents.values()) {

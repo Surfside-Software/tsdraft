@@ -17,6 +17,8 @@ import {
   type PicturePiece,
   type PictureRun,
   type Point,
+  type ReadBlock,
+  type ReadEntity,
 } from "../src/index.ts";
 
 const read = await readDXF(toDXF(sheet), { geometry: true });
@@ -346,6 +348,73 @@ test("a handle the readers do not make keys nothing and scopes no id", () => {
   const picture = within(timeLimit(4000), () => readPicture(hostile));
   assert.doesNotMatch(picture.svg, /<script/);
   assert.equal(joinPicture(picture.pieces, picture.defs), picture.svg);
+});
+
+test("picture conversion orders entities however their handles are spelled", () => {
+  const lines = read.model.entities!.filter((e) => e.kind === "line").slice(0, 2);
+
+  const entities = [
+    { ...lines[0]!, handle: "00A" },
+    { ...lines[1]!, handle: "0B" },
+  ];
+
+  const picture = readPicture({
+    ...read,
+    model: { ...read.model, entities, drawOrder: ["0b", "a"] },
+  });
+
+  const run = runsOf(picture.pieces).find((r) => r.space === "model")!;
+
+  assert.deepEqual([...new Set(run.fragments.map((f) => f.index))], [1, 0]);
+});
+
+test("blocks whose handles collide after canonicalizing keep their own names", () => {
+  const line = (handle: string, x: number): ReadEntity => ({
+    kind: "line",
+    handle,
+    layer: "0",
+    from: [x, 0],
+    to: [x, 1],
+  });
+
+  const block = (handle: string, name: string, x: number): ReadBlock => ({
+    handle,
+    name,
+    base: [0, 0],
+    anonymous: false,
+    attributeDefinitions: [],
+    entities: [line(name === "FIRST" ? "10" : "11", x)],
+    other: {},
+  });
+
+  const colliding: DrawingRead = {
+    ...read,
+    blocks: [block("00a", "SECOND", 2), block("A", "FIRST", 0)],
+    model: {
+      ...read.model,
+      entities: [
+        {
+          kind: "insert",
+          handle: "E",
+          layer: "0",
+          block: "FIRST",
+          blockHandle: "A",
+          at: [0, 0],
+          scale: [1, 1],
+          rotation: 0,
+          tags: {},
+        },
+      ],
+    },
+  };
+
+  const picture = pictureDrawing(colliding);
+  const insert = picture.drawing.entities[0];
+  const first = picture.drawing.blocks?.find((b) => b.name === "FIRST");
+  const lineOfFirst = first?.entities[0];
+
+  assert.equal(insert?.kind === "insert" && insert.block, "FIRST");
+  assert.deepEqual(lineOfFirst?.kind === "line" && lineOfFirst.from, [0, 0]);
 });
 
 test("xrefs given as a cycle, or shared by many, are converted once and draw", () => {

@@ -48,7 +48,11 @@ The model is format 1, `READ_FORMAT`, and is not settled. Until it is, a release
 fields and what a reader of another format gives, below.
 
 A `DrawingRead` is not a `Drawing`, and nothing writes it back to a file. It holds what a file
-states and keeps each object's handle, and it keeps going past what it does not understand:
+states and keeps each object's handle, and it keeps going past what it does not understand. A
+handle that points to another object finds it whatever case its letters are in and however many
+leading zeros it has, so `A`, `0a` and `00A` all name one object. Where two records' handles are
+one in this way, the reader goes by the first of them, and counts a later block record, style,
+dictionary, image or PDF definition, field, leader style or table style under `malformed`.
 
 - `sha256` and `bytes` of the file, its `version`, and `header`: `$INSUNITS`, `$MEASUREMENT`,
   `$LTSCALE`, `$PSLTSCALE`, `$MSLTSCALE`, `$DIMSCALE`, `$PDMODE`, `$PDSIZE` and the current
@@ -459,6 +463,7 @@ Each kind the readers keep is drawn by the code that draws a drawing's:
   its `svg` and the ids of the definitions it uses, such as an image's picture or a gradient.
   Each id a fragment makes starts from its viewport and its entity's handle, and an image's
   comes from its file, so a fragment kept from one picture joins with fragments of another.
+  When fragments are joined again after an edit, a handle in any spelling names the same fragment.
 
 `pictureDrawing(read)` gives the `Drawing` the picture draws, where each of its entities came
 from, the handle of each and the notes. It holds what a `Drawing` cannot, such as a paper tsdraft

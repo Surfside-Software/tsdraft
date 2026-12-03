@@ -14,6 +14,36 @@ export const canonicalHandle = (handle: string): string =>
   handle.replace(/^0+(?=.)/, "").toUpperCase();
 
 /**
+ * A handle as the readers key and compare one, `canonicalHandle`'s, so that every spelling of it
+ * finds it; undefined for a value that is not 1 to 16 hexadecimal digits, which finds nothing.
+ */
+export const handleKey = (handle: string | undefined): string | undefined =>
+  handle !== undefined && /^[0-9A-Fa-f]{1,16}$/.test(handle) ? canonicalHandle(handle) : undefined;
+
+/** What a map keyed by `handleKey` holds for a handle, in any spelling of it. */
+export function byHandle<T>(
+  map: ReadonlyMap<string, T>,
+  handle: string | undefined,
+): T | undefined {
+  const key = handleKey(handle);
+
+  return key === undefined ? undefined : map.get(key);
+}
+
+/** The valid handles of a set as `handleKey`s. */
+export function handleKeys(handles: Iterable<string>): ReadonlySet<string> {
+  const out = new Set<string>();
+
+  for (const handle of handles) {
+    const key = handleKey(handle);
+
+    if (key !== undefined) out.add(key);
+  }
+
+  return out;
+}
+
+/**
  * What a reader read from one drawing file. Its size grows with the file's tables, and with
  * its entities only up to the limit of each list: `CENSUS_LIMIT` for a space's census, its
  * viewports and its inserts and for the fields, `BLOCK_ITEMS` for the blocks, `GEOMETRY_ITEMS`

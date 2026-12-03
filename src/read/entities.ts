@@ -30,7 +30,7 @@ import type {
   ReadPolyline,
   ReadTextPlacement,
 } from "./model.ts";
-import { dimensionTextParts, gradientDegrees } from "./model.ts";
+import { canonicalHandle, dimensionTextParts, gradientDegrees } from "./model.ts";
 import {
   facing,
   first,
@@ -1596,7 +1596,7 @@ function multileader(r: Rec, base: ReadEntityBase, later: Later): Reading {
       const handle = value.trim();
       // A label of the null handle fills no definition.
       const known = HANDLE.test(handle) && !/^0+$/.test(handle);
-      labels.push({ definition: known ? handle.toUpperCase() : undefined, text: "" });
+      labels.push({ definition: known ? canonicalHandle(handle) : undefined, text: "" });
     } else if (where === "after" && code === 302 && labels.length > 0) labels.at(-1)!.text = value;
     else {
       let groups = after;
