@@ -150,8 +150,10 @@
 - Every build records the call that draws each entity, but only `tsdraft dev` reads them all, into
   `calls`, which `/calls.json` serves beside the build and never in `BuildState`. Reading formats
   each call's stack, about 10 ms for 5,000 entities with the plain format the worker sets for the
-  read and three times that with Node's own, so no other build pays for it. A table that cannot be
-  made leaves the build as it is. The page
+  read and three times that with Node's own, so no other build pays for it. The plain format
+  stands in only for Node's own, and never after a preload of `NODE_OPTIONS`, which may have replaced
+  or wrapped it, so a call names the place a diagnostic's does. A call that cannot be read is `null` and keeps the indexes
+  of sheets and viewports; a table that cannot be made leaves the build as it is. The page
   copies a reference to what is clicked from that table and the element's `data-` marks.
 - `toSVG` draws dashes as geometry and writes a `stroke-width` in screen pixels on elements whose
   pen is not the default. resvg ignores `non-scaling-stroke`, so `src/png.ts` turns every

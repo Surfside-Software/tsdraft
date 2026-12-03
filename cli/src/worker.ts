@@ -1901,11 +1901,12 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
 
 /**
  * The call that drew each item of each list a picture marks, read by index up to its first empty
- * slot, with `null` for an item that is no object. Each call's stack is formatted here, when first
- * read, which costs most of the table, so Node's own formatting is set aside for a plain one of the
- * frame alone while it is read, unless source maps or the drawing's own formatter would name
- * another place. `shown` is the drawing the pictures draw, without `omitted`: a viewport left out
- * moves the ones after it in its sheet's picture, and a layout left out moves the sheets after it.
+ * slot, with `null` for an item that is no object or whose call cannot be read. Each call's stack is
+ * formatted here, when first read, which costs most of the table, so Node's own formatting is set
+ * aside for a plain one of the frame alone while it is read, unless source maps or any other
+ * formatter would name another place. `shown` is the drawing the pictures draw, without `omitted`:
+ * a viewport left out moves the ones after it in its sheet's picture, and a layout left out moves
+ * the sheets after it. Those indexes hold whether or not a call is read.
  */
 function callTable(
   library: Library,
@@ -1930,18 +1931,13 @@ function callTable(
     return n;
   };
 
-  const of = (list: readonly unknown[]): (string | null)[] => {
-    const out: (string | null)[] = [];
-
-    for (let index = 0, end = filled(list); index < end; index++) {
+  /** The call that drew an item, or `null`: a stack that cannot be read leaves the index. */
+  const callAt = (list: readonly unknown[], index: number): string | null => {
+    try {
       // SAFETY: an array; callOf reads only its own record of it, and nothing of its items.
       const call = isObject(list[index]) ? callOf(list as object[], index) : undefined;
 
-      if (call === undefined) {
-        out.push(null);
-        continue;
-      }
-
+      if (call === undefined) return null;
       let file = files.get(call.file);
 
       if (file === undefined) {
@@ -1950,8 +1946,16 @@ function callTable(
         files.set(call.file, file);
       }
 
-      out.push(`${file}:${call.line}:${call.column}`);
+      return `${file}:${call.line}:${call.column}`;
+    } catch {
+      return null;
     }
+  };
+
+  const of = (list: readonly unknown[]): (string | null)[] => {
+    const out: (string | null)[] = [];
+
+    for (let index = 0, end = filled(list); index < end; index++) out.push(callAt(list, index));
 
     return out;
   };
@@ -1960,20 +1964,20 @@ function callTable(
   let formatting = NODE_FORMATTER;
   let swapped = false;
 
-  // The table serves the page alone: whatever stops it, as a drawing that froze `Error` or gave
-  // it a formatter that throws, leaves the build as it is, without one.
   try {
     formatting = Error.prepareStackTrace;
 
-    if (!process.sourceMapsEnabled && formatting === NODE_FORMATTER) {
-      try {
-        Error.prepareStackTrace = plainStack;
-        swapped = Error.prepareStackTrace === plainStack;
-      } catch {
-        // Read with the formatter in place.
-      }
+    if (!process.sourceMapsEnabled && formatting === NODE_FORMATTER && NODE_OWN) {
+      Error.prepareStackTrace = plainStack;
+      swapped = Error.prepareStackTrace === plainStack;
     }
+  } catch {
+    // A drawing that froze `Error` or gave it a getter: read with what is in place.
+  }
 
+  // The table serves the page alone: a drawing of a shape it cannot walk leaves the build as it
+  // is, without one.
+  try {
     const layouts: CallTable["layouts"][number][] = [];
     /** The index in `drawing.layouts` of each layout of `shown.layouts`. */
     const kept: number[] = [];
@@ -2038,8 +2042,22 @@ function callTable(
   }
 }
 
-/** Node's own `Error.prepareStackTrace`, as it is before a drawing runs. */
+/** `Error.prepareStackTrace` as it is when the worker loads, before a drawing runs. */
 const NODE_FORMATTER = Error.prepareStackTrace;
+
+/**
+ * Whether that is Node's own. Only a preload of `NODE_OPTIONS` runs before the worker loads, and
+ * one may replace it, or wrap it under its name, so with any preload, quoted or not, it is not
+ * taken for Node's.
+ */
+const NODE_OWN =
+  ![process.env["NODE_OPTIONS"] ?? "", ...process.execArgv].some((flags) =>
+    /--(?:import|require|loader|experimental-loader)\b|(?:^|[\s"'])-r(?:[=\s"']|$)/.test(flags),
+  ) &&
+  (NODE_FORMATTER === undefined ||
+    (isFunction(NODE_FORMATTER) &&
+      NODE_FORMATTER.name === "ErrorPrepareStackTrace" &&
+      Function.prototype.toString.call(NODE_FORMATTER).includes("internalPrepareStackTrace")));
 
 /** A stack as V8 writes it, `at file:line:column` for each frame, which `parseStack` reads. */
 function plainStack(_error: Error, frames: NodeJS.CallSite[]): string {
@@ -2395,9 +2413,14 @@ interface KeptSheet {
   readonly file: string;
   /** What the preview names its layouts by: the file's name, or its path where two share it. */
   readonly label: string;
-  readonly drawn:
-    | { readonly read: DrawingRead; readonly context: ReadContext; readonly names: string[] }
-    | string;
+  readonly drawn: SheetRead | string;
+}
+
+/** A named sheet's read and what draws it, with the names of its xrefs that are the source. */
+interface SheetRead {
+  readonly read: DrawingRead;
+  readonly context: ReadContext;
+  readonly names: string[];
 }
 
 let keptPreview: KeptPreview | undefined;
@@ -2603,14 +2626,61 @@ async function preview({
 
     const toDraw: { name: string | null; before: Picture; drawn: Picture | undefined }[] = [];
 
-    if (view) {
-      const one = library.readPicture(after, {
-        ...options,
-        view: view.box,
-        ...(view.layout !== undefined && { layout: view.layout }),
-      }).svg;
+    /** A named sheet's options, with the edited read in place of each xref that is the file. */
+    const sheetOptions = ({ context: sheetContext, names }: SheetRead) => {
+      const xrefs = { ...sheetContext.options.xrefs };
 
-      viewed = { layout: view.layout ?? null, svg: one, fonts: fontsOf(one) };
+      for (const n of names) {
+        const given = xrefs[n];
+        const shown = given !== undefined && "read" in given ? given.read : given;
+
+        const edited = shown === undefined || shown === read ? after : laidOver(shown, read, after);
+
+        xrefs[n] = given !== undefined && "read" in given ? { ...given, read: edited } : edited;
+      }
+
+      return { ...sheetContext.options, xrefs };
+    };
+
+    if (view) {
+      // A layout of the file's own comes first; else a named sheet's, by the name the preview
+      // gives it, `<label>/<layout>`.
+      const asked = view.layout;
+
+      /** The named sheets whose label `asked` starts with, and the layout it then names. */
+      const matched =
+        asked === undefined || pictured(after).includes(asked)
+          ? []
+          : namedSheets.flatMap(({ label, drawn }) =>
+              asked.startsWith(`${label}/`)
+                ? [{ drawn, layout: asked.slice(label.length + 1) }]
+                : [],
+            );
+
+      // A sheet that draws the layout comes first, then the reason one that matched was not read.
+      const sheet = matched.flatMap(({ drawn, layout }) =>
+        !isString(drawn) && pictured(drawn.read).includes(layout) ? [{ drawn, layout }] : [],
+      )[0];
+
+      const unread = matched.find(({ drawn }) => isString(drawn))?.drawn;
+
+      if (sheet === undefined && isString(unread)) throw new Error(unread);
+
+      const one =
+        sheet === undefined
+          ? library.readPicture(after, {
+              ...options,
+              view: view.box,
+              ...(view.layout !== undefined && { layout: view.layout }),
+            }).svg
+          : library.readPicture(sheet.drawn.read, {
+              ...sheetOptions(sheet.drawn),
+              view: view.box,
+              layout: sheet.layout,
+            }).svg;
+
+      const fontsOfView = sheet === undefined ? fontsOf : sheet.drawn.context.fontsOf;
+      viewed = { layout: view.layout ?? null, svg: one, fonts: fontsOfView(one) };
     } else {
       const drawnModel =
         changed && !shown.whole
@@ -2652,26 +2722,12 @@ async function preview({
           continue;
         }
 
-        const { read: sheetRead, context: sheetContext, names } = named.drawn;
-        const xrefs = { ...sheetContext.options.xrefs };
-
-        for (const n of names) {
-          const given = xrefs[n];
-          const shown = given !== undefined && "read" in given ? given.read : given;
-
-          const edited =
-            shown === undefined || shown === read ? after : laidOver(shown, read, after);
-
-          xrefs[n] = given !== undefined && "read" in given ? { ...given, read: edited } : edited;
-        }
+        const { read: sheetRead, context: sheetContext } = named.drawn;
+        const sheetOwn = sheetOptions(named.drawn);
 
         for (const layout of pictured(sheetRead)) {
           try {
-            const svg = library.readPicture(sheetRead, {
-              ...sheetContext.options,
-              xrefs,
-              layout,
-            }).svg;
+            const svg = library.readPicture(sheetRead, { ...sheetOwn, layout }).svg;
 
             sheets.push({
               name: `${named.label}/${layout}`,

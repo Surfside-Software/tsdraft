@@ -30,6 +30,7 @@ import { faces } from "../src/fonts.ts";
 import { PNG_CANCELLED, render as renderFile } from "../src/render.ts";
 import type { Brief } from "../src/brief.ts";
 import type { BuildState } from "../src/state.ts";
+import type { CallTable } from "../src/worker.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -962,9 +963,11 @@ async function withDev(
   file: string,
   use: (base: string) => Promise<void>,
   flags: readonly string[] = [],
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
   const server = spawn(process.execPath, [join(root, "src/cli.ts"), "dev", file, ...flags], {
     stdio: ["ignore", "pipe", "inherit"],
+    env,
     timeout: 60_000,
     killSignal: "SIGKILL",
   });
@@ -1030,6 +1033,73 @@ test("dev serves the call that drew each entity of the build on screen, and no o
         sheets: [{ name: "A-1", layout: 0 }],
       });
       assert.equal((await fetch(`${base}/calls.json?session=${session}&build=2`)).status, 409);
+    });
+  }));
+
+/** The call table `/calls.json` gives for build 1 of `session`. */
+async function callsOf(base: string, session: string): Promise<CallTable> {
+  const res = await fetch(`${base}/calls.json?session=${session}&build=1`);
+
+  // SAFETY: the server writes a CallTable beside the session and the build.
+  return (await res.json()) as CallTable;
+}
+
+test("dev's calls name the place a formatter preloaded through NODE_OPTIONS gives", () =>
+  inScratch(async (dir) => {
+    // A formatter that maps each frame 100 lines down, as one of source maps would map it.
+    const preload = join(dir, "formatter.mjs");
+    writeFileSync(
+      preload,
+      // Under the name of Node's own, and naming its internal formatter, as a wrapper of it may.
+      "Error.prepareStackTrace = { ErrorPrepareStackTrace: (_e, frames) => /* internalPrepareStackTrace */ frames.map((f) => " +
+        "`    at ${f.getScriptNameOrSourceURL()}:${f.getLineNumber() + 100}:${f.getColumnNumber()}`)" +
+        ".join('\\n') }.ErrorPrepareStackTrace;\n",
+    );
+    const file = join(dir, "calls.ts");
+    writeFileSync(
+      file,
+      'import { createDrawing } from "tsdraft";\nconst d = createDrawing();\n' +
+        "d.line([0, 0], [1, 0]);\nexport default d.build();\n",
+    );
+    const env = { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` };
+    await withDev(
+      file,
+      async (base) => {
+        const { session } = stateOf(await (await fetch(`${base}/state.json?after=0`)).text());
+        const calls = await callsOf(base, session);
+        assert.deepEqual(calls.entities, [`${relative(join(root, ".."), file)}:103:3`]);
+      },
+      [],
+      env,
+    );
+  }));
+
+test("dev's calls keep each sheet's layout and viewports when no stack can be read", () =>
+  inScratch(async (dir) => {
+    const file = join(dir, "calls.ts");
+    writeFileSync(
+      file,
+      'import { createDrawing } from "tsdraft";\nconst d = createDrawing();\n' +
+        "d.line([0, 0], [1, 0]);\n" +
+        'd.layout("A-1", { paper: "ANSI A" }, (sheet) => {\n' +
+        "  sheet.viewport([1, 1], 4, 4, { center: [0, 0], ratio: 2 });\n" +
+        "  sheet.viewport([6, 1], 4, 4, { center: [0, 0], ratio: 2 });\n});\n" +
+        "const drawing = d.build();\n" +
+        "// Malformed, so the sheet's picture leaves it out and draws the second as data-viewport 0.\n" +
+        "drawing.layouts[0].viewports[0] = null;\n" +
+        "drawing.layouts.unshift(null);\n" +
+        'Object.defineProperty(Error, "prepareStackTrace", { get() { throw new Error("no"); } });\n' +
+        "export default drawing;\n",
+    );
+    await withDev(file, async (base) => {
+      const { session } = stateOf(await (await fetch(`${base}/state.json?after=0`)).text());
+      const calls = await callsOf(base, session);
+      assert.deepEqual(calls.layouts, [
+        { name: "", entities: [], viewports: [] },
+        { name: "A-1", entities: [], viewports: [null, null], drawnViewports: [1] },
+      ]);
+      assert.deepEqual(calls.sheets, [{ name: "A-1", layout: 1 }]);
+      assert.deepEqual(calls.entities, [null]);
     });
   }));
 

@@ -81,7 +81,8 @@ through [the read cache](#the-read-cache), with the edit's `only`, and drawn at 
 the xrefs, images and pages found beside it. A file of another format needs its reader, not its
 editor. The edit of a model file draws through each sheet its `sheets` names as well, with the
 edited read in place of the sheet's xref of the file: each such entry of `outputs.layouts` is named
-`<sheet's file name>/<layout>` and gives the sheet's `file`. A second picture of each, the picture of changes, draws every entity the edit does not
+`<sheet's file name>/<layout>` and gives the sheet's `file`, and `--view` with `--layout` takes
+that name. A second picture of each, the picture of changes, draws every entity the edit does not
 reach faint, each it erases dashed in red where it was, each it moves or stretches dashed in
 amber where it was and at full strength where it goes, and each it copies or adds at full strength. `render` writes it as `<name>.changes.svg` and `.png`, and
 `<name>.layout-<layout>.changes.svg` and `.png` for each of the file's own sheets, in
