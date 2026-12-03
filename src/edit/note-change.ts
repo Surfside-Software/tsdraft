@@ -8,10 +8,10 @@ import { layoutParagraph, paragraphInStyle } from "../paragraphs.ts";
 import type { DrawingRead, ReadMultileader } from "../read/model.ts";
 import type { EntityChanges } from "./model.ts";
 import { fileFonts } from "./file-fonts.ts";
-import { changedParagraphIn, paragraphReads, styleOf } from "./text-change.ts";
+import { changedParagraphIn, MOST_STORED_TEXT, paragraphReads, styleOf } from "./text-change.ts";
 
 /** The most characters a note holds: a DWG counts a text's characters in 16 bits, less one. */
-export const MOST_NOTE = 0xfffe;
+export const MOST_NOTE = MOST_STORED_TEXT;
 
 /**
  * The most characters a line of a note holds, between two `\P`: the leading CAD app stops when it

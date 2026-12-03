@@ -387,10 +387,31 @@ and every format its text does not replace.
   more heights are as before.
 - A justified single-line text whose value or height changes starts where the widths of its
   font's characters put it, and an aligned or a fitted one takes the height or the width factor
-  that keeps it between its points. Where the widths do not give it exactly, such as a value with
-  `%%` codes or a TrueType text justified Middle, a DXF keeps the start it holds, which a CAD
-  program works out again when it reads the file, and a DWG, which stores the start a CAD
-  program draws from, refuses the change.
+  that keeps it between its points. tsdraft works these out from the widths of the font of `FONTS`
+  the style names, by its family or else its file. A font outside `FONTS`, such as a firm's SHX
+  font or another TrueType family, a TrueType text justified Middle, which sits by its ink, a
+  centered or right-justified value that starts or ends with a space, a value with `%%` codes or a
+  character the widths do not cover, and a text drawn backward or upside down give none.
+- A DXF stores the start too. Where tsdraft works it out, a change writes it; elsewhere the change
+  leaves the start the file stores, which a CAD program works out again when it reads the file. A
+  DWG stores the start, and the size of an aligned or a fitted text, and the leading CAD app draws
+  the text by what it stores, so `lintEdit` refuses such a change with `edit-change` where the
+  read's `fileFormat`, or the `format` the writer gives it, is `dwg`, whatever the edit calls the
+  file. The message names the text's style and font, what changed and why. To change such a text,
+  erase it and add a text justified left in its place, which the app draws from the point the edit
+  gives: a style of the file whose font tsdraft does not measure takes a text justified left. An
+  attribute is erased only with its insert, so an edit cannot change such an attribute of a DWG.
+- A DWG holds at most 65,534 characters in a text, `MOST_STORED_TEXT`, counted as it stores them:
+  a backslash that starts `\M+`, a digit from 1 to 5 and four hexadecimal digits takes eight, as
+  `storedLength` counts. `lintEdit` refuses a change of a DWG that stores a longer value: a new
+  value of a text, note or attribute, and any value the edit gives paragraph text or an attribute
+  of paragraph text, changed or not, which the copy stores again.
+- `lintEdit` gives these refusals of the writer of a DWG, for a justified text's start and size and
+  for the length of a value the edit gives, in the writer's words. The writer can still refuse a
+  change after `lintEdit` passes it. A text seen from below is one case: one whose extrusion points
+  down and whose backward flag turns it back, so that the read gives it as neither, when the change
+  moves its start or changes its width factor. tsdraft holds no rule for where such a text starts,
+  so the writer refuses the change.
 - `boxHeight: 0` fits a multileader's note box to its text. A file can store a box taller than
   its note, and the leading CAD app sizes the note's mask by that height, so the mask can hide what
   lies below. 0 is what the app writes for a new note that does not wrap, and the only height set.

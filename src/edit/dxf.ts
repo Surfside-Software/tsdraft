@@ -98,7 +98,7 @@ export function editDXF(bytes: Uint8Array, edit: Edit, read: DrawingRead): Uint8
     const copying = copies(made);
 
     if (made.statements.length === 0 && !adds) return bytes.slice();
-    const refused = lintEdit(made, read).find((d) => d.severity === "error");
+    const refused = lintEdit(made, read, { format: "dxf" }).find((d) => d.severity === "error");
 
     if (refused !== undefined) throw new EditError(refused.message, refused.statement);
 

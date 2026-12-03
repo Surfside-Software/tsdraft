@@ -234,6 +234,12 @@ export interface LintEditOptions {
    * error only when one of them is. Default 1000.
    */
   readonly most?: number;
+  /**
+   * The format of the bytes the edit is written into, which the writer of a format knows. Default
+   * the read's `fileFormat`. A DWG stores what a DXF leaves to the program that reads it, so an
+   * edit of one is refused more; with neither, nothing is refused for the format.
+   */
+  readonly format?: "dxf" | "dwg";
 }
 
 const parts = new WeakMap<DrawingRead, PartFilter>();
@@ -663,6 +669,7 @@ export function lintEdit(
   options: LintEditOptions = {},
 ): EditDiagnostic[] {
   const most = options.most ?? 1000;
+  const format = options.format ?? read.fileFormat;
   const out: EditDiagnostic[] = [];
   let past = 0;
   let errorPast = false;
@@ -906,7 +913,8 @@ export function lintEdit(
 
       if (at?.kind !== "entity") return;
 
-      for (const p of entityChangeProblems(read, at.entity, s)) report({ ...p, statement: i });
+      for (const p of entityChangeProblems(read, at.entity, s, format))
+        report({ ...p, statement: i });
 
       if (locked.has(layerKey(at.entity.layer)))
         report({

@@ -23,7 +23,8 @@ drawn.model.entities?.filter((e) => e.kind === "text").map((t) => [t.at, t.value
 From the R2007 format, `AC1021`, on, a DXF's text is UTF-8. Before it, the text is in the
 code page `$DWGCODEPAGE` names, such as `ANSI_1252`, and the reader decodes it in that code
 page. `encoding` says which it used. A string given to `readDXF` is text already, so it is read
-as it is, whatever its header says, and its `sha256` is that of its UTF-8 bytes.
+as it is, whatever its header says, and its `sha256` is that of its UTF-8 bytes. `fileFormat` is
+`dxf` for a read of a DXF, and `dwg` from a reader of DWG files.
 
 Each string then holds what the leading CAD app holds after reading the same file. A caret and a
 space is a caret, and a caret before a letter is a control character, so `^J` is a line feed. Beyond

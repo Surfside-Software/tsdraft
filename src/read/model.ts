@@ -66,6 +66,12 @@ export interface DrawingRead {
    * `ibm850` for the two DOS code pages.
    */
   readonly encoding: string;
+  /**
+   * The format of the bytes read, where the reader says: `dxf` or `dwg`. A DWG stores what a DXF
+   * leaves to the program that reads it, such as where a justified text starts, so `lintEdit`
+   * refuses more of an edit of one. A reader built for an earlier tsdraft gives none.
+   */
+  readonly fileFormat?: "dxf" | "dwg";
   readonly header: ReadHeader;
   readonly layers: readonly ReadLayer[];
   readonly linetypes: readonly ReadLinetype[];

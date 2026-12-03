@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- `lintEdit` now refuses a change of a text the file holds that a DWG cannot store when the read
+  says the file is one, by its new `fileFormat`, or when a writer passes `format: "dwg"`, whatever
+  the edit calls the file: a new value or height for a justified single-line text or attribute
+  whose start or size tsdraft does not work out, and a value past the 65,534 characters,
+  `MOST_STORED_TEXT`, a DWG holds in a text as it stores it (`storedLength`). The refusal shows
+  when the edit is checked, not only when the copy is written. The message names the text's style
+  and font, whether its value or its height changed, and why, and says what to do instead: erase
+  the text and add one justified left in its place, or, for an attribute, that an edit cannot
+  change it. A paragraph value the edit gives is held to the length whether it changed or not, as
+  the copy stores it again. The writer can still refuse a change after `lintEdit` passes it; a text
+  seen from below whose backward flag hides that from the read, when the change moves its start or
+  changes its width factor, is one case. A DXF's start is written where tsdraft works it out, and left as the
+  file stores it elsewhere, which CAD programs work out again when they read it.
 - `tsdraft write`, `render` and `shows` find the package that reads or edits a DWG from a folder
   whose `package.json` resolves `tsdraft` to another copy than the one running, where `write`
   refused with "No installed package edits .dwg files" and `render` and `shows` with "no installed

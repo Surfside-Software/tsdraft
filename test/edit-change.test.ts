@@ -29,10 +29,14 @@ import {
   LONGEST_KEPT_PROPERTY,
   paragraphReads,
   placedText,
+  MOST_STORED_TEXT,
+  placingText,
+  storedLength,
+  storedStartProblem,
 } from "../src/edit/text-change.ts";
 import { fileFonts, MOST_READ } from "../src/edit/file-fonts.ts";
 import { paragraphPlain } from "../src/edit/schedule.ts";
-import type { DrawingRead } from "../src/read/model.ts";
+import type { DrawingRead, ReadTextPlacement } from "../src/read/model.ts";
 import { isString } from "../src/guards.ts";
 import { sha256 } from "../src/sha256.ts";
 import { wrong } from "./values.ts";
@@ -442,6 +446,116 @@ test("an aligned or fit text whose two points are one takes no size", () => {
     assert.equal(placedText(text, "AB", 1, wrong(styles)), undefined);
     assert.ok(placedText({ ...text, alignAt: [4, 0] }, "AB", 1, wrong(styles)) !== undefined);
   }
+});
+
+test("a justified text's start is worked out only in a font tsdraft measures, and a DWG refuses the rest", async () => {
+  const styles = [
+    { name: "FIRM", font: "GARA.TTF", family: "Garamond" },
+    { name: "NOTES", font: "arial.ttf", family: "Arial" },
+    { name: "SHX", font: "romans.shx" },
+  ];
+
+  const text = {
+    at: [0, 0] as const,
+    startFrom: "file" as const,
+    stored: [0, 0] as const,
+    alignAt: [100, 5] as const,
+    height: 1,
+    rotation: 0,
+    style: "NOTES",
+    value: "OLD",
+    align: "right" as const,
+  };
+
+  const problem = (t: Partial<ReadTextPlacement>, value = "NEW") => {
+    const made = placingText({ ...text, ...t }, value, 1, wrong(styles));
+
+    return "problem" in made ? made.problem : "placed";
+  };
+
+  assert.equal(problem({}), "placed");
+  assert.match(problem({ style: "FIRM" }), /does not measure the font "Garamond"/);
+  assert.match(problem({ align: "middle" }), /Middle in the TrueType font Arial/);
+  assert.match(problem({ backward: true }), /drawn backward/);
+  assert.match(problem({}, "90%%d"), /"%%"/);
+  assert.match(problem({}, "NEW "), /starts or ends with a space/);
+  // Middle in an SHX font is laid out centered, so a space at its end is what it is refused for.
+  assert.match(problem({ style: "SHX", align: "middle" }, " NEW"), /starts or ends with a space/);
+  assert.equal(problem({ style: "SHX", align: "middle" }), "placed");
+  assert.equal(placedText({ ...text, style: "FIRM" }, "NEW", 1, wrong(styles)), undefined);
+
+  // The refusal names the text's style and font, what changed, and what an edit can do instead.
+  const refusal = (
+    t: Partial<ReadTextPlacement & { value: string }>,
+    after = { value: "NEW", height: 1 },
+    attribute = false,
+  ) => storedStartProblem("1A", attribute, { ...text, ...t }, after, wrong(styles));
+
+  assert.equal(refusal({}), undefined);
+  // Nothing changed is nothing to refuse, in any font.
+  assert.equal(refusal({ style: "FIRM", value: "NEW" }, { value: "NEW", height: 1 }), undefined);
+  assert.match(
+    String(refusal({ backward: true })),
+    /^1A, in the style "NOTES", in the font "Arial", is a justified text whose start tsdraft does not work out for its new value: it is drawn backward.* erase it and add a text justified left/,
+  );
+  assert.match(
+    String(refusal({ style: "FIRM" }, { value: "OLD", height: 2 })),
+    /for its new height: /,
+  );
+  assert.match(
+    String(refusal({ style: "FIRM" }, { value: "X", height: 2 })),
+    /new value and height/,
+  );
+  assert.match(
+    String(refusal({ style: "FIRM", align: "aligned" })),
+    /^1A, .* is an aligned text whose height/,
+  );
+  // A change of its height alone says nothing of a new value.
+  const taller = String(refusal({ value: "90%%d" }, { value: "90%%d", height: 2 }));
+  assert.match(taller, /for its new height: its value holds "%%"/);
+  assert.doesNotMatch(taller, /new value/);
+  const attribute = String(refusal({ style: "FIRM" }, undefined, true));
+  assert.match(attribute, /An edit cannot change this attribute so in a DWG/);
+  assert.doesNotMatch(attribute, /erase it/);
+
+  // lintEdit refuses it of a read of a DWG, or where the writer says so, and never by the file's
+  // name: a DXF keeps the start it holds, which a CAD program works out again when it reads it.
+  const d = createDrawing({ units: "ft" });
+  d.textStyle({ name: "FIRM", font: "romans.shx" });
+  d.text([10, 5], "OLD", { height: 1, style: "FIRM", align: "center" });
+  const bytes = new TextEncoder().encode(toDXF(d.build()).replace("romans.shx", "firm.shx"));
+  const read = await readDXF(bytes, { geometry: true });
+  assert.equal(read.fileFormat, "dxf");
+  const handle = read.model.entities!.find((e) => e.kind === "text")!.handle!;
+  const edit = editOf(bytes, [{ kind: "change", handle, changes: { text: "LONGER" } }]);
+  assert.deepEqual(lintEdit({ ...edit, file: "PLAN.DWG" }, read), []);
+
+  const back = await readDXF(editDXF(bytes, { ...edit, file: "PLAN.DWG" }, read), {
+    geometry: true,
+  });
+
+  const written = back.model.entities!.find((e) => e.handle === handle);
+  assert.ok(written?.kind === "text" && written.value === "LONGER");
+  const found = lintEdit(edit, read, { format: "dwg" });
+
+  assert.deepEqual(
+    found.map((f) => `${f.severity} ${f.rule} ${f.statement}`),
+    ["error edit-change 0"],
+  );
+  assert.match(found[0]!.message, /the font "firm\.shx".*does not measure the font "firm\.shx"/);
+
+  // A DWG holds at most 65,534 characters in a text, as it stores them: an escape takes eight.
+  const long = (value: string) =>
+    lintEdit(editOf(bytes, [{ kind: "change", handle, changes: { text: value } }]), read, {
+      format: "dwg",
+    })
+      .filter((f) => /65534/.test(f.message))
+      .map((f) => f.message);
+
+  assert.deepEqual(long("A".repeat(MOST_STORED_TEXT)), []);
+  assert.match(long("A".repeat(MOST_STORED_TEXT + 1))[0]!, /takes 65535 characters in a DWG/);
+  assert.equal(storedLength("\\M+1005C"), 15);
+  assert.equal(long(`\\M+1005C${"A".repeat(MOST_STORED_TEXT - 10)}`).length, 1);
 });
 
 /** A DXF of two paragraphs, the first holding `value`, as a firm's file may, and the second `PLAIN`. */

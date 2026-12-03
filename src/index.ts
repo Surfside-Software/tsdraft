@@ -710,7 +710,16 @@ export {
   linetypeNamed,
 } from "./edit/changed.ts";
 
-export { changedParagraph, placedText, paragraphReads } from "./edit/text-change.ts";
+export { attributeNamed } from "./edit/lint-change.ts";
+
+export {
+  changedParagraph,
+  MOST_STORED_TEXT,
+  placedText,
+  paragraphReads,
+  storedLength,
+  storedStartProblem,
+} from "./edit/text-change.ts";
 
 export {
   MOST_NOTE,

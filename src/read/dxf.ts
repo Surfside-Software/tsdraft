@@ -2738,6 +2738,7 @@ class DxfReader {
       ...(groups.version !== undefined && { version: groups.version }),
       ...(groups.codepage !== undefined && { codepage: groups.codepage }),
       encoding: groups.encoding,
+      fileFormat: "dxf",
       // SAFETY: each field set is one of ReadHeader's, a number or for the styles a string.
       header: header as ReadHeader,
       layers: this.layers,

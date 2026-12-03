@@ -558,6 +558,7 @@ const DRAWING_READ: Fields = {
   "version?": "string",
   "codepage?": "string",
   encoding: "string",
+  "fileFormat?": { oneOf: ["dxf", "dwg"] },
   header: {
     fields: {
       "insunits?": "number",

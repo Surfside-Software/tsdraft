@@ -11,7 +11,15 @@ import type { EditRule } from "./lint.ts";
 import { canonicalHandle, type EditStatement, type EntityChanges } from "./model.ts";
 import { notePlacement } from "./note-change.ts";
 import type { ReadIndex } from "./reach.ts";
-import { breaksColumn, heldProperties, styleOf } from "./text-change.ts";
+import {
+  breaksColumn,
+  heldProperties,
+  MOST_STORED_TEXT,
+  storedLength,
+  storedStartProblem,
+  styleOf,
+  type LineText,
+} from "./text-change.ts";
 import { PARAGRAPH_COLUMNS_MOST } from "../rules.ts";
 
 export interface ChangeProblem {
@@ -109,11 +117,15 @@ function fieldTexts(read: DrawingRead): ReadonlySet<string> {
 
 const fieldTextsOf = new WeakMap<DrawingRead, ReadonlySet<string>>();
 
-/** The problems of a change of the entity `e`, which `handleProblem` found nothing wrong with. */
+/**
+ * The problems of a change of the entity `e`, which `handleProblem` found nothing wrong with, in a
+ * file of `format`.
+ */
 export function entityChangeProblems(
   read: DrawingRead,
   e: ReadEntity,
   statement: Extract<EditStatement, { kind: "change" }>,
+  format?: "dxf" | "dwg",
 ): ChangeProblem[] {
   const out: ChangeProblem[] = [];
   const c = statement.changes;
@@ -201,6 +213,10 @@ export function entityChangeProblems(
     if (why !== undefined) out.push(error("edit-change", `${h} cannot be changed so: ${why}`, h));
   }
 
+  // A DWG stores what a DXF leaves to the program that reads it.
+  if (format === "dwg" && !("problem" in made) && out.every((p) => p.severity !== "error"))
+    out.push(...dwgProblems(e, made, c, h, read));
+
   if (!("problem" in made)) {
     const warning = fontWarning(e, c, read);
 
@@ -219,6 +235,70 @@ export function entityChangeProblems(
 
   return out;
 }
+
+/**
+ * The refusals of a change of an entity of a DWG that a DXF takes, from `made`, the entity after
+ * it: a single-line text, or an insert's attribute, whose value or height changes and whose start
+ * or size the copy would store where tsdraft does not work it out, as `storedStartProblem` says;
+ * and a value the copy stores that a DWG holds no room for, past `MOST_STORED_TEXT` characters as
+ * it stores them: a changed single-line value or note, and every paragraph value the edit gives,
+ * changed or not, which the copy stores again.
+ */
+function dwgProblems(
+  e: ReadEntity,
+  made: ReadEntity,
+  c: EntityChanges,
+  h: string,
+  read: DrawingRead,
+): ChangeProblem[] {
+  const out: ChangeProblem[] = [];
+
+  const long = (what: string, value: string): void => {
+    const length = storedLength(value);
+
+    if (length > MOST_STORED_TEXT)
+      out.push(
+        error(
+          "edit-change",
+          `${what}: its new text takes ${length} characters in a DWG, which holds at most ${MOST_STORED_TEXT}`,
+          h,
+        ),
+      );
+  };
+
+  const line = (what: string, attribute: boolean, before: LineText, after: LineText): void => {
+    if (after.value !== before.value) long(what, after.value);
+
+    if (after.value === before.value && after.height === before.height) return;
+    const why = storedStartProblem(what, attribute, before, after, read.textStyles);
+
+    if (why !== undefined) out.push(error("edit-change", why, h));
+  };
+
+  if (e.kind === "text" && made.kind === "text") line(h, false, e, made);
+  else if (e.kind === "mtext" && made.kind === "mtext" && c.text !== undefined) long(h, made.value);
+  else if (e.kind === "multileader" && made.kind === "multileader" && made.text !== e.text)
+    long(h, made.text);
+  else if (e.kind === "insert" && made.kind === "insert") {
+    const given = new Set(Object.keys(c.attributes ?? {}).map((tag) => tag.toUpperCase()));
+
+    (e.attributes ?? []).forEach((before, k) => {
+      const after = made.attributes?.[k];
+      const what = attributeNamed(before.tag, h);
+
+      if (after === undefined) return;
+
+      if (before.paragraph === undefined) line(what, true, before, after);
+      else if (given.has(before.tag.toUpperCase())) long(what, after.value);
+    });
+  }
+
+  return out;
+}
+
+/** How a message names an insert's attribute, by its tag and the insert's handle. */
+export const attributeNamed = (tag: string, handle: string): string =>
+  `The attribute ${JSON.stringify(tag)} of ${handle}`;
 
 /** The problems of a layer's change. */
 export function layerChangeProblems(

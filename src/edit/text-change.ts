@@ -464,9 +464,9 @@ export function styleOf(styles: readonly ReadTextStyle[], name: string): ReadTex
 
 /**
  * Where a single-line text starts after its value or its height changes, with the height of an
- * aligned one and the width factor of a fitted one, worked out from the widths of its font's
- * characters, or undefined where they do not give it exactly. A text on the left of its baseline
- * keeps its point.
+ * aligned one and the width factor of a fitted one, worked out from the widths of the font of
+ * `FONTS` its style names, or undefined where tsdraft does not work it out: `placingText` without
+ * the reason. A text on the left of its baseline keeps its point.
  */
 export function placedText(
   text: ReadTextPlacement,
@@ -474,20 +474,44 @@ export function placedText(
   height: number,
   styles: readonly ReadTextStyle[],
 ): Placed | undefined {
+  const placed = placingText(text, value, height, styles);
+
+  return "problem" in placed ? undefined : placed;
+}
+
+/**
+ * Where a single-line text starts after its value or its height changes, with the height of an
+ * aligned one and the width factor of a fitted one, or why tsdraft does not work it out: from the
+ * widths of the font of `FONTS` its style names, by its family or else its file, as `layoutText`
+ * lays it out. A style whose font is not one of `FONTS` gives none.
+ */
+export function placingText(
+  text: ReadTextPlacement,
+  value: string,
+  height: number,
+  styles: readonly ReadTextStyle[],
+): Placed | { readonly problem: string } {
   const widthFactor = text.widthFactor ?? 1;
   const { align = "left", valign = "baseline" } = text;
 
   if (align === "left" && valign === "baseline")
     return { stored: text.stored, height, widthFactor };
 
-  if (text.backward === true || text.upsideDown === true || text.alignAt === undefined)
-    return undefined;
+  if (text.backward === true || text.upsideDown === true)
+    return {
+      problem: `it is drawn ${text.backward === true ? "backward" : "upside down"}, which places its start by a rule tsdraft does not hold`,
+    };
+
+  if (text.alignAt === undefined) return { problem: "the read holds no alignment point for it" };
   const style = styleOf(styles, text.style);
 
-  if (style === undefined) return undefined;
-  const font = nearestFont(style.family ?? style.font ?? "");
+  if (style === undefined)
+    return { problem: "the file holds no such style, so tsdraft does not know its font" };
+  const named = style.family ?? style.font ?? "";
+  const font = nearestFont(named);
 
-  if (!font.exact) return undefined;
+  if (!font.exact) return { problem: `tsdraft does not measure the font ${JSON.stringify(named)}` };
+  const uncovered = `its value holds "%%" or a character the widths of ${font.font} do not cover`;
   const turn = (text.rotation * Math.PI) / 180;
   const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
 
@@ -502,7 +526,7 @@ export function placedText(
       valign: "baseline",
     });
 
-    if (unit.approximate || !(unit.advance > 0)) return undefined;
+    if (unit.approximate) return { problem: uncovered };
     const length = Math.hypot(text.alignAt[0] - text.stored[0], text.alignAt[1] - text.stored[1]);
 
     const made =
@@ -516,25 +540,33 @@ export function placedText(
       made.widthFactor > 0 &&
       Number.isFinite(made.widthFactor)
       ? made
-      : undefined;
+      : { problem: "its two points or its value give it no size" };
   }
 
   // Middle, in an SHX font, is centered both ways as middle-center is; a TrueType font's sits by its ink.
-  if (align === "middle" && !font.font.endsWith(".shx")) return undefined;
+  if (align === "middle" && !font.font.endsWith(".shx"))
+    return {
+      problem: `it is justified Middle in the TrueType font ${font.font}, which centers it on its ink, whose extent tsdraft does not measure`,
+    };
+  const laid = align === "middle" ? "center" : align;
+  const middle = align === "middle" ? "middle" : valign;
 
-  const layout =
-    align === "middle"
-      ? layoutText({
-          value,
-          height,
-          font: font.font,
-          widthFactor,
-          align: "center",
-          valign: "middle",
-        })
-      : layoutText({ value, height, font: font.font, widthFactor, align, valign });
+  const layout = layoutText({
+    value,
+    height,
+    font: font.font,
+    widthFactor,
+    align: laid,
+    valign: middle,
+  });
 
-  if (layout.approximate) return undefined;
+  if (layout.approximate)
+    return {
+      problem:
+        laid !== "left" && /^[ \u00a0]|[ \u00a0]$/.test(value)
+          ? "its value starts or ends with a space, which tsdraft does not place a centered or right-justified text by"
+          : uncovered,
+    };
   const [along, up] = [layout.end - layout.advance, layout.baseline];
 
   const stored: Point = [
@@ -544,5 +576,77 @@ export function placedText(
 
   return Number.isFinite(stored[0]) && Number.isFinite(stored[1])
     ? { stored, height, widthFactor }
-    : undefined;
+    : { problem: "its start would not be a finite point" };
+}
+
+/** What a DWG stores of a text that a change of its value works out again, and how a message names it. */
+const HELD = {
+  aligned: ["an aligned text whose height", "the height"],
+  fit: ["a fitted text whose width factor", "the width factor"],
+  start: ["a justified text whose start", "the start"],
+} as const;
+
+/** A single-line text or attribute as a change finds it: its placement and its value. */
+export type LineText = ReadTextPlacement & { readonly value: string };
+
+/**
+ * Why a DWG cannot take a change of a single-line text's or an attribute's value or height, or
+ * undefined when it can: a DWG stores where a justified text starts, which the leading CAD app
+ * draws it from, and the height of an aligned text and the width factor of a fitted one, so the
+ * copy writes them only where `placingText` works them out from the widths of the font of `FONTS`
+ * the style names. Undefined where neither the value nor the height changes. `what` names the text
+ * in the message, and `attribute` says it is an insert's attribute, which an edit erases only with
+ * it.
+ */
+export function storedStartProblem(
+  what: string,
+  attribute: boolean,
+  before: LineText,
+  after: { readonly value: string; readonly height: number },
+  styles: readonly ReadTextStyle[],
+): string | undefined {
+  if (after.value === before.value && after.height === before.height) return undefined;
+  const placed = placingText(before, after.value, after.height, styles);
+
+  if (!("problem" in placed)) return undefined;
+
+  const [whose, stores] =
+    HELD[before.align === "aligned" || before.align === "fit" ? before.align : "start"];
+
+  const style = styleOf(styles, before.style);
+
+  const named =
+    style === undefined
+      ? `the style ${JSON.stringify(before.style)}`
+      : `the style ${JSON.stringify(style.name)}, in the font ${JSON.stringify(style.family ?? style.font ?? "")}`;
+
+  const change = [
+    after.value !== before.value && "value",
+    after.height !== before.height && "height",
+  ]
+    .filter(Boolean)
+    .join(" and ");
+
+  const instead = attribute
+    ? "An edit cannot change this attribute so in a DWG: it erases an attribute only with its insert"
+    : "To change it, erase it and add a text justified left in its place, which the app draws from the point the edit gives";
+
+  return `${what}, in ${named}, is ${whose} tsdraft does not work out for its new ${change}: ${placed.problem}. A DWG stores ${stores}, which the leading CAD app draws the text by. ${instead}`;
+}
+
+/**
+ * The most characters a DWG holds in one text, as it stores them: it counts them in 16 bits, and
+ * the leading CAD app refuses a file with a text of 65,535.
+ */
+export const MOST_STORED_TEXT = 0xfffe;
+
+/** A backslash that starts a multibyte escape, `\\M+` and a digit and four hexadecimal digits. */
+const MULTIBYTE_START = /\\(?=[Mm]\+[1-5][0-9A-Fa-f]{4})/g;
+
+/**
+ * How many characters a DWG stores a text's value in: a backslash that starts a multibyte escape
+ * is stored as an escape of its own, 8 characters, so the leading CAD app does not decode it.
+ */
+export function storedLength(value: string): number {
+  return value.length + 7 * (value.match(MULTIBYTE_START)?.length ?? 0);
 }
