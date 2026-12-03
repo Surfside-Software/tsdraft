@@ -568,6 +568,16 @@ export interface ReadInsert extends ReadEntityBase {
   /** Each attribute, in the order of the file, when the read asked for geometry. */
   readonly attributes?: readonly ReadAttribute[];
   /**
+   * For an array of the block, a `MINSERT`: how many columns and rows it places, and how far apart,
+   * along the insert's own axes, turned with it. Missing for one.
+   */
+  readonly array?: {
+    readonly columns: number;
+    readonly rows: number;
+    readonly columnSpacing: number;
+    readonly rowSpacing: number;
+  };
+  /**
    * The clip of the block it places, as an xref's or a block's clip holds it: a polygon of three
    * or more points in the block's coordinates. It shows only what lies inside, or with
    * `inverted` only what lies outside.
@@ -1128,6 +1138,30 @@ export interface ReadWipeout extends ReadEntityBase {
   readonly points: readonly Point[];
 }
 
+/**
+ * A ray, from its point on through `direction` without end, or with `both` a construction line,
+ * through its point both ways. CAD programs draw one across the whole view and leave it out of
+ * the extents; tsdraft's pictures draw neither, and a check may measure to one.
+ */
+export interface ReadRay extends ReadEntityBase {
+  readonly kind: "ray";
+  readonly at: Point;
+  /** Of length 1. */
+  readonly direction: Point;
+  /** True for a construction line, which runs both ways. */
+  readonly both: boolean;
+}
+
+/**
+ * A multiline: its elements, each the line through its vertices at the element's offset, as the
+ * file places them from its vertices, their miter directions and each element's parameters.
+ */
+export interface ReadMline extends ReadEntityBase {
+  readonly kind: "mline";
+  readonly elements: readonly (readonly Point[])[];
+  readonly closed: boolean;
+}
+
 /** A point, as `PointEntity` holds it: its figure's turn counterclockwise, from 0 up to 360. */
 export interface ReadPoint extends ReadEntityBase {
   readonly kind: "point";
@@ -1240,6 +1274,8 @@ export interface ReadModelerGeometry extends ReadEntityBase {
 /** What a space or a block draws, of the kinds the writers write. */
 export type ReadEntity =
   | ReadLine
+  | ReadRay
+  | ReadMline
   | ReadPolyline
   | ReadCircle
   | ReadPoint

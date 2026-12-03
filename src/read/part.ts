@@ -559,7 +559,24 @@ class BlockBoxes {
         const box = block === undefined ? undefined : this.#ofBlock(block, depth);
 
         if (box === undefined) return undefined;
-        b.points(placed(box, block!.base, e.at, e.scale, e.rotation));
+
+        // An array reaches as far as its corner copies, each placed along the insert's own axes.
+        const turn = (e.rotation * Math.PI) / 180;
+        const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+
+        const [dx, dy] = e.array
+          ? [(e.array.columns - 1) * e.array.columnSpacing, (e.array.rows - 1) * e.array.rowSpacing]
+          : [0, 0];
+
+        for (const [x, y] of [
+          [0, 0],
+          [dx, 0],
+          [0, dy],
+          [dx, dy],
+        ] as const) {
+          const at: Point = [e.at[0] + x * cos - y * sin, e.at[1] + x * sin + y * cos];
+          b.points(placed(box, block!.base, at, e.scale, e.rotation));
+        }
 
         for (const a of e.attributes ?? [])
           b.points([a.at, a.stored], this.#reach(a, a.value.length));

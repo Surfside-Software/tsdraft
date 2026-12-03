@@ -375,12 +375,14 @@ const BLOCK_READS = new Set([
   "LEADER",
   "LINE",
   "LWPOLYLINE",
+  "MLINE",
   "MTEXT",
   "MULTILEADER",
   "OLE2FRAME",
   "PDFUNDERLAY",
   "POINT",
   "POLYLINE",
+  "RAY",
   "REGION",
   "SEQEND",
   "SOLID",
@@ -390,6 +392,7 @@ const BLOCK_READS = new Set([
   "VERTEX",
   "VIEWPORT",
   "WIPEOUT",
+  "XLINE",
 ]);
 
 /**
@@ -1577,9 +1580,6 @@ class DxfReader {
           keep = false;
         } else if (target && face === 0) {
           add(target.other, "INSERT in 3D");
-          keep = false;
-        } else if (target && ((num(r, 70) ?? 1) > 1 || (num(r, 71) ?? 1) > 1)) {
-          add(target.other, "INSERT with columns and rows");
           keep = false;
         } else if (target && brokenNumber(r)) {
           add(this.unread.malformed, "INSERT with a number that is not finite");
@@ -2973,7 +2973,18 @@ function insertOf(r: Rec, base: ReadEntityBase, face: Facing): Omit<ReadInsert, 
   const rotation = num(r, 50) ?? 0;
   const sx = num(r, 41) ?? 1;
 
+  const [columns, rows] = [
+    Math.max(1, Math.floor(num(r, 70) ?? 1)),
+    Math.max(1, Math.floor(num(r, 71) ?? 1)),
+  ];
+  // A MINSERT's columns run along its X, mirrored with it when it is seen from below.
+
+  const columnSpacing = (num(r, 44) ?? 0) * (face === -1 ? -1 : 1);
+
   return {
+    ...((columns > 1 || rows > 1) && {
+      array: { columns, rows, columnSpacing, rowSpacing: num(r, 45) ?? 0 },
+    }),
     ...base,
     kind: "insert",
     block: name(r, 2) ?? "",

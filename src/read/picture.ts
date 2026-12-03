@@ -102,6 +102,9 @@ export interface PictureDrawing {
   readonly xrefs: XrefDrawings;
 }
 
+/** The most copies a picture draws of an array of a block. */
+const ARRAY_MOST = 4096;
+
 /** What `pictureDrawing` reads beside the read. */
 export interface PictureDrawingOptions {
   /** The size in inches of each page the underlays show, by path and page, as `pdfPageSize` reads it. */
@@ -816,6 +819,15 @@ function drawingOf(
     switch (e.kind) {
       case "line":
         return [own({ kind: "line", ...pen, ...named, from: e.from, to: e.to })];
+      case "ray":
+        // A ray has no end to draw to, and the leading CAD app leaves it out of the extents.
+        count(notDrawn, e.both ? "XLINE" : "RAY");
+
+        return [];
+      case "mline":
+        return e.elements.map((points) =>
+          own({ kind: "polyline", ...pen, ...named, points, closed: e.closed }),
+        );
       case "polyline":
         return [
           own({
@@ -948,7 +960,35 @@ function drawingOf(
           rotation: e.rotation,
         };
 
-        return [insert, ...attributesOf(e.attributes, e)];
+        if (e.array === undefined) return [insert, ...attributesOf(e.attributes, e)];
+        const { columns, rows, columnSpacing, rowSpacing } = e.array;
+
+        // An array of more copies than a picture draws is drawn as none, and said.
+        // One with no column or no row places nothing.
+        if (!(columns >= 1 && rows >= 1)) return [];
+
+        if (columns * rows > ARRAY_MOST) {
+          count(notDrawn, `INSERT with more than ${ARRAY_MOST} columns and rows`);
+
+          return [];
+        }
+
+        // Each copy is placed along the insert's own axes, turned with it.
+        const turn = (e.rotation * Math.PI) / 180;
+        const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+        const copies: Entity[] = [];
+
+        for (let row = 0; row < rows; row++) {
+          for (let column = 0; column < columns; column++) {
+            const [x, y] = [column * columnSpacing, row * rowSpacing];
+            copies.push({
+              ...insert,
+              at: [e.at[0] + x * cos - y * sin, e.at[1] + x * sin + y * cos],
+            });
+          }
+        }
+
+        return copies;
       }
 
       case "dimension":

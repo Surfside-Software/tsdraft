@@ -124,7 +124,8 @@ test("a space that shows an xref no drawing is given for is not judged", () => {
     d.linearDimension([0, 0], [300, 0], [0, -36], { style: "DIMS" });
   });
 
-  assert.deepEqual(found(drawing), []);
+  assert.deepEqual(found(drawing), [["dimension-not-judged", null, undefined, undefined]]);
+  assert.match(inspectDimensions(drawing)[0]!.message, /model space were not judged: .*"BASE"/);
   assert.deepEqual(found(drawing, { xrefs: { BASE: room(() => {}) } }), [
     ["dimension-off-geometry", null, 2, "to"],
   ]);
@@ -170,7 +171,7 @@ test("an xref no drawing is given for leaves its space unjudged from inside a bl
     d.linearDimension([0, 0], [300, 0], [0, -36], { style: "DIMS" });
   });
 
-  assert.deepEqual(found(drawing), []);
+  assert.deepEqual(found(drawing), [["dimension-not-judged", null, undefined, undefined]]);
 });
 
 test("a dimension of one point may stop only the gap short, having no other to go by", () => {
@@ -280,9 +281,183 @@ test("a read of part of a file judges a dimension only well inside the part it k
 
   const only = { areas: [area] };
   const read = await readDXF(toDXF(drawing), { geometry: true, only });
-  // The column the first measures is outside the part read, so it is not judged; the second is.
+  // The column the first measures is outside the part read, so it is not judged, and that is
+  // said; the second is judged.
   assert.deepEqual(
-    inspectReadDimensions(read).map((w) => w.point),
-    ["to"],
+    inspectReadDimensions(read).map((w) => [w.rule, w.point]),
+    [
+      ["dimension-not-judged", undefined],
+      ["dimension-off-geometry", "to"],
+    ],
   );
+});
+
+/** A file tsdraft writes, with records of kinds it cannot write put at the end of its entities. */
+function spliced(drawing: Drawing, ...records: (string | number)[][]): string {
+  const dxf = toDXF(drawing);
+  const at = dxf.indexOf("0\r\nENDSEC", dxf.indexOf("ENTITIES"));
+  const groups = records.map((r) => r.join("\r\n") + "\r\n").join("");
+
+  return dxf.slice(0, at) + groups + dxf.slice(at);
+}
+
+test("a ray, an array of a block and a multiline are what a read file's dimensions may measure", async () => {
+  const drawing = room((d) => {
+    d.block("POST", { base: [0, 0] }, () => d.rect([-2, -2], 4, 4));
+    d.linearDimension([0, 0], [400, 0], [0, -36], { style: "DIMS", id: "ray" });
+    d.linearDimension([600, 300], [722, 300], [600, 264], { style: "DIMS", id: "array" });
+    d.linearDimension([906, 0], [906, 60], [940, 0], { style: "DIMS", along: "y", id: "mline" });
+    d.linearDimension([0, 144], [252, 144], [0, 180], { style: "DIMS", id: "off" });
+  });
+
+  const entity = (
+    type: string,
+    handle: string,
+    subclass: string,
+    ...groups: (string | number)[]
+  ) => [0, type, 5, handle, 330, 1, 100, "AcDbEntity", 8, 0, 100, subclass, ...groups];
+
+  const dxf = spliced(
+    drawing,
+    // A vertical ray up from (400, -500): the first dimension's `to`.
+    entity("RAY", "F001", "AcDbRay", 10, 400, 20, -500, 30, 0, 11, 0, 21, 1, 31, 0),
+    // Three columns of posts 60 apart from (600, 300): the second measures to the third, 120 on.
+    entity(
+      "INSERT",
+      "F002",
+      "AcDbBlockReference",
+      2,
+      "POST",
+      10,
+      600,
+      20,
+      300,
+      30,
+      0,
+      70,
+      3,
+      71,
+      1,
+      44,
+      60,
+      45,
+      0,
+    ),
+    // A two-element multiline from (900, 0) to (900, 60), its elements 6 either side.
+    entity(
+      "MLINE",
+      "F003",
+      "AcDbMline",
+      2,
+      "STANDARD",
+      40,
+      1,
+      70,
+      1,
+      71,
+      1,
+      72,
+      2,
+      73,
+      2,
+      10,
+      900,
+      20,
+      0,
+      30,
+      0,
+      11,
+      900,
+      21,
+      0,
+      31,
+      0,
+      12,
+      0,
+      22,
+      1,
+      32,
+      0,
+      13,
+      -1,
+      23,
+      0,
+      33,
+      0,
+      74,
+      1,
+      41,
+      6,
+      75,
+      0,
+      74,
+      1,
+      41,
+      -6,
+      75,
+      0,
+      11,
+      900,
+      21,
+      60,
+      31,
+      0,
+      12,
+      0,
+      22,
+      1,
+      32,
+      0,
+      13,
+      -1,
+      23,
+      0,
+      33,
+      0,
+      74,
+      1,
+      41,
+      6,
+      75,
+      0,
+      74,
+      1,
+      41,
+      -6,
+      75,
+      0,
+    ),
+  );
+
+  const read = await readDXF(dxf, { geometry: true });
+  const kinds = (read.model.entities ?? []).map((e) => e.kind);
+  assert.ok(kinds.includes("ray") && kinds.includes("mline"));
+  const ids = new Map((read.model.entities ?? []).map((e) => [e.handle, e]));
+  assert.deepEqual(
+    inspectReadDimensions(read).map((w) => [w.handle && ids.get(w.handle)?.kind, w.point]),
+    [["dimension", "to"]],
+  );
+});
+
+test("a sheet whose viewport sees a model space that is not judged says so; one that sees none of it does not", () => {
+  const d = createDrawing({ units: "in" });
+  d.dimensionStyle({ ...DIMS, scale: 1 });
+  d.xref("BASE", "base.dwg");
+  d.insert("BASE", [0, 0]);
+  d.rect([0, 0], 240, 144);
+  d.layout("A-101", { paper: "ARCH D" }, (sheet) => {
+    sheet.viewport([1, 1], 20, 12, { center: [192, 96], ratio: 48 });
+    d.linearDimension([7, 5], [12, 5], [7, 4.5], { style: "DIMS" });
+  });
+  d.layout("A-102", { paper: "ARCH D" }, (sheet) => {
+    sheet.viewport([1, 1], 20, 12, { center: [192, 96], ratio: 48 });
+    // On the paper, outside its viewport: judged against the paper alone.
+    d.linearDimension([2, 20], [8, 20], [2, 19], { style: "DIMS" });
+  });
+
+  assert.deepEqual(found(d.build()), [
+    ["dimension-not-judged", "A-101", undefined, undefined],
+    ["dimension-off-geometry", "A-102", 0, "from"],
+    ["dimension-off-geometry", "A-102", 0, "to"],
+  ]);
 });

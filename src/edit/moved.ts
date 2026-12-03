@@ -87,7 +87,13 @@ export const NOT_SCALED: ReadonlySet<ReadEntity["kind"]> = new Set([
 ]);
 
 /** The kinds no writer moves: their modeler data would change. */
-export const NOT_MOVED: ReadonlySet<ReadEntity["kind"]> = new Set(["3dsolid", "region", "body"]);
+export const NOT_MOVED: ReadonlySet<ReadEntity["kind"]> = new Set([
+  "3dsolid",
+  "region",
+  "body",
+  "ray",
+  "mline",
+]);
 
 /** The entity as the transform leaves it, or the entity itself for an identity. */
 export function movedEntity(e: ReadEntity, t: Applied): ReadEntity {
@@ -96,6 +102,9 @@ export function movedEntity(e: ReadEntity, t: Applied): ReadEntity {
   if (t.mirror !== undefined) return mirroredEntity(e, t);
 
   switch (e.kind) {
+    case "ray":
+    case "mline":
+      return e;
     case "line":
       return { ...e, from: t.point(e.from), to: t.point(e.to) };
     case "polyline":

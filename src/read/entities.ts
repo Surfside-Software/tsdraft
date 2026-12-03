@@ -324,6 +324,28 @@ export function readingOf(
       return spline(r, base, face);
     case "LWPOLYLINE":
       return lwpolyline(r, base, face);
+    case "RAY":
+    case "XLINE": {
+      // In the world's coordinates, with no plane of its own.
+      const [dx, dy] = point(r, 11);
+      const dz = num(r, 31) ?? 0;
+      const length = Math.hypot(dx, dy);
+
+      if (dz !== 0 || !(length > 0)) return { other: `${r.type} in 3D` };
+
+      return {
+        entity: {
+          ...base,
+          kind: "ray",
+          at: point(r, 10),
+          direction: [dx / length, dy / length],
+          both: r.type === "XLINE",
+        },
+      };
+    }
+
+    case "MLINE":
+      return mline(r, base, face);
     case "TEXT": {
       if (face === 0) return { other: "TEXT in 3D" };
       const value = textTwice(first(r, 1) ?? "");
@@ -1019,6 +1041,85 @@ export function imageInWorld(image: ReadImage, path: string | undefined): void {
 
     return [at[0] + s * u[0] + t * v[0], at[1] + s * u[1] + t * v[1]];
   });
+}
+
+/**
+ * A multiline's elements. Each vertex, group 11, is followed by its segment's direction, 12, its
+ * miter's, 13, and for each element a count of parameters, 74, and the parameters, 41: the first
+ * is how far along the miter from the vertex the element passes. Area fill parameters, 75 and 42,
+ * are passed over.
+ */
+function mline(r: Rec, base: ReadEntityBase, face: Facing): Reading {
+  // Its points are in the world's coordinates, whichever way its plane faces.
+  if (face === 0) return { other: "MLINE in 3D" };
+  const count = num(r, 73) ?? 0;
+  const elements: Point[][] = Array.from({ length: Math.min(count, 64) }, () => []);
+  let vertex: Point | undefined;
+  let along: Point = [0, 0];
+  let miter: Point = [0, 0];
+  let element = 0;
+  let expecting = 0;
+  let params: number[] = [];
+  let vertices = 0;
+
+  let broken = false;
+
+  /** Places the element's start at this vertex: its offset along the miter, then along the segment. */
+  const place = (): void => {
+    if (vertex !== undefined && element < elements.length && params.length > 0) {
+      const [offset, start = 0] = params;
+
+      // A start past a vertex other than the first breaks the element there.
+      if (start !== 0 && vertices > 1) broken = true;
+      elements[element]!.push([
+        vertex[0] + miter[0] * offset! + along[0] * start,
+        vertex[1] + miter[1] * offset! + along[1] * start,
+      ]);
+    }
+
+    element++;
+    params = [];
+  };
+
+  for (let i = 0; i < r.codes.length; i++) {
+    const code = r.codes[i];
+    const value = Number(r.values[i]);
+
+    if (code === 11) {
+      vertex = [value, Number(r.values[i + 1])];
+      element = 0;
+      vertices++;
+    } else if (code === 12) {
+      along = [value, Number(r.values[i + 1])];
+    } else if (code === 13) {
+      miter = [value, Number(r.values[i + 1])];
+    } else if (code === 74 && vertex !== undefined) {
+      // Past the offset and the start, the parameters break the element, which is not read.
+      if (value > 2) return { other: "MLINE with breaks" };
+      expecting = value;
+      params = [];
+
+      if (value === 0) place();
+    } else if (code === 41 && vertex !== undefined && expecting > 0) {
+      params.push(value);
+
+      if (params.length === expecting) {
+        place();
+        expecting = 0;
+      }
+    }
+  }
+
+  if (broken) return { other: "MLINE with breaks" };
+
+  return {
+    entity: {
+      ...base,
+      kind: "mline",
+      elements: elements.filter((e) => e.length > 1),
+      closed: ((num(r, 71) ?? 0) & 2) !== 0,
+    },
+  };
 }
 
 function lwpolyline(r: Rec, base: ReadEntityBase, face: Facing): Reading {
@@ -1804,7 +1905,10 @@ export function costOf(e: ReadEntity): number {
 
   switch (e.kind) {
     case "line":
+    case "ray":
       return own + 2;
+    case "mline":
+      return own + e.elements.reduce((sum, points) => sum + points.length, 0);
     case "point":
     case "circle":
     case "arc":
@@ -1862,7 +1966,8 @@ export function costOf(e: ReadEntity): number {
     case "leader":
       return own + e.points.length + chars(e.style) + chars(e.note);
     case "insert": {
-      let more = 2 + chars(e.block);
+      // An array is drawn once for each of its copies.
+      let more = 2 + chars(e.block) + (e.array ? e.array.columns * e.array.rows : 0);
 
       for (const tag in e.tags) more += 1 + chars(tag);
 

@@ -125,12 +125,18 @@ leader:
   a `Polyline` holds them, and `linetypeGeneration` when its pattern runs on past its vertices.
   A 2D polyline's vertex with no width of its own has the polyline's, and `heavy` says the
   file holds it as a 2D polyline with its vertices.
+- `ray`: a ray, from its point `at` on through its `direction`, or with `both` a construction
+  line, an `XLINE`, through it both ways. Its picture draws nothing for it, as the leading CAD app
+  leaves one out of the extents, and counts it in the notes.
+- `mline`: a multiline, as its `elements`, each the line through its vertices at that element's
+  offset, which the file stores beside each vertex; its picture draws each as a polyline.
 - `text`: a text of one line, with its `value`.
 - `insert`: its block, by name and by the handle of its record in `blockHandle`, its point,
   scale and rotation, `tags`, and with `geometry` its `attributes`: each a text with its `tag`
   and its `value` where the file places it, and `invisible` for one that does not show. An
   attribute of paragraph text has its `paragraph` too, below, and its `value` is the paragraph's.
-  An insert with columns and rows is counted under `other`.
+  An insert with columns and rows, a `MINSERT`, has `array`: its `columns` and `rows` and how far
+  apart they are along the insert's own axes, and its picture draws each copy, up to 4,096.
 - `mtext`: a paragraph text with its point, height, width, attachment, rotation, from its
   direction or else from group 50 in degrees, style,
   value, its formatting codes kept, `lineSpacing`, its line spacing factor, 1 where the file

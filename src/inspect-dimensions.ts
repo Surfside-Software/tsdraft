@@ -28,7 +28,7 @@ import { grid, type Box, type InspectOptions } from "./inspect.ts";
 import { validViewportView, type ViewportView } from "./layouts.ts";
 import { layerKey } from "./layers.ts";
 import { paperInfo } from "./papers.ts";
-import type { DrawingRead, ReadBlock, ReadEntity } from "./read/model.ts";
+import type { DrawingRead, ReadBlock, ReadEntity, ReadViewport } from "./read/model.ts";
 import { pictureDrawing, type UnderlayPageSizes, type XrefReads } from "./read/picture.ts";
 import { READ_PAPER, type ReadPaperLayout } from "./picture-marks.ts";
 import { shown, viewportProblem } from "./rules.ts";
@@ -36,7 +36,10 @@ import { filled } from "./shape.ts";
 import { visibility } from "./svg.ts";
 
 /** The checks `inspectDimensions` makes. `dimension-check-capped` says that it stopped short. */
-export type DimensionRule = "dimension-off-geometry" | "dimension-check-capped";
+export type DimensionRule =
+  | "dimension-off-geometry"
+  | "dimension-check-capped"
+  | "dimension-not-judged";
 
 /** A warning about a dimension as it plots. */
 export interface DimensionWarning {
@@ -246,13 +249,15 @@ export function inspectDimensionsWithin(
    * place, on a layer that is not frozen: found once, in one pass over the blocks and a list of
    * the blocks that place each.
    */
-  let blindBlocks: Set<string> | undefined;
+  /** The xref each blind block places, by the block's key. */
+  let blindBlocks: Map<string, string> | undefined;
 
-  const blind = (name: string): boolean => {
-    if (missing(name)) return true;
+  /** The xref with no drawing given that a block or an xref places, if it places one. */
+  const blind = (name: string, given: string): string | undefined => {
+    if (missing(name)) return given;
 
     if (blindBlocks === undefined) {
-      blindBlocks = new Set();
+      blindBlocks = new Map();
       const placedBy = new Map<string, string[]>();
       const found: string[] = [];
 
@@ -272,7 +277,7 @@ export function inspectDimensionsWithin(
 
           if (missing(k)) {
             if (!blindBlocks.has(own)) found.push(own);
-            blindBlocks.add(own);
+            blindBlocks.set(own, inner);
           } else {
             const by = placedBy.get(k);
 
@@ -284,15 +289,18 @@ export function inspectDimensionsWithin(
 
       // Each block that places a blind one is blind too, however deep.
       while (found.length > 0) {
-        for (const by of placedBy.get(found.pop()!) ?? []) {
+        const key = found.pop()!;
+        const xref = blindBlocks.get(key)!;
+
+        for (const by of placedBy.get(key) ?? []) {
           if (blindBlocks.has(by)) continue;
-          blindBlocks.add(by);
+          blindBlocks.set(by, xref);
           found.push(by);
         }
       }
     }
 
-    return blindBlocks.has(name);
+    return blindBlocks.get(name);
   };
 
   /**
@@ -371,6 +379,9 @@ export function inspectDimensionsWithin(
    * Walks what a space draws, and finds how far each query's point is from what it may measure.
    * False when the walk was cut short.
    */
+  /** The xref the last space walked shows with no drawing given, which left it unjudged. */
+  let blindedBy: string | undefined;
+
   const settle = (
     entities: readonly Entity[],
     queries: readonly Query[],
@@ -463,8 +474,11 @@ export function inspectDimensionsWithin(
       const named: unknown = entity.block;
 
       // An xref drawn from no drawing given hides what it would show, here or in a block.
-      if (isString(named) && blind(key(named))) {
+      const missingXref = isString(named) ? blind(key(named), named) : undefined;
+
+      if (missingXref !== undefined) {
         for (const q of queries) q.owner.gap = 0;
+        blindedBy = missingXref;
 
         return true;
       }
@@ -552,6 +566,8 @@ export function inspectDimensionsWithin(
       }
     }
 
+    let seesModel = false;
+
     for (const j of judged) {
       for (const owner of j.points) {
         const query = queryOf(owner);
@@ -567,6 +583,7 @@ export function inspectDimensionsWithin(
           const shown = at && clipped(query, view);
 
           if (at && shown) {
+            seesModel = true;
             modelQueries.push({
               at,
               a: toModel(view, shown.a, true)!,
@@ -582,7 +599,7 @@ export function inspectDimensionsWithin(
       }
     }
 
-    return [{ layout, judged, paper }];
+    return [{ layout, judged, paper, seesModel }];
   });
 
   const modelDone =
@@ -635,15 +652,41 @@ export function inspectDimensionsWithin(
     }
   };
 
-  if (modelDone) warn(model, drawing.entities);
+  /** Says that a space's dimensions were not judged, and why, once for the space. */
+  const notJudged = (judged: readonly Judged[], where: string, layout?: string): void => {
+    if (blindedBy === undefined || judged.length === 0) return;
+    out.push({
+      rule: "dimension-not-judged",
+      severity: "warning",
+      message: `The dimensions of ${where} were not judged: it shows the xref ${shown(blindedBy)}, which no drawing is given for, so what they measure cannot be seen. Give its drawing in the xrefs option to judge them`,
+      ...(layout !== undefined && { layout }),
+    });
+    blindedBy = undefined;
+  };
 
-  for (const { layout, judged, paper } of sheets) {
+  /** The xref that left model space unjudged, which a sheet's viewports show it through. */
+  const modelBlindedBy = blindedBy;
+
+  if (modelDone) {
+    notJudged(model, "model space");
+    warn(model, drawing.entities);
+  }
+
+  blindedBy = undefined;
+
+  for (const { layout, judged, paper, seesModel } of sheets) {
     if (capped) break;
     const name = isString(layout.name) ? layout.name : "";
 
+    // A sheet's dimensions measure model space through its viewports, which was not judged.
+    if (modelDone && seesModel && modelBlindedBy !== undefined) blindedBy = modelBlindedBy;
+
     if (settle(layout.entities, paper, `layout ${shown(name)}`) && modelDone) {
+      notJudged(judged, `layout ${shown(name)}`, name);
       warn(judged, layout.entities, name);
     }
+
+    blindedBy = undefined;
   }
 
   if (capped) {
@@ -1516,8 +1559,116 @@ export function inspectReadDimensions(
 
   // An underlay of a page whose size is not given, or what came past the read's limit, may be
   // under any point: the read judges nothing.
-  if (Object.keys(picture.notes.notDrawn).some((kind) => UNPLACED.test(kind))) return [];
+  /** How many dimensions a space's list holds that the call would judge. */
+  const toJudge = (list: readonly ReadEntity[] | undefined): number =>
+    (list ?? []).filter(
+      (e) => isReadDimension(e) && (!options.handles || options.handles.has(e.handle ?? "")),
+    ).length;
+
+  const notJudged: ReadDimensionWarning[] = [];
+
+  /** Says that a space's dimensions were not judged, and why, when it holds any to judge. */
+  const say = (count: number, where: string, why: string, layout?: string): void => {
+    if (count === 0) return;
+    notJudged.push({
+      rule: "dimension-not-judged",
+      severity: "warning",
+      message: `The ${count === 1 ? "dimension" : `${count} dimensions`} of ${where} ${count === 1 ? "was" : "were"} not judged: ${why}`,
+      ...(layout !== undefined && { layout }),
+    });
+  };
+
+  const unplaced = Object.keys(picture.notes.notDrawn).find((kind) => UNPLACED.test(kind));
+
+  if (unplaced !== undefined) {
+    const why =
+      unplaced === "past the limit"
+        ? "the read stopped at its limit, so what they measure may be among what it left out"
+        : `the file's picture leaves out ${unplaced}, which may be under any of them`;
+
+    say(toJudge(read.model.entities), "model space", why);
+    read.layouts.forEach((l) => say(toJudge(l.entities), `layout ${shown(l.name)}`, why, l.name));
+
+    return notJudged;
+  }
+
   const blinded = blindSpaces(read, options.xrefs);
+
+  // Rays reach past every point a dimension of the read holds, at any scale.
+  let span = RAY_LENGTH;
+
+  for (const list of [read.model.entities, ...read.layouts.map((l) => l.entities)]) {
+    for (const e of list ?? []) {
+      for (const p of isReadDimension(e) ? readMeasured(e) : []) {
+        span = Math.max(span, 4 * Math.hypot(p[0], p[1]));
+      }
+    }
+  }
+
+  // And past what each viewport shows of model space, where a sheet's dimensions measure.
+  for (const layout of read.layouts) {
+    for (const v of layout.viewports) {
+      const reach = Math.hypot(v.viewCenter[0], v.viewCenter[1]) + Math.abs(v.viewHeight) * 4;
+
+      if (Number.isFinite(reach)) span = Math.max(span, 4 * reach);
+    }
+  }
+
+  // A ray in a block is drawn in the block's units, which an insert may shrink: it reaches as far
+  // again as the smallest scale an insert of the file takes, twice over for a block in a block.
+  let least = 1;
+
+  for (const list of [
+    read.model.entities,
+    ...read.layouts.map((l) => l.entities),
+    ...read.blocks.map((b) => b.entities),
+  ]) {
+    for (const e of list ?? []) {
+      if (e.kind !== "insert") continue;
+
+      for (const v of e.scale) if (Math.abs(v) > 0) least = Math.min(least, Math.abs(v));
+    }
+  }
+
+  const blockSpan = span * Math.min(1e6, 1 / (least * least));
+
+  if (blinded.model !== undefined) {
+    say(toJudge(read.model.entities), "model space", blinded.model);
+  }
+
+  /** Whether every point a sheet's dimension measures is outside each of its viewports. */
+  const onPaper = (e: ReadEntity, viewports: readonly ReadViewport[]): boolean =>
+    readMeasured(e).every((p) =>
+      viewports.every(
+        (v) =>
+          Math.abs(p[0] - v.center[0]) > v.width / 2 || Math.abs(p[1] - v.center[1]) > v.height / 2,
+      ),
+    );
+
+  read.layouts.forEach((l, i) => {
+    const own = blinded.layouts.get(i);
+    const name = `layout ${shown(l.name)}`;
+
+    if (own !== undefined) say(toJudge(l.entities), name, own, l.name);
+    else if (blinded.model !== undefined) {
+      // A sheet's dimension that measures only the paper is judged still.
+      const through = (l.entities ?? []).filter(
+        (e) =>
+          isReadDimension(e) &&
+          (!options.handles || options.handles.has(e.handle ?? "")) &&
+          !onPaper(e, l.viewports),
+      ).length;
+
+      say(
+        through,
+        name,
+        "it measures through its viewports model space, which was not judged",
+        l.name,
+      );
+    }
+  });
+
+  let outside = 0;
   const blocks = new Map(read.blocks.map((b) => [b.name, b]));
   const styles = new Map(read.dimensionStyles.map((s) => [s.name.toUpperCase(), s]));
   const made: DimensionStyle[] = [];
@@ -1607,19 +1758,30 @@ export function inspectReadDimensions(
     drawn: readonly Entity[],
     sources: readonly { readonly index: number }[] | undefined,
     model = false,
+    judgeIf: (e: ReadEntity) => boolean = () => true,
   ): Entity[] => {
     const judged: Entity[] = [];
     const named: (string | undefined)[] = [];
 
     for (const e of list ?? []) {
-      if (!isReadDimension(e) || (options.handles && !options.handles.has(e.handle ?? ""))) {
+      if (
+        !isReadDimension(e) ||
+        (options.handles && !options.handles.has(e.handle ?? "")) ||
+        !judgeIf(e)
+      ) {
         continue;
       }
 
       const dimension = asDimension(e, (height) => styleAt(height), heightOf);
 
       // A read of part of the file holds what it measures only well inside the part it kept.
-      if (!dimension || (model && !inKept(e, heightOf(e)))) continue;
+      if (!dimension) continue;
+
+      if (model && !inKept(e, heightOf(e))) {
+        outside++;
+        continue;
+      }
+
       judged.push(dimension);
       named.push(e.handle);
     }
@@ -1639,16 +1801,21 @@ export function inspectReadDimensions(
 
   const d = picture.drawing;
 
-  const entities = blinded.model
-    ? d.entities
-    : space(read.model.entities, d.entities, picture.sources.model, true);
+  const entities = withRays(
+    blinded.model
+      ? d.entities
+      : space(read.model.entities, d.entities, picture.sources.model, true),
+    read.model.entities,
+    span,
+  );
 
   // A space not judged holds no dimension to judge, and lists none.
   if (blinded.model) handles.push(entities.map(() => undefined));
 
   const layouts = (d.layouts ?? []).map((l, i) => {
-    // A dimension on a sheet measures model space through its viewports too.
-    const blind = blinded.model || blinded.layouts.has(i);
+    // A sheet not judged for what it holds judges none; one whose model space is not judged
+    // judges what measures its paper alone.
+    const blind = blinded.layouts.has(i);
 
     const kept = blind
       ? l.entities.filter((_, k) => {
@@ -1657,15 +1824,29 @@ export function inspectReadDimensions(
 
           return source === undefined || !isReadDimension(source);
         })
-      : space(read.layouts[i]?.entities, l.entities, picture.sources.layouts[i]);
+      : space(
+          read.layouts[i]?.entities,
+          l.entities,
+          picture.sources.layouts[i],
+          false,
+          blinded.model === undefined ? undefined : (e) => onPaper(e, read.layouts[i]!.viewports),
+        );
 
     if (blind) handles.push(kept.map(() => undefined));
 
-    return { ...l, entities: kept };
+    return { ...l, entities: withRays(kept, read.layouts[i]?.entities, span) };
   });
+
+  // The picture's blocks start with the read's, in its order: each holds its rays too.
+  const blocksWithRays = d.blocks?.map((b, i) =>
+    i < read.blocks.length
+      ? { ...b, entities: withRays(b.entities, read.blocks[i]!.entities, blockSpan) }
+      : b,
+  );
 
   const drawing: Drawing = {
     ...d,
+    ...(blocksWithRays !== undefined && { blocks: blocksWithRays }),
     dimensionStyles: [...(d.dimensionStyles ?? []), ...made],
     entities,
     layouts,
@@ -1673,8 +1854,14 @@ export function inspectReadDimensions(
 
   const layoutIndex = new Map(layouts.map((l, i) => [l.name, i + 1]));
 
-  return inspectDimensions(drawing, {
-    xrefs: withoutDimensions(picture.xrefs, options.xrefs, picture.handles),
+  say(
+    outside,
+    "model space",
+    `what their points may stop short of, up to ${REACH} text heights, is not all in the part of the file read`,
+  );
+
+  const judged = inspectDimensions(drawing, {
+    xrefs: withoutDimensions(picture.xrefs, options.xrefs, picture.handles, span, blockSpan),
     ...(options.drawNoPlot !== undefined && { drawNoPlot: options.drawNoPlot }),
   }).map((w) => {
     const handle =
@@ -1691,10 +1878,13 @@ export function inspectReadDimensions(
       message: w.message.replace(`#${w.entity}`, `with handle ${handle}`),
     };
   });
+
+  return [...notJudged, ...judged];
 }
 
 /** What a picture leaves out that may be under any point: it holds no place to tell. */
-const UNPLACED = /^an underlay whose page's size is not given|past the limit/;
+const UNPLACED =
+  /^an underlay whose page's size is not given|past the limit|INSERT with more than \d+ columns and rows/;
 
 /**
  * The kinds the read keeps no place for that a dimension may measure in the plane drawn: a wall
@@ -1704,17 +1894,12 @@ const UNPLACED = /^an underlay whose page's size is not given|past the limit/;
  */
 const MEASURED_UNREAD = /^(MLINE|RAY|XLINE|INSERT with columns and rows|AEC|ACAD_PROXY)|PROXY/i;
 
-/** Whether a read's count of what it does not read holds a kind a dimension may measure. */
-function measuresUnread(other: Readonly<Record<string, number>> | undefined): boolean {
-  return Object.entries(other ?? {}).some(
-    ([kind, count]) => count > 0 && !/ in 3D$/.test(kind) && MEASURED_UNREAD.test(kind),
-  );
-}
-
 /** The spaces of a read whose dimensions are not judged: model space, and layouts by index. */
 interface BlindSpaces {
-  readonly model: boolean;
-  readonly layouts: ReadonlySet<number>;
+  /** Why model space is not judged, when it is not. */
+  readonly model?: string;
+  /** Why each layout not judged is not, by its index. */
+  readonly layouts: ReadonlyMap<number, string>;
 }
 
 /**
@@ -1725,20 +1910,24 @@ interface BlindSpaces {
 function blindSpaces(
   read: DrawingRead,
   xrefs: XrefReads | undefined,
-  known: WeakMap<DrawingRead, boolean> = new WeakMap(),
+  known: WeakMap<DrawingRead, string | null> = new WeakMap(),
 ): BlindSpaces {
-  const blind = new Set<string>();
+  /** Why each blind block or xref is blind, by its key. */
+  const blind = new Map<string, string>();
   const placedBy = new Map<string, string[]>();
   const found: string[] = [];
 
-  const note = (name: string): void => {
-    if (blind.has(name)) return;
-    blind.add(name);
-    found.push(name);
+  const note = (key: string, why: string): void => {
+    if (blind.has(key)) return;
+    blind.set(key, why);
+    found.push(key);
   };
 
   for (const block of read.blocks) {
-    if (measuresUnread(block.other)) note(layerKey(block.name));
+    const kinds = unreadKinds(block.other);
+
+    if (kinds !== undefined)
+      note(layerKey(block.name), `the block ${shown(block.name)} holds ${kinds}`);
 
     for (const e of block.entities) {
       if (e.kind !== "insert") continue;
@@ -1753,33 +1942,62 @@ function blindSpaces(
   // read is judged once, and one being judged counts as not blind, which ends a cycle.
   for (const [name, given] of Object.entries(xrefs ?? {})) {
     const xref = "read" in given ? given.read : given;
-    let xrefBlind = known.get(xref);
+    let why = known.get(xref);
 
-    if (xrefBlind === undefined) {
-      known.set(xref, false);
-      xrefBlind = blindSpaces(xref, "read" in given ? given.xrefs : undefined, known).model;
-      known.set(xref, xrefBlind);
+    if (why === undefined) {
+      known.set(xref, null);
+      why = blindSpaces(xref, "read" in given ? given.xrefs : undefined, known).model ?? null;
+      known.set(xref, why);
     }
 
-    if (xrefBlind) note(layerKey(name));
+    if (why !== null) note(layerKey(name), `the xref ${shown(name)}: ${why}`);
   }
 
-  // A block that places a blind one is blind too.
-  while (found.length > 0) for (const by of placedBy.get(found.pop()!) ?? []) note(by);
+  // A block that places a blind one is blind too, for the same reason.
+  while (found.length > 0) {
+    const key = found.pop()!;
 
-  const blindIn = (
+    for (const by of placedBy.get(key) ?? []) note(by, blind.get(key)!);
+  }
+
+  const whyIn = (
     other: Readonly<Record<string, number>> | undefined,
     list: readonly ReadEntity[] | undefined,
-  ): boolean =>
-    measuresUnread(other) ||
-    (list ?? []).some((e) => e.kind === "insert" && blind.has(layerKey(e.block)));
+  ): string | undefined => {
+    const kinds = unreadKinds(other);
 
-  const layouts = new Set<number>();
+    if (kinds !== undefined) return `it holds ${kinds}`;
+
+    for (const e of list ?? []) {
+      const why = e.kind === "insert" ? blind.get(layerKey(e.block)) : undefined;
+
+      if (why !== undefined) return `it places ${why}`;
+    }
+
+    return undefined;
+  };
+
+  const layouts = new Map<number, string>();
   read.layouts.forEach((l, i) => {
-    if (blindIn(l.other, l.entities)) layouts.add(i);
+    const why = whyIn(l.other, l.entities);
+
+    if (why !== undefined) layouts.set(i, why);
   });
 
-  return { model: blindIn(read.model.other, read.model.entities), layouts };
+  const model = whyIn(read.model.other, read.model.entities);
+
+  return { ...(model !== undefined && { model }), layouts };
+}
+
+/** The kinds a dimension may measure in a count of what a read does not read, in words. */
+function unreadKinds(other: Readonly<Record<string, number>> | undefined): string | undefined {
+  const kinds = Object.entries(other ?? {}).filter(
+    ([kind, count]) => count > 0 && !/ in 3D$/.test(kind) && MEASURED_UNREAD.test(kind),
+  );
+
+  if (kinds.length === 0) return undefined;
+
+  return `${kinds.map(([kind, count]) => `${count} ${kind}`).join(", ")}, which tsdraft reads no place for and a dimension may measure`;
 }
 
 /** The points a read dimension measures. */
@@ -1824,6 +2042,43 @@ function meeting(
   return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
 }
 
+/**
+ * The least a ray or a construction line is drawn for the check, each way it runs, past twice
+ * how far its point is from the origin; a read's rays reach past every point its dimensions hold.
+ */
+const RAY_LENGTH = 1e8;
+
+/**
+ * A space's or a block's entities with a line for each ray and construction line the read holds
+ * there, which the picture leaves out: what a dimension measures may be one. They come last, so
+ * no entity's index changes.
+ */
+function withRays(
+  entities: readonly Entity[],
+  read: readonly ReadEntity[] | undefined,
+  span = RAY_LENGTH,
+): Entity[] {
+  const rays = (read ?? []).flatMap((e): Entity[] => {
+    if (e.kind !== "ray") return [];
+    const [x, y] = e.at;
+    const [dx, dy] = e.direction;
+    // Far enough past every point a dimension measures, wherever the ray starts.
+    const length = span + 2 * Math.hypot(x, y);
+    const back = e.both ? length : 0;
+
+    return [
+      {
+        kind: "line",
+        layer: e.layer,
+        from: [x - dx * back, y - dy * back],
+        to: [x + dx * length, y + dy * length],
+      },
+    ];
+  });
+
+  return rays.length === 0 ? [...entities] : [...entities, ...rays];
+}
+
 /** The most items of a dimension's picture read for its text. */
 const PICTURE_ITEMS = 64;
 
@@ -1856,6 +2111,8 @@ function withoutDimensions(
   drawings: XrefDrawings,
   reads: XrefReads | undefined,
   handles: WeakMap<object, string>,
+  span: number,
+  blockSpan: number,
   done: WeakMap<object, XrefDrawings> = new WeakMap(),
 ): XrefDrawings {
   // Drawings many attachments share are filtered once.
@@ -1881,18 +2138,35 @@ function withoutDimensions(
 
     const drawing = "drawing" in given ? given.drawing : given;
 
+    // An xref's rays are what a dimension may measure too, as the host's are.
     const kept: Drawing = {
       ...drawing,
-      entities: drawing.entities.filter((e) => {
-        const handle = handles.get(e);
+      entities: withRays(
+        drawing.entities.filter((e) => {
+          const handle = handles.get(e);
 
-        return handle === undefined || !dimensionHandles.has(handle);
-      }),
+          return handle === undefined || !dimensionHandles.has(handle);
+        }),
+        read?.model.entities,
+        span,
+      ),
+      ...(drawing.blocks !== undefined &&
+        read !== undefined && {
+          blocks: drawing.blocks.map((b, i) =>
+            i < read.blocks.length
+              ? { ...b, entities: withRays(b.entities, read.blocks[i]!.entities, blockSpan) }
+              : b,
+          ),
+        }),
     };
 
     out[name] =
       "drawing" in given && given.xrefs !== undefined
-        ? { ...given, drawing: kept, xrefs: withoutDimensions(given.xrefs, inner, handles, done) }
+        ? {
+            ...given,
+            drawing: kept,
+            xrefs: withoutDimensions(given.xrefs, inner, handles, span, blockSpan, done),
+          }
         : "drawing" in given
           ? { ...given, drawing: kept }
           : kept;

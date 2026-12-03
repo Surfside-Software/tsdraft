@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A read keeps a `RAY` and an `XLINE` as a `ray`, a `MLINE` as an `mline` with its elements, and a
+  `MINSERT` as an `insert` with its `array`. The picture draws a multiline's elements and each
+  copy of an array, and leaves a ray out as the leading CAD app leaves it out of the extents. A
+  dimension may measure each of them. A space whose dimensions the check does not judge says so
+  and why, with one `dimension-not-judged` warning.
 - `inspectReadDimensions(read, { handles })` judges the dimensions of a read file, by handle, with
   each one's text height from its picture's text, so an annotative or rescaled style is judged at
   the size it plots. The render of an edit file now warns of a dimension the edit adds or moves

@@ -586,7 +586,7 @@ the text runs past. A drawing loaded with a copy of tsdraft from before `inspect
 such warnings.
 
 Then come the warnings of `inspectDimensions`, about what a dimension measures: a rule of
-`dimension-off-geometry` or `dimension-check-capped`, which
+`dimension-off-geometry`, `dimension-check-capped` or `dimension-not-judged`, which
 [Dimensions](dimensions.md#a-dimension-that-measures-blank-paper) describes. They never change the
 exit code, and `drawing.counts.warnings` counts them. `entity` is the dimension's index in its
 space, with its `kind`, `layer`, `id` and `call`, `point` the field whose point missed, `at`

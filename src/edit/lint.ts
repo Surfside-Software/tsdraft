@@ -240,7 +240,7 @@ function missingWhy(read: DrawingRead): string {
   if (read.only !== undefined || left)
     return ", or the read leaves it out: name the layout that shows it, or its area, in the edit's only";
 
-  // The readers count an insert in rows and columns and do not read it.
+  // A DWG's reader counts an insert in rows and columns and does not read it.
   if (counts.some((c) => (c?.["INSERT with columns and rows"] ?? 0) > 0))
     return ", or it is an insert in rows and columns, which the read counts and does not read, so no edit reaches it";
 
@@ -492,6 +492,12 @@ export function handleProblem(
 
   if (s.kind === "move" || s.kind === "copy") {
     const t = applied(s.transform);
+
+    if (t.scale !== 1 && e.kind === "insert" && e.array !== undefined)
+      return error(
+        "edit-transform",
+        `${h} is an insert in rows and columns: a scale would leave the spaces between them as they are, so it is refused`,
+      );
 
     if (t.scale !== 1 && NOT_SCALED.has(e.kind))
       return error(

@@ -405,6 +405,10 @@ export function notMirrored(read: DrawingRead, e: ReadEntity): string | undefine
 
   if (e.kind === "text") return textRefused(e);
 
+  if (e.kind === "insert" && e.array !== undefined) {
+    return "an insert in rows and columns, which this version of tsdraft does not mirror";
+  }
+
   if (e.kind === "insert") {
     const key = layerKey(e.block);
 
