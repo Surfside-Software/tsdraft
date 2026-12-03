@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `inspectReadDimensions(read, { handles })` judges the dimensions of a read file, by handle, with
+  each one's text height from its picture's text, so an annotative or rescaled style is judged at
+  the size it plots. The render of an edit file now warns of a dimension the edit adds or moves
+  that measures blank paper, and never of the file's own, since a firm's drawing keeps its
+  template's sample dimensions, which measure nothing. A dimension may measure geometry on a layer
+  that does not plot, such as a construction line, and a point just past the end of a line along
+  its extension line, between it and the dimension line, measures that line.
+  A space holding what the reader keeps no place for and a dimension may measure, such as an
+  MLINE, a RAY or a proxy object, judges none of its dimensions.
 - `inspectDimensions(drawing)` warns of a dimension that measures blank paper: a point it
   measures that lands on nothing drawn, as when a number missed the wall it was meant to
   measure. `dimension-off-geometry` names the field that missed in `point`, where it is in `at`,

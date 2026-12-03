@@ -203,3 +203,43 @@ test("render --dxf of an edit file writes no DXF, leaves the source as it was, a
     assert.match(state.outputs.dxfError ?? "", /Only a drawing file/);
     assert.deepEqual(readFileSync(source), before);
   }));
+
+test("render warns of a dimension an edit adds that measures blank paper, and never of the file's own", () =>
+  inScratch(async (dir) => {
+    const d = createDrawing({ units: "ft" });
+    d.dimensionStyle({
+      name: "DIMS",
+      textHeight: 0.125,
+      arrowSize: 0.125,
+      extensionOffset: 0.0625,
+      extensionBeyond: 0.125,
+      textGap: 0.0625,
+      precision: 0,
+      arrowhead: "architectural-tick",
+    });
+    d.rect([0, 0], 100, 60);
+    // The firm's own, measuring nothing, as a template's sample does.
+    d.linearDimension([200, 0], [230, 0], [200, -5], { style: "DIMS" });
+    const bytes = new TextEncoder().encode(toDXF(d.build()));
+    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    const file = join(dir, "rev-1.edit.ts");
+    writeFileSync(
+      file,
+      editFile(
+        sha,
+        `e.model((d) => {`,
+        `  d.linearDimension([0, 60], [100, 60], [0, 70], { style: "DIMS" });`,
+        `  d.linearDimension([0, 0], [112, 0], [0, -10], { style: "DIMS" });`,
+        `});`,
+      ),
+    );
+    const { status, state } = render(file, dir);
+    assert.equal(status, 0, JSON.stringify(state.error ?? state.diagnostics));
+    const warned = state.diagnostics.filter((w) => w.rule === "dimension-off-geometry");
+    assert.deepEqual(
+      warned.map((w) => [w.point, w.at]),
+      [["to", [112, 0]]],
+    );
+    assert.ok(warned[0]!.handle);
+  }));

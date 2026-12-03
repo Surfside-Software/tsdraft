@@ -9,6 +9,8 @@ import {
   referencedByKey,
   type Matrix,
   type Placement,
+  type XrefDrawing,
+  type XrefDrawings,
 } from "./blocks.ts";
 import { callOf, type CallSite } from "./callsite.ts";
 import { ellipsePoint, fitSpline, splinePolyline } from "./curves.ts";
@@ -19,12 +21,16 @@ import {
   isRadial,
   type Dimension,
 } from "./dimensions.ts";
-import type { Drawing, Entity, Insert, Point } from "./drawing.ts";
+import type { DimensionStyle, Drawing, Entity, Insert, Layout, Point } from "./drawing.ts";
 import { written } from "./format.ts";
 import { isNumber, isObjectOrArray, isString } from "./guards.ts";
 import { grid, type Box, type InspectOptions } from "./inspect.ts";
 import { validViewportView, type ViewportView } from "./layouts.ts";
+import { layerKey } from "./layers.ts";
 import { paperInfo } from "./papers.ts";
+import type { DrawingRead, ReadBlock, ReadEntity } from "./read/model.ts";
+import { pictureDrawing, type UnderlayPageSizes, type XrefReads } from "./read/picture.ts";
+import { READ_PAPER, type ReadPaperLayout } from "./picture-marks.ts";
 import { shown, viewportProblem } from "./rules.ts";
 import { filled } from "./shape.ts";
 import { visibility } from "./svg.ts";
@@ -110,6 +116,8 @@ interface Measured {
   readonly at: Point;
   /** The ways its extension line runs from it, as `ray` gives: each of length 1, or 0. */
   readonly back: Point;
+  /** From the point to the dimension line, along its extension line: 0 for a point on it. */
+  readonly toLine: Point;
   readonly ahead: Point;
   /** How far it is held, in the units of its space: along its extension line, and across. */
   readonly reach: number;
@@ -133,6 +141,11 @@ interface Query {
   readonly at: Point;
   readonly a: Point;
   readonly b: Point;
+  /**
+   * Where the extension line meets the dimension line: a side that runs along it between there
+   * and the point is what the point measures, past its end.
+   */
+  readonly c: Point;
   readonly tolerance: number;
   readonly scale: number;
   readonly owner: Measured;
@@ -175,8 +188,9 @@ interface Judged {
  *
  * A linear and an aligned dimension measure `from` and `to`, a radius and a diameter dimension
  * `center` and `point`, a jogged radius dimension `point`, an angular one `from` and `to`, an arc
- * length one the two ends of its arc, and an ordinate one `feature`. Only what plots counts, as in
- * `toSVG`: nothing on a layer that is off, frozen or set not to plot, and no dimension on one. A
+ * length one the two ends of its arc, and an ordinate one `feature`. A dimension on a layer that
+ * is off, frozen or set not to plot is not judged. What it measures may be on a layer that does
+ * not plot, as a construction line is; only a layer that is off or frozen hides it. A
  * space with an insert of an xref no drawing is given for draws what it cannot see, and none of its
  * dimensions is warned about.
  *
@@ -198,7 +212,10 @@ export function inspectDimensionsWithin(
   options: InspectOptions,
   most: number,
 ): DimensionWarning[] {
-  const { tablesOf, hidden, frozen, key } = visibility(drawing, options.drawNoPlot);
+  const { tablesOf, hidden: dimensionHidden, key } = visibility(drawing, options.drawNoPlot);
+  // What a dimension measures may be on a layer that does not plot, as a construction line is:
+  // only a layer that is off or frozen hides it.
+  const { hidden, frozen } = visibility(drawing, true);
   const blocks = blocksByKey(drawing.blocks);
   const xrefs = referencedByKey(drawing, options.xrefs);
 
@@ -300,7 +317,11 @@ export function inspectDimensionsWithin(
 
       const entity = list[index]!;
 
-      if (!isObjectOrArray(entity) || !isDimension(entity) || hidden({ name: entity.layer })) {
+      if (
+        !isObjectOrArray(entity) ||
+        !isDimension(entity) ||
+        dimensionHidden({ name: entity.layer })
+      ) {
         continue;
       }
 
@@ -316,7 +337,7 @@ export function inspectDimensionsWithin(
       const tolerance = TOLERANCE * textHeight;
 
       const points = measuredPoints(entity).map(([field, at]): Measured => {
-        const [back, ahead] = ray(entity, at, tolerance);
+        const [back, ahead, toLine] = ray(entity, at, tolerance);
         const reach = REACH * textHeight;
 
         return {
@@ -325,6 +346,7 @@ export function inspectDimensionsWithin(
           at,
           back,
           ahead,
+          toLine,
           reach,
           tolerance,
           gap: Infinity,
@@ -365,7 +387,7 @@ export function inspectDimensionsWithin(
       const left: Point = [q.at[0] - ey * half, q.at[1] + ex * half];
       const right: Point = [q.at[0] + ey * half, q.at[1] - ex * half];
 
-      return boxAround([q.a, q.b, left, right], q.tolerance);
+      return boxAround([q.a, q.b, q.c, left, right], q.tolerance);
     });
 
     const near = grid(boxes, spend);
@@ -484,7 +506,9 @@ export function inspectDimensionsWithin(
   const queryOf = (owner: Measured): Query => {
     const { a, b } = stretch(owner);
 
-    return { at: owner.at, a, b, tolerance: owner.tolerance, scale: 1, owner };
+    const c: Point = [owner.at[0] + owner.toLine[0], owner.at[1] + owner.toLine[1]];
+
+    return { at: owner.at, a, b, c, tolerance: owner.tolerance, scale: 1, owner };
   };
 
   const model = Array.isArray(drawing.entities) ? judgedIn(drawing.entities, "model space") : [];
@@ -500,7 +524,12 @@ export function inspectDimensionsWithin(
     );
 
     const paper: Query[] = [];
-    const paperUnits = isString(layout.paper) ? paperInfo(layout.paper)?.units : undefined;
+    // SAFETY: only the picture of a read sets `READ_PAPER`, the paper of a layout of the read's own.
+    const readPaper = (layout as Layout & ReadPaperLayout)[READ_PAPER];
+
+    const paperUnits =
+      readPaper?.units ?? (isString(layout.paper) ? paperInfo(layout.paper)?.units : undefined);
+
     const views: { view: ViewportView; hides: ReadonlySet<string> }[] = [];
 
     if (paperUnits !== undefined && judged.length > 0) {
@@ -541,6 +570,7 @@ export function inspectDimensionsWithin(
             modelQueries.push({
               at,
               a: toModel(view, shown.a, true)!,
+              c: toModel(view, clipped({ a: owner.at, b: query.c }, view)?.b ?? owner.at, true)!,
               b: toModel(view, shown.b, true)!,
               tolerance: owner.tolerance / view.scale,
               scale: view.scale,
@@ -695,8 +725,9 @@ function stretch(owner: Measured): Stretch {
  * for a linear, an aligned or an ordinate dimension, away from the dimension line, or both ways for
  * a point on that line, and for any other no way at all.
  */
-function ray(d: Dimension, at: Point, tolerance: number): [Point, Point] {
-  const none: [Point, Point] = [
+function ray(d: Dimension, at: Point, tolerance: number): [Point, Point, Point] {
+  const none: [Point, Point, Point] = [
+    [0, 0],
     [0, 0],
     [0, 0],
   ];
@@ -733,12 +764,9 @@ function ray(d: Dimension, at: Point, tolerance: number): [Point, Point] {
   const away: Point = side > 0 ? [-v[0], -v[1]] : v;
 
   // On the dimension line, the extension line may run either way.
-  return Math.abs(side) <= tolerance
-    ? [[-away[0], -away[1]], away]
-    : [
-        [0, 0],
-        [away[0], away[1]],
-      ];
+  if (Math.abs(side) <= tolerance) return [[-away[0], -away[1]], away, [0, 0]];
+
+  return [[0, 0], away, [-away[0] * Math.abs(side), -away[1] * Math.abs(side)]];
 }
 
 /** The two ends of the arc an arc length dimension measures. */
@@ -912,6 +940,16 @@ function piecesOf(
 
       if (along(q, a, b) && sideToSide(q.a, q.b, a, b) <= q.tolerance) {
         gap = Math.min(gap, alongGap(q, a, b));
+      }
+
+      // A side along the extension line between the point and the dimension line: the point is
+      // past the end of what it measures, on its line.
+      if (own && along(q, a, b) && sideToSide(q.at, q.c, a, b) <= q.tolerance) {
+        gap = Math.min(
+          gap,
+          Math.hypot(a[0] - q.at[0], a[1] - q.at[1]),
+          Math.hypot(b[0] - q.at[0], b[1] - q.at[1]),
+        );
       }
 
       if (own) across(q, a, b);
@@ -1363,8 +1401,10 @@ function inside(p: Point, polygon: readonly Point[]): boolean {
 
 /** Whether a side runs along a query's extension line. */
 function along(q: Query, a: Point, b: Point): boolean {
-  const ex = q.b[0] - q.a[0];
-  const ey = q.b[1] - q.a[1];
+  // A stretch a viewport's edge cut to nothing still runs the way of the dimension line's side.
+  const away = q.a[0] !== q.b[0] || q.a[1] !== q.b[1];
+  const ex = away ? q.b[0] - q.a[0] : q.c[0] - q.at[0];
+  const ey = away ? q.b[1] - q.a[1] : q.c[1] - q.at[1];
   const sx = b[0] - a[0];
   const sy = b[1] - a[1];
   const lengths = Math.hypot(ex, ey) * Math.hypot(sx, sy);
@@ -1436,4 +1476,557 @@ function inSweep(angle: number, from: number, span: number): boolean {
   const turned = (((angle - from) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
 
   return turned <= span;
+}
+
+/** What `inspectReadDimensions` takes beside the read. */
+export interface ReadDimensionsOptions {
+  /**
+   * The handles of the dimensions to judge, such as those an edit adds or moves. Missing, every
+   * dimension of model space and of each layout is judged.
+   */
+  readonly handles?: ReadonlySet<string>;
+  /** The read each xref stands for, by the xref's name, as `pictureDrawing` takes them. */
+  readonly xrefs?: XrefReads;
+  /** Counts the layers whose `plot` is false too. */
+  readonly drawNoPlot?: boolean;
+  /** The size of each page the underlays show, as `pictureDrawing` takes them. */
+  readonly pageSizes?: UnderlayPageSizes;
+}
+
+/** A warning about a dimension of a read file, which names it by its handle. */
+export interface ReadDimensionWarning extends DimensionWarning {
+  readonly handle?: string;
+}
+
+/**
+ * `inspectDimensions` for a file a reader read with `geometry`: each dimension of the read is held
+ * against what the file draws, as its picture draws it, and no dimension counts as what another
+ * measures. A dimension's text height is that of the text its picture's block holds, which is
+ * what it plots at however its style is scaled, annotative included; failing that, its style's.
+ * Only the dimensions `handles` names are judged.
+ */
+export function inspectReadDimensions(
+  read: DrawingRead,
+  options: ReadDimensionsOptions = {},
+): ReadDimensionWarning[] {
+  const picture = pictureDrawing(read, {
+    ...(options.xrefs !== undefined && { xrefs: options.xrefs }),
+    ...(options.pageSizes !== undefined && { pageSizes: options.pageSizes }),
+  });
+
+  // An underlay of a page whose size is not given, or what came past the read's limit, may be
+  // under any point: the read judges nothing.
+  if (Object.keys(picture.notes.notDrawn).some((kind) => UNPLACED.test(kind))) return [];
+  const blinded = blindSpaces(read, options.xrefs);
+  const blocks = new Map(read.blocks.map((b) => [b.name, b]));
+  const styles = new Map(read.dimensionStyles.map((s) => [s.name.toUpperCase(), s]));
+  const made: DimensionStyle[] = [];
+  const styleOf = new Map<number, string>();
+
+  /** The name of a style of this text height, made once. */
+  const styleAt = (height: number): string => {
+    const known = styleOf.get(height);
+
+    if (known !== undefined) return known;
+    const name = `read dimension ${made.length}`;
+    made.push({
+      name,
+      textHeight: height,
+      arrowSize: height,
+      extensionOffset: 0,
+      extensionBeyond: height,
+      textGap: height / 2,
+      precision: 4,
+    });
+    styleOf.set(height, name);
+
+    return name;
+  };
+
+  /**
+   * Whether every point a dimension of model space measures is in an area of model space the read
+   * kept, `KEPT` text heights or more from its edge. A read of layouts alone keeps of model space
+   * only what their viewports meet, so none is.
+   */
+  const inKept = (
+    e: Extract<ReadEntity, { kind: Parameters<typeof isReadDimension>[0]["kind"] }>,
+    height: number,
+  ): boolean => {
+    const only = read.only;
+
+    if (only === undefined) return true;
+    // What the point may stop short of reaches as far as `REACH`, so all of that must be read.
+    const margin = REACH * height;
+
+    return readMeasured(e).every((p) =>
+      (only.areas ?? []).some(
+        ([a, b]) =>
+          p[0] >= Math.min(a[0], b[0]) + margin &&
+          p[0] <= Math.max(a[0], b[0]) - margin &&
+          p[1] >= Math.min(a[1], b[1]) + margin &&
+          p[1] <= Math.max(a[1], b[1]) - margin,
+      ),
+    );
+  };
+
+  const textHeights = new Map<ReadBlock, number>();
+
+  /** The height a read dimension's text plots at. */
+  const heightOf = (
+    e: ReadEntity & { readonly block?: string; readonly style: string },
+  ): number => {
+    const block = e.block === undefined ? undefined : blocks.get(e.block);
+    // A picture's text is among its first items; each block is read once, however many share it.
+    let found = block === undefined ? undefined : textHeights.get(block);
+
+    if (block !== undefined && found === undefined) {
+      found = 0;
+
+      for (const inside of block.entities.slice(0, PICTURE_ITEMS)) {
+        if ((inside.kind === "text" || inside.kind === "mtext") && inside.height > 0) {
+          found = inside.height;
+          break;
+        }
+      }
+
+      textHeights.set(block, found);
+    }
+
+    if (found !== undefined && found > 0) return found;
+
+    const style = styles.get(e.style.toUpperCase());
+    const scale = style?.scale !== undefined && style.scale > 0 ? style.scale : 1;
+
+    return (style?.textHeight ?? 0) * scale;
+  };
+
+  const handles: (string | undefined)[][] = [];
+
+  const space = (
+    list: readonly ReadEntity[] | undefined,
+    drawn: readonly Entity[],
+    sources: readonly { readonly index: number }[] | undefined,
+    model = false,
+  ): Entity[] => {
+    const judged: Entity[] = [];
+    const named: (string | undefined)[] = [];
+
+    for (const e of list ?? []) {
+      if (!isReadDimension(e) || (options.handles && !options.handles.has(e.handle ?? ""))) {
+        continue;
+      }
+
+      const dimension = asDimension(e, (height) => styleAt(height), heightOf);
+
+      // A read of part of the file holds what it measures only well inside the part it kept.
+      if (!dimension || (model && !inKept(e, heightOf(e)))) continue;
+      judged.push(dimension);
+      named.push(e.handle);
+    }
+
+    // No dimension's picture is what another measures, whether or not it has a handle.
+    const kept = drawn.filter((_, i) => {
+      const from = sources?.[i];
+      const source = from === undefined ? undefined : list?.[from.index];
+
+      return source === undefined || !isReadDimension(source);
+    });
+
+    handles.push([...kept.map(() => undefined), ...named]);
+
+    return [...kept, ...judged];
+  };
+
+  const d = picture.drawing;
+
+  const entities = blinded.model
+    ? d.entities
+    : space(read.model.entities, d.entities, picture.sources.model, true);
+
+  // A space not judged holds no dimension to judge, and lists none.
+  if (blinded.model) handles.push(entities.map(() => undefined));
+
+  const layouts = (d.layouts ?? []).map((l, i) => {
+    // A dimension on a sheet measures model space through its viewports too.
+    const blind = blinded.model || blinded.layouts.has(i);
+
+    const kept = blind
+      ? l.entities.filter((_, k) => {
+          const from = picture.sources.layouts[i]?.[k];
+          const source = from === undefined ? undefined : read.layouts[i]?.entities?.[from.index];
+
+          return source === undefined || !isReadDimension(source);
+        })
+      : space(read.layouts[i]?.entities, l.entities, picture.sources.layouts[i]);
+
+    if (blind) handles.push(kept.map(() => undefined));
+
+    return { ...l, entities: kept };
+  });
+
+  const drawing: Drawing = {
+    ...d,
+    dimensionStyles: [...(d.dimensionStyles ?? []), ...made],
+    entities,
+    layouts,
+  };
+
+  const layoutIndex = new Map(layouts.map((l, i) => [l.name, i + 1]));
+
+  return inspectDimensions(drawing, {
+    xrefs: withoutDimensions(picture.xrefs, options.xrefs, picture.handles),
+    ...(options.drawNoPlot !== undefined && { drawNoPlot: options.drawNoPlot }),
+  }).map((w) => {
+    const handle =
+      w.entity === undefined
+        ? undefined
+        : handles[w.layout === undefined ? 0 : (layoutIndex.get(w.layout) ?? -1)]?.[w.entity];
+
+    if (handle === undefined) return w;
+    const { entity: _entity, call: _call, ...rest } = w;
+
+    return {
+      ...rest,
+      handle,
+      message: w.message.replace(`#${w.entity}`, `with handle ${handle}`),
+    };
+  });
+}
+
+/** What a picture leaves out that may be under any point: it holds no place to tell. */
+const UNPLACED = /^an underlay whose page's size is not given|past the limit/;
+
+/**
+ * The kinds the read keeps no place for that a dimension may measure in the plane drawn: a wall
+ * of lines, a construction line, an array of inserts, and the objects of the architecture and
+ * other programs, which the file holds as proxies. A 3D face, an OLE frame or a hatch's curved
+ * edge is not among them.
+ */
+const MEASURED_UNREAD = /^(MLINE|RAY|XLINE|INSERT with columns and rows|AEC|ACAD_PROXY)|PROXY/i;
+
+/** Whether a read's count of what it does not read holds a kind a dimension may measure. */
+function measuresUnread(other: Readonly<Record<string, number>> | undefined): boolean {
+  return Object.entries(other ?? {}).some(
+    ([kind, count]) => count > 0 && !/ in 3D$/.test(kind) && MEASURED_UNREAD.test(kind),
+  );
+}
+
+/** The spaces of a read whose dimensions are not judged: model space, and layouts by index. */
+interface BlindSpaces {
+  readonly model: boolean;
+  readonly layouts: ReadonlySet<number>;
+}
+
+/**
+ * The spaces of a read whose dimensions are not judged, because they hold, at their top or in a
+ * block they place however deep, a kind a dimension may measure that the read keeps no place for;
+ * an xref counts as such a block when its model space holds one.
+ */
+function blindSpaces(
+  read: DrawingRead,
+  xrefs: XrefReads | undefined,
+  known: WeakMap<DrawingRead, boolean> = new WeakMap(),
+): BlindSpaces {
+  const blind = new Set<string>();
+  const placedBy = new Map<string, string[]>();
+  const found: string[] = [];
+
+  const note = (name: string): void => {
+    if (blind.has(name)) return;
+    blind.add(name);
+    found.push(name);
+  };
+
+  for (const block of read.blocks) {
+    if (measuresUnread(block.other)) note(layerKey(block.name));
+
+    for (const e of block.entities) {
+      if (e.kind !== "insert") continue;
+      const key = layerKey(e.block);
+      const by = placedBy.get(key) ?? [];
+      by.push(layerKey(block.name));
+      placedBy.set(key, by);
+    }
+  }
+
+  // An xref is blind when its own model space is, through its blocks and its attachments; each
+  // read is judged once, and one being judged counts as not blind, which ends a cycle.
+  for (const [name, given] of Object.entries(xrefs ?? {})) {
+    const xref = "read" in given ? given.read : given;
+    let xrefBlind = known.get(xref);
+
+    if (xrefBlind === undefined) {
+      known.set(xref, false);
+      xrefBlind = blindSpaces(xref, "read" in given ? given.xrefs : undefined, known).model;
+      known.set(xref, xrefBlind);
+    }
+
+    if (xrefBlind) note(layerKey(name));
+  }
+
+  // A block that places a blind one is blind too.
+  while (found.length > 0) for (const by of placedBy.get(found.pop()!) ?? []) note(by);
+
+  const blindIn = (
+    other: Readonly<Record<string, number>> | undefined,
+    list: readonly ReadEntity[] | undefined,
+  ): boolean =>
+    measuresUnread(other) ||
+    (list ?? []).some((e) => e.kind === "insert" && blind.has(layerKey(e.block)));
+
+  const layouts = new Set<number>();
+  read.layouts.forEach((l, i) => {
+    if (blindIn(l.other, l.entities)) layouts.add(i);
+  });
+
+  return { model: blindIn(read.model.other, read.model.entities), layouts };
+}
+
+/** The points a read dimension measures. */
+function readMeasured(e: ReadEntity): Point[] {
+  switch (e.kind) {
+    case "dimension":
+      return [e.from, e.to];
+    case "radial-dimension":
+      return [e.center, e.point];
+    case "angular-dimension":
+      return [e.vertex, e.from, e.to, ...(e.first ?? []), ...(e.second ?? [])].filter(
+        (p) => p !== undefined,
+      );
+    case "ordinate-dimension":
+      return [e.feature];
+    case "arc-length-dimension": {
+      const end = (degrees: number): Point => [
+        e.center[0] + e.radius * Math.cos((degrees * Math.PI) / 180),
+        e.center[1] + e.radius * Math.sin((degrees * Math.PI) / 180),
+      ];
+
+      return [end(e.startAngle), end(e.endAngle)];
+    }
+
+    default:
+      return [];
+  }
+}
+
+/** Where the lines through two pairs of points meet, or nothing for lines that do not. */
+function meeting(
+  first: readonly [Point, Point],
+  second: readonly [Point, Point],
+): Point | undefined {
+  const [a, b] = first;
+  const [c, d] = second;
+  const cross = (b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0]);
+
+  if (Math.abs(cross) < 1e-12) return undefined;
+  const t = ((c[0] - a[0]) * (d[1] - c[1]) - (c[1] - a[1]) * (d[0] - c[0])) / cross;
+
+  return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+}
+
+/** The most items of a dimension's picture read for its text. */
+const PICTURE_ITEMS = 64;
+
+function isReadDimension(e: ReadEntity): e is Extract<
+  ReadEntity,
+  {
+    kind:
+      | "dimension"
+      | "radial-dimension"
+      | "angular-dimension"
+      | "ordinate-dimension"
+      | "arc-length-dimension";
+  }
+> {
+  return (
+    e.kind === "dimension" ||
+    e.kind === "radial-dimension" ||
+    e.kind === "angular-dimension" ||
+    e.kind === "ordinate-dimension" ||
+    e.kind === "arc-length-dimension"
+  );
+}
+
+/**
+ * The drawings of a picture's xrefs with no dimension's picture among what they draw, so that no
+ * xref's dimension is what a point measures: an entity of an xref's model space whose handle is
+ * one of that xref's read dimensions is left out, through every xref it attaches.
+ */
+function withoutDimensions(
+  drawings: XrefDrawings,
+  reads: XrefReads | undefined,
+  handles: WeakMap<object, string>,
+  done: WeakMap<object, XrefDrawings> = new WeakMap(),
+): XrefDrawings {
+  // Drawings many attachments share are filtered once.
+  const known = done.get(drawings);
+
+  if (known) return known;
+  const out: Record<string, Drawing | XrefDrawing> = {};
+  done.set(drawings, out);
+
+  for (const [name, given] of Object.entries(drawings)) {
+    const readGiven = reads?.[name];
+
+    const read =
+      readGiven === undefined ? undefined : "read" in readGiven ? readGiven.read : readGiven;
+
+    const inner = readGiven !== undefined && "read" in readGiven ? readGiven.xrefs : undefined;
+
+    const dimensionHandles = new Set(
+      (read?.model.entities ?? []).flatMap((e) =>
+        isReadDimension(e) && e.handle !== undefined ? [e.handle] : [],
+      ),
+    );
+
+    const drawing = "drawing" in given ? given.drawing : given;
+
+    const kept: Drawing = {
+      ...drawing,
+      entities: drawing.entities.filter((e) => {
+        const handle = handles.get(e);
+
+        return handle === undefined || !dimensionHandles.has(handle);
+      }),
+    };
+
+    out[name] =
+      "drawing" in given && given.xrefs !== undefined
+        ? { ...given, drawing: kept, xrefs: withoutDimensions(given.xrefs, inner, handles, done) }
+        : "drawing" in given
+          ? { ...given, drawing: kept }
+          : kept;
+  }
+
+  return out;
+}
+
+/**
+ * A read entity as the dimension it is, in a style of its text's height, or null for a dimension
+ * that cannot be judged, or undefined for what is no dimension.
+ */
+function asDimension(
+  e: ReadEntity,
+  style: (height: number) => string,
+  heightOf: (e: ReadEntity & { readonly block?: string; readonly style: string }) => number,
+): Entity | null | undefined {
+  if (
+    e.kind !== "dimension" &&
+    e.kind !== "radial-dimension" &&
+    e.kind !== "angular-dimension" &&
+    e.kind !== "ordinate-dimension" &&
+    e.kind !== "arc-length-dimension"
+  ) {
+    return undefined;
+  }
+
+  const height = heightOf(e);
+
+  if (!(height > 0) || !Number.isFinite(height)) return null;
+  const base = { layer: e.layer, style: style(height) };
+
+  switch (e.kind) {
+    case "dimension": {
+      if (e.type === "linear") {
+        return {
+          ...base,
+          kind: "linear-dimension",
+          from: e.from,
+          to: e.to,
+          line: e.line,
+          ...(e.angle !== undefined && { angle: e.angle }),
+        };
+      }
+
+      // The side the dimension line stands on, from the point it passes through.
+      const length = Math.hypot(e.to[0] - e.from[0], e.to[1] - e.from[1]);
+
+      if (!(length > 0)) return null;
+
+      const offset =
+        ((e.to[0] - e.from[0]) * (e.line[1] - e.from[1]) -
+          (e.to[1] - e.from[1]) * (e.line[0] - e.from[0])) /
+        length;
+
+      return { ...base, kind: "aligned-dimension", from: e.from, to: e.to, offset };
+    }
+
+    case "radial-dimension": {
+      if (e.type === "radius") {
+        return { ...base, kind: "radius-dimension", center: e.center, point: e.point };
+      }
+
+      if (e.type === "diameter") {
+        return { ...base, kind: "diameter-dimension", center: e.center, point: e.point };
+      }
+
+      if (e.start === undefined || e.jog === undefined) return null;
+
+      return {
+        ...base,
+        kind: "jogged-radius-dimension",
+        center: e.center,
+        point: e.point,
+        start: e.start,
+        jog: e.jog,
+      };
+    }
+
+    case "angular-dimension": {
+      // By two lines: the angle at where they meet, measured from a point of each.
+      if (e.vertex === undefined && e.first !== undefined && e.second !== undefined) {
+        const vertex = meeting(e.first, e.second);
+
+        if (!vertex) return null;
+
+        // The point of each line farther from where they meet, which no other line shares.
+        const far = ([a, b]: readonly [Point, Point]): Point =>
+          Math.hypot(a[0] - vertex[0], a[1] - vertex[1]) >=
+          Math.hypot(b[0] - vertex[0], b[1] - vertex[1])
+            ? a
+            : b;
+
+        return {
+          ...base,
+          kind: "angular-dimension",
+          vertex,
+          from: far(e.first),
+          to: far(e.second),
+          at: e.at,
+        };
+      }
+
+      if (e.vertex === undefined || e.from === undefined || e.to === undefined) return null;
+
+      return {
+        ...base,
+        kind: "angular-dimension",
+        vertex: e.vertex,
+        from: e.from,
+        to: e.to,
+        at: e.at,
+      };
+    }
+
+    case "ordinate-dimension":
+      return {
+        ...base,
+        kind: "ordinate-dimension",
+        axis: e.axis,
+        origin: e.origin,
+        feature: e.feature,
+        leaderEnd: e.leaderEnd,
+      };
+
+    case "arc-length-dimension":
+      return {
+        ...base,
+        kind: "arc-length-dimension",
+        center: e.center,
+        radius: e.radius,
+        startAngle: e.startAngle,
+        endAngle: e.endAngle,
+        at: e.at,
+      };
+  }
 }

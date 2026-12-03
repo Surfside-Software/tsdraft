@@ -306,8 +306,11 @@ export {
 
 export {
   inspectDimensions,
+  inspectReadDimensions,
   type DimensionRule,
   type DimensionWarning,
+  type ReadDimensionsOptions,
+  type ReadDimensionWarning,
 } from "./inspect-dimensions.ts";
 
 export {

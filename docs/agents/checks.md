@@ -24,6 +24,12 @@ has the rules that hold for every change.
   `dimension-check-capped` says where it stopped, and no dimension of that space or a later one is
   judged. A capped check is never a pass. A space that shows an xref no drawing is given for is
   not judged.
+- `inspectReadDimensions` judges a read file's dimensions by handle through `inspectDimensions`,
+  each at the text height its picture's text plots at. The command never judges a read file's own
+  dimensions: a firm's drawings keep the template's sample dimensions, which measure nothing, at
+  the same points in drawing after drawing. An edit's render judges only what the edit adds or
+  moves. Count false warnings on firm drawings with those samples left out, or the count measures
+  the template.
 - `checkIntent` in `src/intent.ts` checks a drawing against the intent given beside it: so
   far, setbacks. It is not `lint` either, and its rules and type are its own. It finds
   entities of model space by id, with `idKey`, and reads no layer's state. It takes any value

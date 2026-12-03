@@ -40,6 +40,8 @@ import type {
   Viewport,
   ViewportView,
   Xref,
+  UnderlayPageSizes,
+  XrefReads as GivenXrefReads,
 } from "tsdraft";
 import type {
   BlockSummary,
@@ -2487,6 +2489,36 @@ async function preview({
         };
 
     const after = shown.edited;
+
+    // The dimensions the edit adds or moves are held against what the file draws after it. The
+    // file's own are never judged: a firm's drawing keeps sample dimensions that measure nothing.
+    if (applied && shown.edited !== read) {
+      t = now();
+      // An existing dimension is judged when the edit moves a point it measures, not when it
+      // changes only how it looks.
+
+      const [was, is] = [dimensionsByHandle(read), dimensionsByHandle(after)];
+
+      // Each dimension the edit adds, or whose points it moves, whatever the preview calls it: a
+      // revision that replaces an addition keeps its handle.
+      const judged = new Set(
+        [...is].flatMap(([h, now]) => {
+          const before = was.get(h);
+
+          return before === undefined ||
+            JSON.stringify(measuredOf(now)) !== JSON.stringify(measuredOf(before))
+            ? [h]
+            : [];
+        }),
+      );
+
+      for (const warning of editDimensionWarnings(library, after, judged, options)) {
+        diagnostics.push(warning);
+      }
+
+      timings.dimensions = now() - t;
+    }
+
     const changed = after !== read;
     const { fontsOf } = context;
     const change = { erased: shown.erased, changed: shown.moved };
@@ -3099,6 +3131,84 @@ function dimensionWarnings(
     });
   } catch {
     return [];
+  }
+}
+
+/** The dimensions of a read's spaces, by handle. */
+function dimensionsByHandle(read: DrawingRead): Map<string, ReadEntity> {
+  const out = new Map<string, ReadEntity>();
+
+  for (const list of [read.model.entities, ...read.layouts.map((l) => l.entities)]) {
+    for (const e of list ?? []) {
+      if (e.handle !== undefined && /dimension/.test(e.kind)) out.set(e.handle, e);
+    }
+  }
+
+  return out;
+}
+
+/** The points a read dimension measures. */
+function measuredOf(e: ReadEntity): readonly unknown[] {
+  switch (e.kind) {
+    case "dimension":
+      return [e.from, e.to];
+    case "radial-dimension":
+      return [e.center, e.point];
+    case "angular-dimension":
+      return [e.vertex, e.from, e.to, e.first, e.second];
+    case "ordinate-dimension":
+      return [e.feature, e.origin];
+    case "arc-length-dimension":
+      return [e.center, e.radius, e.startAngle, e.endAngle];
+    default:
+      return [];
+  }
+}
+
+/**
+ * What `inspectReadDimensions` warns of the dimensions an edit adds or moves, by their handles in
+ * the read after the edit. A throw from it, as from a drawing it cannot read, gives no warnings.
+ */
+function editDimensionWarnings(
+  library: CoreLibrary,
+  after: DrawingRead,
+  handles: ReadonlySet<string>,
+  options: {
+    readonly drawNoPlot?: boolean | undefined;
+    readonly xrefs?: GivenXrefReads | undefined;
+    readonly pageSizes?: UnderlayPageSizes | undefined;
+  },
+): BuildDiagnostic[] {
+  try {
+    return library
+      .inspectReadDimensions(after, {
+        handles,
+        ...(options.drawNoPlot !== undefined && { drawNoPlot: options.drawNoPlot }),
+        ...(options.xrefs !== undefined && { xrefs: options.xrefs }),
+        ...(options.pageSizes !== undefined && { pageSizes: options.pageSizes }),
+      })
+      .map((w): BuildDiagnostic => ({
+        rule: w.rule,
+        severity: w.severity,
+        message: w.message,
+        ...(w.handle !== undefined && { handle: w.handle }),
+        ...(w.layout !== undefined && { layout: w.layout }),
+        ...(w.layer !== undefined && { layer: w.layer }),
+        ...(w.point !== undefined && { point: w.point }),
+        ...(w.at !== undefined && { at: w.at }),
+        ...(w.bounds !== undefined && { bounds: w.bounds }),
+      }));
+  } catch (thrown) {
+    const reason = thrown instanceof Error ? thrown.message : String(thrown);
+
+    // A check that could not run judged nothing, and says so.
+    return [
+      {
+        rule: "dimension-check-capped",
+        severity: "warning",
+        message: `inspectReadDimensions stopped with an error, so the dimensions the edit adds or moves were not judged: ${reason}`,
+      },
+    ];
   }
 }
 

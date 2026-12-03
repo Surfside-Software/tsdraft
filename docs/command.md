@@ -591,7 +591,9 @@ exit code, and `drawing.counts.warnings` counts them. `entity` is the dimension'
 space, with its `kind`, `layer`, `id` and `call`, `point` the field whose point missed, `at`
 where that point is, and `bounds` the box of the dimension's points with room around them, in
 the coordinates of its picture. A drawing loaded with a copy of tsdraft from before
-`inspectDimensions` has no such warnings.
+`inspectDimensions` has no such warnings. The render of an edit file gives these warnings for the
+dimensions the edit adds or moves, named by `handle`, as `inspectReadDimensions` gives them, and
+never for the file's own; a DXF or a DWG rendered as it is gets none.
 
 After them, for a file that exports `intent`, come the warnings of `checkIntent`: a rule of
 `footprint-in-setback`, `footprint-off-property` or `intent-unchecked`, which

@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDrawing, inspectDimensions, type Drawing } from "../src/index.ts";
+import {
+  createDrawing,
+  inspectDimensions,
+  inspectReadDimensions,
+  readDXF,
+  toDXF,
+  type Drawing,
+  type Point,
+} from "../src/index.ts";
 import { inspectDimensionsWithin } from "../src/inspect-dimensions.ts";
 
 /** A style whose text is 6 inches high in model space: 1/8" at 1/4" = 1'-0". */
@@ -226,4 +234,55 @@ test("a dimension to the sharp corner a round replaces measures it, by an arc or
   });
 
   assert.deepEqual(found(drawing), []);
+});
+
+test("what a dimension measures may be on a layer that does not plot, or end just short of the point", () => {
+  const drawing = room((d) => {
+    d.layer("CONSTRUCTION", { color: 8, plot: false }, () => d.line([300, 0], [300, 144]));
+    d.linearDimension([0, 0], [300, 0], [0, -36], { style: "DIMS" });
+    // A line along the extension line, between the point and the dimension line, that stops one
+    // text height short of the point.
+    d.line([400, -30], [400, -6]);
+    d.linearDimension([240, 0], [400, 0], [240, -36], { style: "DIMS" });
+  });
+
+  assert.deepEqual(found(drawing), []);
+});
+
+test("a read file's dimensions are judged by handle, as an edit judges those it adds", async () => {
+  const drawing = room((d) => {
+    d.linearDimension([0, 0], [240, 0], [0, -36], { style: "DIMS", id: "good" });
+    d.linearDimension([0, 144], [252, 144], [0, 180], { style: "DIMS", id: "bad" });
+  });
+
+  const read = await readDXF(toDXF(drawing), { geometry: true });
+  const [, good, bad] = (read.model.entities ?? []).map((e) => e.handle!);
+  const all = inspectReadDimensions(read);
+  assert.deepEqual(
+    all.map((w) => [w.rule, w.handle, w.point]),
+    [["dimension-off-geometry", bad, "to"]],
+  );
+  assert.deepEqual(inspectReadDimensions(read, { handles: new Set([good!]) }), []);
+});
+
+test("a read of part of a file judges a dimension only well inside the part it kept", async () => {
+  const drawing = room((d) => {
+    d.rect([5000, 0], 12, 12);
+    d.linearDimension([240, 0], [5000, 0], [240, -36], { style: "DIMS" });
+    d.linearDimension([0, 144], [252, 144], [0, 180], { style: "DIMS" });
+  });
+
+  // The area reaches 200 text heights past the second dimension's points on every side.
+  const area: [Point, Point] = [
+    [-1500, -1500],
+    [1800, 1800],
+  ];
+
+  const only = { areas: [area] };
+  const read = await readDXF(toDXF(drawing), { geometry: true, only });
+  // The column the first measures is outside the part read, so it is not judged; the second is.
+  assert.deepEqual(
+    inspectReadDimensions(read).map((w) => w.point),
+    ["to"],
+  );
 });

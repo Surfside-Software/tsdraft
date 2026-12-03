@@ -385,11 +385,14 @@ polyline, an arc, a circle, an ellipse, a spline, the edge of a hatch or a wipeo
 center of a circle or an arc, or an insert's base point. A point of a linear, an aligned or an
 ordinate dimension may also stop short of what it measures along its extension line, on the side
 away from the dimension line, as a drafter leaves a gap there: at an end, a corner, the middle of a
-line, or a side that runs along the extension line. The sharp corner a round of less than a half
-turn replaces, where the tangents at its ends meet, counts as a corner. It may stop 2 text heights
-short, or as far as the dimension's other point does and 2 more, up to 200. The middle of an
-opening in a line across the extension line, such as a door's in a wall's face, counts too. What an
-insert's block draws counts where the insert puts it, a dimension on a sheet measures what its
+line, or a side that runs along the extension line. A side along the extension line between the
+point and the dimension line counts too, as when the point is just past the end of what it
+measures, with the same gaps. The sharp corner a round of less than a half turn replaces, where the
+tangents at its ends meet, counts as a corner. It may stop 2 text heights short, or as far as the
+dimension's other point does and 2 more, up to 200. The middle of an opening in a line across the
+extension line, such as a door's in a wall's face, counts too. What an insert's block draws counts
+where the insert puts it, what is on a layer that does not plot counts, as a construction line
+does, and only a layer that is off or frozen hides it, a dimension on a sheet measures what its
 viewports show of model space, and a point over what an image or an underlay shows, inside its
 clip, is never warned about.
 
@@ -404,6 +407,19 @@ does, never changes what `lint` reports, and the command gives its warnings afte
 
 To fix one, put the point on what it measures, from the numbers that drew that: the corner's
 own coordinates, not a sum made again beside it.
+
+`inspectReadDimensions(read, options)` judges the dimensions of a file a reader read with
+`geometry`, against what the file draws: each with the text height of the text its picture's block
+holds, which is what it plots at whatever its style's scale. `handles` names the ones to judge, and
+each warning names its dimension by `handle`. A firm's drawing holds sample dimensions of its
+template that measure nothing, so the command never judges a read file's own dimensions: the render
+of an edit file judges only the dimensions the edit adds or moves. A space that holds, at its top
+or in a block it places, something the reader keeps no place for and a dimension may measure, an
+MLINE, a RAY or an XLINE, an array of inserts, or an object of the architecture or another program
+held as a proxy, judges none of its dimensions, and a sheet judges none when model space does not;
+so does a read whose underlays' page sizes are not given. A read of part of a file judges a
+dimension only when what its points may stop short of, up to 200 text heights, is within the part
+read.
 
 ## What lint reports
 
