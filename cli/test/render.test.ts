@@ -24,6 +24,7 @@ import { after, test } from "node:test";
 import { inScratch } from "./scratch.ts";
 import { BUILT_IN_STANDARD, fromJSON, pdfFace, toDXF } from "tsdraft";
 import { faces } from "../src/fonts.ts";
+import type { Brief } from "../src/brief.ts";
 import type { BuildState } from "../src/state.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -48,11 +49,16 @@ interface Rendered {
 }
 
 function render(file: string, ...args: string[]): Rendered {
-  const run = spawnSync(process.execPath, [join(root, "src/cli.ts"), "render", file, ...args], {
-    encoding: "utf8",
-  });
+  const run = renderRun(file, args);
 
   return { state: stateOf(run.stdout), status: run.status };
+}
+
+function renderRun(file: string, args: readonly string[], cwd?: string) {
+  return spawnSync(process.execPath, [join(root, "src/cli.ts"), "render", file, ...args], {
+    encoding: "utf8",
+    cwd,
+  });
 }
 
 const isNumber = (value: unknown): value is number => typeof value === "number";
@@ -1649,6 +1655,132 @@ test("render --drawing-json writes no JSON for a build with an error, and remove
   );
   assert.equal(existsSync(join(out, "plan.drawing.json")), false);
 });
+
+test("render --brief prints the brief, and --dxf writes the drawing as toDXF does", async () => {
+  const out = tempDir();
+  const dxf = join(out, "plan.dxf");
+  const file = join(root, "../examples/site-plan.ts");
+  const run = renderRun(file, ["--out", out, "--width", "200", "--brief", "--dxf", dxf]);
+  assert.equal(run.status, 0);
+  // SAFETY: with --brief the command prints a Brief.
+  const made = JSON.parse(run.stdout) as Brief;
+  assert.ok(!("schema" in made));
+  assert.equal(made.code, 0);
+  assert.ok(Array.isArray(made.diagnostics));
+  assert.ok(made.pictures.some((p) => p.shows === "model" && p.svg.endsWith("site-plan.svg")));
+  assert.equal(made.dxf, dxf);
+  const text = readFileSync(dxf, "utf8");
+  assert.match(text, /^0\r?\nSECTION/);
+  const { default: drawing } = await import(pathToFileURL(file).href);
+  assert.equal(text, toDXF(drawing));
+});
+
+test("render --check gives tsc's error for an option name the types lack, and exits 2", () =>
+  inScratch((dir) => {
+    writeFileSync(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { module: "nodenext", strict: true, noEmit: true, types: [] },
+        include: ["*.ts"],
+      }),
+    );
+
+    writeFileSync(
+      join(dir, "plan.ts"),
+      'import { createDrawing } from "tsdraft";\nconst d = createDrawing();\nd.line([0, 0], [10, 0], { colour: 3 });\nexport default d.build();\n',
+    );
+
+    const run = renderRun("plan.ts", ["--width", "200", "--brief", "--check"], dir);
+    assert.equal(run.status, 2);
+    // SAFETY: with --brief the command prints a Brief.
+    const made = JSON.parse(run.stdout) as Brief;
+    assert.equal(made.ok, true);
+    assert.ok(made.typescript && "diagnostics" in made.typescript);
+    assert.equal(made.typescript.ok, false);
+    assert.match(made.typescript.diagnostics[0]?.at ?? "", /^plan\.ts:3:\d+$/);
+    assert.match(made.typescript.diagnostics[0]?.message ?? "", /colour/);
+  }));
+
+test("render --dxf writes no DXF for a build with an error, and removes an earlier one", () => {
+  const out = tempDir();
+  const plan = join(tempDir(), "plan.ts");
+  const dxf = join(out, "plan.dxf");
+
+  const drawing = {
+    format: 0,
+    units: "ft",
+    dxf: "R2018",
+    layers: [{ name: "0", color: 7 }],
+    entities: [{ kind: "line", layer: "NONE", from: [0, 0], to: [10, 4] }],
+  };
+
+  writeFileSync(plan, `export default ${JSON.stringify(drawing)};\n`);
+  writeFileSync(dxf, "stale");
+  const { state, status } = render(plan, "--out", out, "--width", "200", "--dxf", dxf);
+  assert.equal(status, 2);
+  assert.equal(state.outputs.dxf, null);
+  assert.equal(state.outputs.dxfError, "The build reported errors, so no DXF is written");
+  assert.equal(existsSync(dxf), false);
+});
+
+test("render --dxf never names the input or a file that is not a DXF, and leaves it as it was", () => {
+  const dir = tempDir();
+  const plan = join(dir, "plan.ts");
+  const source = join(dir, "site.dxf");
+
+  writeFileSync(
+    plan,
+    'export default { format: 0, units: "ft", dxf: "R2018", layers: [{ name: "0", color: 7 }], entities: [] };\n',
+  );
+  writeFileSync(source, "firm's file");
+
+  for (const [file, to, refused] of [
+    [plan, plan, /ends in \.dxf/],
+    [source, source, /A DXF or a DWG is not written again as DXF/],
+  ] as const) {
+    const run = renderRun(file, ["--dxf", to]);
+    assert.equal(run.status, 64);
+    assert.match(run.stderr, refused);
+  }
+
+  assert.equal(readFileSync(source, "utf8"), "firm's file");
+});
+
+test("render --dxf leaves the path alone when the build fails, and refuses a link to the input", () => {
+  const dir = tempDir();
+  const plan = join(dir, "plan.ts");
+  const kept = join(dir, "kept.dxf");
+
+  writeFileSync(plan, 'throw new Error("mid-edit");\n');
+  writeFileSync(kept, "an earlier DXF");
+  const failed = renderRun(plan, ["--dxf", kept]);
+  assert.equal(failed.status, 1);
+  assert.equal(readFileSync(kept, "utf8"), "an earlier DXF");
+
+  symlinkSync(plan, join(dir, "alias.dxf"));
+
+  for (const to of [join(dir, "alias.dxf"), join(dir, "missing", "..", "alias.dxf")]) {
+    const linked = renderRun(plan, ["--dxf", to]);
+    assert.equal(linked.status, 64);
+    assert.match(linked.stderr, /cannot be written over the drawing file/);
+  }
+});
+
+test("render --check without a tsconfig.json says why and keeps the build's exit code", () =>
+  inScratch((dir) => {
+    // A project of its own, so that tsc looks for a tsconfig.json no higher than this folder.
+    writeFileSync(join(dir, "package.json"), '{ "type": "module" }\n');
+    writeFileSync(
+      join(dir, "plan.ts"),
+      'export default { format: 0, units: "ft", dxf: "R2018", layers: [{ name: "0", color: 7 }], entities: [] };\n',
+    );
+    const run = renderRun("plan.ts", ["--width", "200", "--brief", "--check"], dir);
+    assert.equal(run.status, 0);
+    // SAFETY: with --brief the command prints a Brief.
+    const made = JSON.parse(run.stdout) as Brief;
+    assert.ok(made.typescript && "error" in made.typescript);
+    assert.match(made.typescript.error, /No tsconfig\.json/);
+  }));
 
 test("render --drawing-json writes no JSON for a drawing that names a file by an absolute path", () => {
   const out = tempDir();

@@ -44,7 +44,7 @@ every build sees the code as it is now. A build that runs longer than `--timeout
 
 ## Commands
 
-`tsdraft render <file> [--out <dir>] [--width <px>] [--draw-no-plot] [--pdf] [--drawing-json]` builds once, runs `lint`,
+`tsdraft render <file> [--out <dir>] [--width <px>] [--draw-no-plot] [--pdf] [--drawing-json] [--dxf <path>] [--brief] [--check]` builds once, runs `lint`,
 with the file's export `standard` when it has one,
 `inspectText` and, for a file that exports `intent`, `checkIntent`, writes `<name>.svg` and a `<name>.png` 1600 px wide to `out/` beside the
 file, and prints one JSON object. With `--view`, it writes one rectangle of the drawing and
@@ -138,6 +138,28 @@ Read the file with `fromJSON` of the version of tsdraft that wrote it, the one t
 imports, or of a later one that still reads its drawing format. Since 0.6.0, `fromJSON` refuses
 the older `shape` of a linetype's mark, which a mark now gives as `glyph`.
 
+With `--dxf <path>`, `render` also writes the drawing's DXF to that path, from the working folder,
+as the `toDXF` of the copy of tsdraft the drawing file imports writes it, and gives the path in
+`outputs.dxf`, so a loop needs no script of its own to write it. Only a drawing file's is written,
+when the build reported no error and `lint` checked the whole drawing; otherwise `outputs.dxf` is
+`null` and `outputs.dxfError` says why: when the build reported an error, the file at the path is removed, so it never holds an older build's DXF; a build that failed leaves the path alone, as it may have been of an edit file whose source the path names. A run that would exit 0 and writes no DXF exits 1. The path must end in `.dxf`, may not lead to the drawing file, and a DXF or a DWG input is refused. It is
+written as `drawing.json` is, to a temporary name and then renamed, and the exit code is the
+build's, or 1 when the file cannot be written. Without the flag both fields are missing.
+
+With `--brief`, `render` prints the brief that [the MCP server](#the-mcp-server)'s `render`
+answers with, in place of the whole JSON, with its paths from the working folder: whether it
+built, the exit code, the counts, every diagnostic counted by rule and the first 12, and the path
+of each picture. The exit code and the files written are the same.
+
+With `--check`, `render` also runs the project's own TypeScript as `tsc --noEmit`, with the
+tsconfig.json of the nearest folder that has one, from the drawing file's up to its project's,
+the folder of its nearest package.json, while it builds,
+and gives what it reports in `typescript`: `ok` and each diagnostic, with its file by its absolute
+path, or `error`, why it could not run, as where no TypeScript or no tsconfig.json is there. It
+checks the whole project, so an error in another file of it counts too. An option name the types lack is dropped when the drawing file
+runs, so only tsc sees it: a tsc error makes a run that would exit 0 exit 2. The brief gives the
+first 12 of tsc's diagnostics, each `at` its `file:line:column`, and `more`.
+
 `tsdraft dev <file> [--port <n>]` serves a live preview at `http://127.0.0.1:4610`, or the next
 free port when that one is taken. It rebuilds when you save the file or any file it imports,
 inside the project or not, including one it tried to import before you created it, a workspace
@@ -209,7 +231,7 @@ pictures of changes, then each layout's sheet, then model space, then any sheet 
 such as the unused layout a DXF file carries, marked `blank`. Only those pictures get a PNG,
 and each other picture has its SVG alone, with a `png` of `null`, and in the whole BuildState a
 `pngError` that says it was not drawn. Its options
-are the flags of `render`: `view`, `layout`, `pdf`, `drawingJson`, `drawNoPlot`, `width`, `timeout` and `reader`,
+are the flags of `render`: `view`, `layout`, `pdf`, `drawingJson`, `dxf`, `check`, `drawNoPlot`, `width`, `timeout` and `reader`,
 held to the same rules. The brief gives:
 
 | Field         | What it is                                                                                                                           |
@@ -224,6 +246,8 @@ held to the same rules. The brief gives:
 | `pictures`    | Each picture, what it `shows`, its `svg` and `png` paths, `attached` when it is an image, and `blank` for a sheet that holds nothing |
 | `pdf`, `log`  | The set's PDF, with `pdf`, and the end of what the drawing file printed                                                              |
 | `drawingJson` | The drawing's JSON, with `drawingJson`, or `drawingJsonError`, why it was not written                                                |
+| `dxf`         | The drawing's DXF, with `dxf`, or `dxfError`, why it was not written                                                                 |
+| `typescript`  | With `check`, `ok`, tsc's first 12 diagnostics, each `at` its line, and `more`, or `error`, why tsc could not run                    |
 
 `execute` runs a JavaScript program, the body of an async function, in a process of its own, and
 answers with only what the program returns: a build of a whole set never passes through the agent's
@@ -411,7 +435,7 @@ its size: update the copy.
 
 Give `--view` the `bounds` of a diagnostic, a little larger, to see what the diagnostic is
 about, and read a sheet's title block and notes with it. `--view` limits only the pictures:
-with `--drawing-json` the run still writes the whole drawing as JSON. `tsdraft dev` has no such flag: its
+with `--drawing-json` the run still writes the whole drawing as JSON, and with `--dxf` as DXF. `tsdraft dev` has no such flag: its
 page pans and zooms.
 
 ## Images
@@ -618,7 +642,10 @@ This is the loop from the shell, with `tsdraft dev`. Through MCP, the guide's lo
    diagnostics and the drawing all come from your edit. A 202 means no newer build finished in
    time: when `pending` is set a build is still due or running, so ask again; when it is `null`
    the server saw no change to any file it watches, which can mean the save was to a file the
-   drawing reads with `fs` or from `node_modules`. Without `tsdraft dev`, run `tsdraft render`.
+   drawing reads with `fs` or from `node_modules`. Without `tsdraft dev`, run `tsdraft render`:
+   with `--brief` it prints only the brief, where `error.at` and each diagnostic's `at` are the
+   line to fix and `pictures` has the PNGs, `--check` runs `tsc --noEmit` beside the build, and
+   `--dxf <path>` writes the DXF in the same run.
 4. If `ok` is false, fix `error.file` at `error.line`. If `diagnostics` is not empty, fix each
    one, starting with the errors. For a `text-` warning, run `tsdraft render` with `--view` on
    its `bounds` to see the text.

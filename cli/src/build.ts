@@ -76,6 +76,7 @@ export class Builder {
   readonly #spares: Child[] = [];
   readonly #view: BuildRequest["view"];
   readonly #drawingJson: boolean;
+  readonly #dxf: boolean;
   /** The package that reads a DWG, as `--reader` names it. */
   readonly #reader: string | undefined;
   /** Whether an edit's pictures of changes are drawn with each build, or when asked for. */
@@ -119,6 +120,8 @@ export class Builder {
     reader?: string;
     /** Writes the drawing of a drawing file as `toJSON` gives it, with each build. */
     drawingJson?: boolean;
+    /** Writes the drawing of a drawing file as `toDXF` gives it, with each build. */
+    dxf?: boolean;
     /** Draws an edit's pictures of changes only when `changes` asks for them. */
     changesLater?: boolean;
   }) {
@@ -127,6 +130,7 @@ export class Builder {
     this.#drawNoPlot = options.drawNoPlot === true;
     this.#view = options.view;
     this.#drawingJson = options.drawingJson === true;
+    this.#dxf = options.dxf === true;
     this.#timeout = options.timeout;
     this.#warm = options.warm;
     this.#warmDeadline = options.warmDeadline ?? WARM_DEADLINE;
@@ -165,6 +169,7 @@ export class Builder {
             view: this.#view,
             ...(width !== undefined && { width }),
             ...(this.#drawingJson && { drawingJson: true }),
+            ...(this.#dxf && { dxf: true }),
             ...(this.#reader !== undefined && { reader: this.#reader, cwd: process.cwd() }),
           },
           started,

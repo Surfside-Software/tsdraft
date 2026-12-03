@@ -4,9 +4,10 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { brief } from "./brief.ts";
 import { Builder } from "./build.ts";
 import { readerGone } from "./guards.ts";
-import { render } from "./render.ts";
+import { dxfPathProblem, render } from "./render.ts";
 import type { WriteOptions } from "./write.ts";
 
 // A drawing file is TypeScript, which Node runs by stripping its types: from 22.18, or 23.6.
@@ -21,8 +22,9 @@ if (major < 22 || (major === 22 && minor < 18) || (major === 23 && minor < 6)) {
 
 const HELP = `Usage:
   tsdraft render <file> [--out <dir>] [--width <px>] [--timeout <ms>] [--pdf]
-                        [--drawing-json] [--draw-no-plot]
+                        [--drawing-json] [--dxf <path>] [--draw-no-plot]
                         [--view <x0,y0,x1,y1> [--layout <name>]]
+                        [--brief] [--check]
   tsdraft dev <file> [--port <n>] [--timeout <ms>] [--draw-no-plot]
   For a DXF, a DWG or an edit file, either takes [--reader <package or folder>]
   tsdraft shows <drawing file> [--sheet <layout> | --layout <layout>]
@@ -131,7 +133,8 @@ write   Makes the edited copy of the file each edit file names, and prints the
            and .png, listed in outputs.view: from its lower-left corner x0,y0
            to its upper-right x1,y1, in drawing units of model space. Use it to
            read small text, and give it the bounds of a diagnostic. It limits
-           only the pictures: --drawing-json still writes the whole drawing.
+           only the pictures: --drawing-json and --dxf still write the whole
+           drawing.
 --layout   With --view, the rectangle is on this layout's sheet, in paper units.
 --pdf      With render, plots the sheets to PDF as well, as listed above.
 --drawing-json  With render, writes the drawing of a drawing file as JSON as
@@ -142,6 +145,22 @@ write   Makes the edited copy of the file each edit file names, and prints the
            path or one outside the project, when its JSON does not read back as
            the same bytes, and for a DXF, a DWG or an edit file:
            outputs.drawingJsonError says why.
+--dxf      With render, writes the drawing's DXF, as toDXF writes it, to this
+           path, as outputs.dxf. A drawing file only: when the build reports an
+           error, none is written, the file at the path is removed, and
+           outputs.dxfError says why; a build that fails leaves it alone. A run
+           that would exit 0 and writes no DXF exits 1. The path ends in .dxf.
+--brief    With render, prints the brief that mcp's render answers with, in
+           place of the whole JSON: ok, code, counts, the diagnostics counted by
+           rule and the first of them, and the pictures, with paths from the
+           working folder.
+--check    With render, also runs the project's own TypeScript as tsc --noEmit
+           while it builds, as the JSON's typescript. An option name the types
+           lack, which the build drops, is a tsc error: a run that would exit 0
+           then exits 2. It checks the whole project, in
+           the nearest folder with a tsconfig.json from the drawing's up to its
+           package.json's. Without TypeScript or a tsconfig.json there,
+           typescript.error says why and the exit code is the build's.
 --draw-no-plot  Draws the layers that do not plot too. The pictures leave them
            out by default, as a plot does.
 --reader   The package that reads a DWG, an edit file's among them, by its name in
@@ -224,6 +243,9 @@ async function main(): Promise<number | undefined> {
         "draw-no-plot": { type: "boolean" },
         pdf: { type: "boolean" },
         "drawing-json": { type: "boolean" },
+        dxf: { type: "string" },
+        brief: { type: "boolean" },
+        check: { type: "boolean" },
         view: { type: "string" },
         layout: { type: "string" },
         sheet: { type: "string" },
@@ -346,6 +368,12 @@ async function main(): Promise<number | undefined> {
 
   if (values["drawing-json"] && command !== "render") usage("--drawing-json goes with render.");
 
+  if (values.dxf !== undefined && command !== "render") usage("--dxf goes with render.");
+
+  if (values.brief && command !== "render") usage("--brief goes with render.");
+
+  if (values.check && command !== "render") usage("--check goes with render.");
+
   if (command === "mcp") {
     if (positionals.length > 1 || Object.keys(values).length > 0) usage("mcp takes nothing more.");
     const { serve } = await import("./mcp.ts");
@@ -443,6 +471,13 @@ async function main(): Promise<number | undefined> {
   // Node reports real paths in stacks and to the import hooks, so the build works with the real
   // path of the file, and so of its project, to place errors and watch imports through a symlink.
   const file = realpath(resolve(target));
+
+  if (values.dxf !== undefined) {
+    const problem = dxfPathProblem(file, values.dxf);
+
+    if (problem !== undefined) usage(`${problem}.`);
+  }
+
   const timeout = number(values.timeout, "--timeout") ?? 10_000;
 
   if (values.view !== undefined && command !== "render") usage("--view goes with render.");
@@ -482,11 +517,25 @@ async function main(): Promise<number | undefined> {
       warm: false,
       drawNoPlot: values["draw-no-plot"] === true,
       drawingJson: values["drawing-json"] === true,
+      dxf: values.dxf !== undefined,
       ...(values.reader !== undefined && { reader: values.reader }),
       view:
         view &&
         (values.layout === undefined ? { box: view } : { box: view, layout: values.layout }),
     });
+
+    // A signal ends the command without its exit handler, so the compiler, in a process group
+    // of its own, is ended first, and the signal then ends the command as it would have.
+    if (values.check) {
+      const { endChecks } = await import("./check.ts");
+
+      for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+        process.once(signal, () => {
+          endChecks();
+          process.kill(process.pid, signal);
+        });
+      }
+    }
 
     const { state, code } = await render(file, {
       builder,
@@ -494,11 +543,14 @@ async function main(): Promise<number | undefined> {
       width,
       pdf: values.pdf === true,
       drawingJson: values["drawing-json"] === true,
+      ...(values.dxf !== undefined && { dxf: values.dxf }),
+      check: values.check === true,
       ...(values.out !== undefined && { out: values.out }),
       ...(view !== undefined && { view }),
     });
 
-    process.stdout.write(`${JSON.stringify(state, null, 2)}\n`);
+    const printed = values.brief ? brief(state, code, process.cwd()) : state;
+    process.stdout.write(`${JSON.stringify(printed, null, 2)}\n`);
 
     return code;
   }

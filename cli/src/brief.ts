@@ -4,7 +4,13 @@
 import { relative } from "node:path";
 import { isString } from "./guards.ts";
 import { PNG_SKIPPED } from "./render.ts";
-import type { BuildDiagnostic, BuildState, Box, XrefSummary } from "./state.ts";
+import type {
+  BuildDiagnostic,
+  BuildState,
+  Box,
+  TypescriptDiagnostic,
+  XrefSummary,
+} from "./state.ts";
 
 /** The most diagnostics a brief lists. The rest are counted by rule. */
 export const BRIEF_DIAGNOSTICS = 12;
@@ -46,6 +52,20 @@ export interface Brief {
   /** The drawing as `toJSON` writes it, when asked for, or why it is not written. */
   readonly drawingJson?: string;
   readonly drawingJsonError?: string;
+  /** The drawing's DXF, when asked for, or why it is not written. */
+  readonly dxf?: string;
+  readonly dxfError?: string;
+  /**
+   * With `check`, what tsc reports: the first diagnostics, errors first, and how many it leaves
+   * out, or why it could not run.
+   */
+  readonly typescript?:
+    | {
+        readonly ok: boolean;
+        readonly diagnostics: readonly BriefTypescriptDiagnostic[];
+        readonly more: number;
+      }
+    | { readonly ok: false; readonly error: string };
   /** The end of what the drawing file printed. */
   readonly log?: string;
 }
@@ -60,6 +80,15 @@ export interface BriefDiagnostic {
   readonly where?: string;
   /** Its box in the coordinates of its picture: give it to `render`'s `view`. */
   readonly bounds?: readonly [number, number, number, number];
+}
+
+export interface BriefTypescriptDiagnostic {
+  readonly severity: string;
+  /** Such as `TS2353`. */
+  readonly code: string;
+  readonly message: string;
+  /** Where it is, as `file:line:column` from the working folder. */
+  readonly at?: string;
 }
 
 export interface Picture {
@@ -127,6 +156,22 @@ export function brief(state: BuildState, code: 0 | 1 | 2, cwd: string): Brief {
 
   const error = state.error;
   const log = state.log.trim();
+  const checked = state.typescript;
+  let typescript: Brief["typescript"];
+
+  if (checked && "error" in checked) {
+    typescript = checked;
+  } else if (checked) {
+    const first = [...checked.diagnostics]
+      .sort((a, b) => Number(a.severity !== "error") - Number(b.severity !== "error"))
+      .slice(0, BRIEF_DIAGNOSTICS);
+
+    typescript = {
+      ok: checked.ok,
+      diagnostics: first.map((d) => typescriptDiagnostic(d, near)),
+      more: checked.diagnostics.length - first.length,
+    };
+  }
 
   return {
     ok: state.ok,
@@ -161,6 +206,9 @@ export function brief(state: BuildState, code: 0 | 1 | 2, cwd: string): Brief {
     ...(outputs.pdfError !== null && { pdfError: outputs.pdfError }),
     ...(isString(outputs.drawingJson) && { drawingJson: near(outputs.drawingJson) }),
     ...(isString(outputs.drawingJsonError) && { drawingJsonError: outputs.drawingJsonError }),
+    ...(isString(outputs.dxf) && { dxf: near(outputs.dxf) }),
+    ...(isString(outputs.dxfError) && { dxfError: outputs.dxfError }),
+    ...(typescript && { typescript }),
     ...(log !== "" && { log: log.length > BRIEF_LOG ? `…${log.slice(-BRIEF_LOG)}` : log }),
   };
 }
@@ -171,6 +219,18 @@ function xrefNames(xrefs: readonly XrefSummary[], inside: string): string[] {
     `${inside}${xref.name}${xref.shown ? "" : " (not shown)"}`,
     ...xrefNames(xref.xrefs, `${inside}${xref.name} > `),
   ]);
+}
+
+function typescriptDiagnostic(
+  d: TypescriptDiagnostic,
+  near: (path: string) => string,
+): BriefTypescriptDiagnostic {
+  return {
+    severity: d.severity,
+    code: d.code,
+    message: d.message,
+    ...(d.file !== undefined && { at: `${near(d.file)}:${d.line}:${d.column}` }),
+  };
 }
 
 function diagnostic(d: BuildDiagnostic, near: (path: string) => string): BriefDiagnostic {

@@ -1,6 +1,6 @@
-// `check` in a program of `tsdraft mcp`'s `execute`: the project's own TypeScript compiler, run as
-// `tsc --noEmit`, with what it reports as data. It runs in the server, so that the end of the
-// program, its cancel or its deadline ends the compiler too.
+// `check` in a program of `tsdraft mcp`'s `execute`, and `render --check`: the project's own
+// TypeScript compiler, run as `tsc --noEmit`, with what it reports as data. It runs in the server,
+// so that the end of the program, its cancel or its deadline ends the compiler too.
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -54,9 +54,12 @@ const OUTPUT_MAX = 64 * 1024 * 1024;
  */
 const running = new Set<() => void>();
 
-process.on("exit", () => {
+/** Ends every compiler running, as before the process ends on a signal. */
+export function endChecks(): void {
   for (const end of running) end();
-});
+}
+
+process.on("exit", endChecks);
 
 /** Runs the compiler of the project in `cwd` as `tsc --noEmit`, with the tsconfig.json there. */
 export async function check(cwd: string, options: CheckOptions): Promise<Checked> {

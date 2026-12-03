@@ -174,14 +174,15 @@ test("initialize names the server, and tools/list gives render and execute", asy
         ["render", "execute"],
       );
 
-      // Neither only reads, and a program may do anything its user may.
+      // Neither only reads: render may write over or remove the DXF a call names, and a program
+      // may do anything its user may.
       assert.deepEqual(
         tools.result?.tools?.map((tool) => [
           tool.annotations?.readOnlyHint,
           tool.annotations?.destructiveHint,
         ]),
         [
-          [false, false],
+          [false, true],
           [false, true],
         ],
       );
@@ -384,6 +385,21 @@ test("render answers with a brief and draws only the PNGs it attaches", async ()
   });
 });
 
+test("render writes the DXF dxf names, as toDXF writes it", async () => {
+  await inScratch(async (dir) => {
+    writeFileSync(join(dir, "sheet.ts"), SHEET);
+
+    await withServer(dir, async (server) => {
+      const made = textOf(
+        await call(server, "render", { file: "sheet.ts", images: 0, dxf: "sheet.dxf" }),
+      );
+
+      assert.equal(made.dxf, "sheet.dxf");
+      assert.match(readFileSync(join(dir, "sheet.dxf"), "utf8"), /^0\r?\nSECTION/);
+    });
+  });
+});
+
 test("render gives a diagnostic at its call, and a failed build at its line", async () => {
   await inScratch(async (dir) => {
     // Copies, so that the pictures go to the scratch folder and not beside the fixtures.
@@ -453,6 +469,7 @@ test("render refuses input it cannot use as the tool's own error", async () => {
         [{ file: "a.ts", pdf: true, view: [0, 0, 1, 1] }, /pdf plots whole sheets/],
         [{ file: "a.ts", images: 9 }, /images must be/],
         [{ file: "a.ts", timeout: 600_001 }, /timeout is at most/],
+        [{ file: "a.ts", dxf: "" }, /dxf is the path/],
       ] as const) {
         const reply = await server.ask("tools/call", { name: "render", arguments: args });
         assert.equal(reply.result?.isError, true, JSON.stringify(args));

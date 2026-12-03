@@ -187,3 +187,19 @@ test("dev serves the picture of an edit's changes at ?changes=1, drawn when aske
       server.kill();
     }
   }));
+
+test("render --dxf of an edit file writes no DXF, leaves the source as it was, and exits 1", () =>
+  inScratch(async (dir) => {
+    const { sha, circle } = await plan(dir);
+    const file = join(dir, "rev-1.edit.ts");
+    const source = join(dir, "plan.dxf");
+    const before = readFileSync(source);
+    writeFileSync(file, editFile(sha, `e.move(["${circle}"], { by: [20, 0] });`));
+    const { status, json } = run("render", file, "--out", dir, "--width", "400", "--dxf", source);
+    // SAFETY: the command writes its state as the JSON of a BuildState.
+    const state = json as BuildState;
+    assert.equal(status, 1);
+    assert.equal(state.outputs.dxf, null);
+    assert.match(state.outputs.dxfError ?? "", /Only a drawing file/);
+    assert.deepEqual(readFileSync(source), before);
+  }));

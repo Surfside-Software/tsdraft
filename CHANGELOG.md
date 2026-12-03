@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- `tsdraft render --brief` prints the brief the MCP server's `render` answers with, in place of
+  the whole JSON: whether it built, the exit code, the counts, the diagnostics counted by rule and
+  the first of them, and the path of each picture, from the working folder.
+- `tsdraft render --dxf <path>` also writes the drawing's DXF there, as `toDXF` writes it, in
+  `outputs.dxf`. The path ends in `.dxf` and is not the drawing file, and a DXF or a DWG given to
+  `render` is refused with it. When a drawing file's build reports an error, none is written,
+  `outputs.dxfError` says why, and the file at the path is removed, so it never holds an older
+  build's DXF; a build that fails leaves the path alone. A run that would exit 0 and writes no DXF
+  exits 1. The MCP `render` tool
+  and `execute`'s `render` take `dxf` too.
+- `tsdraft render --check` runs the project's own TypeScript as `tsc --noEmit` while it builds, in
+  the nearest folder with a `tsconfig.json` from the drawing file's up to its project's, and gives
+  what it reports in `typescript`, and in the brief. An option name the types lack, such as
+  `{ colour: 3 }`, is dropped when the drawing file runs, so only tsc sees it: a tsc error makes a
+  run that would exit 0 exit 2. Without TypeScript or a `tsconfig.json`, `typescript.error` says
+  why and the exit code is the build's. The MCP `render` tool and `execute`'s `render` take
+  `check` too.
 - `d.polyline(points, { closed: true })` is refused at the call, with the form it takes:
   `d.polyline(points, true, { ... })`, with the `closed` the options held. The second argument is `closed`, true or false, and an
   options object there built a polyline that only `lint` refused, as `closed must be true or

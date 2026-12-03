@@ -79,6 +79,8 @@ export interface BuildRequest {
     | undefined;
   /** Writes the drawing of a drawing file as `toJSON` gives it, in `drawingJson`. */
   readonly drawingJson?: boolean;
+  /** Writes the drawing of a drawing file as `toDXF` gives it, in `dxf`. */
+  readonly dxf?: boolean;
   /** The width in pixels its PNGs are drawn at, which `picture-far-from-origin` judges by. */
   readonly width?: number;
 }
@@ -246,6 +248,8 @@ export interface WorkerResult {
    * it is not written.
    */
   readonly drawingJson?: { readonly json: string } | { readonly error: string };
+  /** For a drawing file whose build was asked for it: the drawing's DXF, or why it is not written. */
+  readonly dxf?: { readonly text: string } | { readonly error: string };
 }
 
 /** How long each step of a build took, in milliseconds. */
@@ -366,6 +370,7 @@ interface Library extends OlderShxKey {
   /** The drawing as canonical JSON, and the drawing read from it. A copy from before them has neither. */
   readonly toJSON?: (drawing: Drawing) => string;
   readonly fromJSON?: (json: string) => Drawing;
+  readonly toDXF?: (drawing: Drawing) => string;
   /**
    * The key a shape file is found by. A copy of tsdraft from before the SHX names has
    * `OLDER_SHX.key` in its place, and one from before shapes has neither.
@@ -1452,7 +1457,7 @@ async function buildRead({
 }
 
 async function buildCode(request: BuildRequest): Promise<WorkerResult> {
-  const { file, root, drawNoPlot, view, drawingJson, width } = request;
+  const { file, root, drawNoPlot, view, drawingJson, dxf, width } = request;
   const timings: Timings = {};
 
   const fail = (error: BuildError, cause?: unknown): WorkerResult => ({
@@ -1736,6 +1741,7 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
         ...(drawingJson === true && {
           drawingJson: jsonOf(library, drawing, diagnostics, file, root),
         }),
+        ...(dxf === true && { dxf: dxfOf(library, drawing, diagnostics) }),
       };
     };
 
@@ -1816,6 +1822,38 @@ function jsonOf(
     const reason = thrown instanceof Error ? thrown.message : String(thrown);
 
     return { error: `The drawing cannot be written as JSON that reads back: ${reason}` };
+  }
+}
+
+/**
+ * The drawing as the library's `toDXF` writes it, or why it is not written: only when the build
+ * reported no error and `lint` checked the whole drawing, as `toDXF` itself refuses otherwise.
+ */
+function dxfOf(
+  library: Library,
+  drawing: Drawing,
+  diagnostics: readonly BuildDiagnostic[],
+): NonNullable<WorkerResult["dxf"]> {
+  if (diagnostics.some((d) => d.severity === "error")) {
+    return { error: "The build reported errors, so no DXF is written" };
+  }
+
+  if (diagnostics.some((d) => d.rule === "check-capped")) {
+    return {
+      error: "lint stopped before the end of the drawing (check-capped), so no DXF is written",
+    };
+  }
+
+  if (library.toDXF === undefined) {
+    return { error: "The copy of tsdraft this drawing imports has no toDXF, so no DXF is written" };
+  }
+
+  try {
+    return { text: library.toDXF(drawing) };
+  } catch (thrown) {
+    const reason = thrown instanceof Error ? thrown.message : String(thrown);
+
+    return { error: `The drawing cannot be written as DXF: ${reason}` };
   }
 }
 

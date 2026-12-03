@@ -32,7 +32,7 @@ import {
   RESULT_LIMIT,
   SHOW_LIMIT,
 } from "./program.ts";
-import { render, type Rendered } from "./render.ts";
+import { dxfPathProblem, render, type Rendered } from "./render.ts";
 import { SKILLS_EXTENSION, skillEntries, skillEntry, skillFiles } from "./skills.ts";
 
 /**
@@ -108,6 +108,10 @@ interface RenderInput {
   readonly drawNoPlot: boolean;
   readonly pdf: boolean;
   readonly drawingJson: boolean;
+  /** Where to write the drawing's DXF, from the server's folder. */
+  readonly dxf?: string;
+  /** Runs the project's own TypeScript as `tsc --noEmit` beside the build. */
+  readonly check: boolean;
   readonly width: number;
   readonly timeout: number;
   readonly reader?: string;
@@ -364,6 +368,8 @@ interface Token {
 interface Running {
   readonly token: Token;
   builder?: Builder;
+  /** Stops the render's check of the project's TypeScript. */
+  readonly stop: AbortController;
 }
 
 /** A build that was not started, because what asked for it was cancelled first. */
@@ -389,9 +395,14 @@ class Builds {
     token: Token,
     use: (rendered: Rendered) => T,
   ): Promise<T> {
+    const dxfProblem =
+      input.dxf === undefined ? undefined : dxfPathProblem(resolve(file), input.dxf);
+
+    if (dxfProblem !== undefined) throw new InputError(`${dxfProblem}.`);
+
     const run = this.#queue.then(async () => {
       if (token.cancelled) throw new Skipped("Cancelled before it started");
-      const running: Running = { token };
+      const running: Running = { token, stop: new AbortController() };
       this.#running = running;
 
       try {
@@ -408,7 +419,9 @@ class Builds {
 
   /** Stops the build `token` asked for, when it is the one running, so the next need not wait. */
   stop(token: Token): void {
-    if (this.#running?.token === token) this.#running.builder?.cancel();
+    if (this.#running?.token !== token) return;
+    this.#running.builder?.cancel();
+    this.#running.stop.abort();
   }
 
   async #render(file: string, input: RenderInput, running: Running): Promise<Rendered> {
@@ -416,6 +429,7 @@ class Builds {
       timeout: input.timeout,
       drawNoPlot: input.drawNoPlot,
       drawingJson: input.drawingJson,
+      dxf: input.dxf !== undefined,
       ...(input.reader !== undefined && { reader: input.reader }),
     };
 
@@ -423,6 +437,9 @@ class Builds {
       width: input.width,
       pdf: input.pdf,
       drawingJson: input.drawingJson,
+      ...(input.dxf !== undefined && { dxf: input.dxf }),
+      check: input.check,
+      signal: running.stop.signal,
       ...(input.pngs !== undefined && { pngs: input.pngs }),
     };
 
@@ -502,7 +519,7 @@ async function renderTool(
     // A build that failed is the tool's failure, as the command's exit code 1 is.
     return {
       content: [{ type: "text", text: JSON.stringify(answer) }, ...attached],
-      ...(!state.ok && { isError: true }),
+      ...(code === 1 && { isError: true }),
     };
   });
 }
@@ -513,6 +530,8 @@ function renderInput(args: Fields): RenderInput {
   const drawNoPlot = args.get("drawNoPlot") ?? false;
   const pdf = args.get("pdf") ?? false;
   const drawingJson = args.get("drawingJson") ?? false;
+  const dxf = args.get("dxf");
+  const typecheck = args.get("check") ?? false;
   const width = positive("width", args.get("width") ?? 1600);
   const timeout = positive("timeout", args.get("timeout") ?? DEFAULT_TIMEOUT);
 
@@ -533,6 +552,12 @@ function renderInput(args: Fields): RenderInput {
   if (!isBoolean(pdf)) throw new InputError("pdf is true or false.");
 
   if (!isBoolean(drawingJson)) throw new InputError("drawingJson is true or false.");
+
+  if (dxf !== undefined && (!isString(dxf) || dxf === "")) {
+    throw new InputError("dxf is the path to write the DXF to.");
+  }
+
+  if (!isBoolean(typecheck)) throw new InputError("check is true or false.");
 
   if (layout !== undefined && !isString(layout)) throw new InputError("layout is a layout's name.");
 
@@ -579,6 +604,8 @@ function renderInput(args: Fields): RenderInput {
     drawNoPlot,
     pdf,
     drawingJson,
+    ...(isString(dxf) && { dxf }),
+    check: typecheck,
     width,
     timeout,
     ...(box !== undefined && { view: box }),
@@ -1070,15 +1097,15 @@ function tools(cwd: string): JsonObject[] {
       // It runs the drawing file's code and writes its pictures, over the last ones.
       annotations: {
         readOnlyHint: false,
-        // It writes over only its own pictures, in the out folder.
-        destructiveHint: false,
+        // With dxf it writes over, or removes, the file at a path the caller names.
+        destructiveHint: true,
         idempotentHint: false,
         // It runs the drawing file's code, which may do anything.
         openWorldHint: true,
       },
       description: `Builds a drawing file once, as \`tsdraft render\` does, writes its SVG and PNG pictures to an out folder beside it, and answers with a brief of the build as JSON. It runs the drawing file's code with the permissions of the user who started the server, as the command does. The brief comes first, then the first \`images\` pictures as images: a view, then an edit's pictures of its changes, then each layout's sheet, then model space, then any sheet that holds nothing, which is marked blank.
 
-The brief: ok; code, as the command exits (0 built with no lint errors, 2 lint reported errors, 1 the build failed); error, with the line to fix, when it failed; units, extents and counts; each layout; rules, every diagnostic counted by its rule; diagnostics, the first ${BRIEF_DIAGNOSTICS}, errors first, each with at, the call in the drawing's code that made it, and bounds, its box in its picture's coordinates; more, how many it leaves out; pictures, each with its PNG path, attached when it is one of the images, and blank for a sheet that holds nothing; pdf; drawingJson; and the end of the file's log. For the whole BuildState, such as every insert or dimension, use execute.
+The brief: ok; code, as the command exits (0 built with no lint errors, 2 lint reported errors, 1 the build failed); error, with the line to fix, when it failed; units, extents and counts; each layout; rules, every diagnostic counted by its rule; diagnostics, the first ${BRIEF_DIAGNOSTICS}, errors first, each with at, the call in the drawing's code that made it, and bounds, its box in its picture's coordinates; more, how many it leaves out; pictures, each with its PNG path, attached when it is one of the images, and blank for a sheet that holds nothing; pdf; drawingJson; dxf; typescript, what tsc reported, with check; and the end of the file's log. For the whole BuildState, such as every insert or dimension, use execute.
 
 Paths are from ${cwd}. Build again after each save.`,
       inputSchema: {
@@ -1113,6 +1140,16 @@ Paths are from ${cwd}. Build again after each save.`,
             description:
               "Also writes <name>.drawing.json, the whole drawing as toJSON writes it, with every path and text it holds, which fromJSON reads back. A drawing file only, with no error in the build; drawingJsonError says why none is written.",
           },
+          dxf: {
+            type: "string",
+            description:
+              "Also writes the drawing's DXF, as toDXF writes it, to this path. A drawing file only, with no error in the build; dxfError says why none is written; after a build that reported an error the file at the path is removed. The path ends in .dxf and may not be the drawing file.",
+          },
+          check: {
+            type: "boolean",
+            description:
+              "Also runs the project's own TypeScript as tsc --noEmit beside the build, which sees an option name the types lack that the build drops. A tsc error makes a code of 0 into 2. It checks the whole project, not only this file.",
+          },
           drawNoPlot: { type: "boolean", description: "Also draws the layers that do not plot." },
           width: { type: "integer", minimum: 1, description: "PNG width in pixels. Default 1600." },
           timeout: {
@@ -1143,8 +1180,8 @@ Paths are from ${cwd}. Build again after each save.`,
       },
       description: `Runs a JavaScript program, the body of an async function: use await, and return what you want back. Only what it returns reaches you, so a large build or read never fills your context. It runs in a process of its own, from ${cwd}, with the permissions of the user who started the server: it is no sandbox. It has:
 
-render(file: string, options?: { view?: [x0, y0, x1, y1]; layout?: string; drawNoPlot?: boolean; pdf?: boolean; drawingJson?: boolean; width?: number; timeout?: number; reader?: string; pngs?: number }): Promise<BuildState>
-  Builds and writes the SVG pictures as the render tool does, and a PNG of the first pngs of them, 0 unless asked, in the order the brief lists the pictures. It gives the whole BuildState that \`tsdraft render\` prints: { ok, file, ms, error, log, diagnostics: [{ severity, rule, message, call, layer, layout, entity, bounds, ... }], drawing: { units, extents, counts, layers, blocks, inserts: [{ entity, block, layer, id, at, scale, rotation, attributes }], dimensions: [{ entity, kind, measurement, text }], xrefs, layouts: [{ name, paper, width, height, viewports: [{ rectangle, ratio, center, shows }], inserts, dimensions }] }, outputs: { png, svg, layouts: [{ name, png }], view, pdf, drawingJson, changes } }.
+render(file: string, options?: { view?: [x0, y0, x1, y1]; layout?: string; drawNoPlot?: boolean; pdf?: boolean; drawingJson?: boolean; dxf?: string; check?: boolean; width?: number; timeout?: number; reader?: string; pngs?: number }): Promise<BuildState>
+  Builds and writes the SVG pictures as the render tool does, and a PNG of the first pngs of them, 0 unless asked, in the order the brief lists the pictures. It gives the whole BuildState that \`tsdraft render\` prints: { ok, file, ms, error, log, diagnostics: [{ severity, rule, message, call, layer, layout, entity, bounds, ... }], drawing: { units, extents, counts, layers, blocks, inserts: [{ entity, block, layer, id, at, scale, rotation, attributes }], dimensions: [{ entity, kind, measurement, text }], xrefs, layouts: [{ name, paper, width, height, viewports: [{ rectangle, ratio, center, shows }], inserts, dimensions }] }, outputs: { png, svg, layouts: [{ name, png }], view, pdf, drawingJson, dxf, changes }, typescript }.
 brief(state): the brief the render tool answers with, from a state render gave.
 shows(file: string, options?: { sheet?: string; layout?: string; near?: [x, y]; within?: number; xrefs?: Record<string, string>; reader?: string }): Promise<{ file, reader, from, xrefs, entities: [{ handle, through, kind, layer, color, viewport, box: [x0, y0, x1, y1], text, distance }], capped }>
   What \`tsdraft shows\` prints for a DXF or a DWG: with sheet, what each viewport of that layout shows; with layout, its paper alone; else model space. through holds the handles of the inserts an entity was reached through, text is a text's value, and with near the entities come nearest first, each with its distance.

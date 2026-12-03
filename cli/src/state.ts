@@ -92,6 +92,9 @@ export interface BuildState {
    *
    * `drawingJson` is the drawing as `toJSON` writes it, which `render --drawing-json` writes, and
    * `drawingJsonError` says why it is `null`. Both are missing from every other run.
+   *
+   * `dxf` is the path `render --dxf` wrote the drawing's DXF to, as `toDXF` writes it, and
+   * `dxfError` says why it is `null`. Both are missing from every other run.
    */
   readonly outputs: {
     readonly svg: string | null;
@@ -104,6 +107,8 @@ export interface BuildState {
     readonly pdfError: string | null;
     readonly drawingJson?: string | null;
     readonly drawingJsonError?: string | null;
+    readonly dxf?: string | null;
+    readonly dxfError?: string | null;
     /** For an edit file, the pictures of what its edit changes; `null` for any other. */
     readonly changes: ChangesOutput | null;
   };
@@ -112,8 +117,28 @@ export interface BuildState {
    * its statements, with where it is. Missing for any other drawing file.
    */
   readonly edit?: EditSummary;
+  /**
+   * With `render --check`: what the project's own TypeScript reports, run as `tsc --noEmit` in the
+   * working folder beside the build, or why it could not run. Missing from every other run.
+   */
+  readonly typescript?: TypescriptCheck;
   /** What the drawing file printed to stdout and stderr, cut to its last 8,000 characters. */
   readonly log: string;
+}
+
+export type TypescriptCheck =
+  | { readonly ok: boolean; readonly diagnostics: readonly TypescriptDiagnostic[] }
+  | { readonly ok: false; readonly error: string };
+
+export interface TypescriptDiagnostic {
+  /** The file, by its absolute path. None for the project as a whole. */
+  readonly file?: string;
+  readonly line?: number;
+  readonly column?: number;
+  readonly severity: string;
+  /** Such as `TS2353`. */
+  readonly code: string;
+  readonly message: string;
 }
 
 /**
