@@ -31,6 +31,7 @@ import { pngUnavailable, toPNG } from "./png.ts";
 import { editorFor, ReaderRefusal, type Readers } from "./readers.ts";
 import { locks } from "./locks.ts";
 import { drawSheets, sheetStem } from "./sheets.ts";
+import { XREF_JOB, XREF_NOT_DRAWN } from "./xref-file.ts";
 import type { WriteMessage } from "./write-child.ts";
 
 const childPath = realpathSync.native(
@@ -85,7 +86,9 @@ export interface WriteResult {
   readonly refusedBy?: RefusedBy;
   /**
    * What `lintEdit` gives for the edit, errors first, each with the call of its statement: its
-   * warnings for a copy it made, and its errors and warnings when its errors are the reason.
+   * warnings for a copy it made, and its errors and warnings when its errors are the reason. An
+   * edit that gives an xref a new path also has `write`'s own `edit-xref`: an error where its job
+   * makes other edits too, or else the warning that no picture is drawn of it.
    */
   readonly diagnostics?: readonly EditDiagnostic[];
   readonly ms: number;
@@ -665,6 +668,8 @@ export async function writeEdits(
   const live = new Set<EditProcess>();
   // The copies that passed the first four checks, each in its temporary file until it passes all.
   const made: Made[] = [];
+  // Whether each edit that was built holds `e.xref`: a job of new paths holds no other edit.
+  const built = new Map<string, boolean>();
   const noPng = pngUnavailable();
 
   // The changed sheets are drawn as PNGs, so a machine that cannot make one writes nothing.
@@ -836,6 +841,8 @@ export async function writeEdits(
 
         const m = answer.message;
 
+        if (m.xref !== undefined) built.set(edit, m.xref);
+
         if (m.kind === "error") return refused(m.error, copy);
 
         if (m.kind === "refused")
@@ -901,22 +908,57 @@ export async function writeEdits(
       });
     }
 
-    // The changed sheets, drawn with every copy that passed the other checks in place.
-    if (made.length > 0) {
-      const files = [...new Set(made.flatMap((p) => [p.source, ...p.sheets]))];
+    // Of the edits built, those that give new paths and any other are not written together: the
+    // changed sheets draw no picture of a new path, so the others' pictures would not show it.
+    if (new Set(built.values()).size > 1) {
+      const refusal: EditDiagnostic = { rule: "edit-xref", severity: "error", message: XREF_JOB };
 
-      const drawn = await drawSheets({
-        files,
-        copies: Object.fromEntries(
-          made.map((p) => [p.source, { copy: p.temporary, blocks: p.done.blocks }]),
-        ),
-        shows: shownBy(made),
-        reader: options.reader,
-        cwd: options.cwd ?? process.cwd(),
-        timeoutMs: Math.min(limits.timeoutMs * files.length, TIMER_MAX),
-      });
+      for (const [i, r] of results.entries())
+        if (built.has(r.edit))
+          results[i] = { ...r, diagnostics: [refusal, ...(r.diagnostics ?? [])] };
 
-      const pictures = await sheetPictures(drawn, files, root, out, record);
+      for (const p of made)
+        results.push({
+          edit: p.edit,
+          source: p.source,
+          copy: p.copy,
+          written: false,
+          warnings: p.done.warnings,
+          diagnostics: [refusal, ...(p.done.diagnostics ?? [])],
+          checks: p.done.checks,
+          reason: XREF_JOB,
+          ms: Date.now() - started,
+        });
+    } else if (made.length > 0) {
+      // The changed sheets, drawn with every copy that passed the other checks in place. A copy
+      // with a new path is checked in its bytes alone: its check draws nothing, and passes.
+      const drawing = made.filter((p) => !p.done.xref);
+      const files = [...new Set(drawing.flatMap((p) => [p.source, ...p.sheets]))];
+
+      // An earlier write's pictures of a file with a new path go too: the copy no longer holds them.
+      const swept = [
+        ...new Set([...files, ...made.flatMap((p) => (p.done.xref ? [p.source] : []))]),
+      ];
+
+      const pictures = await sheetPictures(
+        drawing.length === 0
+          ? []
+          : await drawSheets({
+              files,
+              copies: Object.fromEntries(
+                drawing.map((p) => [p.source, { copy: p.temporary, blocks: p.done.blocks }]),
+              ),
+              shows: shownBy(drawing),
+              reader: options.reader,
+              cwd: options.cwd ?? process.cwd(),
+              timeoutMs: Math.min(limits.timeoutMs * files.length, TIMER_MAX),
+            }),
+        swept,
+        root,
+        out,
+        record,
+      );
+
       const passed: Checked[] = [];
 
       for (const p of made) {
@@ -939,12 +981,19 @@ export async function writeEdits(
 
         const checks = [...p.done.checks, check];
 
+        const diagnostics: readonly EditDiagnostic[] = [
+          ...(p.done.diagnostics ?? []),
+          ...(p.done.xref
+            ? [{ rule: "edit-xref", severity: "warning", message: XREF_NOT_DRAWN } as const]
+            : []),
+        ];
+
         const fields = {
           edit: p.edit,
           source: p.source,
           copy: p.copy,
           warnings: p.done.warnings,
-          ...(p.done.diagnostics && { diagnostics: p.done.diagnostics }),
+          ...(diagnostics.length > 0 && { diagnostics }),
           checks,
         };
 

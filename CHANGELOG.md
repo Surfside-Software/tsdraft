@@ -52,6 +52,48 @@
   run that would exit 0 exit 2. Without TypeScript or a `tsconfig.json`, `typescript.error` says
   why and the exit code is the build's. The MCP `render` tool and `execute`'s `render` take
   `check` too.
+- An edit gives an xref a new path: `e.xref(name, { path })` writes the path as given, relative or
+  absolute, with either slash, into the xref the file holds under that block name, in a DXF and in
+  a DWG. A relative path is read from the edited file's folder. Its inserts, the host's overrides
+  of its layers, its clip and whether it is attached or overlaid stay as they are, and every other
+  record of the drawing is kept byte for byte. A DWG's list of the files it depends on is among
+  them, so that list still names the old path; CAD programs load the xref from the path its block
+  holds. A DWG's container is written anew, as for any edit of a DWG.
+  `lintEdit` refuses, with `edit-xref`, a name the file holds as no xref or holds twice, an xref
+  nested in another, whose path belongs to the file that attaches it, an xref whose block record
+  another xref or block holds too, one for which the file holds no path or two, an empty path, one
+  that does not end in `.dwg`, and one with a character CAD programs find no file by; two
+  statements for one xref are refused with `edit-twice`, and a path longer than 32,000 characters
+  with `edit-malformed`. A new path is an edit of its own: `lintEdit` refuses, with `edit-xref`,
+  any other statement, addition or revision beside `e.xref`. `before-after` lets such an edit
+  change those paths alone, to the paths given: a DXF's copy must be the source's bytes with those
+  values replaced and no other byte changed, and a DWG's every record but the xrefs' block records
+  the source's, each of those the source's with only its path changed. Where every path is the one
+  the file already holds, either writer gives the source's bytes. The DXF writer finds the xref's
+  `BLOCK` where its owner handle is padded with spaces, as the reader does. The new path is checked
+  in the file's bytes, and tsdraft draws no picture for the edit: such an edit names no `sheets`,
+  which `lintEdit` refuses with `edit-xref`; `tsdraft write`'s changed sheets' check draws nothing
+  for it and passes, and the preview draws the file as it is, each with an `edit-xref` warning that
+  says so. Render the written copy, as any file, to look at it. A relative path is read from the
+  copy's folder, so the copy is written where its path finds the file, with `--in-place` or an
+  `--out` folder beside the source's folder, and rendered there. A `tsdraft write` job that gives an
+  xref a new path holds only such edits: where one edit gives a new path and another makes any other
+  change, `write` writes neither. An edit refused before it is built, for a changed SHA-256 or a
+  file that does not read, does not count. Within such a job each edit stands alone, and
+  `--in-place` still writes every file of its job or none. A new path that
+  finds no file, or finds the file itself, is a warning of `write`, not a refusal, so a sheet may
+  be repathed to a model that is not copied in yet. In a picture, one xref name draws one file, so
+  where a tree attaches one name to two files, a picture shows one of them; names scoped to the
+  file that attaches them are planned.
+- The pictures of a read file match xref names without regard to case, as CAD programs match block
+  names, when they draw one file for each name. A host whose own `MODEL` and an xref's nested
+  `model` name different files now draws the host's own file where it drew the nested one.
+- The fonts a picture of a read file reports, and so `pngFonts`, include those of its xrefs'
+  drawings.
+- The pictures find the file of an xref whose path is a drive and a file name, `C:plan.dwg`, by
+  that file name beside the drawing, where they looked for `C:plan.dwg`.
+- A text that holds half of a surrogate pair is refused with a message that says so, where the
+  message spoke of characters above U+FFFF.
 - `d.polyline(points, { closed: true })` is refused at the call, with the form it takes:
   `d.polyline(points, true, { ... })`, with the `closed` the options held. The second argument is `closed`, true or false, and an
   options object there built a polyline that only `lint` refused, as `closed must be true or

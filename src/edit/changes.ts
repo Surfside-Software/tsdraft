@@ -300,11 +300,12 @@ function sizesOf(read: DrawingRead): Map<string, number> {
  * space and on each sheet that shows them, with an insert's whole picture, and for a move where
  * they were and where they go, its turn and scale taken by the corners of the box. What draws
  * nothing, on a layer that is off, frozen or does not plot, has no box. A change's box is its
- * entity's before the change; a layer's or a viewport's statement has none. The boxes of the
+ * entity's before the change; a layer's, a viewport's or an xref's statement has none. The boxes of the
  * read are worked out once, as `sheetShows` gives them.
  */
 export function statementPlace(read: DrawingRead, statement: EditStatement): EditPlace {
-  if (statement.kind === "layer" || statement.kind === "viewport") return { layouts: [] };
+  if (statement.kind === "layer" || statement.kind === "viewport" || statement.kind === "xref")
+    return { layouts: [] };
   const p = placesOf(read);
 
   // A stretch's box is where its entities were and where they would go moved whole.
@@ -422,8 +423,10 @@ export function editPreview(read: DrawingRead, edit: Edit): EditPreview {
   // What it reaches at the top of each space, by the space, with the entity as it was.
   const reached = new Map<string, Map<string, ReadEntity>>();
 
-  // A layer's change changes every picture that draws on the layer: each is drawn again whole.
-  for (const h of reach.changed.keys()) if (h.startsWith("layer:")) whole = true;
+  // A layer's change changes every picture that draws on the layer, and an xref's new path every
+  // picture that draws the xref: each is drawn again whole.
+  for (const h of reach.changed.keys())
+    if (h.startsWith("layer:") || h.startsWith("xref:")) whole = true;
 
   for (const h of [...reach.erased.keys(), ...reach.moved.keys(), ...reach.changed.keys()]) {
     const at = index.byHandle.get(h);

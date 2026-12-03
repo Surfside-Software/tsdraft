@@ -1352,10 +1352,12 @@ class DxfReader {
         this.#space = this.#spaceFor(upper);
       } else if ((flags & 4) !== 0) {
         this.#listRoom(this.xrefs.length, "xrefs");
+        const paths = r.codes.filter((c) => c === 1).length;
         this.xrefs.push({
           handle: ownerOf(r),
           name: blockName,
           path: name(r, 1) ?? "",
+          ...(paths > 1 && { paths }),
           overlay: (flags & 8) !== 0,
         });
         // An xref's block holds nothing of its own in the host.

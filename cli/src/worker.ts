@@ -40,6 +40,7 @@ import type {
   Viewport,
   ViewportView,
   Xref,
+  XrefDrawings,
   UnderlayPageSizes,
   XrefReads as GivenXrefReads,
 } from "tsdraft";
@@ -62,6 +63,7 @@ import { LEFT_OUT, without } from "./omit.ts";
 import { fileVersion } from "./version.ts";
 import { isFunction, isNumber, isObject, isString } from "./guards.ts";
 import { formatSteps, librarySteps, stripSteps, type Library as OwnLibrary } from "./warmup.ts";
+import { realPath, XREF_NOT_DRAWN, xrefFile } from "./xref-file.ts";
 
 export interface BuildRequest {
   readonly type: "build";
@@ -1078,6 +1080,7 @@ async function readContext(
   const diagnostics: BuildDiagnostic[] = [];
   const xrefs: Record<string, Given> = Object.create(null);
   const foundAs = new Map<string, string>();
+  const named = new Set<string>();
   const parts = how.byArea ? xrefParts(library, read) : undefined;
 
   let level: { readonly list: DrawingRead["xrefs"]; readonly from: string }[] = [
@@ -1091,14 +1094,11 @@ async function readContext(
 
     for (const { list, from } of level) {
       for (const xref of list) {
-        if (Object.hasOwn(xrefs, xref.name) || reads >= XREFS_READ) continue;
-        const path = xref.path.replaceAll("\\", "/");
-        const name = path.slice(path.lastIndexOf("/") + 1);
+        // One drawing for each name, compared as CAD programs compare block names.
+        const key = library.layerKey(xref.name);
 
-        const found = [
-          ...(isAbsolute(path) || /^[A-Za-z]:/.test(path) ? [] : [join(dirname(from), path)]),
-          join(dirname(from), name),
-        ].find((at) => existsSync(at) && statSync(at).isFile());
+        if (named.has(key) || reads >= XREFS_READ) continue;
+        const found = xrefFile(from, xref.path);
 
         if (found === undefined || !/\.(dxf|dwg)$/i.test(found) || found === file) continue;
         // Of the host's own xrefs, by area: what its layouts show, or nothing when none does.
@@ -1150,6 +1150,7 @@ async function readContext(
         );
 
         diagnostics.push(...rasters.diagnostics);
+        named.add(key);
         xrefs[xref.name] = {
           read: got.read,
           xrefs,
@@ -1205,7 +1206,36 @@ async function readContext(
     });
   }
 
-  return { options, shown, diagnostics, fontsOf: fontsIn(library, [shown]), found: foundAs };
+  return {
+    options,
+    shown,
+    diagnostics,
+    fontsOf: fontsIn(library, [shown, ...xrefDrawings(made.xrefs)]),
+    found: foundAs,
+  };
+}
+
+/** The drawings of a picture's xrefs, theirs among them, each once. */
+function xrefDrawings(xrefs: XrefDrawings): Drawing[] {
+  const out = new Set<Drawing>();
+  const seen = new Set<XrefDrawings>();
+
+  const walk = (list: XrefDrawings): void => {
+    if (seen.has(list)) return;
+    seen.add(list);
+
+    for (const given of Object.values(list)) {
+      if ("drawing" in given) {
+        out.add(given.drawing);
+
+        if (given.xrefs !== undefined) walk(given.xrefs);
+      } else out.add(given);
+    }
+  };
+
+  walk(xrefs);
+
+  return [...out];
 }
 
 /**
@@ -2392,7 +2422,9 @@ async function preview({
   cwd,
 }: PreviewRequest): Promise<WorkerResult> {
   const { source, edit, calls } = plan;
-  const sheetPaths = plan.sheets ?? [];
+  // tsdraft draws no picture of a new path for an xref: such an edit is drawn as the file is.
+  const repaths = edit.statements.some((s) => s.kind === "xref");
+  const sheetPaths = repaths ? [] : (plan.sheets ?? []);
   const timings: Timings = {};
   const files: FileVersion[] = [];
   collecting = files;
@@ -2502,24 +2534,28 @@ async function preview({
         })
         .sort(errorsBefore),
       ...context.diagnostics,
+      ...(repaths
+        ? [{ rule: "edit-xref", severity: "warning", message: XREF_NOT_DRAWN } as const]
+        : []),
     ];
 
     timings.lint = now() - t;
 
     t = now();
 
-    const shown = applied
-      ? library.editPreview(read, edit)
-      : {
-          edited: read,
-          erased: new Set<string>(),
-          moved: new Set<string>(),
-          added: new Set<string>(),
-          drawn: read,
-          blocks: new Set<string>(),
-          redrawn: new Set<string>(),
-          whole: false,
-        };
+    const shown =
+      applied && !repaths
+        ? library.editPreview(read, edit)
+        : {
+            edited: read,
+            erased: new Set<string>(),
+            moved: new Set<string>(),
+            added: new Set<string>(),
+            drawn: read,
+            blocks: new Set<string>(),
+            redrawn: new Set<string>(),
+            whole: false,
+          };
 
     const after = shown.edited;
 
@@ -2668,8 +2704,10 @@ async function preview({
       };
     };
 
-    lastChanges = view ? undefined : { id, draw: drawChanges };
-    const changes = view ? undefined : changesNow ? drawChanges() : undefined;
+    // A new path is not drawn, so an edit that gives one has no picture of changes.
+    const drawsChanges = !view && !repaths;
+    lastChanges = drawsChanges ? { id, draw: drawChanges } : undefined;
+    const changes = drawsChanges && changesNow ? drawChanges() : undefined;
     timings.svg = now() - t;
 
     const statements = edit.statements.map((statement, i) => {
@@ -2680,7 +2718,7 @@ async function preview({
         kind: statement.kind,
         call: calls[i] ?? null,
         handles:
-          statement.kind === "layer"
+          statement.kind === "layer" || statement.kind === "xref"
             ? []
             : "handles" in statement
               ? [...statement.handles]
@@ -2724,7 +2762,7 @@ async function preview({
         statements,
       },
       ...(changes && { changes }),
-      ...(!view && !changesNow && { changesLater: id }),
+      ...(drawsChanges && !changesNow && { changesLater: id }),
     };
   } finally {
     collecting = undefined;
@@ -2784,15 +2822,6 @@ function pastBlocks(read: DrawingRead): string[] {
     }
 
   return [...out];
-}
-
-/** A file's real path, or the path as given when it is not there. */
-function realPath(path: string): string {
-  try {
-    return realpathSync.native(path);
-  } catch {
-    return path;
-  }
 }
 
 /** True when a read left something of model space out past its limit. */

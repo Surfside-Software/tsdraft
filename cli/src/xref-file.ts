@@ -1,0 +1,48 @@
+// Where the command finds the file an xref's path names: from the folder of the file that holds
+// it, or else by its name in that folder, where CAD programs look next. An absolute path, from
+// `/`, `\` or a drive, and a network path are looked up by the file's name alone, since a path of
+// another machine finds nothing on this one.
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
+
+/** The file an xref of `from` finds by `path`, or undefined when there is none. */
+export function xrefFile(from: string, path: string): string | undefined {
+  const forward = path.replaceAll("\\", "/");
+  const drive = /^[A-Za-z]:/.test(forward);
+  // A drive's path with no folder, `C:plan.dwg`, names the file after the drive's colon.
+  const name = forward.slice(Math.max(forward.lastIndexOf("/"), drive ? 1 : -1) + 1);
+
+  return [
+    ...(isAbsolute(forward) || drive ? [] : [join(dirname(from), forward)]),
+    join(dirname(from), name),
+  ].find((at) => existsSync(at) && statSync(at).isFile());
+}
+
+/** A path as the file system resolves it, through every link, or as given where it resolves to none. */
+export function realPath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
+
+/** True when `found`, the file an xref's path finds, is `file` itself, through any link. */
+export const isFileItself = (found: string, file: string): boolean =>
+  realPath(found) === realPath(file);
+
+/** The warning for an xref an edit gives a path that finds no file. */
+export const xrefNotFound = (name: string, path: string): string =>
+  `The xref ${JSON.stringify(name)} takes the path ${JSON.stringify(path)}, and no file is found by it from the file's folder, nor by its name there: CAD programs draw the path in its place, and the pictures draw nothing for it, until the file is there`;
+
+/** The warning for an xref an edit gives the path of the file that holds it. */
+export const xrefOfItself = (name: string, path: string): string =>
+  `The xref ${JSON.stringify(name)} takes the path ${JSON.stringify(path)}, which finds the file that holds it: an xref of a file to itself draws nothing`;
+
+/** The warning, `edit-xref`, of the preview and of `tsdraft write` for an edit that gives a new path. */
+export const XREF_NOT_DRAWN =
+  "tsdraft draws no picture of an edit that gives an xref a new path: `tsdraft write` checks the new path in the file's bytes. To look at it, render the written copy as any file. A relative path is read from the copy's folder, so write the copy where its path finds the file, with --in-place or an --out folder beside the source's folder, and render it there";
+
+/** The refusal, `edit-xref`, of each edit of a job that gives new paths and makes other edits too. */
+export const XREF_JOB =
+  "A job that gives an xref a new path holds only edits that give new paths: put the new paths in a job of their own, and the other edits in another";

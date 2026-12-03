@@ -62,7 +62,7 @@ render  Builds the file once, writes <name>.svg and <name>.png to --out (default
         A drawing with layouts also gets <name>.layout-<layout>.svg and .png for
         each, the sheet as it plots, listed in outputs.layouts. An edit file also
         gets <name>.changes.svg and .png, and <name>.layout-<layout>.changes.svg
-        and .png, listed in outputs.changes.
+        and .png, listed in outputs.changes, unless it gives an xref a new path.
         With --pdf it also plots the sheets: <name>.pdf, the set, a page for each
         layout in order, as outputs.pdf, and <name>.layout-<layout>.pdf for each
         sheet alone, as outputs.layouts[].pdf.

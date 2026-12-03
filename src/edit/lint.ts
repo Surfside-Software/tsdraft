@@ -8,7 +8,14 @@ import { OUTSIDE_THE_READ, partFilter, type PartFilter } from "../read/part.ts";
 import type { DrawingRead, ReadEntity, ReadTable } from "../read/model.ts";
 import { addedOf, readAdditionsFile, type Added } from "./added.ts";
 import { changedEntity } from "./changed.ts";
-import { canonicalHandle, checkEdit, MADE_KINDS, statementCall, type Edit } from "./model.ts";
+import {
+  addsNothing,
+  canonicalHandle,
+  checkEdit,
+  MADE_KINDS,
+  statementCall,
+  type Edit,
+} from "./model.ts";
 import { replacement, writesAdditions } from "./replaced.ts";
 import { revisionProblems } from "./revision.ts";
 import { movedEntity, NOT_MOVED, NOT_SCALED } from "./moved.ts";
@@ -24,6 +31,7 @@ import {
   EDIT_ANONYMOUS_LIMIT,
 } from "./copy.ts";
 import { applied } from "./transform.ts";
+import { XREF_ALONE, XREF_NO_SHEETS, xrefAloneNamed, xrefChangeProblems } from "./xref.ts";
 import {
   entityChangeProblems,
   layerChangeProblems,
@@ -195,6 +203,11 @@ export type EditRule =
   | "edit-layer"
   /** A viewport's change it cannot make, or a viewport named by another kind of statement. */
   | "edit-viewport"
+  /**
+   * A new path it cannot give an xref: a name the file holds as no xref of its own, a path it
+   * refuses, or an edit that does anything else too.
+   */
+  | "edit-xref"
   /** An entity a revision changes that no cloud of the revision encloses, a warning. */
   | "edit-revision-cloud"
   | "edit-limit";
@@ -708,6 +721,26 @@ export function lintEdit(
         });
     });
 
+    // A new path is an edit of its own, which the check after it holds to that difference alone.
+    if (edit.statements.some((s) => s.kind === "xref")) {
+      const alone = (message: string, statement?: number): void =>
+        report({
+          rule: "edit-xref",
+          severity: "error",
+          message,
+          ...(statement !== undefined && { statement }),
+        });
+
+      edit.statements.forEach((s, i) => {
+        if (s.kind !== "xref") alone(XREF_ALONE, i);
+      });
+
+      if (!addsNothing(edit) || edit.revision !== undefined) alone(XREF_ALONE);
+      else if (writesAdditions(read, edit)) alone(xrefAloneNamed(edit.name));
+
+      if (edit.sheets !== undefined && edit.sheets.length > 0) alone(XREF_NO_SHEETS);
+    }
+
     if (read.model.entities === undefined) {
       report({
         rule: "edit-missing",
@@ -840,6 +873,12 @@ export function lintEdit(
     edit.statements.forEach((s, i) => {
       if (s.kind === "layer") {
         for (const p of layerChangeProblems(read, s)) report({ ...p, statement: i });
+
+        return;
+      }
+
+      if (s.kind === "xref") {
+        for (const p of xrefChangeProblems(read, s)) report({ ...p, statement: i });
 
         return;
       }

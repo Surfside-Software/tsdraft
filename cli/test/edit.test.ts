@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createDrawing, readDXF, toDXF } from "tsdraft";
@@ -183,6 +183,54 @@ test("dev serves the picture of an edit's changes at ?changes=1, drawn when aske
       assert.equal(sheet.status, 200);
       const edited = await (await fetch(state.outputs.svg!)).text();
       assert.doesNotMatch(edited, /data-change=/);
+    } finally {
+      server.kill();
+    }
+  }));
+
+test("an edit that gives an xref a new path has no picture of changes in render or dev", () =>
+  inScratch(async (dir) => {
+    const d = createDrawing({ units: "ft" });
+    d.xref("MODEL", "old/M-1.dwg", { attach: true });
+    d.insert("MODEL", [0, 0]);
+    d.line([0, 0], [10, 0]);
+    d.layout("Sheet", { paper: "ARCH D" }, (s) => {
+      s.viewport([2, 2], 20, 16, { center: [5, 0], ratio: 12 });
+    });
+    const bytes = toDXF(d.build());
+    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const file = join(dir, "repath.edit.ts");
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    writeFileSync(file, editFile(sha, `e.xref("MODEL", { path: "M-1.dwg" });`));
+    const { status, state } = render(file, dir);
+    assert.equal(status, 0, JSON.stringify(state.error ?? state.diagnostics));
+    assert.equal(state.outputs.changes, null);
+    assert.ok(state.outputs.svg && state.outputs.layouts.length === 1);
+    assert.deepEqual(
+      readdirSync(dir).filter((f) => f.includes(".changes.")),
+      [],
+    );
+    assert.ok(state.diagnostics.some((g) => g.rule === "edit-xref" && g.severity === "warning"));
+
+    const server = spawn(process.execPath, [join(root, "src/cli.ts"), "dev", file], {
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+
+    try {
+      const base = await new Promise<string>((resolve) =>
+        server.stdout.on("data", (b: Buffer) => {
+          const url = /http:\/\/\S+/.exec(b.toString())?.[0];
+
+          if (url) resolve(url);
+        }),
+      );
+
+      // SAFETY: the server answers state.json with the JSON of a BuildState.
+      const shown = (await (await fetch(`${base}/state.json?after=0`)).json()) as BuildState;
+      assert.equal(shown.ok, true, JSON.stringify(shown.error));
+      assert.equal(shown.outputs.changes, null);
+      const asked = await fetch(`${shown.outputs.svg!}&changes=1`);
+      assert.equal(asked.status, 404);
     } finally {
       server.kill();
     }

@@ -3,7 +3,14 @@
 // holds. Bounded on any value: a list or a record is paid for before it is walked.
 import { isBoolean, isNumber, isRecord, isString } from "../guards.ts";
 import { LINEWEIGHTS } from "../linetypes.ts";
-import type { EntityChanges, LayerChanges, TextChange, ViewportChanges } from "./model.ts";
+import { MOST_XREF_PATH } from "../rules.ts";
+import type {
+  EntityChanges,
+  LayerChanges,
+  TextChange,
+  ViewportChanges,
+  XrefChanges,
+} from "./model.ts";
 
 /** The most characters a text's value, a name or a replacement may hold. */
 export const MOST_TEXT = 1 << 20;
@@ -147,6 +154,20 @@ const LAYER_KEYS: ReadonlySet<string> = new Set([
   "linetype",
   "lineweight",
 ]);
+
+/** What is wrong with the shape of an xref's changes, or undefined: its path, a string. */
+export function xrefChangesProblem(value: XrefChanges): string | undefined {
+  if (!isRecord(value)) return "the changes are not { path }";
+
+  for (const key in value)
+    if (key !== "path")
+      return `the changes hold ${JSON.stringify(key.slice(0, 40))}, which is not path`;
+
+  if (!isString(value.path) || value.path.length > MOST_XREF_PATH)
+    return `path is not a string of at most ${MOST_XREF_PATH} characters`;
+
+  return undefined;
+}
 
 /** What is wrong with a value meant as `LayerChanges`, or undefined. */
 export function layerChangesProblem(value: LayerChanges): string | undefined {

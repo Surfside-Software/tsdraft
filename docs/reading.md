@@ -80,7 +80,8 @@ dictionary, image or PDF definition, field, leader style or table style under `m
   comes past that under `past the limit`.
   The pictures the leading CAD app makes for dimensions and tables, the blocks named `*D` or `*T`
   and a number, are kept by a read with `geometry` alone.
-- `xrefs`: each with its name, its path as the file holds it, and whether it is an overlay.
+- `xrefs`: each with its name, its path as the file holds it, and whether it is an overlay. A
+  DXF's `BLOCK` that states more than one path gives the first, and `paths`, how many it states.
 - `images`: each image definition of the file's dictionary of them, with its name, its path as
   the file holds it, the pixels it states, whether it is loaded, and how many images name it. One
   no image uses is kept, as CAD programs keep it through a save and a purge.

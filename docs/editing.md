@@ -10,8 +10,9 @@ and adds a row to a schedule: `e.erase(...handles)`, `e.move(handles, transform)
 `e.change(handle, changes)`,
 `e.layer(name, changes)`, `e.viewport(handle, changes)`, `e.stretch(handles, { window, by })`,
 `e.vertices(handle, { points, bulges })`, `e.model(draw)`, `e.layout(name, draw)`,
-`e.row(schedule, row)`, and a revision's clouds, delta and row: `e.revision(record)`,
-`e.cloud(around, options)` and `e.delta(at, options)`. Later versions build on this footing.
+`e.row(schedule, row)`, a new path for an xref, `e.xref(name, { path })`, and a revision's clouds,
+delta and row: `e.revision(record)`, `e.cloud(around, options)` and `e.delta(at, options)`. Later
+versions build on this footing.
 
 ## The edit file
 
@@ -412,6 +413,141 @@ entity of a block the file inserts more than once, and a viewport re-aimed out o
 with `only` keeps. A change on a locked layer is made with the warning `edit-locked-layer`, and
 one of a block inserted once with `edit-block-definition`.
 
+## A new path for an xref
+
+```ts
+export default editDrawing(
+  { file: "./2_Sheets/A-101.dwg", sha256: "9c1f…", name: "repath" },
+  (e) => {
+    // The sheet's model was moved into a folder of its own.
+    e.xref("FLOOR PLAN", { path: "../1_Model/FLOOR PLAN.dwg" });
+  },
+);
+```
+
+`e.xref(name, { path })` gives the xref the file holds under the block name `name`, found as CAD
+programs find a block's name, a new path, written as given: a firm's files hold relative and
+absolute paths, with either slash, and the edit keeps that choice the firm's. A relative path is
+read from the folder of the file the edit changes, as CAD programs read it, not from the edit
+file's. `read.xrefs` lists each xref with the path it holds. Nothing else of the xref changes: its
+inserts, the host's overrides of its layers, its clip, and whether it is attached or overlaid stay
+as they are. A DXF holds the path in the group 1 of the xref's `BLOCK`, a DWG in the xref's block
+record, and the copy changes that alone. Where every `e.xref` of an edit names the path its xref
+already holds, the copy is the source, byte for byte.
+
+A new path is an edit of its own. An edit that holds `e.xref` holds only `e.xref`: no erase, move,
+copy, change, layer's or viewport's change, addition, row or revision. Put the new paths in an edit
+of their own and the other changes in another. The copy of such an edit differs from the source in
+those paths alone, and `before-after` holds it to that. A DXF's copy must be the source's bytes,
+the whole file, with the value of the group 1 of each named xref's one `BLOCK` made the edit's path,
+and no other byte changed, line endings and anything after `EOF` included. In a DWG each named
+xref's block record must be the source's with only its path changed, byte for byte, and every other
+record of the drawing the source's. The file around those records is written anew, as for any edit
+of a DWG: the sections that name the program that last saved the file are left out, and the
+records are laid out afresh.
+
+A DWG may also hold a list of the files it depends on. The copy keeps that list as the file holds
+it, so the list still names the old path. CAD programs load the xref from the path its block
+holds.
+
+An edit that gives an xref a new path names no `sheets`, and `lintEdit` refuses one that does
+with `edit-xref`. The new path is checked in the file's bytes, as above, and tsdraft draws no
+picture for the edit: `tsdraft write`'s changed sheets' check draws nothing for it and passes, and
+the preview, `render` and `dev`, draws the file as it is, without the new path. Each gives the
+warning `edit-xref`, which says so. To look at the new path, render the written copy as any file.
+A relative path is read from the copy's folder, so write the copy where its path finds the file,
+with `--in-place` or an `--out` folder beside the source's folder, and render it there.
+
+An edit file changes one file, so a job that repaths many sheets writes one edit file for each, each
+with its sheet's `sha256`: the SHA-256 of the file's bytes, from `sha256sum`, or from `edit.read`
+in `render`'s JSON, which gives the hash of the file as it is. `tsdraft write` takes them together
+as one job, every edit file named on its command line. With ten edit files in the job's folder,
+beside `1_Model` and `2_Sheets`, each named for its sheet, as `A-101.repath.edit.ts`:
+
+```sh
+tsdraft write A-101.repath.edit.ts A-102.repath.edit.ts … A-110.repath.edit.ts --out 2_Sheets-repathed
+tsdraft render 2_Sheets-repathed/A-101.dwg
+```
+
+`*.repath.edit.ts` names them all from a shell that expands the pattern. The copies go to
+`2_Sheets-repathed`, beside `2_Sheets`, so from a copy `../1_Model/FLOOR PLAN.dwg` finds the model
+as it does from the sheet, and the render draws it. With `--in-place` the sheets themselves are
+written. Each edit of such a job stands alone, as no edit's result depends on another's: one that
+is refused or fails a check does not stop the others. `--in-place` still writes every file of its
+job or none.
+
+A job that gives an xref a new path holds only such edits. Where one edit of a job gives a new
+path and another makes any other change, `write` writes neither, and each says, with `edit-xref`,
+to put the new paths in a job of their own. An edit refused before it is built, for a changed
+SHA-256 or a file that does not read, is not written and does not count. The edit can find the
+xrefs from the read:
+
+```ts
+export default editDrawing(
+  { file: "./2_Sheets/A-102.dwg", sha256: "4b7e…", name: "repath" },
+  (e, read) => {
+    for (const x of read.xrefs) {
+      // A name with `|` is nested in another xref, whose file holds its path.
+      if (x.name.includes("|")) continue;
+      const path = x.path.replaceAll("\\", "/");
+      const name = path.split("/").pop()!;
+      if (path.startsWith("../MODEL/")) e.xref(x.name, { path: `../1_Model/${name}` });
+    }
+  },
+);
+```
+
+`lintEdit` refuses, with `edit-xref`:
+
+- any statement beside `e.xref`, any addition or revision, and an edit named as an earlier edit
+  whose additions the file holds, which it would replace;
+- any sheet the edit names in `sheets`;
+- a name the file holds as no xref, a block's among them, and a name the file holds twice;
+- an xref nested in another, `BASE|SITE`, whose path is held by the file that attaches it: edit
+  that file;
+- an xref whose block record another xref or block of the file has too, since the edit could not
+  tell their records apart; one for which the file holds no path, since an edit replaces a path
+  and adds none; and one whose `BLOCK` holds two paths, since the edit could not tell which one CAD
+  programs load;
+- an empty path, with which the leading CAD app looks for a DWG named as the xref is;
+- a path that does not end in `.dwg`: the leading CAD app loads only a DWG as an xref, and its own
+  change of a path adds `.dwg` to a path that does not end in it;
+- a path that holds `* ? < > | "`, or `:` anywhere but after a drive's letter, which CAD programs
+  find no file by;
+- a path that holds a backslash before `M+`, a digit from 1 to 5 and four hex digits, which the
+  leading CAD app reads as one character once it saves the file;
+- a path that holds a character `lint` refuses in a text: a control character, half of a surrogate
+  pair, a character above U+FFFF or one of U+E800 to U+E8FF;
+- a path that starts or ends with a space. The leading CAD app loads such a path, but the edit
+  writes none, as the space is most likely a slip.
+
+A path longer than 32,000 characters, past which the leading CAD app finds no file once the folder
+of the drawing is added, is no edit at all: `e.xref` throws an `EditError` for it, and `lintEdit`
+refuses an `Edit` that holds one with `edit-malformed`. Two statements for one xref are refused
+with `edit-twice`. `lintEdit` does not refuse an absolute path, as `lint` does for a drawing
+tsdraft writes: a firm's own file is the firm's to point where it likes. Nor does it refuse a
+relative path that leads out of the project, such as `../../other job/plan.dwg`, as a file's own
+path may.
+
+`editedRead` gives the read with the new path. `tsdraft write` looks for the file a new path names
+as the pictures look for the file of any path a file holds:
+
+- a relative path, from the folder of the file that holds it, wherever it leads;
+- then, as CAD programs look next, a file of the path's file name in that folder;
+- an absolute path, from `/` or `\`, a path with a drive, `C:\Jobs\plan.dwg` or `C:plan.dwg`, and
+  a network path, `\\server\jobs\plan.dwg`, by that file name in that folder alone, since such a
+  path names a place on another machine.
+
+A path that finds no file is one of `warnings` in `write`'s JSON, not a refusal: a firm may give a
+sheet the path of a model it has not copied in yet. Until the file is there, CAD programs draw the
+xref's path at each insert in its place. A path that finds the file itself, through a link too, is
+a warning as well.
+
+In a picture, one xref name draws one file, the names compared without regard to case. So where
+the files a picture reads attach one name to two different files, the picture draws one of them
+for both. Names scoped to the file that attaches them, so that such a tree draws each file, are
+planned.
+
 ## Additions
 
 ```ts
@@ -715,13 +851,13 @@ leaves it, each against the source as it was, so a defect the firm's file alread
 a new one. The fifth, the changed sheets, draws the job's sheets with every copy in place, so
 `tsdraft write` runs it once every copy of the job is made:
 
-| Check          | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read-back`    | The written file reads, with no more of `unread.malformed` than the source                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `structure`    | The structure check finds no defect the source does not hold. `own` counts the source's                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `before-after` | Every record the edit does not reach is the source's, byte for byte, in its place. A record is gone only where the edit erases it or what owns it, and changes only where the edit moves it or what owns it, takes references to what it erases out of it, or gains references to what it adds. A new record takes a handle from the source's `$HANDSEED` on, and the header changes in its seed alone. The written file reads as `editedRead` says, to nine digits, and counts no more objects of a kind the reader does not read than the source and the new records hold. The copy is read with the blocks the edit adds, `addedBlocks`, kept apart (`ReadOptions.blocks`), so a file read in part reads them whole; one still past its limit is held to the edit's count of entities and listed in `notCompared` |
-| `lint`         | `lintEdit`'s errors, those of the additions among them                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `sheets`       | Each layout of the file, and of each sheet the edit names, whose picture the copies change, drawn as it plots with every copy of the job that passed the other checks in place of its source, as a PNG and a PDF, listed in `sheets`. A sheet it cannot draw fails it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Check          | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read-back`    | The written file reads, with no more of `unread.malformed` than the source                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `structure`    | The structure check finds no defect the source does not hold. `own` counts the source's                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `before-after` | Every record the edit does not reach is the source's, byte for byte, in its place. A record is gone only where the edit erases it or what owns it, and changes only where the edit moves it or what owns it, takes references to what it erases out of it, or gains references to what it adds. An edit that gives an xref a new path holds nothing else, and no other rule applies to it: a DXF's copy is the source's bytes, the whole file, with the value of the group 1 of each named xref's one `BLOCK` made the edit's path and no other byte changed; in a DWG each named xref's block record is the source's with only its path changed, byte for byte, and every other record is the source's. A new record takes a handle from the source's `$HANDSEED` on, and the header changes in its seed alone. The written file reads as `editedRead` says, to nine digits, and counts no more objects of a kind the reader does not read than the source and the new records hold. The copy is read with the blocks the edit adds, `addedBlocks`, kept apart (`ReadOptions.blocks`), so a file read in part reads them whole; one still past its limit is held to the edit's count of entities and listed in `notCompared` |
+| `lint`         | `lintEdit`'s errors, those of the additions among them                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `sheets`       | Each layout of the file, and of each sheet the edit names, whose picture the copies change, drawn as it plots with every copy of the job that passed the other checks in place of its source, as a PNG and a PDF, listed in `sheets`. A sheet it cannot draw fails it. For an edit that gives an xref a new path it draws nothing and passes, and the edit gives the warning `edit-xref`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 A file that does not read whole, where a read counts entities past its limit of items, is edited
 with the edit's `only`: `{ areas }` of model space around what the edit works on, or `{ layouts }`
@@ -773,7 +909,10 @@ each file the edit files name, as one job, and prints the job as JSON. For each 
    is, with its `file`, `layout`, `png` and `pdf`. A layout the copies cannot draw fails the check,
    and so does a sheet an edit names that attaches no xref found as its file, and a copy that holds
    more of model space where a sheet shows it than a read keeps, whose pictures could miss the
-   edit.
+   edit. An edit that gives an xref a new path is checked in its bytes alone: this check draws
+   nothing for it and passes, and its `diagnostics` give the warning `edit-xref`. Where one edit of
+   the job gives a new path and another makes any other change, neither is written
+   ([A new path for an xref](#a-new-path-for-an-xref)).
 8. It renames each copy that passed all five to the source's path from the job's root, under
    `--out`, `out/` beside the edit files by default. The root is `--root`, or else the deepest
    folder that holds every source of the job and every sheet the edits name, so an edited sheet's

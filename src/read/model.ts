@@ -1362,6 +1362,11 @@ export interface ReadXref {
   readonly name: string;
   /** The path as the file holds it, relative or absolute. */
   readonly path: string;
+  /**
+   * How many paths the file states for the xref, given only where it states more than one, as a
+   * DXF's `BLOCK` that holds group 1 twice. `path` is the first.
+   */
+  readonly paths?: number;
   readonly overlay: boolean;
 }
 

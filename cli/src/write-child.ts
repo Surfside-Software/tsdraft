@@ -23,6 +23,7 @@ import {
 } from "tsdraft";
 import { isFunction, isObject, isString } from "./guards.ts";
 import { locks } from "./locks.ts";
+import { isFileItself, xrefFile, xrefNotFound, xrefOfItself } from "./xref-file.ts";
 
 /** What the process says, in order: the source, then the result. */
 export type WriteMessage =
@@ -41,6 +42,8 @@ export type WriteMessage =
       readonly bytes: number;
       /** The blocks the edit adds, by handle, which a read of the copy keeps apart. */
       readonly blocks: readonly string[];
+      /** Whether the edit holds `e.xref`. */
+      readonly xref: boolean;
       /** The warnings `lintEdit` gives for the edit, when it gives any. */
       readonly diagnostics?: readonly EditDiagnostic[];
     }
@@ -50,13 +53,20 @@ export type WriteMessage =
       readonly reason: string;
       /** The check of the source that refused it: the SHA-256 the edit was planned on. */
       readonly refusedBy?: "sha256";
+      /** Whether the edit holds `e.xref`, once it is built. */
+      readonly xref?: boolean;
       /**
        * What `lintEdit` gives for the edit: errors first when its errors are why it is refused, and
        * its warnings when the writer refuses the copy after lint passes.
        */
       readonly diagnostics?: readonly EditDiagnostic[];
     }
-  | { readonly kind: "error"; readonly error: string };
+  | {
+      readonly kind: "error";
+      readonly error: string;
+      /** Whether the edit holds `e.xref`, once it is built. */
+      readonly xref?: boolean;
+    };
 
 const ANSWER = 3;
 
@@ -81,8 +91,11 @@ const message = (cause: unknown): string =>
 const isNamed = (cause: unknown, name: string): boolean =>
   isObject(cause) && "name" in cause && cause.name === name;
 
+/** Whether the edit holds `e.xref`, once it is built: `write` keeps a job of new paths to those. */
+let holdsXref: boolean | undefined;
+
 function fail(error: string): never {
-  send({ kind: "error", error });
+  send({ kind: "error", error, ...(holdsXref !== undefined && { xref: holdsXref }) });
   process.exit(0);
 }
 
@@ -151,7 +164,7 @@ if (!go) process.exit(0);
 
 const editorModule = go.editor;
 
-const warnings = locks(source).map(
+const warnings: string[] = locks(source).map(
   (lock) =>
     `${lock} beside the file says a CAD program has it open. The edited copy is written; the firm's file would not be`,
 );
@@ -166,6 +179,7 @@ function refuse(
     warnings,
     reason,
     ...(refusedBy && { refusedBy }),
+    ...(holdsXref !== undefined && { xref: holdsXref }),
     ...(diagnostics && { diagnostics }),
   });
   process.exit(0);
@@ -211,6 +225,8 @@ let warned: readonly EditDiagnostic[] = [];
 try {
   const read = await editor.read(bytes, file.source.only);
   const edit = file.build(read);
+  const xref = edit.statements.some((s) => s.kind === "xref");
+  holdsXref = xref;
 
   const found = lintEdit(edit, read).map((d) =>
     d.call ? { ...d, call: { ...d.call, file: toPath(d.call.file) } } : d,
@@ -230,6 +246,16 @@ try {
 
   const written = editor.edit(bytes, edit, read);
   const checks = await checkEditedCopy(editor, bytes, read, edit, written);
+  const after = editedRead(read, edit);
+
+  // A firm may give an xref the path of a file it has not copied in yet: a warning, not a refusal.
+  after.xrefs.forEach((x, i) => {
+    if (x.path === read.xrefs[i]?.path) return;
+    const file = xrefFile(source, x.path);
+
+    if (file === undefined) warnings.push(xrefNotFound(x.name, x.path));
+    else if (isFileItself(file, source)) warnings.push(xrefOfItself(x.name, x.path));
+  });
   send(
     {
       kind: "done",
@@ -237,7 +263,8 @@ try {
       checks,
       sha256: createHash("sha256").update(written).digest("hex"),
       bytes: written.length,
-      blocks: addedBlocks(read, editedRead(read, edit)),
+      blocks: addedBlocks(read, after),
+      xref,
       ...(warned.length > 0 && { diagnostics: warned }),
     },
     written,

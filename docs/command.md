@@ -655,7 +655,8 @@ it, the `handles` it names, and its `box` in model space and on each sheet in `l
 was and, for a move, where it goes, which `--view` takes. A change's box is its entity's before
 the change. `lintEdit`'s diagnostics have a rule that starts
 with `edit-`, the `statement` and the `call` that made it, the `handle`, and `bounds` where the
-handle's entity draws. Any other drawing file has no `edit`, and `outputs.changes` is `null`.
+handle's entity draws. Any other drawing file has no `edit`, and `outputs.changes` is `null`, as
+it is for an edit that gives an xref a new path, which is not drawn.
 
 In `tsdraft dev`, `session` changes each time the server starts, and `pending` is the number of
 the build that is queued or running, or `null` when the state is the latest.

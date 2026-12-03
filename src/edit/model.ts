@@ -36,6 +36,7 @@ import {
   entityChangesProblem,
   layerChangesProblem,
   viewportChangesProblem,
+  xrefChangesProblem,
 } from "./change-shape.ts";
 
 /** The version of the `Edit` format. Format 0 carries no promise of stability. */
@@ -68,6 +69,7 @@ export type EditStatement =
   | { readonly kind: "change"; readonly handle: string; readonly changes: EntityChanges }
   | { readonly kind: "layer"; readonly name: string; readonly changes: LayerChanges }
   | { readonly kind: "viewport"; readonly handle: string; readonly changes: ViewportChanges }
+  | { readonly kind: "xref"; readonly name: string; readonly changes: XrefChanges }
   | {
       readonly kind: "stretch";
       readonly handles: readonly string[];
@@ -152,6 +154,12 @@ export interface LayerChanges {
   readonly linetype?: string;
   /** Hundredths of a millimetre, as the read gives them, or `Default`. */
   readonly lineweight?: number | "Default";
+}
+
+/** An xref's changes: its path, written as given. */
+export interface XrefChanges {
+  /** The path of the xref's file, relative or absolute, with either slash, ending in `.dwg`. */
+  readonly path: string;
 }
 
 export interface ViewportChanges {
@@ -259,6 +267,12 @@ export interface EditBuilder {
   layer(name: string, changes: LayerChanges): void;
   /** Re-aims a viewport, turns it on or off, and freezes or thaws layers in it alone. */
   viewport(handle: string, changes: ViewportChanges): void;
+  /**
+   * Gives the xref the file holds under the block name `name` a new path, written as given. Its
+   * inserts, the host's overrides of its layers, its clip and whether it is attached or overlaid
+   * stay as they are.
+   */
+  xref(name: string, changes: XrefChanges): void;
   /**
    * Adds a row to the schedule `readSchedule` read, below the row `row.after`: what lies below
    * moves down by that row's height, what spans the row's bottom edge, such as a frame or a
@@ -493,6 +507,15 @@ export function editDrawing(
           if (problem !== undefined) fail(`layer: ${problem}`);
           calls.push(holdCall(builder.layer));
           statements.push({ kind: "layer", name, changes: { ...changes } });
+        },
+        xref(name, changes) {
+          if (!isString(name) || name === "" || name.length > 255)
+            fail("xref: the xref's name is not 1 to 255 characters");
+          const problem = xrefChangesProblem(changes);
+
+          if (problem !== undefined) fail(`xref: ${problem}`);
+          calls.push(holdCall(builder.xref));
+          statements.push({ kind: "xref", name, changes: { path: changes.path } });
         },
         row(schedule, row) {
           let plan: ReturnType<typeof rowPlan>;
@@ -907,6 +930,7 @@ const KINDS: ReadonlySet<string> = new Set([
   "viewport",
   "stretch",
   "vertices",
+  "xref",
 ]);
 
 /** The kinds of statement this version makes. */
@@ -919,6 +943,7 @@ export const MADE_KINDS: ReadonlySet<string> = new Set([
   "viewport",
   "stretch",
   "vertices",
+  "xref",
 ]);
 
 /** True when each item of a list passes `test`, read by index and never by its methods. */
@@ -1035,6 +1060,15 @@ export function checkEdit(value: unknown): string[] {
 
           if (problem !== undefined) problems.push(`statement ${i}: ${problem}`);
         }
+      } else if (kind === "xref") {
+        const xref = s["name"];
+
+        if (!isString(xref) || xref === "" || xref.length > 255)
+          problems.push(`statement ${i} names no xref`);
+        // SAFETY: xrefChangesProblem checks each field at run time, whatever the value given.
+        const p = xrefChangesProblem(s["changes"] as XrefChanges);
+
+        if (p !== undefined) problems.push(`statement ${i}: ${p}`);
       } else if (kind === "layer") {
         const layer = s["name"];
 

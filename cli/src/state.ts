@@ -111,7 +111,10 @@ export interface BuildState {
     readonly drawingJsonError?: string | null;
     readonly dxf?: string | null;
     readonly dxfError?: string | null;
-    /** For an edit file, the pictures of what its edit changes; `null` for any other. */
+    /**
+     * For an edit file, the pictures of what its edit changes; `null` for any other, and for an
+     * edit that gives an xref a new path, which is not drawn.
+     */
     readonly changes: ChangesOutput | null;
   };
   /**

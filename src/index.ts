@@ -601,6 +601,7 @@ export {
   type Transform,
   type Vertices,
   type ViewportChanges,
+  type XrefChanges,
 } from "./edit/model.ts";
 
 export {
@@ -612,6 +613,8 @@ export {
   type StretchPlan,
   type Stretched,
 } from "./edit/stretch.ts";
+
+export { xrefOf, xrefPathsHeld } from "./edit/xref.ts";
 
 export { dxfStructure, type StructureDefect, type StructureReport } from "./edit/structure.ts";
 

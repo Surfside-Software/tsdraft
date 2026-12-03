@@ -724,7 +724,15 @@ const DRAWING_READ: Fields = {
     },
   },
   xrefs: {
-    list: { fields: { "handle?": "string", name: "string", path: "string", overlay: "boolean" } },
+    list: {
+      fields: {
+        "handle?": "string",
+        name: "string",
+        path: "string",
+        "paths?": "number",
+        overlay: "boolean",
+      },
+    },
   },
   images: {
     list: {

@@ -246,8 +246,12 @@ export async function dev(
         layout === undefined ? "" : `&layout=${encodeURIComponent(layout)}`
       }${changes ? "&changes=1" : ""}`;
 
-    // An edit's pictures of changes, one for each of its pictures, drawn when first asked for.
-    const edited = outcome.ok ? outcome.edit !== undefined : shown?.state.edit !== undefined;
+    // An edit's pictures of changes, one for each of its pictures, drawn when first asked for,
+    // where the worker supplies them.
+    const edited = outcome.ok
+      ? outcome.changes !== undefined || outcome.changesLater !== undefined
+      : shown !== undefined && (shown.changes !== undefined || shown.changesLater !== undefined);
+
     // After a failed build the pictures are still those of the build on screen.
     const sheets = outcome.ok ? outcome.layouts : (shown?.layouts ?? []);
     // Pictures that draw the layers a plot leaves out, or that leave out what lint refused, are
@@ -551,7 +555,9 @@ export async function dev(
         if (changes && !on.changes && on.changesLater === undefined) {
           res
             .writeHead(404, { ...stamp, "content-type": "text/plain" })
-            .end(`Build ${on.build} is not of an edit file, so it has no picture of changes.\n`);
+            .end(
+              `Build ${on.build} has no picture of changes: it is not of an edit file, or its edit gives an xref a new path, which is not drawn.\n`,
+            );
 
           return;
         }

@@ -20,6 +20,7 @@ import { EditError, editToMake, type Edit } from "./model.ts";
 import { indexRead } from "./reach.ts";
 import { copies, copyPlan } from "./copy.ts";
 import { copiedRecords } from "./dxf-copy.ts";
+import { xrefPathsHeld } from "./xref.ts";
 
 /** The one format an edit writes: the 2018 format's. */
 export const EDIT_VERSION = "AC1032";
@@ -100,6 +101,8 @@ export function editDXF(bytes: Uint8Array, edit: Edit, read: DrawingRead): Uint8
     const refused = lintEdit(made, read).find((d) => d.severity === "error");
 
     if (refused !== undefined) throw new EditError(refused.message, refused.statement);
+
+    if (xrefPathsHeld(read, made)) return bytes.slice();
     // A later edit of the same name erases the earlier additions it replaces or drops.
     const stated = adds ? withReplacement(made, replacement(read, made)) : made;
 
