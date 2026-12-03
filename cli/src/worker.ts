@@ -83,6 +83,30 @@ export interface BuildRequest {
   readonly dxf?: boolean;
   /** The width in pixels its PNGs are drawn at, which `picture-far-from-origin` judges by. */
   readonly width?: number;
+  /** Gives the call that drew each entity and viewport, in `calls`, as `tsdraft dev` asks. */
+  readonly calls?: boolean;
+}
+
+/**
+ * Where in the drawing's code each entity and viewport was drawn, as `file:line:column`, the file
+ * relative to the project when inside it, or `null` where the builder recorded none. Indexes are
+ * those of the drawing's lists, the same in its pictures' `data-entity` and `data-viewport`.
+ */
+export interface CallTable {
+  readonly entities: readonly (string | null)[];
+  /** Each layout, by its index in `drawing.layouts`. */
+  readonly layouts: readonly {
+    readonly name: string;
+    readonly entities: readonly (string | null)[];
+    readonly viewports: readonly (string | null)[];
+    /**
+     * When the sheet's picture leaves a viewport out, the index in `viewports` of each one it
+     * draws, by its `data-viewport`.
+     */
+    readonly drawnViewports?: readonly number[];
+  }[];
+  /** Each sheet's picture, by its name, with the index in `layouts` of the layout it draws. */
+  readonly sheets: readonly { readonly name: string; readonly layout: number }[];
 }
 
 /** What the build of an edit file gives: its edit, as data, and the file it names. */
@@ -248,6 +272,8 @@ export interface WorkerResult {
    * it is not written.
    */
   readonly drawingJson?: { readonly json: string } | { readonly error: string };
+  /** For a drawing file whose build asked for them, made with a copy of tsdraft that has `callOf`. */
+  readonly calls?: CallTable;
   /** For a drawing file whose build was asked for it: the drawing's DXF, or why it is not written. */
   readonly dxf?: { readonly text: string } | { readonly error: string };
 }
@@ -259,6 +285,13 @@ interface Timings {
   inspect?: number;
   intent?: number;
   svg?: number;
+}
+
+/** The fields of a layout the call table reads, as the drawing gives each. */
+interface LayoutFields {
+  readonly name?: unknown;
+  readonly entities?: unknown;
+  readonly viewports?: unknown;
 }
 
 /** The fields of a value given as a drawing that the worker reads first, as the file gives each. */
@@ -363,6 +396,8 @@ interface PictureOptions extends PictureFiles, ShxFiles {
 interface Library extends OlderShxKey {
   /** The call that made a statement of an edit. A copy of tsdraft from before edits has none. */
   readonly statementCall?: (edit: Edit, index: number) => CallSite | undefined;
+  /** The call that drew an item of a list. A copy of tsdraft from before it has none. */
+  readonly callOf?: (list: readonly object[], index: number) => CallSite | undefined;
   readonly lint: (drawing: Drawing, options?: LintOptions) => Diagnostic[];
   /** A copy of tsdraft from before standards has none, and its `lint` takes no standard. */
   readonly defineStandard?: unknown;
@@ -397,6 +432,8 @@ interface Library extends OlderShxKey {
   readonly PAPERS?: Readonly<Record<string, PaperInfo>>;
   /** The fonts a text style may have. A copy of tsdraft from before text styles has none. */
   readonly FONTS?: Readonly<Record<string, { readonly family: string }>>;
+  /** The layout of a name, as `toSVG` finds it. A copy of tsdraft from before it has none. */
+  readonly findLayout?: (drawing: Drawing, name: string) => Layout | undefined;
   /** The block an insert of a name places. A copy of tsdraft from before blocks has none. */
   readonly findBlock?: (drawing: Drawing, name: string) => Block | undefined;
   /** The xref an insert of a name places. A copy of tsdraft from before xrefs has none. */
@@ -1457,7 +1494,7 @@ async function buildRead({
 }
 
 async function buildCode(request: BuildRequest): Promise<WorkerResult> {
-  const { file, root, drawNoPlot, view, drawingJson, dxf, width } = request;
+  const { file, root, drawNoPlot, view, drawingJson, dxf, width, calls } = request;
   const timings: Timings = {};
 
   const fail = (error: BuildError, cause?: unknown): WorkerResult => ({
@@ -1741,6 +1778,16 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
         ...(drawingJson === true && {
           drawingJson: jsonOf(library, drawing, diagnostics, file, root),
         }),
+        // From the drawing as given: a stand-in of `without` keeps the indexes, not the calls.
+        ...(calls === true &&
+          callTable(
+            library,
+            drawing,
+            shown,
+            sheets.map((sheet) => sheet.name),
+            root,
+            omitted,
+          )),
         ...(dxf === true && { dxf: dxfOf(library, drawing, diagnostics) }),
       };
     };
@@ -1770,6 +1817,157 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
     // The drawing is malformed in a way `lint` cannot get past.
     return fail(describe(thrown, root), thrown);
   }
+}
+
+/**
+ * The call that drew each item of each list a picture marks, read by index up to its first empty
+ * slot, with `null` for an item that is no object. Each call's stack is formatted here, when first
+ * read, which costs most of the table, so Node's own formatting is set aside for a plain one of the
+ * frame alone while it is read, unless source maps or the drawing's own formatter would name
+ * another place. `shown` is the drawing the pictures draw, without `omitted`: a viewport left out
+ * moves the ones after it in its sheet's picture, and a layout left out moves the sheets after it.
+ */
+function callTable(
+  library: Library,
+  drawing: Drawing,
+  shown: Drawing,
+  sheets: readonly string[],
+  root: string,
+  omitted: readonly string[],
+): Pick<WorkerResult, "calls"> {
+  const callOf = library.callOf;
+
+  if (callOf === undefined) return {};
+  /** Each file a call names, as the table shows it. */
+  const files = new Map<string, string>();
+
+  /** The length of a list up to its first empty slot. */
+  const filled = (list: readonly unknown[]): number => {
+    let n = 0;
+
+    while (n < list.length && n in list) n++;
+
+    return n;
+  };
+
+  const of = (list: readonly unknown[]): (string | null)[] => {
+    const out: (string | null)[] = [];
+
+    for (let index = 0, end = filled(list); index < end; index++) {
+      // SAFETY: an array; callOf reads only its own record of it, and nothing of its items.
+      const call = isObject(list[index]) ? callOf(list as object[], index) : undefined;
+
+      if (call === undefined) {
+        out.push(null);
+        continue;
+      }
+
+      let file = files.get(call.file);
+
+      if (file === undefined) {
+        const path = toPath(call.file);
+        file = within(root, path) ? relative(root, path) : path;
+        files.set(call.file, file);
+      }
+
+      out.push(`${file}:${call.line}:${call.column}`);
+    }
+
+    return out;
+  };
+
+  const left = new Set(omitted);
+  let formatting = NODE_FORMATTER;
+  let swapped = false;
+
+  // The table serves the page alone: whatever stops it, as a drawing that froze `Error` or gave
+  // it a formatter that throws, leaves the build as it is, without one.
+  try {
+    formatting = Error.prepareStackTrace;
+
+    if (!process.sourceMapsEnabled && formatting === NODE_FORMATTER) {
+      try {
+        Error.prepareStackTrace = plainStack;
+        swapped = Error.prepareStackTrace === plainStack;
+      } catch {
+        // Read with the formatter in place.
+      }
+    }
+
+    const layouts: CallTable["layouts"][number][] = [];
+    /** The index in `drawing.layouts` of each layout of `shown.layouts`. */
+    const kept: number[] = [];
+    const listed: unknown = drawing.layouts;
+
+    for (let i = 0, end = Array.isArray(listed) ? filled(listed) : 0; i < end; i++) {
+      // SAFETY: `end` is 0 unless `listed` is an array.
+      const layout: unknown = (listed as unknown[])[i];
+
+      if (!left.has("layouts") && !left.has(`layouts[${i}]`)) kept.push(i);
+
+      if (!isObject(layout)) {
+        layouts.push({ name: "", entities: [], viewports: [] });
+        continue;
+      }
+
+      const { name, entities, viewports }: LayoutFields = layout;
+      const calls = of(Array.isArray(viewports) ? viewports : []);
+      const at = `layouts[${i}].viewports`;
+
+      const drawn = left.has(at)
+        ? []
+        : calls.flatMap((_, v) => (left.has(`${at}[${v}]`) ? [] : [v]));
+
+      layouts.push({
+        name: isString(name) ? name : "",
+        entities: of(Array.isArray(entities) ? entities : []),
+        viewports: calls,
+        ...(drawn.length < calls.length && { drawnViewports: drawn }),
+      });
+    }
+
+    // The layout each sheet's picture draws, found by its name as `toSVG` finds it.
+    const drawnLayouts = shown.layouts ?? [];
+
+    const sheetLayouts = sheets.flatMap((name) => {
+      const found =
+        library.findLayout?.(shown, name) ?? drawnLayouts.find((layout) => layout.name === name);
+
+      const at = found === undefined ? -1 : drawnLayouts.indexOf(found);
+
+      return at < 0 || kept[at] === undefined ? [] : [{ name, layout: kept[at] }];
+    });
+
+    const entities: unknown = drawing.entities;
+
+    return {
+      calls: {
+        entities: of(Array.isArray(entities) ? entities : []),
+        layouts,
+        sheets: sheetLayouts,
+      },
+    };
+  } catch {
+    return {};
+  } finally {
+    try {
+      if (swapped) Error.prepareStackTrace = formatting;
+    } catch {
+      // A formatter that cannot be put back is the drawing's doing, after its build.
+    }
+  }
+}
+
+/** Node's own `Error.prepareStackTrace`, as it is before a drawing runs. */
+const NODE_FORMATTER = Error.prepareStackTrace;
+
+/** A stack as V8 writes it, `at file:line:column` for each frame, which `parseStack` reads. */
+function plainStack(_error: Error, frames: NodeJS.CallSite[]): string {
+  return frames
+    .map(
+      (f) => `    at ${f.getScriptNameOrSourceURL()}:${f.getLineNumber()}:${f.getColumnNumber()}`,
+    )
+    .join("\n");
 }
 
 /**

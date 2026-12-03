@@ -250,7 +250,10 @@ has all of it.
 
 When a person is watching, run `npx tsdraft dev plan.ts` in the background and give them the
 address it prints, `http://127.0.0.1:4610` unless that port is taken. The page redraws each time
-the file, or a file it imports, is saved.
+the file, or a file it imports, is saved. A line they paste from it is a reference: one that starts
+`plan.ts:42:7 entities[12]` names the call that drew what they clicked, which is the line to edit,
+and `view [x0, y0, x1, y1]`, with `layout "<name>"` on a sheet, is a box to give `render`'s `view`
+and `layout`.
 
 ### Feedback
 

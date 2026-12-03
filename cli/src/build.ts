@@ -76,6 +76,7 @@ export class Builder {
   readonly #spares: Child[] = [];
   readonly #view: BuildRequest["view"];
   readonly #drawingJson: boolean;
+  readonly #calls: boolean;
   readonly #dxf: boolean;
   /** The package that reads a DWG, as `--reader` names it. */
   readonly #reader: string | undefined;
@@ -124,12 +125,15 @@ export class Builder {
     dxf?: boolean;
     /** Draws an edit's pictures of changes only when `changes` asks for them. */
     changesLater?: boolean;
+    /** Gives the call that drew each entity, with each build of a drawing file. */
+    calls?: boolean;
   }) {
     this.#reader = options.reader;
     this.#changesLater = options.changesLater === true;
     this.#drawNoPlot = options.drawNoPlot === true;
     this.#view = options.view;
     this.#drawingJson = options.drawingJson === true;
+    this.#calls = options.calls === true;
     this.#dxf = options.dxf === true;
     this.#timeout = options.timeout;
     this.#warm = options.warm;
@@ -169,6 +173,7 @@ export class Builder {
             view: this.#view,
             ...(width !== undefined && { width }),
             ...(this.#drawingJson && { drawingJson: true }),
+            ...(this.#calls && { calls: true }),
             ...(this.#dxf && { dxf: true }),
             ...(this.#reader !== undefined && { reader: this.#reader, cwd: process.cwd() }),
           },

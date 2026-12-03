@@ -294,7 +294,9 @@ lint(d.build());
 Recording the call of every entity more than doubles the time the builder takes, so it is off
 unless `createDrawing({ recordCalls: true })` asks for it. A tool that runs drawing files can
 ask for it in every drawing by setting `globalThis.TSDRAFT_RECORD_CALLS = true` before the
-files run. The option, when given, wins.
+files run. The option, when given, wins. `callOf(list, index)` gives the call that drew an item of
+a list of a drawing the builder made, such as `callOf(drawing.entities, 12)` or
+`callOf(drawing.layouts[0].viewports, 1)`, or `undefined` when none was recorded.
 
 A diagnostic about a block's definition has `block`, and one about an attribute definition has
 `block` and `attribute`, its tag. One about a layout has `layout`, and one about a viewport has

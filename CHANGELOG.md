@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `tsdraft dev` hands the agent what you point at. Click an entity to copy one line such as
+  `plan.ts:42:7 entities[12] id "wall-n" layer A-WALL`: the call that drew it, its path as a
+  diagnostic's `item` gives it, and its id and layer. Shift-drag a box to copy
+  `view [x0, y0, x1, y1]`, with `layout "<name>"` on a sheet, which `render --view` takes. The page
+  shows what it copied. `/calls.json` gives the call of every entity and viewport on screen, and the
+  library exports `callOf`, which reads one from a drawing built with `recordCalls`, and
+  `findLayout`, which finds a layout by its name as `toSVG` does.
 - `tsdraft render --brief` prints the brief the MCP server's `render` answers with, in place of
   the whole JSON: whether it built, the exit code, the counts, the diagnostics counted by rule and
   the first of them, and the path of each picture, from the working folder.

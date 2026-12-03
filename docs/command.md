@@ -168,7 +168,14 @@ including a package's link in `node_modules`.
 Packages installed under `node_modules` are not watched, and neither are files the drawing reads
 with `fs`. The page draws linetypes, pen weights and text styles as `toSVG` does, with each text as long as it plots and in its style's font where the browser has it. The browser picks the typeface there, so the height of a text's letters is approximate on the page, and exact in a PNG: see [Fonts in a PNG](#fonts-in-a-png). The page has pan and zoom, layer
 toggles and the diagnostics, and marks a layer the drawing has off, frozen or set not to plot, whose
-entities are not drawn. Each diagnostic shows the call that drew its entity. Click a diagnostic to find its entity. While a build runs, the status reads
+entities are not drawn. Each diagnostic shows the call that drew its entity. Click a diagnostic to find its entity. Click an entity, or a viewport's border, to copy a line that refers to it, such as
+`plan.ts:42:7 entities[12] id "wall-n" layer A-WALL`: the call that drew it, its path in the
+drawing as a diagnostic's `item` gives it, then its id, layer and block when it has them. A click
+inside an insert refers to the insert. On a sheet, an entity of model space adds the viewport it
+shows through, as `in layouts[0].viewports[1]`. Shift-drag a box to copy `view [x0, y0, x1, y1]`,
+in drawing units, or on a sheet in paper units with `layout "<name>"`: what `render --view` and
+`--layout` take. The page shows the line it copied, or asks you to select it where the browser
+refuses to copy. While a build runs, the status reads
 "building N…". When a build fails, the page dims the last good drawing and shows the error. For an agent without a browser it serves:
 
 | Path                                 | What it is                                                                |
@@ -181,7 +188,17 @@ entities are not drawn. Each diagnostic shows the call that drew its entity. Cli
 | `/drawing.pdf`                       | The set: a page for each layout, in order, made when asked for            |
 | `/drawing.pdf?layout=<name>`         | The sheet of that layout alone, as a PDF                                  |
 | `/drawing.svg?changes=1`             | For an edit file, the picture of changes, drawn when asked for            |
+| `/calls.json?session=<s>&build=<n>`  | The call that drew each entity and viewport of the drawing on screen      |
 | `/events`                            | Server-Sent Events: `hello`, then `start` and `build` per build           |
+
+`/calls.json` has `entities`, a `file:line:column` or `null` for each entity of model space, and
+`layouts`, each layout's `name`, `entities` and `viewports` the same way, in the order of
+`drawing.layouts`. When the sheet's picture leaves a viewport out, as `drawing.omitted` lists,
+`drawnViewports` gives the index in `viewports` of each one it draws, by its `data-viewport`.
+`sheets` gives each sheet's picture by its `name`, with `layout`, the index in `layouts` of the
+layout it draws. A file inside the project is named from the project's folder. A DXF, a DWG, an
+edit file, or a drawing whose copy of tsdraft has no `callOf`, has no calls, and so lists none: a
+reference then starts at the path, and names a sheet as `layout "<name>" entities[3]`.
 
 Each response has an `x-tsdraft-session` header, and each state or picture an `x-tsdraft-build`
 header that gives the build it came from. The page links the PDF of the sheet on screen and of

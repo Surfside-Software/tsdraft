@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
 import { after, test } from "node:test";
@@ -761,6 +761,33 @@ test("dev answers /state.json?after=<n> with the first build newer than n", () =
       assert.equal(next.headers.get("x-tsdraft-session"), first.session);
       assert.deepEqual([state.build, state.ok, state.pending], [2, true, null]);
       assert.equal(state.outputs.svg, `${base}/drawing.svg?session=${first.session}&build=2`);
+    });
+  }));
+
+test("dev serves the call that drew each entity of the build on screen, and no other build's", () =>
+  inScratch(async (dir) => {
+    const file = join(dir, "calls.ts");
+    writeFileSync(
+      file,
+      'import { createDrawing } from "tsdraft";\nconst d = createDrawing();\n' +
+        "d.line([0, 0], [1, 0]);\n  d.circle([0, 0], 1);\n" +
+        'd.layout("A-1", { paper: "ANSI A" }, (sheet) => {\n' +
+        "  sheet.viewport([1, 1], 4, 4, { center: [0, 0], ratio: 2 });\n" +
+        "  d.line([1, 1], [5, 5]);\n});\nexport default d.build();\n",
+    );
+    await withDev(file, async (base) => {
+      const { session } = stateOf(await (await fetch(`${base}/state.json?after=0`)).text());
+      const res = await fetch(`${base}/calls.json?session=${session}&build=1`);
+      // Named from the project's folder, the package's here.
+      const named = relative(join(root, ".."), file);
+      assert.deepEqual(await res.json(), {
+        session,
+        build: 1,
+        entities: [`${named}:3:3`, `${named}:4:5`],
+        layouts: [{ name: "A-1", entities: [`${named}:7:5`], viewports: [`${named}:6:9`] }],
+        sheets: [{ name: "A-1", layout: 0 }],
+      });
+      assert.equal((await fetch(`${base}/calls.json?session=${session}&build=2`)).status, 409);
     });
   }));
 

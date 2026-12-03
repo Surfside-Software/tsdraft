@@ -11,7 +11,7 @@ import { plot } from "./pdf.ts";
 import { pngUnavailable, startRenderer, toPNG } from "./png.ts";
 import type { BuildState } from "./state.ts";
 import { fileVersion } from "./version.ts";
-import type { FileVersion } from "./worker.ts";
+import type { CallTable, FileVersion } from "./worker.ts";
 
 const DEFAULT_PORT = 4610;
 
@@ -70,6 +70,7 @@ export async function dev(
     warm: true,
     drawNoPlot: options.drawNoPlot === true,
     changesLater: true,
+    calls: true,
     ...(options.reader !== undefined && { reader: options.reader }),
   });
 
@@ -115,6 +116,8 @@ export async function dev(
         changesLater: number | undefined;
         swatches: Readonly<Record<string, string>>;
         state: BuildState;
+        /** The call that drew each entity, for a drawing file built with a copy that has them. */
+        calls: CallTable | undefined;
       }
     | undefined;
 
@@ -324,6 +327,7 @@ export async function dev(
         changesLater: outcome.changesLater,
         swatches: outcome.swatches,
         state,
+        calls: outcome.calls,
       };
     }
 
@@ -443,6 +447,7 @@ export async function dev(
         return;
       }
 
+      case "/calls.json":
       case "/drawing.svg":
       case "/drawing.png":
       case "/drawing.pdf": {
@@ -469,6 +474,16 @@ export async function dev(
           res
             .writeHead(409, { ...stamp, "content-type": "text/plain" })
             .end(`Build ${asked} is not on screen; build ${shown.build} is. Fetch /state.json.\n`);
+
+          return;
+        }
+
+        if (url.pathname === "/calls.json") {
+          const calls = shown.calls ?? { entities: [], layouts: [] };
+
+          res
+            .writeHead(200, { ...stamp, "content-type": "application/json" })
+            .end(`${JSON.stringify({ session, build: shown.build, ...calls })}\n`);
 
           return;
         }

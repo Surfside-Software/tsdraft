@@ -35,7 +35,7 @@ export {
   type LeaderArrowheadStroke,
 } from "./arrowheads.ts";
 
-export type { CallSite } from "./callsite.ts";
+export { callOf, type CallSite } from "./callsite.ts";
 
 export {
   angleNumber,
@@ -315,7 +315,13 @@ export {
 
 export { fromJSON, toJSON } from "./json.ts";
 
-export { layoutHandles, viewportView, type LayoutHandles, type ViewportView } from "./layouts.ts";
+export {
+  findLayout,
+  layoutHandles,
+  viewportView,
+  type LayoutHandles,
+  type ViewportView,
+} from "./layouts.ts";
 
 export {
   attachmentCode,
