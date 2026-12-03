@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -24,7 +25,9 @@ import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { inScratch } from "./scratch.ts";
 import { BUILT_IN_STANDARD, fromJSON, pdfFace, toDXF } from "tsdraft";
+import { Builder } from "../src/build.ts";
 import { faces } from "../src/fonts.ts";
+import { PNG_CANCELLED, render as renderFile } from "../src/render.ts";
 import type { Brief } from "../src/brief.ts";
 import type { BuildState } from "../src/state.ts";
 
@@ -2032,6 +2035,67 @@ test("render --dxf leaves the path alone when the build fails, and refuses a lin
   }
 });
 
+test("a render cancelled while a PNG is drawn plots nothing more, and leaves the --dxf path and the out folder whole", async () => {
+  const out = tempDir();
+  const kept = tempDir();
+  const dxf = join(kept, "plan.dxf");
+  writeFileSync(dxf, "an earlier DXF");
+  const cancel = new AbortController();
+  let drawing = false;
+
+  // The cancel lands once the build has answered and the first PNG has gone to the renderer,
+  // which nothing before that awaits.
+  class CancelAfterBuild extends Builder {
+    override async build(...args: Parameters<Builder["build"]>) {
+      const outcome = await super.build(...args);
+
+      setImmediate(() => {
+        drawing = existsSync(join(out, "site-plan.svg")) && !existsSync(join(out, "site-plan.png"));
+        cancel.abort();
+      });
+
+      return outcome;
+    }
+  }
+
+  const { state } = await renderFile(realpathSync(join(root, "../examples/site-plan.ts")), {
+    builder: new CancelAfterBuild({ timeout: 30_000, warm: false, dxf: true }),
+    closeBuilder: true,
+    width: 200,
+    pdf: true,
+    out,
+    dxf,
+    signal: cancel.signal,
+  });
+
+  assert.equal(drawing, true);
+  assert.equal(state.outputs.dxf, null);
+  assert.equal(state.outputs.dxfError, "The render was cancelled, so no DXF is written");
+  assert.deepEqual(readdirSync(kept), ["plan.dxf"]);
+  assert.equal(readFileSync(dxf, "utf8"), "an earlier DXF");
+
+  for (const entry of readdirSync(out)) {
+    assert.match(entry, /^site-plan(\.[\w.-]+)?\.(svg|png)$/);
+
+    if (entry.endsWith(".png")) {
+      const png = readFileSync(join(out, entry));
+      assert.equal(png.subarray(0, 4).toString("latin1"), "\x89PNG", entry);
+      assert.equal(png.subarray(-8, -4).toString("latin1"), "IEND", entry);
+    }
+  }
+
+  // Only the PNG in flight is drawn: each picture after it says the cancel left it out.
+  const pictures = [state.outputs, ...state.outputs.layouts];
+  assert.equal(readdirSync(out).filter((entry) => entry.endsWith(".png")).length, 1);
+  assert.ok(pictures.length > 1);
+  assert.equal(pictures.filter((p) => p.pngError === PNG_CANCELLED).length, pictures.length - 1);
+
+  // Nor is any sheet plotted, nor the set.
+  for (const made of pictures) {
+    assert.equal(made.pdfError, "The render was cancelled, so it is not plotted");
+  }
+});
+
 test("render --check without a tsconfig.json says why and keeps the build's exit code", () =>
   inScratch((dir) => {
     // A project of its own, so that tsc looks for a tsconfig.json no higher than this folder.
@@ -2047,6 +2111,51 @@ test("render --check without a tsconfig.json says why and keeps the build's exit
     assert.ok(made.typescript && "error" in made.typescript);
     assert.match(made.typescript.error, /No tsconfig\.json/);
   }));
+
+test(
+  "render --check whose tsc ends on a signal says so, and keeps the build's exit code",
+  {
+    skip:
+      process.platform === "win32"
+        ? "Windows ends a killed process with a code, not a signal"
+        : false,
+  },
+  () =>
+    inScratch((dir) => {
+      writeFileSync(join(dir, "tsconfig.json"), '{ "include": ["*.ts"] }\n');
+      // The project's own TypeScript, as the check finds it, with a tsc that kills itself.
+      const typescript = join(dir, "node_modules", "typescript");
+      mkdirSync(join(typescript, "bin"), { recursive: true });
+      writeFileSync(
+        join(typescript, "package.json"),
+        '{ "name": "typescript", "version": "0.0.0", "bin": { "tsc": "bin/tsc" } }\n',
+      );
+      writeFileSync(
+        join(dir, "plan.ts"),
+        'export default { format: 0, units: "ft", dxf: "R2018", layers: [{ name: "0", color: 7 }], entities: [] };\n',
+      );
+
+      for (const tsc of [
+        'process.kill(process.pid, "SIGKILL");\n',
+        // A launcher whose compiler, a process it started, holds the pipes after it has gone.
+        'require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 90000)"], { stdio: "inherit" });\nprocess.kill(process.pid, "SIGKILL");\n',
+      ]) {
+        writeFileSync(join(typescript, "bin", "tsc"), tsc);
+
+        // Well inside the check's own 60 s deadline, so a run that waited for it fails here.
+        const run = spawnSync(
+          process.execPath,
+          [join(root, "src/cli.ts"), "render", "plan.ts", "--width", "200", "--brief", "--check"],
+          { cwd: dir, encoding: "utf8", timeout: 30_000 },
+        );
+
+        assert.equal(run.status, 0, run.stderr);
+        // SAFETY: with --brief the command prints a Brief.
+        const made = JSON.parse(run.stdout) as Brief;
+        assert.deepEqual(made.typescript, { ok: false, error: "tsc was ended by a signal" });
+      }
+    }),
+);
 
 test("render --drawing-json writes no JSON for a drawing that names a file by an absolute path", () => {
   const out = tempDir();

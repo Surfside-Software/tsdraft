@@ -411,6 +411,34 @@ test("render writes the DXF dxf names, as toDXF writes it", async () => {
   });
 });
 
+test("render of an edit file whose build fails is the tool's error, and leaves the dxf as it was", async () => {
+  await inScratch(async (dir) => {
+    const d = createDrawing({ units: "ft" });
+    d.layer("WALLS", { color: 3 }, () => d.line([0, 0], [10, 0]));
+    const bytes = new TextEncoder().encode(toDXF(d.build()));
+    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+
+    writeFileSync(
+      join(dir, "rev-1.edit.ts"),
+      `import { editDrawing } from "tsdraft";\nexport default editDrawing({ file: "./plan.dxf", sha256: "${sha}", name: "rev-1" }, () => {\n  throw new Error("mid-edit");\n});\n`,
+    );
+
+    await withServer(dir, async (server) => {
+      const reply = await server.ask("tools/call", {
+        name: "render",
+        arguments: { file: "rev-1.edit.ts", images: 0, dxf: "plan.dxf" },
+      });
+
+      assert.equal(reply.result?.isError, true);
+      const made = textOf(reply.result?.content ?? []);
+      assert.equal(made.ok, false);
+      assert.match(String(made.dxfError), /The build failed/);
+      assert.deepEqual(readFileSync(join(dir, "plan.dxf")), Buffer.from(bytes));
+    });
+  });
+});
+
 test("render gives a diagnostic at its call, and a failed build at its line", async () => {
   await inScratch(async (dir) => {
     // Copies, so that the pictures go to the scratch folder and not beside the fixtures.

@@ -229,7 +229,9 @@ Write and edit the drawing file with your own file tools, then:
    `code` is 0 when it built with no errors, 2 when `lint` or `tsc` reported errors, and 1 when
    the build failed, with `error.at` the line to fix; the command exits with it. `ok` false means
    the file gave no drawing to read. Fix the errors first, each at the call or line its `at`
-   names. `rules` counts every diagnostic and `more` says how many the brief leaves out.
+   names. `rules` counts every diagnostic and `more` says how many the brief leaves out. The end
+   of what the drawing file printed, a check of your own with `console.warn` among it, comes as
+   `log`, which the brief leaves out when the file printed nothing.
 
 2. Look at the pictures. Each sheet that holds something comes before model space. The brief
    says whether the drawing breaks a rule; only the picture shows whether it is the drawing you

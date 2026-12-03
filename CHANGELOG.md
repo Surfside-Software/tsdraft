@@ -33,6 +33,8 @@
   shows what it copied. `/calls.json` gives the call of every entity and viewport on screen, and the
   library exports `callOf`, which reads one from a drawing built with `recordCalls`, and
   `findLayout`, which finds a layout by its name as `toSVG` does.
+- `tsdraft mcp`: a cancelled `render` starts no PNG or PDF after the one in flight, so the next
+  render waits less for it; it drew and plotted every one it was asked for before.
 - `tsdraft render --brief` prints the brief the MCP server's `render` answers with, in place of
   the whole JSON: whether it built, the exit code, the counts, the diagnostics counted by rule and
   the first of them, and the path of each picture, from the working folder.

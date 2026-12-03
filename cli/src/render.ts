@@ -60,6 +60,12 @@ export interface RenderOptions {
 /** The `pngError` of a picture `pngs` left without its PNG. */
 export const PNG_SKIPPED = "Not drawn: the render asked for fewer PNGs";
 
+/** The `pngError` of a picture a cancel left without its PNG. */
+export const PNG_CANCELLED = "Not drawn: the render was cancelled";
+
+/** The `pdfError` of a sheet, or of the set, a cancel left unplotted. */
+const PDF_CANCELLED = "The render was cancelled, so it is not plotted";
+
 export interface Rendered {
   readonly state: BuildState;
   /**
@@ -172,6 +178,9 @@ async function rendered(
    * reason, and the rest of the run goes on: the SVG is written, and so is every other picture.
    */
   const drawPng = async (svg: string, to: string): Promise<string | null> => {
+    // A cancelled render draws no picture after the one in flight.
+    if (options.signal?.aborted === true) return PNG_CANCELLED;
+
     const t = performance.now();
 
     try {
@@ -367,14 +376,23 @@ async function rendered(
         const { plot } = pdf;
         const omitted = outcome.drawing?.omitted?.length ?? 0;
 
+        const cancelled = () => options.signal?.aborted === true;
+
         if (omitted > 0) {
           outputs.pdfError =
             "The build left out what lint refused, which drawing.omitted lists, so its sheets are not plotted";
 
           for (const made of layouts) made.pdfError = outputs.pdfError;
         } else {
+          // A cancel plots nothing after the plot in flight.
           for (const [i, sheet] of sheets.entries()) {
             const made = layouts[i]!;
+
+            if (cancelled()) {
+              made.pdfError = PDF_CANCELLED;
+              continue;
+            }
+
             const plotted = await plot([sheet.svg]);
             made.pdfError = plotted.error;
 
@@ -388,7 +406,9 @@ async function rendered(
 
           const unplotted = layouts.find((made) => made.pdf === null);
 
-          if (unplotted) {
+          if (cancelled()) {
+            outputs.pdfError = PDF_CANCELLED;
+          } else if (unplotted) {
             outputs.pdfError = `The sheet ${JSON.stringify(unplotted.name)} could not be plotted, so the set is not`;
           } else {
             const plotted = await plot(sheets.map((sheet) => sheet.svg));

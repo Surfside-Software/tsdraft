@@ -204,6 +204,24 @@ test("render --dxf of an edit file writes no DXF, leaves the source as it was, a
     assert.deepEqual(readFileSync(source), before);
   }));
 
+test("render --dxf of an edit file whose build fails leaves the source as it was, and exits 1", () =>
+  inScratch(async (dir) => {
+    const { sha } = await plan(dir);
+    const file = join(dir, "rev-1.edit.ts");
+    const source = join(dir, "plan.dxf");
+    const before = readFileSync(source);
+    writeFileSync(file, editFile(sha, `throw new Error("mid-edit");`));
+    const { status, json } = run("render", file, "--out", dir, "--width", "400", "--dxf", source);
+    // SAFETY: the command writes its state as the JSON of a BuildState.
+    const state = json as BuildState;
+    assert.equal(status, 1);
+    assert.equal(state.ok, false);
+    assert.match(state.error?.message ?? "", /mid-edit/);
+    assert.equal(state.outputs.dxf, null);
+    assert.match(state.outputs.dxfError ?? "", /The build failed/);
+    assert.deepEqual(readFileSync(source), before);
+  }));
+
 test("render warns of a dimension an edit adds that measures blank paper, and never of the file's own", () =>
   inScratch(async (dir) => {
     const d = createDrawing({ units: "ft" });

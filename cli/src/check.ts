@@ -135,10 +135,12 @@ export async function check(cwd: string, options: CheckOptions): Promise<Checked
 
     // A check that was ended answers once its process has gone, without waiting for pipes that
     // something it started may still hold.
-    child.once("exit", () => {
+    // So does one that a signal ended, after its group, which may hold the pipes, is ended too.
+    child.once("exit", (_code, signal) => {
       exited = true;
 
       if (why !== null) settle(new Error(why));
+      else if (signal !== null) end("tsc was ended by a signal");
     });
 
     child.once("close", (exitCode) => {
