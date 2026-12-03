@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- `tsdraft write`, `render` and `shows` find the package that reads or edits a DWG from a folder
+  whose `package.json` resolves `tsdraft` to another copy than the one running, where `write`
+  refused with "No installed package edits .dwg files" and `render` and `shows` with "no installed
+  reader reads" and the file's name. They take
+  `--reader` alone when it is given. Otherwise they look at the project's own packages, then for
+  each package a `package.json` lists where the running tsdraft finds it: from its own folder, as
+  Node does, or, for an unscoped name, in the folder of that name directly beside it, as in a
+  workspace, when that folder's own `tsdraft` is the running one. A file no package reads is
+  refused with a message that names each place looked and says `--reader`. The command does not
+  check which `tsdraft` a reader would load. A reader denied reading a file as it loads, outside
+  its own folder and the running tsdraft's, is skipped with a message that names the file and,
+  for a file of a `node_modules/tsdraft`, says to link the reader's tsdraft directly to the
+  running one. `shows` gives that reason too, and exits 1 when the drawing it was asked for cannot
+  be read and 0 when only an xref it was given is skipped. The warning for a direct xref of the
+  host that the pictures leave out gives it, in place of the count of xrefs not given.
+- `edit.moved` in the JSON of an edit file is documented as what it counts: the file's own entities
+  at the top of model space or a layout that the edit moves, stretches or changes in any other
+  way, so an edit that changes seven texts' values and moves nothing gives 7. The picture of
+  changes marks in amber where each was that the picture before the edit shows. `erased` and
+  `moved` are 0 when the edit is not applied.
+- `tsdraft dev` ends with exit code 0 and writes nothing more to stderr when the reader of its log
+  closes the pipe, as `head` does, and keeps serving when a warning cannot be written to stderr.
+  Any other failed write to stdout, such as a full disk, still ends it with exit code 1, now with
+  the error on one line of stderr. It ended with 1 and a stack trace in each case.
 - The render of an edit file warns of the text the edit adds or moves that plots over the file's
   text or over other text it adds, and of a leader through a text, the edit's through the firm's
   or the firm's through the edit's: a note, a schedule's cells, a tag, a dimension's label or a

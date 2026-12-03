@@ -164,7 +164,13 @@ export interface EditSummary {
    * an `edit-hash` error says so.
    */
   readonly applied: boolean;
-  /** How many entities at the top of a space the pictures draw erased, and how many moved. */
+  /**
+   * How many of the file's own entities at the top of model space or a layout the edit erases, and
+   * how many it moves, stretches or changes in any other way, such as a text's value: a change that
+   * moves nothing counts in `moved`. Both are 0 when the edit is not applied. The picture of
+   * changes, when drawn, marks in amber where each was that the picture before the edit shows. The
+   * next bump of `schema` renames `moved`.
+   */
   readonly erased: number;
   readonly moved: number;
   /** Each statement, in the order the edit file made them. */

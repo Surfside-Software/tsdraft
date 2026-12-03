@@ -185,8 +185,17 @@
   parent ends live reads on SIGINT and SIGTERM,
   then raises the signal again unless another listener, such as `tsdraft dev`'s, handles it.
   An answer is joined and parsed in one step that never awaits, so two are never parsed at once.
-  `src/readers.ts` reads no package.json but those on the walk to the project, the project's
-  dependencies' and the one `--reader` names, and none inside an input path. Keep "Reading
+  `src/readers.ts` reads no package.json but those on the walks to the project and to the
+  running tsdraft's own, the packages they list and the one `--reader` names, and none inside an
+  input path, on either walk. Beside the running tsdraft it looks
+  only for a name one of those lists, never by listing a folder. It takes a package where Node's
+  lookup from the running tsdraft's folder finds it, through links, or else from the folder of
+  that unscoped name beside it, only when that folder's real path is a direct child of the running
+  tsdraft's parent folder and outside every input path, checked before its package.json is read,
+  its package.json has the name, and its tsdraft resolves to the running one: that decides where
+  the command looks, not whether a reader it found is used. Nothing checks in advance which
+  tsdraft a found reader would load; `src/read-child.ts` says in the command's words when Node
+  denies it a file read as it loads, and keeps Node's message for anything else. Keep "Reading
   drawing files" in [docs/command.md](../docs/command.md) true when a limit or a rule changes.
 - `src/png-api.ts` is `tsdraft/png`, the library's PNG writer for Node: `toSVG`'s picture drawn
   by `toPNG` in `src/png.ts`, so its bytes are the command's. A consumer type-checks its

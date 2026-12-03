@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { dirname, join, relative, sep } from "node:path";
 import { Builder, projectRoot, toState, type Outcome } from "./build.ts";
 import { pdfFonts, pngFonts } from "./fonts.ts";
+import { endOnFailedStdout } from "./guards.ts";
 import { plot } from "./pdf.ts";
 import { pngUnavailable, startRenderer, toPNG } from "./png.ts";
 import type { BuildState } from "./state.ts";
@@ -73,6 +74,14 @@ export async function dev(
     calls: true,
     ...(options.reader !== undefined && { reader: options.reader }),
   });
+
+  const stop = (code: 0 | 1 = 0) => {
+    builder.close();
+    process.exit(code);
+  };
+
+  // The log's reader gone ends the server with 0, as `head` expects; another failed write with 1.
+  endOnFailedStdout(stop);
 
   /** Why this server makes no PNG, when the optional renderer is absent. */
   const noPng = pngUnavailable();
@@ -659,21 +668,21 @@ export async function dev(
 
   const port = await listen(server, options.port ?? DEFAULT_PORT, options.port === undefined);
   base = `http://${HOST}:${port}`;
-  process.stdout.write(`tsdraft dev  ${base}  ${relative(process.cwd(), file) || file}\n`);
-
-  if (noPng) process.stderr.write(`tsdraft: ${noPng}.\n`);
+  // The warning follows the banner only once the banner is written: on a closed pipe, dev ends
+  // quietly and writes nothing more.
+  process.stdout.write(
+    `tsdraft dev  ${base}  ${relative(process.cwd(), file) || file}\n`,
+    (error) => {
+      if (!error && noPng) process.stderr.write(`tsdraft: ${noPng}.\n`);
+    },
+  );
   // A comment line now and then keeps proxies and idle timers from closing the stream.
   setInterval(() => {
     for (const res of clients) res.write(": keep-alive\n\n");
   }, 15_000).unref();
 
-  const stop = () => {
-    builder.close();
-    process.exit(0);
-  };
-
-  process.on("SIGINT", stop);
-  process.on("SIGTERM", stop);
+  process.on("SIGINT", () => stop());
+  process.on("SIGTERM", () => stop());
   watchFiles();
   await rebuild();
 }

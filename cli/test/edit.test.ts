@@ -89,7 +89,7 @@ test("render draws an edit file's source after the edit, and a picture of what i
     );
     assert.match(readFileSync(changes.layouts[0]!.svg, "utf8"), /data-change="moved"/);
     const { edit } = state;
-    // The changed wall is drawn again, as the moved circle is.
+    // `moved` counts the changed wall, which is drawn again as the moved circle is.
     assert.deepEqual(
       [edit?.source, edit?.applied, edit?.erased, edit?.moved],
       [join(dir, "plan.dxf"), true, 1, 2],
@@ -109,6 +109,17 @@ test("render draws an edit file's source after the edit, and a picture of what i
     assert.deepEqual(edit?.statements[2]!.box, { min: [0, 0], max: [100, 60] });
   }));
 
+test("edit.moved counts a text whose value changes, which moves nothing", () =>
+  inScratch(async (dir) => {
+    const { sha, tag } = await plan(dir);
+    const file = join(dir, "text.edit.ts");
+    writeFileSync(file, editFile(sha, `e.change(${JSON.stringify(tag)}, { text: "NOTE" });`));
+    const { status, state } = render(file, dir);
+    assert.equal(status, 0, JSON.stringify(state.error ?? state.diagnostics));
+    assert.deepEqual([state.edit?.erased, state.edit?.moved], [0, 1]);
+    assert.match(readFileSync(state.outputs.changes!.svg!, "utf8"), /data-change="moved"/);
+  }));
+
 test("an edit planned on other bytes is an error, and the pictures draw the file as it is", () =>
   inScratch(async (dir) => {
     const { tag } = await plan(dir);
@@ -117,7 +128,7 @@ test("an edit planned on other bytes is an error, and the pictures draw the file
     const { status, state } = render(file, dir);
     assert.equal(status, 2);
     assert.equal(state.ok, true);
-    assert.equal(state.edit?.applied, false);
+    assert.deepEqual([state.edit?.applied, state.edit?.erased, state.edit?.moved], [false, 0, 0]);
     const [hash] = state.diagnostics;
     assert.equal(hash?.rule, "edit-hash");
     assert.match(hash!.message, /draw it as it is, without the edit/);

@@ -233,7 +233,7 @@ test("write refuses an edit file that is not one, a second edit of a file, and a
     const [a, b, c, d] = job.files;
     assert.equal(a.written, true);
     assert.match(b.reason, /edits the same file/);
-    assert.match(c.reason, /No installed package edits \.dwg files/);
+    assert.match(c.reason, /^No installed package edits \.dwg files\. Looked at .* --reader /);
     assert.match(d.reason, /must be an edit file/);
   });
 });

@@ -55,8 +55,11 @@ written. Wrong usage prints help to stderr
 and exits 64, so stdout only ever holds the JSON. The command ends once its output has left it.
 When stdout cannot take it, as on a full disk, it exits 1 with the error on stderr; a reader that
 closes the pipe early, as `head` does, ends it quietly with its own exit code, and so does a
-failure to write stderr alone. `tsdraft dev` serves until it is stopped and does not end this way:
-a write to stdout or stderr that fails ends it with exit code 1. Read the pictures at the paths in
+failure to write stderr alone. `tsdraft dev` serves until it is stopped, and splits the same way:
+a reader of its log that has gone ends it with exit code 0, and it writes nothing more to stderr;
+any other failed write to stdout ends it with the error on stderr and exit code 1; and a failed
+write to stderr alone leaves it serving.
+Read the pictures at the paths in
 `outputs`. A
 picture this run does not write, because the build failed or there is no PNG renderer, is
 removed from the default `out/` folder, so a file there is never from an earlier run. In a
@@ -83,8 +86,8 @@ editor. The edit of a model file draws through each sheet its `sheets` names as 
 edited read in place of the sheet's xref of the file: each such entry of `outputs.layouts` is named
 `<sheet's file name>/<layout>` and gives the sheet's `file`, and `--view` with `--layout` takes
 that name. A second picture of each, the picture of changes, draws every entity the edit does not
-reach faint, each it erases dashed in red where it was, each it moves or stretches dashed in
-amber where it was and at full strength where it goes, and each it copies or adds at full strength. `render` writes it as `<name>.changes.svg` and `.png`, and
+reach faint, each it erases dashed in red where it was, each it moves, stretches or changes dashed
+in amber where it was and at full strength where it goes, and each it copies or adds at full strength. `render` writes it as `<name>.changes.svg` and `.png`, and
 `<name>.layout-<layout>.changes.svg` and `.png` for each of the file's own sheets, in
 `outputs.changes`. `lintEdit`'s
 diagnostics come first in `diagnostics`, and its errors give exit code 2. A file whose SHA-256 is
@@ -653,8 +656,12 @@ the line of a helper when the helper threw, and your call when tsdraft threw. A 
 which is inside a helper function or a package when one of those drew the entity.
 
 For an edit file, `edit` gives the `source` it edits, the edit's `name` and `sha256`, `read`, the
-SHA-256 of the file as it is, `applied`, false when the two differ, how many entities the
-pictures draw `erased` and `moved`, and each of its `statements`: its `kind`, the `call` that made
+SHA-256 of the file as it is, `applied`, false when the two differ, `erased`, how many of the
+file's own entities at the top of model space or a layout the edit erases, and `moved`, how many
+of them it moves, stretches or changes in any other way: an edit that changes the value of seven
+texts and moves nothing gives 7. The picture of changes, when it is drawn, marks in amber where
+each of them was that the picture of the file before the edit shows, so not one on a layer that
+is off. Both are 0 when the edit is not applied. Then each of its `statements`: its `kind`, the `call` that made
 it, the `handles` it names, and its `box` in model space and on each sheet in `layouts`, where it
 was and, for a move, where it goes, which `--view` takes. A change's box is its entity's before
 the change. `lintEdit`'s diagnostics have a rule that starts
@@ -822,19 +829,40 @@ command that reads one.
 
 ### Which reader
 
-Readers come from one project: the nearest folder, from the folder the command runs in upward,
-whose `package.json` lists `tsdraft` in `dependencies` or `devDependencies`, and from which Node
-resolves `tsdraft` to the very copy that is running, compared by real path. In a pnpm or npm
-workspace that is the workspace's package. A folder that lists tsdraft and resolves another copy,
-or none, ends the search with no project. A folder inside a file or folder the command was given
-to read is passed over, so a folder of drawings never supplies a reader.
+The command looks in two places, in this order, and never in the folder of a file it reads.
 
-From the project, the command looks at each package in `dependencies` and `devDependencies`, and
-keeps those that name a reader for the file's extension with a module inside the package. It
-reads no other `package.json`.
+1. The project: the nearest folder, from the folder the command runs in upward, whose
+   `package.json` lists `tsdraft` in `dependencies` or `devDependencies`, and from which Node
+   resolves `tsdraft` to the very copy that is running, compared by real path. In a pnpm or npm
+   workspace that is the workspace's package. A folder that lists tsdraft and resolves another
+   copy, or none, ends the search with no project. A folder inside a file or folder the command was
+   given to read is passed over, so a folder of drawings never supplies a reader. From the
+   project, the command looks at each package in `dependencies` and `devDependencies`, and keeps
+   those that name a reader for the file's extension with a module inside the package.
+2. Beside the running tsdraft, for an extension the project reads with no package: each package
+   that the folder which ended the first search lists, and that the project the running tsdraft is
+   installed in lists, where Node finds it from the running tsdraft's own folder, through links as
+   Node follows them, or else, for an unscoped name, in the folder of its name beside that folder,
+   as in a workspace. That folder is taken only when its real path is directly in the folder that
+   holds the running tsdraft and outside every path the command was given to read, its
+   `package.json` has the name, and its own `tsdraft` resolves to the running one. So a folder
+   whose `package.json` resolves `tsdraft` to another copy still finds its reader where the
+   tsdraft that runs has one.
 
-- One package that reads an extension is used.
-- Two or more are refused, with a message that names them and says to pick one with `--reader`.
+It reads no `package.json` but those on the two walks up, those of the packages they list, and the
+one `--reader` names.
+
+- One package of the first place that reads an extension is used, or else one of the second.
+- Two or more of one place are refused, with a message that names them, and their folders when
+  they were found beside the running tsdraft, and says to pick one with `--reader`.
+- The command does not check which `tsdraft` a reader it finds would load. Its reading process
+  may read the running tsdraft's folder, the reader's own and the reader's link to the running
+  tsdraft, as [What the limits do not enforce](#what-the-limits-do-not-enforce) says.
+- With none, the file is refused with a message that names each place looked and says
+  `--reader`. That message, and why a reader could not be loaded, stand where the file is left
+  out: as the reason `shows` skips it, with exit code 1 for the drawing it was asked for and 0
+  when only an xref it was given is skipped, or in the warning for a direct xref of the host that
+  the pictures leave out.
 - `--reader <package>` names a package resolved from the project, or a path to a package's
   folder, and it is the only reader used. With no project, as in a global install, it takes a
   path.
@@ -890,7 +918,12 @@ On Node 22 and 24 nothing stops a reader from opening a network connection. Node
 permission model a seat belt for trusted code, not a boundary against malicious code: a reader is
 code you chose to install, as any dependency is, and these limits hold its mistakes. Under the
 model a reader can import the files of its own package and `tsdraft`, and nothing else, so a
-reader bundles its dependencies.
+reader bundles its dependencies. A reader denied reading a file as it loads is skipped with "the
+reader could not be loaded: it was denied reading `<path>`, which is outside its own folder and the
+running tsdraft's", and, when the path is in a `node_modules/tsdraft`, "Link the reader's tsdraft
+directly to the running tsdraft's folder": a link on the way to the running tsdraft that leads
+outside those folders is one such file. Any other failure to load, a denied write among them,
+gives Node's own message.
 
 ## Speed
 

@@ -14,11 +14,11 @@ import { CHECK_TIMEOUT, check } from "./check.ts";
 import type { Feedback } from "./feedback.ts";
 import { feedbackMode } from "./feedback-mode.ts";
 import {
+  endOnFailedStdout,
   isBoolean,
   isNumber,
   isObject,
   isString,
-  readerGone,
   type Json,
   type JsonObject,
 } from "./guards.ts";
@@ -124,14 +124,8 @@ export async function serve(): Promise<void> {
   // stdout is the protocol's. Whatever else would print there goes to stderr.
   const write = process.stdout.write.bind(process.stdout);
   process.stdout.write = process.stderr.write.bind(process.stderr);
-  // A client that has gone has closed the pipe: the server goes too. Any other failed write, such
-  // as a full disk, ends it with the error and exit code 1.
-  process.stdout.on("error", (error) => {
-    if (readerGone(error)) process.exit(0);
-    process.stderr.write(`tsdraft: stdout could not be written: ${error.message}\n`, () =>
-      process.exit(1),
-    );
-  });
+  // A client that has gone has closed the pipe: the server goes too.
+  endOnFailedStdout((code) => process.exit(code));
 
   const send = (message: Reply): void => {
     write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);

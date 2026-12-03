@@ -28,7 +28,7 @@ import { isJsonObject, isString, TIMER_MAX, type Json } from "./guards.ts";
 import { plot } from "./pdf.ts";
 import { RendererCrashed } from "./png-errors.ts";
 import { pngUnavailable, toPNG } from "./png.ts";
-import { editorFor, ReaderRefusal, type Readers } from "./readers.ts";
+import { editorFor, noReader, ReaderRefusal, type Readers } from "./readers.ts";
 import { locks } from "./locks.ts";
 import { drawSheets, sheetStem } from "./sheets.ts";
 import { XREF_JOB, XREF_NOT_DRAWN } from "./xref-file.ts";
@@ -804,7 +804,7 @@ export async function writeEdits(
         }
 
         if (editor === undefined) {
-          refused(`No installed package edits ${extension} files`, copy);
+          refused(noReader(options.readers, extension, "edits"), copy);
           continue;
         }
       }

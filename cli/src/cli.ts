@@ -164,8 +164,9 @@ write   Makes the edited copy of the file each edit file names, and prints the
 --draw-no-plot  Draws the layers that do not plot too. The pictures leave them
            out by default, as a plot does.
 --reader   The package that reads a DWG, an edit file's among them, by its name in
-           the project or the path to its folder, when the project names none or
-           more than one.
+           the project or the path to its folder. Without it, the project's
+           packages, then those beside the running tsdraft; a refusal names
+           where it looked.
 --port     Default 4610. When it is taken and no port was given, a free one.
 --timeout  How long a build may run. Default 10000, at most 2147483647. The
            build of a DXF or a DWG takes at least 150000, as long as its read

@@ -969,8 +969,11 @@ const caches = new Map<string, InstanceType<typeof import("./read-cache.ts").Rea
  * reader of each extension, `--reader`'s or the project's.
  */
 async function readersOf(file: string, named: string | undefined, cwd: string | undefined) {
-  const { findProject, findReaders, readerFor, ReaderRefusal } = await import("./readers.ts");
+  const { findProject, findReaders, noReader, readerFor, ReaderRefusal } =
+    await import("./readers.ts");
+
   const { cacheFolder, ReadCache } = await import("./read-cache.ts");
+  const { NOT_LOADED } = await import("./read.ts");
   const at = cwd ?? process.cwd();
   const folder = cacheFolder(findProject(at, [file]));
   let cache = caches.get(folder);
@@ -978,13 +981,24 @@ async function readersOf(file: string, named: string | undefined, cwd: string | 
   if (!cache) caches.set(folder, (cache = new ReadCache(folder)));
 
   // Never from the drawing's own folder, or a drawing from elsewhere would pick the code that reads it.
-  const readerOf = (extension: string) =>
-    readerFor(
-      findReaders({ cwd: at, inputs: [file], ...(named !== undefined && { reader: named }) }),
-      extension,
-    );
+  // A file no package reads is refused with the places looked.
+  const readerOf = (extension: string) => {
+    const readers = findReaders({
+      cwd: at,
+      inputs: [file],
+      ...(named !== undefined && { reader: named }),
+    });
 
-  return { cache, readerOf, ReaderRefusal };
+    const reader = readerFor(readers, extension);
+
+    if (reader === null && extension.toLowerCase() !== ".dxf") {
+      throw new ReaderRefusal(noReader(readers, extension, "reads"));
+    }
+
+    return reader;
+  };
+
+  return { cache, readerOf, ReaderRefusal, NOT_LOADED };
 }
 
 type Readers = Awaited<ReturnType<typeof readersOf>>;
@@ -1031,7 +1045,7 @@ interface XrefReads {
  */
 async function readContext(
   library: CoreLibrary,
-  { cache, readerOf }: Readers,
+  { cache, readerOf, ReaderRefusal, NOT_LOADED }: Readers,
   file: string,
   read: DrawingRead,
   drawNoPlot: boolean,
@@ -1088,6 +1102,18 @@ async function readContext(
   ];
 
   let reads = 0;
+  // The host's xrefs whose warning says why they are not drawn, by name as the library keys it.
+  const refused = new Set<string>();
+
+  /** An xref's own warning of why it is not drawn; the count of the host's not given leaves it out. */
+  const notDrawn = (depth: number, name: string, key: string, at: string, why: string) => {
+    if (depth === 0) refused.add(key);
+    diagnostics.push({
+      rule: "read-picture",
+      severity: "warning",
+      message: `The xref ${JSON.stringify(name)}, ${at}, is not drawn: ${why}`,
+    });
+  };
 
   for (let depth = 0; depth < 2 && level.length > 0; depth++) {
     const next: typeof level = [];
@@ -1121,7 +1147,11 @@ async function readContext(
 
           try {
             xrefReader = readerOf(/\.[^.]*$/.exec(actual)![0]);
-          } catch {
+          } catch (error) {
+            // The xref is not drawn, and the warning says why: no reader, or two.
+            if (error instanceof ReaderRefusal)
+              notDrawn(depth, xref.name, key, actual, error.message);
+
             continue;
           }
 
@@ -1137,7 +1167,14 @@ async function readContext(
           );
         }
 
-        if (!("read" in got)) continue;
+        if (!("read" in got)) {
+          // A reader that could not be loaded says why, as `shows` does.
+          if (got.skipped.startsWith(NOT_LOADED))
+            notDrawn(depth, xref.name, key, actual, got.skipped);
+
+          continue;
+        }
+
         foundAs.set(xref.name, found);
 
         // Its images, from its own folder.
@@ -1190,7 +1227,22 @@ async function readContext(
     });
   }
 
-  for (const [kind, n] of Object.entries(notes.notDrawn)) {
+  for (const [kind, all] of Object.entries(notes.notDrawn)) {
+    // The count of xrefs not given leaves out those with a warning of their own, unless a drawing
+    // of that name came from elsewhere, as from an xref of an xref.
+    const supplied = new Set(Object.keys(xrefs).map((name) => library.layerKey(name)));
+
+    const n =
+      kind === "an xref whose drawing is not given"
+        ? all -
+          read.xrefs.filter((x) => {
+            const k = library.layerKey(x.name);
+
+            return refused.has(k) && !supplied.has(k);
+          }).length
+        : all;
+
+    if (n <= 0) continue;
     diagnostics.push({
       rule: "read-picture",
       severity: "warning",

@@ -1,6 +1,6 @@
 // `tsdraft render` is the interface agents program against, so these run the command itself.
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
@@ -2965,6 +2965,71 @@ test("only a failed write to stdout changes the exit code", (t) => {
       run(["dev", join(root, "../examples/site-plan.ts"), "--port", "0"], ["pipe", full]).status,
       64,
     );
+  } finally {
+    closeSync(full);
+  }
+});
+
+test("dev ends quietly when its reader has gone, fails when stdout cannot be written, and outlives stderr", async (t) => {
+  if (!existsSync("/dev/full")) return t.skip("no /dev/full");
+  const args = [join(root, "src/cli.ts"), "dev", join(root, "examples/lot.ts")];
+
+  const dev = (
+    stdio: ("pipe" | number)[],
+    first: (child: ChildProcess) => void,
+    pre: string[] = [],
+  ) => {
+    const child = spawn(process.execPath, [...pre, ...args], {
+      stdio: ["ignore", ...stdio],
+      timeout: 60_000,
+      killSignal: "SIGKILL",
+    });
+
+    let stderr = "";
+    child.stderr?.on("data", (chunk) => (stderr += chunk));
+    first(child);
+
+    return once(child, "close").then(([status]) => ({ status, stderr }));
+  };
+
+  // A reader that closes the pipe after the first line, as `head -1` does.
+  const gone = await dev(["pipe", "pipe"], (c) =>
+    c.stdout!.once("data", () => c.stdout!.destroy()),
+  );
+
+  assert.deepEqual(gone, { status: 0, stderr: "" });
+
+  // A pipe closed before dev writes, without the renderer: its warning on stderr is not written.
+  const closed = await dev(["pipe", "pipe"], (c) => c.stdout!.destroy(), [
+    "--require",
+    join(root, "test/fixtures/without-renderer.cjs"),
+  ]);
+
+  assert.deepEqual(closed, { status: 0, stderr: "" });
+
+  const full = openSync("/dev/full", "w");
+
+  try {
+    const lost = await dev([full, "pipe"], () => {});
+    assert.equal(lost.status, 1);
+    assert.match(lost.stderr, /^tsdraft: stdout could not be written: ENOSPC/);
+
+    // Without the optional PNG renderer, dev warns on stderr as it starts, and serves on.
+    let lines = "";
+
+    const warned = await dev(
+      ["pipe", full],
+      (c) =>
+        c.stdout!.on("data", (b: Buffer) => {
+          lines += b.toString();
+
+          if (/^build 1 /m.test(lines)) c.kill();
+        }),
+      ["--require", join(root, "test/fixtures/without-renderer.cjs")],
+    );
+
+    assert.match(lines, /^build 1 +ok/m);
+    assert.equal(warned.status, 0);
   } finally {
     closeSync(full);
   }
