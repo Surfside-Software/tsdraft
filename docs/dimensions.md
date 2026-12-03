@@ -371,6 +371,40 @@ it warns of a text that plots over it.
 The `tsdraft` command lists each dimension in its JSON, with its id, the number it measures
 and the string it reads: see [The JSON](command.md#the-json).
 
+## A dimension that measures blank paper
+
+A dimension placed by numbers can miss what it was meant to measure: a wall's face taken from a
+sum that left out its thickness, a corner off by a typo. No rule of the file forbids it, and the
+picture shows a measurement that looks right. `inspectDimensions(drawing)` warns
+`dimension-off-geometry` for each point a dimension measures that lands on nothing drawn, with
+`point`, the field that missed, such as `"from"` or `"to"`, `at`, where that point is, and
+`bounds`, the box of the dimension's points with room around them to see what is near.
+
+A point is on what it measures when it is within half the dimension's text height of a line, a
+polyline, an arc, a circle, an ellipse, a spline, the edge of a hatch or a wipeout, a point, a
+center of a circle or an arc, or an insert's base point. A point of a linear, an aligned or an
+ordinate dimension may also stop short of what it measures along its extension line, on the side
+away from the dimension line, as a drafter leaves a gap there: at an end, a corner, the middle of a
+line, or a side that runs along the extension line. The sharp corner a round of less than a half
+turn replaces, where the tangents at its ends meet, counts as a corner. It may stop 2 text heights
+short, or as far as the dimension's other point does and 2 more, up to 200. The middle of an
+opening in a line across the extension line, such as a door's in a wall's face, counts too. What an
+insert's block draws counts where the insert puts it, a dimension on a sheet measures what its
+viewports show of model space, and a point over what an image or an underlay shows, inside its
+clip, is never warned about.
+
+A linear and an aligned dimension measure `from` and `to`, a radius and a diameter dimension
+`center` and `point`, a jogged radius dimension `point`, an angular one `from` and `to`, an arc
+length one the ends of its arc, and an ordinate one `feature`. Only what plots counts, as in
+`toSVG`. A space that shows an xref no drawing is given for is not judged, and a drawing that
+draws more than the check reads gets one `dimension-check-capped` warning, which judges nothing
+past where it stopped and is never a pass. It takes `drawNoPlot` and `xrefs` as `inspectText`
+does, never changes what `lint` reports, and the command gives its warnings after
+`inspectText`'s.
+
+To fix one, put the point on what it measures, from the numbers that drew that: the corner's
+own coordinates, not a sum made again beside it.
+
 ## What lint reports
 
 Each of these is an error, at the builder's call and in `lint`. The rule is `dimension-style`,

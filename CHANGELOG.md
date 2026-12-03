@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- `inspectDimensions(drawing)` warns of a dimension that measures blank paper: a point it
+  measures that lands on nothing drawn, as when a number missed the wall it was meant to
+  measure. `dimension-off-geometry` names the field that missed in `point`, where it is in `at`,
+  and gives `bounds` to look at. A point may stop short of what it measures along its extension
+  line, as a drafter leaves a gap, and may measure the middle of an opening.
+  `dimension-check-capped` says the check stopped short, and judges nothing past there. `render`
+  and the preview give its warnings after `inspectText`'s, and the JSON's `timings.dimensions`
+  how long it took. In the plan set example, the building height now runs from the D.F.E. line
+  to the roof's slope at the mean roof height, and the two overhang dimensions from the fascia
+  to the wall, so that each extension line reaches what it measures.
 - `tsdraft dev` hands the agent what you point at. Click an entity to copy one line such as
   `plan.ts:42:7 entities[12] id "wall-n" layer A-WALL`: the call that drew it, its path as a
   diagnostic's `item` gives it, and its id and layer. Shift-drag a box to copy

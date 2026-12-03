@@ -441,7 +441,8 @@ function heelDetail(d: D, v: View): void {
   });
   // The strap, from the truss down the stud on the inside face.
   d.layer(SL.rebar, {}, () => d.polyline([p(5.8, -20), p(5.8, 0), p(5.8, 3.5), p(5.8, 10)]));
-  dim(d, v, p(o, yb(o) - 6), p(0, yb(o) - 6), p(0, yb(o) - 10), "x");
+  // From the soffit's end at the fascia to the wall's face.
+  dim(d, v, p(o, yb(o) - 1), p(0, yb(o) - 6), p(0, yb(o) - 10), "x");
   dim(d, v, p(0, 0), p(0, yb(0)), p(-6, 0), "y");
   d.layer(LAYERS.strAnno, {}, () => {
     d.insert("LEVEL", p(38, 0), {

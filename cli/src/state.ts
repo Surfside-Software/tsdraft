@@ -3,6 +3,7 @@
 import type {
   CallSite,
   Diagnostic,
+  DimensionWarning,
   DxfVersion,
   EditRule,
   EditStatement,
@@ -58,7 +59,8 @@ export interface BuildState {
   /**
    * What `lint` reports for the drawing, errors first, held to the file's export `standard` when
    * it has one, and after it what `inspectText` warns of
-   * in the text as it plots: a rule that starts with `text-`. Then, when the file has an export
+   * in the text as it plots: a rule that starts with `text-`, and what `inspectDimensions` warns
+   * of in the dimensions: a rule that starts with `dimension-`. Then, when the file has an export
    * `intent`, what `checkIntent` warns of where the drawing does not hold to it. When the file
    * threw a `DrawingError`, as `toDXF` and the builder do, its diagnostics, without `kind` and
    * `bounds`. When the build failed because the drawing could not be drawn even without what
@@ -350,6 +352,7 @@ export interface BuildDiagnostic extends Omit<Diagnostic, "rule"> {
   readonly rule:
     | Diagnostic["rule"]
     | TextWarning["rule"]
+    | DimensionWarning["rule"]
     | IntentWarning["rule"]
     | "standard-unchecked"
     | "read-picture"
@@ -363,6 +366,10 @@ export interface BuildDiagnostic extends Omit<Diagnostic, "rule"> {
   /** The box around the entity, in drawing units, worked out as `extents` is. */
   readonly bounds?: Box;
   readonly other?: TextWarning["other"];
+  /** For `dimension-off-geometry`, the field of the dimension whose point missed. */
+  readonly point?: DimensionWarning["point"];
+  /** For `dimension-off-geometry`, where that point is. */
+  readonly at?: DimensionWarning["at"];
   /** The side of the property line, counted from 0 in the order of its points. */
   readonly side?: number;
   /** The setback of that side, in drawing units. */
@@ -384,6 +391,8 @@ export interface Timings {
   readonly lint?: number;
   /** Looking at the text as it plots, for the warnings whose rule starts with `text-`. */
   readonly inspect?: number;
+  /** Looking at what the dimensions measure, for the warnings whose rule starts with `dimension-`. */
+  readonly dimensions?: number;
   /** Checking the drawing against the file's export `intent`, when it has one. */
   readonly intent?: number;
   readonly svg?: number;

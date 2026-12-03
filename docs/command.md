@@ -584,6 +584,15 @@ entity's. `other` names, the same way, the other text of an overlap or the close
 the text runs past. A drawing loaded with a copy of tsdraft from before `inspectText` has no
 such warnings.
 
+Then come the warnings of `inspectDimensions`, about what a dimension measures: a rule of
+`dimension-off-geometry` or `dimension-check-capped`, which
+[Dimensions](dimensions.md#a-dimension-that-measures-blank-paper) describes. They never change the
+exit code, and `drawing.counts.warnings` counts them. `entity` is the dimension's index in its
+space, with its `kind`, `layer`, `id` and `call`, `point` the field whose point missed, `at`
+where that point is, and `bounds` the box of the dimension's points with room around them, in
+the coordinates of its picture. A drawing loaded with a copy of tsdraft from before
+`inspectDimensions` has no such warnings.
+
 After them, for a file that exports `intent`, come the warnings of `checkIntent`: a rule of
 `footprint-in-setback`, `footprint-off-property` or `intent-unchecked`, which
 [Checks of intent](intent.md) describes. They never change the exit code either, and

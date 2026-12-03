@@ -13,6 +13,17 @@ has the rules that hold for every change.
   what the checks keep, `looked` in `src/inspect.ts`, so linework costs it nothing, and its
   steps are free for the first 64 of each insert and for as many more as one walk of every
   block and xref takes.
+- `inspectDimensions` in `src/inspect-dimensions.ts` warns of a point a dimension measures that
+  lands on nothing drawn. It is not `lint` either, and shares `visibility` with `toSVG` and
+  `inspectText`. What counts as on what is measured, and how far short along its extension line a
+  point may stop, are its constants; they were chosen by a hill climb against real drawings and
+  faults planted in them, and a change to one needs that evidence again. A false warning on a
+  drawing a person would make, and a missed one, both count. It walks inserts with `eachDrawn` and
+  pays for each step, for each piece of what is drawn, for each box the grid looks at and for a
+  long list of points by its length before it reads it, against one limit; past it,
+  `dimension-check-capped` says where it stopped, and no dimension of that space or a later one is
+  judged. A capped check is never a pass. A space that shows an xref no drawing is given for is
+  not judged.
 - `checkIntent` in `src/intent.ts` checks a drawing against the intent given beside it: so
   far, setbacks. It is not `lint` either, and its rules and type are its own. It finds
   entities of model space by id, with `idKey`, and reads no layer's state. It takes any value

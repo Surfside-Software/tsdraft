@@ -20,6 +20,7 @@ import type {
   CallSite,
   Diagnostic,
   DimensionPicture,
+  DimensionWarning,
   DimensionStyle,
   Drawing,
   DrawingRead,
@@ -283,6 +284,7 @@ interface Timings {
   load?: number;
   lint?: number;
   inspect?: number;
+  dimensions?: number;
   intent?: number;
   svg?: number;
 }
@@ -425,6 +427,11 @@ interface Library extends OlderShxKey {
     drawing: Drawing,
     options?: { drawNoPlot?: boolean; xrefs?: GivenXrefs },
   ) => TextWarning[];
+  /** What the dimensions measure. A copy of tsdraft from before it has none. */
+  readonly inspectDimensions?: (
+    drawing: Drawing,
+    options?: { drawNoPlot?: boolean; xrefs?: GivenXrefs },
+  ) => DimensionWarning[];
   /** Where the drawing does not hold to its intent. A copy of tsdraft from before it has none. */
   readonly checkIntent?: (drawing: Drawing, intent: Intent) => IntentWarning[];
   /** What a viewport shows, and the papers. A copy of tsdraft from before layouts has neither. */
@@ -1614,6 +1621,14 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
       ];
 
       timings.inspect = now() - t;
+      t = now();
+
+      // One at a time: a drawing may give more warnings than a call takes arguments.
+      for (const warning of dimensionWarnings(library, shown, drawn, drawNoPlot === true)) {
+        diagnostics.push(warning);
+      }
+
+      timings.dimensions = now() - t;
 
       if (intent !== undefined) {
         t = now();
@@ -3043,6 +3058,34 @@ function textWarnings(
 ): BuildDiagnostic[] {
   try {
     const found = library.inspectText?.(drawing, { drawNoPlot, xrefs: referenced }) ?? [];
+
+    return found.map((warning) => {
+      const entities =
+        warning.layout === undefined
+          ? drawing.entities
+          : drawing.layouts?.find((l) => l.name === warning.layout)?.entities;
+
+      const kind = warning.entity === undefined ? undefined : entities?.[warning.entity]?.kind;
+
+      return withPath(kind === undefined ? warning : { ...warning, kind });
+    });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * What `inspectDimensions` warns of in what the drawing's dimensions measure, each with the kind
+ * of the dimension, on the same terms as `textWarnings`.
+ */
+function dimensionWarnings(
+  library: Library,
+  drawing: Drawing,
+  referenced: GivenXrefs,
+  drawNoPlot: boolean,
+): BuildDiagnostic[] {
+  try {
+    const found = library.inspectDimensions?.(drawing, { drawNoPlot, xrefs: referenced }) ?? [];
 
     return found.map((warning) => {
       const entities =

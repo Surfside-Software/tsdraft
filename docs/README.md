@@ -40,6 +40,8 @@ These pages ship in the npm package, in `node_modules/tsdraft/docs/`, and are pu
 
 ## Text, dimensions and tables
 
+- [Dimensions](dimensions.md#a-dimension-that-measures-blank-paper) also covers
+  `inspectDimensions`, which warns of a dimension that measures blank paper.
 - [Text](text.md) covers text styles, fonts and justification, how long a
   text plots with `measureText`, the warnings of `inspectText` about text that
   overlaps or leaves its border, what tsdraft escapes in text, and what the leading

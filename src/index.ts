@@ -305,6 +305,12 @@ export {
 } from "./inspect.ts";
 
 export {
+  inspectDimensions,
+  type DimensionRule,
+  type DimensionWarning,
+} from "./inspect-dimensions.ts";
+
+export {
   checkIntent,
   type Intent,
   type IntentOccurrence,
