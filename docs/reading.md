@@ -439,9 +439,12 @@ Each kind the readers keep is drawn by the code that draws a drawing's:
   in an SHX font: the one around it when that is an SHX font, else `simplex.shx`. That font only
   stands in for the drawing and the measure; an edit may keep such a code only as a text of the
   file writes it, never because a text style names the font, as
-  [Editing a firm's drawing](editing.md) says. A control character paragraph text holds as itself,
-  such as a bare line feed, draws nothing and takes no room, in a stack too, as tsdraft lays
-  paragraph text out; a single-line text keeps it in the place the file gives it.
+  [Editing a firm's drawing](editing.md) says. A bare line feed paragraph text holds as itself,
+  as a file may in place of `\P`, ends its line as `\P` does, and so does one in the paragraph text
+  of a dimension's or a table's picture block, which is what draws their text. It draws nothing in
+  a stack's parts. The other control characters from U+0000
+  to U+001F but a tab, and U+007F, draw nothing in paragraph text and take no room, so a carriage
+  return before a line feed leaves one line's end. A single-line text keeps them in the place the file gives them.
 - An insert draws its block and each attribute that shows, where the file places it. A constant
   attribute draws in every insert of its block.
 - A solid draws as a filled outline, a hatch with the lines of its pattern as the file holds

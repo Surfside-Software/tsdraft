@@ -120,15 +120,23 @@
   `head` does, still ends it quietly. A failure to write stderr alone never changes the exit code,
   and a warning to a closed stderr no longer costs the JSON on stdout, or ends `tsdraft mcp`.
   `tsdraft dev` keeps its own way: a failed write to either stream ends it with exit code 1.
-- A replacement in a text that holds a bare line feed works. A file can store a line feed (U+000A)
-  in paragraph text as itself, and every `{ replace: [from, to] }` of such a text was refused as if
-  it would split a pair of surrogates. That character now reads as nothing in paragraph text, as
-  tsdraft lays paragraph text out, in a stack too, and a single-line text keeps it in the place the
-  file gives it; a replacement elsewhere keeps it, and one that would remove it is refused, in a
-  single-line text too. A replacement is checked as it will be written, so one whose line's end
-  would split a pair of surrogates is refused.
-- A whole value that holds a control character is refused with the character's code point, and a
-  form feed is named as what a `\f` in a string that does not escape it gives.
+- A file can store a bare line feed (U+000A, `^J` in a DXF) in paragraph text in place of `\P`, and
+  a read now ends the line there, as `\P` does: in paragraph text, an attribute of paragraph text,
+  and the paragraph text of a dimension's or a table's picture block, which draws their text. Their picture, plot,
+  extents and `inspectText` box hold every line, and nothing below such a line feed sits a line too
+  high. A carriage return before it draws nothing, so the pair ends one line, and a line feed in a
+  stack's parts or in a code's argument draws nothing. `paragraphReads`, a schedule's text and the
+  search of an edit's `{ replace: [from, to] }` read it as a line's end too, so `from` may hold
+  `"\n"` there. A schedule's text ends a stacked fraction at its first `;` that no backslash escapes,
+  as the layout does, and keeps an escaped `#` or `^` inside one as written, where it was read as
+  `/`. A replacement in such a text works, where every one was refused before as if it
+  would split a pair of surrogates. It keeps each stored line feed, and one that would remove it is
+  refused, in a single-line text too, which keeps one in the place the file gives it. A whole new
+  value is written as given, and replaces the stored line feeds with the rest. A replacement is
+  checked as it will be written, so one whose line's end would split a pair of surrogates is
+  refused.
+- A whole value that holds a character from U+0000 to U+001F but a tab, or U+007F, is refused
+  with the character's code point, and a form feed is named as what a `\f` in a string that does not escape it gives.
 - An edit's whole value of paragraph text may keep a `\f` or `\F` code whose font is not one of
   `FONTS` when the file already holds that code as it is written: the same letter, name and
   options, character for character. A text style's font authorizes no code. Nothing else is taken:
@@ -145,7 +153,8 @@
   font that stands in decides only how the text is drawn and measured, never what is refused.
   `RunFormat` gains the optional `standIn`, true where a font stands in for one tsdraft does not
   have.
-- A control character in a stack's part draws nothing and takes no room, as it does outside one.
+- A character from U+0000 to U+001F but a tab, or U+007F, in a stack's part draws nothing and
+  takes no room.
 - `lintEdit`'s `edit-limit`, which counts the diagnostics past `most`, is an error only when an
   error is among them, so a full list of warnings no longer refuses an edit.
 - `tsdraft write` gives what `lintEdit` gives for each file's edit in its `diagnostics`: its

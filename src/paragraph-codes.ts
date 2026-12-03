@@ -11,7 +11,7 @@ export const PARAGRAPH_NESTING = 16;
 const QUOTED = 64;
 
 export const PARAGRAPH_CONTROL =
-  "A paragraph's value holds no control characters but a tab, written as itself. paragraph() takes a line feed as a paragraph break and holds it as \\P";
+  "A paragraph's value holds no control characters from U+0000 to U+001F but a tab, nor U+007F, written as itself. paragraph() takes a line feed as a paragraph break and holds it as \\P";
 
 export const PARAGRAPH_ASTRAL =
   "A paragraph cannot hold emoji or other characters above U+FFFF, because the leading CAD app cannot read them from DXF";
@@ -214,8 +214,10 @@ export type ParagraphPiece =
       readonly separator: "/" | "#" | "^";
       readonly format: RunFormat;
     }
-  /** A paragraph break, `\P`. */
-  /** `\P`, or `\N`, which also starts the next column: `column` true. */
+  /**
+   * A paragraph break: `\P`, a line feed the value holds as itself, as a file may, or `\N`, which
+   * also starts the next column: `column` true.
+   */
   | { readonly kind: "break"; readonly column?: boolean };
 
 export interface ParsedParagraph {
@@ -364,6 +366,7 @@ function hexAt(value: string, at: number): number {
 
 /** A tab, which a paragraph's characters may hold, and a stacked part may not. */
 const TAB = 9;
+const LINE_FEED = 10;
 
 /** What is wrong with a character a paragraph holds, or undefined. */
 function characterProblem(code: number, tab = false): string | undefined {
@@ -529,6 +532,14 @@ export function parseParagraphIn(value: string, fileFont?: FileFont): ParsedInFi
 
     if (wrong) fail(wrong);
 
+    // A line feed the value holds as itself, as a file may, ends the line as `\P` does.
+    if (c === LINE_FEED) {
+      flush();
+      pieces.push({ kind: "break" });
+      i++;
+      continue;
+    }
+
     // A pair of surrogates is one character above U+FFFF.
     const pair =
       c >= 0xd800 &&
@@ -536,7 +547,7 @@ export function parseParagraphIn(value: string, fileFont?: FileFont): ParsedInFi
       value.charCodeAt(i + 1) >= 0xdc00 &&
       value.charCodeAt(i + 1) <= 0xdfff;
 
-    // A control character but a tab draws nothing.
+    // Any other character from U+0000 to U+001F but a tab, or U+007F, draws nothing.
     if (!((c < 0x20 && c !== TAB) || c === 0x7f)) run += pair ? value.slice(i, i + 2) : character;
     i += pair ? 2 : 1;
   }
@@ -754,12 +765,12 @@ export function parseParagraphIn(value: string, fileFont?: FileFont): ParsedInFi
     let top = "";
     let bottom = "";
     let separator: "/" | "#" | "^" | undefined;
+    const end = stackEnd(value, at);
+    const stop = end < 0 ? n : end;
     let k = at;
 
-    while (k < n) {
+    while (k < stop) {
       const character = value[k]!;
-
-      if (character === ";") break;
       let taken = character;
 
       if (character === "\\" && k + 1 < n) {
@@ -786,14 +797,15 @@ export function parseParagraphIn(value: string, fileFont?: FileFont): ParsedInFi
       if (wrong) fail(wrong);
       const drawn = taken.charCodeAt(0);
 
-      // A control character but a tab draws nothing, in a stack as anywhere else.
+      // U+0000 to U+001F but a tab, and U+007F, draw nothing in a stack, a line feed too: its parts
+      // are one line each, and a `\P` in one is a P.
       if ((drawn < 0x20 && drawn !== TAB) || drawn === 0x7f) continue;
 
       if (separator === undefined) top += taken;
       else bottom += taken;
     }
 
-    if (k >= n) {
+    if (end < 0) {
       fail(paragraphNoSemicolon("S"));
 
       return n;
@@ -813,6 +825,22 @@ export function parseParagraphIn(value: string, fileFont?: FileFont): ParsedInFi
 
     return k + 1;
   }
+}
+
+/**
+ * Where a `\S` code whose parts start at `at` ends: its first `;` that no backslash escapes, or -1
+ * when it has none. A backslash takes the character after it as it is.
+ */
+export function stackEnd(value: string, at: number): number {
+  const n = value.length;
+  let k = at;
+
+  while (k < n) {
+    if (value[k] === ";") return k;
+    k += value[k] === "\\" && k + 1 < n ? 2 : 1;
+  }
+
+  return -1;
 }
 
 /** The justification each letter of a `\pq` code names. */

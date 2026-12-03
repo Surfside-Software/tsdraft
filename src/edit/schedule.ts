@@ -4,7 +4,7 @@ import type { EntityColor, EntityTransparency, Point } from "../drawing.ts";
 import { isNumber, isRecord, isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
 import { measureText } from "../measure.ts";
-import { plain } from "../paragraph-codes.ts";
+import { plain, stackEnd } from "../paragraph-codes.ts";
 import type {
   DrawingRead,
   ReadArc,
@@ -565,29 +565,34 @@ function edgesOf(values: readonly number[], tolerance: number): number[] {
   return out;
 }
 
-/** Whether a character is a control character but a tab. */
+/** Whether a character is one from U+0000 to U+001F but a tab, or U+007F. */
 const isControl = (c: string): boolean => (c < " " && c !== "\t") || c === "\u007f";
 
 /**
- * A stack's parts from after its `\S` to its first `;`, with the first `#` or `^` read as `/`.
- * A control character reads as nothing, and so does a backslash before one, as the layout reads
- * them. Gives the text and where the stack's `;` is, or the value's length when it has none.
+ * A stack's parts from after its `\S` to its first `;` that no backslash escapes, as `stackEnd`
+ * finds it, with the first `/`, `#` or `^` that none escapes read as `/`. A backslash keeps the
+ * character after it, and a character from U+0000 to U+001F but a tab, or U+007F, reads as
+ * nothing, as does a backslash before one, as the layout reads them. Gives the text and where the stack's `;` is, or the value's length when
+ * it has none.
  */
 function stackPlain(value: string, from: number) {
-  const semicolon = value.indexOf(";", from);
+  const semicolon = stackEnd(value, from);
   const end = semicolon < 0 ? value.length : semicolon;
-  const parts = value.slice(from, end).replace(/[#^]/, "/");
   let text = "";
+  let divided = false;
 
-  for (let k = 0; k < parts.length; k++) {
-    const c = parts[k]!;
-    const next = parts[k + 1];
+  for (let k = from; k < end; k++) {
+    const c = value[k]!;
+    const next = value[k + 1];
 
     if (isControl(c)) continue;
 
     if (c === "\\" && next !== undefined) {
       if (!isControl(next)) text += c + next;
       k++;
+    } else if (!divided && (c === "/" || c === "#" || c === "^")) {
+      text += "/";
+      divided = true;
     } else text += c;
   }
 
@@ -595,8 +600,9 @@ function stackPlain(value: string, from: number) {
 }
 
 /**
- * The text of a paragraph's value without its codes, each paragraph a line. A control character
- * the value holds as itself reads as nothing, as the picture draws it.
+ * The text of a paragraph's value without its codes, each paragraph a line. A line feed the value
+ * holds as itself ends a line as `\P` does, and any other character from U+0000 to U+001F but a
+ * tab, or U+007F, reads as nothing, as the picture draws them.
  */
 export function paragraphPlain(value: string): string {
   let out = "";
@@ -604,7 +610,12 @@ export function paragraphPlain(value: string): string {
   for (let i = 0; i < value.length; i++) {
     const c = value[i]!;
 
-    // A control character but a tab, which the value holds as itself, reads as nothing.
+    if (c === "\n") {
+      out += "\n";
+      continue;
+    }
+
+    // Any other character from U+0000 to U+001F but a tab, or U+007F, reads as nothing.
     if (c === "{" || c === "}" || isControl(c)) continue;
 
     if (c !== "\\") {

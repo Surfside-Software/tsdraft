@@ -62,9 +62,13 @@ it gives a text's, and in model space the `view` it is read in.
 
 ## The value
 
-A line feed in the value given to `paragraph()` starts a new paragraph. The paragraph holds it as
-`\P`, the code a CAD program writes, so a value read back from a file has `\P` where the line
-feed was.
+A line feed in the value given to `paragraph()`, outside an inline code, starts a new paragraph.
+The paragraph holds it as `\P`, the code a CAD program writes, so a value read back from a file has
+`\P` where the line feed was. A drawing you build holds only `\P`: `paragraph()` writes a line feed
+as `\P`, and `lint` refuses a bare one in a value built as data. A file may store a bare line feed
+in place of `\P`: a read lays it out as the end of a line, as `\P`. An edit's replacement,
+`{ replace: [from, to] }`, keeps one the file stores; a whole new value replaces the old value,
+line feeds included, once it is accepted.
 
 The value holds the inline codes of an `MTEXT`, as the DXF Reference gives them. tsdraft lays out
 these:
@@ -181,8 +185,8 @@ message names the code.
   keeps it. The type of a literal value refuses it in a font a `\f` or `\F` code sets, as far as
   that code's group reaches; in the style's font only `lint` and the builder refuse it, since the
   type does not know the style's font. A read `MTEXT` that holds one is laid out as approximate.
-- A control character but a tab, a character above U+FFFF and the private-use characters
-  U+E800 to U+E8FF, which a text cannot hold either. The type of a literal value refuses all but a
+- A character from U+0000 to U+001F but a tab, U+007F, a character above U+FFFF and the
+  private-use characters U+E800 to U+E8FF, which a text cannot hold either. The type of a literal value refuses all but a
   character above U+FFFF, which only `lint` and the builder refuse: TypeScript reads a template
   literal type by characters and never splits the two halves of one, so no type can find it.
 - In `\p`, an option it does not know, a tab stop that aligns text by its right, its center or a

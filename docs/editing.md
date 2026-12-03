@@ -316,19 +316,24 @@ and every format its text does not replace.
   or a single-line attribute, `from` is found in the value as held, `%%` codes as written, once
   and only once. In paragraph text, and an attribute of paragraph text, `from` is found in the
   characters as the paragraph reads, codes left out and each `\P` a line's end, once and only
-  once. `to` takes the format in force at the first character it replaces, written with `\`, `{`
-  and `}` escaped and each line's end as `\P`. A group or a stack inside the replaced part goes
-  with it, and a code that would change the characters after it is refused. A whole value of
-  paragraph text is refused where `parseParagraph` does not lay it out.
-- A control character a text holds as itself, such as a bare line feed (U+000A) a file can store in
-  paragraph text, reads as nothing in paragraph text, as tsdraft lays paragraph text out, in a
-  stack too: `\P` is the line's end. A single-line text keeps it in the place the file gives it. A
-  replacement elsewhere in the text keeps it where it is, and one that would remove it is refused,
-  in a single-line text too, so replace the characters on each side of it. A replacement is
-  checked as it will be written, its line's ends as `\P`, and one that would cut a pair of
-  surrogates in two is refused. A whole value holds no control character but a tab, and the
-  refusal names the character by its code point. A form feed, U+000C, is most often a `\f` typed
-  in a string that does not escape it: write `\\f` there.
+  once. A line feed the file stores as itself is a line's end there too. `to` takes the format in
+  force at the first character it replaces, written with `\`, `{` and `}` escaped and each line's
+  end as `\P`. A group or a stack inside the replaced part goes with it, and a code that would
+  change the characters after it is refused. A whole value of paragraph text is refused where
+  `parseParagraph` does not lay it out.
+- A bare line feed (U+000A), which a file can store in paragraph text in place of `\P`, reads as a
+  line's end there, as the paragraph draws it, and as nothing in a stack's parts. The other control
+  characters from U+0000 to U+001F but a tab, and U+007F, read as nothing in paragraph text, so a
+  carriage return before a line feed leaves one line's end. A single-line text keeps each of them
+  in the place the file gives it. A replacement keeps each where it is, and one that would remove
+  one is refused, in a single-line text too, so replace the characters on each side of it:
+  `{ replace: ["NOTE\nSECOND", "NOTE SECOND"] }` is refused where the line's end is a stored line
+  feed, and taken where it is `\P`. A whole new value is written as given, and replaces them with
+  the rest of the value. A replacement is checked as it will be written, its line's ends as `\P`,
+  and one that would cut a pair of surrogates in two is refused. A whole value holds no character
+  from U+0000 to U+001F but a tab, and no U+007F, and the refusal names the character by its code
+  point. A form feed,
+  U+000C, is most often a `\f` typed in a string that does not escape it: write `\\f` there.
 - A whole value of paragraph text may keep a `\f` or `\F` code whose font is not one of `FONTS`
   when the file already holds that code as it is written: the same letter, the same name and the
   same options, such as `|b0|i0|c0|p34`, character for character. That is what an edit of a firm's
@@ -516,8 +521,8 @@ export default editDrawing(
   find no file by;
 - a path that holds a backslash before `M+`, a digit from 1 to 5 and four hex digits, which the
   leading CAD app reads as one character once it saves the file;
-- a path that holds a character `lint` refuses in a text: a control character, half of a surrogate
-  pair, a character above U+FFFF or one of U+E800 to U+E8FF;
+- a path that holds a character `lint` refuses in a text: one from U+0000 to U+001F or U+007F,
+  half of a surrogate pair, a character above U+FFFF or one of U+E800 to U+E8FF;
 - a path that starts or ends with a space. The leading CAD app loads such a path, but the edit
   writes none, as the space is most likely a slip.
 

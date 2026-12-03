@@ -311,18 +311,46 @@ test("a replacement that would split a pair of surrogates is refused", () => {
   assert.ok(!isString(split) && /surrogates/.test(split.problem), JSON.stringify(split));
 });
 
-test("a control character a text holds as itself reads as nothing, and no replacement takes it", () => {
+test("a line feed a paragraph holds as itself reads as a line's end, and no replacement takes it", () => {
   const value = "FIRST NOTE\nSECOND NOTE";
-  assert.equal(paragraphReads(value), "FIRST NOTESECOND NOTE");
-  assert.equal(paragraphPlain(value), "FIRST NOTESECOND NOTE");
+  assert.equal(paragraphReads(value), "FIRST NOTE\nSECOND NOTE");
+  assert.equal(paragraphPlain(value), "FIRST NOTE\nSECOND NOTE");
+
+  // As \P reads; a carriage return before it reads as nothing.
+  for (const read of [paragraphReads, paragraphPlain]) {
+    assert.equal(read("FIRST NOTE\\PSECOND NOTE"), read(value));
+    assert.equal(read("FIRST NOTE\r\nSECOND NOTE"), read(value));
+  }
+
   assert.equal(changedParagraph(value, { replace: ["SECOND", "THIRD"] }), "FIRST NOTE\nTHIRD NOTE");
   assert.equal(changedLine(value, { replace: ["SECOND", "THIRD"] }), "FIRST NOTE\nTHIRD NOTE");
+  // A line's end in the replacement is written as \P, beside the line feed kept.
+  assert.equal(
+    changedParagraph(value, { replace: ["SECOND", "2ND\nLINE"] }),
+    "FIRST NOTE\n2ND\\PLINE NOTE",
+  );
 
   const takes = (made: string | { problem: string }): void =>
-    assert.ok(!isString(made) && /U\+000A, which/.test(made.problem), JSON.stringify(made));
+    assert.ok(
+      !isString(made) && /U\+000A, a line feed, which/.test(made.problem),
+      JSON.stringify(made),
+    );
 
-  takes(changedParagraph(value, { replace: ["NOTESECOND", "NOTE SECOND"] }));
+  takes(changedParagraph(value, { replace: ["NOTE\nSECOND", "NOTE SECOND"] }));
+  takes(changedParagraph(value, { replace: ["NOTE\nSECOND", "NOTE\nSECOND"] }));
+  takes(changedParagraph(value, { replace: ["\n", " "] }));
+  const crlf = changedParagraph("FIRST\r\nSECOND", { replace: ["FIRST\nSECOND", "ONE"] });
+  assert.ok(!isString(crlf) && /U\+000D, a carriage return, which/.test(crlf.problem));
   takes(changedLine(value, { replace: ["NOTE\nSECOND", "NOTE SECOND"] }));
+  // Any other control character but a tab reads as nothing.
+  assert.equal(paragraphReads("A\u0007B\rC"), "ABC");
+  const joined = changedParagraph(value, { replace: ["NOTESECOND", "NOTE SECOND"] });
+  assert.ok(!isString(joined) && /found nowhere/.test(joined.problem), JSON.stringify(joined));
+  // A \P is a code, which a replacement takes.
+  assert.equal(
+    changedParagraph("FIRST NOTE\\PSECOND NOTE", { replace: ["NOTE\nSECOND", "NOTE SECOND"] }),
+    "FIRST NOTE SECOND NOTE",
+  );
 
   // A schedule's text reads a stack as the layout and the search do, an escaped one too.
   for (const stacked of ["A \\S1\n/2; B", "A \\S1\\\n/2; B"]) {
@@ -330,8 +358,13 @@ test("a control character a text holds as itself reads as nothing, and no replac
     assert.equal(paragraphReads(stacked), "A 1/2 B", JSON.stringify(stacked));
   }
 
+  // A stack ends at its first ; that no backslash escapes, as the layout ends it, and its escapes
+  // are kept.
+  assert.equal(paragraphPlain("A\\S1\\;\n/2;B"), "A1\\;/2B");
+  assert.equal(paragraphReads("A\\S1\\;\n/2;B"), "A1;/2B");
+  assert.equal(paragraphPlain("A \\S1\\;/2; B"), "A 1\\;/2 B");
+
   // A value with no control character reads as it did before control characters were read.
-  assert.equal(paragraphPlain("A \\S1\\;/2; B"), "A 1\\/2; B");
   assert.equal(paragraphPlain("A \\S1\\/2#3; B"), "A 1\\/2/3 B");
   assert.equal(paragraphPlain("\\S+0.01^-0.02;"), "+0.01/-0.02");
 

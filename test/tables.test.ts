@@ -159,6 +159,22 @@ test("a table's text keeps a caret, and a style may be named TEXT", async () => 
   assert.ok(read.tableStyles.some((s) => s.name === "TEXT"));
 });
 
+test("a line feed a file stores in a cell's text ends its line, as \\P does", async () => {
+  const d = createDrawing({ units: "in" });
+  d.tableStyle({ name: "CELLS", textHeight: 0.2 });
+  d.table({ style: "CELLS", at: [0, 0], columns: [3], rows: [["ALPHA\\PBETA"]] });
+  const dxf = toDXF(d.build());
+
+  const picture = async (text: string) =>
+    toSVG(await readDXF(dxf.replaceAll("ALPHA\\PBETA", text), { geometry: true })).replace(
+      / data-paragraph="[^"]*"/g,
+      "",
+    );
+
+  assert.equal(await picture("ALPHA^JBETA"), await picture("ALPHA\\PBETA"));
+  assert.notEqual(await picture("ALPHA^JBETA"), await picture("ALPHA BETA"));
+});
+
 test("a row that names the Standard text style keeps it", async () => {
   const d = createDrawing({ units: "in" });
   d.textStyle({ name: "Body", font: "Arial" });

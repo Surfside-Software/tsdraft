@@ -5,7 +5,7 @@ import { nearestFont } from "../fonts.ts";
 import { isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
 import { layoutText } from "../measure.ts";
-import { parseParagraphIn, PERCENT_CODES } from "../paragraph-codes.ts";
+import { parseParagraphIn, PERCENT_CODES, stackEnd } from "../paragraph-codes.ts";
 import type { Point } from "../drawing.ts";
 import type { ReadTextPlacement, ReadTextStyle } from "../read/model.ts";
 import { namedIn, type FileFonts } from "./file-fonts.ts";
@@ -19,12 +19,13 @@ interface Token {
   readonly end: number;
   /**
    * For a code: a brace, a code that changes the characters after it until its group ends, or a
-   * control character the value holds as itself.
+   * character from U+0000 to U+001F but a tab, or U+007F, the value holds as itself; a line feed
+   * is one, though it reads as a line's end.
    */
   readonly code?: "open" | "close" | "lasting" | "control";
 }
 
-/** A control character but a tab, which a paragraph draws as nothing. */
+/** A character from U+0000 to U+001F but a tab, or U+007F, which a paragraph draws as nothing. */
 const isControl = (c: string): boolean => (c < " " && c !== "\t") || c === "\u007f";
 
 /** The codes that change the characters after them until their group ends. */
@@ -51,9 +52,9 @@ const LASTING = new Set([
 const ENDED = new Set(["f", "F", "H", "C", "c", "Q", "W", "T", "A", "p"]);
 
 /**
- * A paragraph's value as it reads, piece by piece: each character with where it is held, `\P`
- * and `\N` each as a line's end, a stack as its parts with its separator, and the codes that draw
- * nothing between.
+ * A paragraph's value as it reads, piece by piece: each character with where it is held, `\P`,
+ * `\N` and a line feed held as itself each as a line's end, a stack as its parts with its
+ * separator, and the codes that draw nothing between.
  */
 function tokens(value: string): Token[] {
   const out: Token[] = [];
@@ -80,7 +81,7 @@ function tokens(value: string): Token[] {
     }
 
     if (isControl(c)) {
-      out.push({ text: "", start: i, end: i + 1, code: "control" });
+      out.push({ text: c === "\n" ? "\n" : "", start: i, end: i + 1, code: "control" });
       i++;
       continue;
     }
@@ -115,11 +116,14 @@ function tokens(value: string): Token[] {
       i += 7;
     } else if (letter === "S") {
       // A stack reads as its two parts with its separator, and is replaced whole or not at all.
+      const end = stackEnd(value, i + 2);
+      const stop = end < 0 ? n : end;
       let k = i + 2;
       let text = "";
 
-      // A control character it holds reads as nothing, as anywhere else.
-      while (k < n && value[k] !== ";") {
+      // A character from U+0000 to U+001F but a tab, or U+007F, reads as nothing in it, a line feed
+      // too, as the layout reads it.
+      while (k < stop) {
         const taken = value[k] === "\\" && k + 1 < n ? value[++k]! : value[k]!;
         k++;
 
@@ -151,8 +155,9 @@ export function breaksColumn(value: string): boolean {
 }
 
 /**
- * How a paragraph reads, codes left out and each `\P` a line's end. A control character the value
- * holds as itself, such as a bare line feed, reads as nothing, as the paragraph draws it.
+ * How a paragraph reads, codes left out and each `\P` a line's end, as is a line feed the value
+ * holds as itself. Any other character from U+0000 to U+001F but a tab, or U+007F, reads as
+ * nothing, as the paragraph draws it, and so does one in a stack.
  */
 export function paragraphReads(value: string): string {
   return tokens(value)
@@ -177,7 +182,10 @@ function places(text: string, from: string): number[] {
 export const paragraphText = (to: string): string =>
   to.replaceAll("\\", "\\\\").replaceAll("{", "\\{").replaceAll("}", "\\}").replaceAll("\n", "\\P");
 
-/** A control character but a tab, or half of a pair of surrogates, which no file's encoding writes. */
+/**
+ * A character from U+0000 to U+001F but a tab, U+007F, or half of a pair of surrogates, which no
+ * file's encoding writes.
+ */
 const UNHELD =
   /[\u0000-\u0008\u000a-\u001f\u007f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 
@@ -220,7 +228,7 @@ function unheld(value: string, what: string, paragraph: boolean): string | undef
 function removedProblem(value: string, start: number, end: number): string | undefined {
   for (let k = start; k < end; k++)
     if (isControl(value[k]!))
-      return `the replaced part holds the control character ${codePoint(value.charCodeAt(k))}, which the text holds as itself and reads as nothing: replace the characters on each side of it`;
+      return `the replaced part holds the control character ${codePoint(value.charCodeAt(k))}${CONTROL_NAMES.get(value.charCodeAt(k)) ?? ""}, which the text holds as itself and an edit keeps: replace the characters on each side of it`;
 
   return splitsPair(value, start) || splitsPair(value, end)
     ? "the replacement would split a pair of surrogates"
@@ -268,7 +276,8 @@ export function changedLine(value: string, change: TextChange): string | { probl
  * its codes, and refused where `parseParagraph` does not lay it out. A replacement finds `from` in
  * the characters as the paragraph reads, once and only once; `to` takes the format in force at the
  * first character it replaces. A code that opens and closes inside the replaced part goes with it,
- * and one that would change the characters after it is refused, as is a stored control character.
+ * and one that would change the characters after it is refused, as is a stored character from
+ * U+0000 to U+001F but a tab, or U+007F.
  */
 export function changedParagraph(value: string, change: TextChange): string | { problem: string } {
   return changedParagraphIn(value, change);
