@@ -440,20 +440,44 @@ export interface FileFontUse {
   readonly drawn: Font | undefined;
 }
 
-/** `parseParagraph`'s answer, with the fonts it took from the edit's file. */
+/**
+ * The answer of the text an edit changes for a `\p` code tsdraft does not lay out: true when the
+ * edit may keep it, or a sentence that says why it may not. `code` is what stands between `\p` and
+ * the `;`, and `paragraph` the number of the paragraph it stands in, from 0, each `\P`, `\N` and
+ * line feed held as itself starting the next.
+ */
+export type FileProperty = (code: string, paragraph: number) => true | string;
+
+/** `parseParagraph`'s answer, with the fonts and the `\p` codes it took from the edit's file. */
 export interface ParsedInFile extends ParsedParagraph {
   readonly fileFonts: readonly FileFontUse[];
+  /** What stands between `\p` and the `;` of each `\p` code `fileProperty` let it keep. */
+  readonly fileProperties: readonly string[];
 }
 
 /**
  * `parseParagraph`, with the fonts an edit takes from the file it edits: a code whose font is not
  * one of `FONTS` is no problem when `fileFont` answers true for it, and its refusal says what
- * `fileFont` answers otherwise. A name of `FONTS` is held to its rules alone.
+ * `fileFont` answers otherwise. A name of `FONTS` is held to its rules alone. A `\p` code it does
+ * not lay out is no problem when `fileProperty` answers true for it, and is laid out as far as it
+ * is read, as in a file's text.
  */
-export function parseParagraphIn(value: string, fileFont?: FileFont): ParsedInFile {
+export function parseParagraphIn(
+  value: string,
+  fileFont?: FileFont,
+  fileProperty?: FileProperty,
+): ParsedInFile {
   const fileFonts: FileFontUse[] = [];
+  const fileProperties: string[] = [];
   const pieces: ParagraphPiece[] = [];
   let problem: string | undefined;
+  /** The number of the paragraph the parse is in. */
+  let paragraph = 0;
+
+  const broken = (column?: boolean): void => {
+    pieces.push(column === true ? { kind: "break", column } : { kind: "break" });
+    paragraph++;
+  };
 
   const fail = (message: string): void => {
     problem ??= message;
@@ -535,7 +559,7 @@ export function parseParagraphIn(value: string, fileFont?: FileFont): ParsedInFi
     // A line feed the value holds as itself, as a file may, ends the line as `\P` does.
     if (c === LINE_FEED) {
       flush();
-      pieces.push({ kind: "break" });
+      broken();
       i++;
       continue;
     }
@@ -556,7 +580,7 @@ export function parseParagraphIn(value: string, fileFont?: FileFont): ParsedInFi
 
   if (saved.length > 0 || deeper > 0) fail(PARAGRAPH_NEVER_CLOSED);
 
-  return { pieces, problem, ownDiameter, columnBreak, fileFonts };
+  return { pieces, problem, ownDiameter, columnBreak, fileFonts, fileProperties };
 
   /** Reads the code after a backslash at `at`, and gives where the value goes on after it. */
   function code(at: number): number {
@@ -571,7 +595,7 @@ export function parseParagraphIn(value: string, fileFont?: FileFont): ParsedInFi
     switch (letter) {
       case "P":
         flush();
-        pieces.push({ kind: "break" });
+        broken();
 
         return at + 1;
       case "~":
@@ -587,13 +611,13 @@ export function parseParagraphIn(value: string, fileFont?: FileFont): ParsedInFi
       case "N":
         flush();
         columnBreak = true;
-        pieces.push({ kind: "break", column: true });
+        broken(true);
 
         return at + 1;
       case "X":
         fail(paragraphNotLaidOut(letter));
         flush();
-        pieces.push({ kind: "break" });
+        broken();
 
         return at + 1;
       case "f":
@@ -608,9 +632,16 @@ export function parseParagraphIn(value: string, fileFont?: FileFont): ParsedInFi
           return n;
         }
 
-        const read = readProperties(value.slice(at + 1, end));
+        const body = value.slice(at + 1, end);
+        const read = readProperties(body);
 
-        if (read.problem) fail(read.problem);
+        if (read.problem) {
+          const answer = fileProperty?.(body, paragraph);
+
+          if (answer === true) fileProperties.push(body);
+          else fail(answer === undefined ? read.problem : `${read.problem}. ${answer}`);
+        }
+
         flush();
         pieces.push({ kind: "properties", properties: read.properties });
 

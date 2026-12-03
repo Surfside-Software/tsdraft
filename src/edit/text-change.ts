@@ -5,7 +5,12 @@ import { nearestFont } from "../fonts.ts";
 import { isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
 import { layoutText } from "../measure.ts";
-import { parseParagraphIn, PERCENT_CODES, stackEnd } from "../paragraph-codes.ts";
+import {
+  parseParagraphIn,
+  PERCENT_CODES,
+  stackEnd,
+  type FileProperty,
+} from "../paragraph-codes.ts";
 import type { Point } from "../drawing.ts";
 import type { ReadTextPlacement, ReadTextStyle } from "../read/model.ts";
 import { namedIn, type FileFonts } from "./file-fonts.ts";
@@ -149,9 +154,13 @@ function tokens(value: string): Token[] {
   return out;
 }
 
+/** Whether a token of `value` is a column break, `\N`. */
+const isColumnBreak = (value: string, t: Token): boolean =>
+  t.end === t.start + 2 && value.startsWith("\\N", t.start);
+
 /** Whether a paragraph holds a column break, `\N`. */
 export function breaksColumn(value: string): boolean {
-  return tokens(value).some((t) => value.slice(t.start, t.end) === "\\N");
+  return tokens(value).some((t) => isColumnBreak(value, t));
 }
 
 /**
@@ -272,12 +281,51 @@ export function changedLine(value: string, change: TextChange): string | { probl
 }
 
 /**
+ * The longest `\p` code, what stands between `\p` and its `;`, that a whole value may keep because
+ * the text holds it: a longer one is refused as a new text's is.
+ */
+export const LONGEST_KEPT_PROPERTY = 256;
+
+/**
+ * The `\p` codes a paragraph's value holds that tsdraft does not lay out, as a whole value of an
+ * edit may keep them: each as written, in the paragraph of the same number, and none longer than
+ * `LONGEST_KEPT_PROPERTY`, so the codes are compared in time in proportion to the value.
+ */
+export function heldProperties(value: string): FileProperty {
+  const held = new Map<string, Set<number>>();
+
+  parseParagraphIn(value, undefined, (code, paragraph) => {
+    if (code.length > LONGEST_KEPT_PROPERTY) return true;
+    let at = held.get(code);
+
+    if (at === undefined) held.set(code, (at = new Set()));
+    at.add(paragraph);
+
+    return true;
+  });
+
+  return (code, paragraph) => {
+    if (code.length > LONGEST_KEPT_PROPERTY)
+      return `A whole value keeps such a code only where the text holds it, and none longer than ${LONGEST_KEPT_PROPERTY} characters`;
+
+    const at = held.get(code);
+
+    if (at?.has(paragraph) === true) return true;
+
+    return at === undefined
+      ? "A whole value keeps such a code only where the text holds it, in the same paragraph"
+      : `The text holds ${JSON.stringify(`\\p${code.slice(0, 64)};`)} in another paragraph: a whole value keeps such a code only in the same paragraph`;
+  };
+}
+
+/**
  * The value a change makes of a paragraph's value, or why it cannot. A whole value is taken with
- * its codes, and refused where `parseParagraph` does not lay it out. A replacement finds `from` in
+ * its codes, and refused where `parseParagraph` does not lay it out, but for a `\p` code the text
+ * holds in the same paragraph. A replacement finds `from` in
  * the characters as the paragraph reads, once and only once; `to` takes the format in force at the
  * first character it replaces. A code that opens and closes inside the replaced part goes with it,
  * and one that would change the characters after it is refused, as is a stored character from
- * U+0000 to U+001F but a tab, or U+007F.
+ * U+0000 to U+001F but a tab, or U+007F, and a column break, `\N`.
  */
 export function changedParagraph(value: string, change: TextChange): string | { problem: string } {
   return changedParagraphIn(value, change);
@@ -296,7 +344,12 @@ export function changedParagraphIn(
     const wrong = unheld(change, "the new value", true);
 
     if (wrong !== undefined) return { problem: wrong };
-    const problem = parseParagraphIn(change, fonts && namedIn(fonts)).problem;
+
+    const problem = parseParagraphIn(
+      change,
+      fonts && namedIn(fonts),
+      heldProperties(value),
+    ).problem;
 
     return problem === undefined ? change : { problem: `the new value: ${problem}` };
   }
@@ -353,6 +406,12 @@ export function changedParagraphIn(
 
   for (let k = a; k <= b; k++) {
     const code = list[k]!.code;
+
+    if (isColumnBreak(value, list[k]!))
+      return {
+        problem:
+          "the replaced part holds a column break, \\N, which a replacement would remove: replace the characters on each side of it",
+      };
 
     if (code === "open") depth++;
     else if (code === "close") {

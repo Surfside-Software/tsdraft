@@ -17,6 +17,7 @@ import {
   toDXF,
   type Edit,
   type EditStatement,
+  type EntityChanges,
   type FileEditor,
   type ReadPart,
 } from "../src/index.ts";
@@ -25,6 +26,7 @@ import { costOf } from "../src/read/entities.ts";
 import {
   changedLine,
   changedParagraphIn,
+  LONGEST_KEPT_PROPERTY,
   paragraphReads,
   placedText,
 } from "../src/edit/text-change.ts";
@@ -513,6 +515,153 @@ test("a whole value may keep a font code the file holds, as it is written", asyn
   assert.match(wholeIn(read, "{\\FBaskerville Old Face|b0;X}"), /under \\f, not \\F/);
   assert.match(wholeIn(read, "{\\fBaskerville Old Face.ttf|b0;X}"), /not one of FONTS/);
   assert.match(wholeIn(read, "{\\fBaskerville Old Face |b0;X}"), /not one of FONTS/);
+});
+
+test("a replacement keeps a column break it does not reach, and refuses one that takes it", async () => {
+  // A replacement whose replaced part holds a column break is refused, since it would write a
+  // paragraph break or none.
+  for (const to of ["ONE\nTWO", "ONE TWO", "1\n2"]) {
+    const across = changedParagraph("ONE\\NTWO", { replace: ["ONE\nTWO", to] });
+    assert.ok(!isString(across) && /column break/.test(across.problem), JSON.stringify(across));
+  }
+
+  const d = createDrawing({ units: "ft" });
+  d.paragraph("FIRST\\NSECOND NOTE", { at: [0, 0], height: 1, width: 10, columns: { height: 3 } });
+  d.paragraph("ONE\\PTWO\\NMARK", { at: [0, 20], height: 1, width: 10, columns: { height: 3 } });
+  const bytes = new TextEncoder().encode(toDXF(d.build()));
+  const read = await readDXF(new TextDecoder().decode(bytes), { geometry: true });
+
+  const handleOf = (value: string) =>
+    read.model.entities!.find((e) => e.kind === "mtext" && e.value === value)!.handle!;
+
+  const [handle, marked] = [handleOf("FIRST\\NSECOND NOTE"), handleOf("ONE\\PTWO\\NMARK")];
+
+  const errors = (changes: EntityChanges, h = handle, from = read) =>
+    lintEdit(editOf(bytes, [{ kind: "change", handle: h, changes }]), from)
+      .filter((f) => f.severity === "error")
+      .map((f) => f.message);
+
+  const replaced = editOf(bytes, [
+    { kind: "change", handle, changes: { text: { replace: ["SECOND", "LAST"] } } },
+  ]);
+
+  assert.deepEqual(errors({ text: { replace: ["SECOND", "LAST"] } }), []);
+
+  const back = await readDXF(new TextDecoder().decode(editDXF(bytes, replaced, read)), {
+    geometry: true,
+  });
+
+  const after = back.model.entities!.find((e) => e.handle === handle);
+
+  assert.equal(after?.kind === "mtext" && after.value, "FIRST\\NLAST NOTE");
+
+  // Anything else of a text with a column break is refused, as before.
+  for (const changes of [
+    { text: "FIRST\\NOTHER NOTE" },
+    { width: 9 },
+    { height: 0.5 },
+    { text: { replace: ["SECOND", "LAST"] }, width: 9 },
+  ] as const)
+    assert.match(String(errors(changes)), /holds a column break/, JSON.stringify(changes));
+
+  // A replacement may not flow the text into more columns; the refusal counts them by the layout.
+  assert.match(
+    String(errors({ text: { replace: ["ONE", "ONE\nMORE"] } }, marked)),
+    /takes 3 columns, each 3 high, where it took 2/,
+  );
+
+  // Columns read as a list of one height take no replacement in a text with a column break.
+  const listed = structuredClone(read);
+  const entity = listed.model.entities!.find((e) => e.handle === handle)!;
+
+  if (entity.kind === "mtext") Object.assign(entity, { columns: { heights: [3], gutter: 5 } });
+  assert.match(
+    String(errors({ text: { replace: ["SECOND", "LAST"] } }, handle, listed)),
+    /holds a column break/,
+  );
+
+  // Where either layout reaches the most columns it lays out, the columns cannot be judged.
+  const most = createDrawing({ units: "ft" });
+
+  most.paragraph(["START", ...Array(999).fill("A")].join("\\N"), {
+    at: [0, 0],
+    height: 1,
+    width: 10,
+    columns: { height: 3 },
+  });
+
+  const mostBytes = new TextEncoder().encode(toDXF(most.build()));
+  const mostRead = await readDXF(new TextDecoder().decode(mostBytes), { geometry: true });
+  const mostHandle = mostRead.model.entities!.find((e) => e.kind === "mtext")!.handle!;
+
+  const capped = lintEdit(
+    editOf(mostBytes, [
+      {
+        kind: "change",
+        handle: mostHandle,
+        changes: { text: { replace: ["START", "BEGIN"] } },
+      },
+    ]),
+    mostRead,
+  ).filter((f) => f.severity === "error");
+
+  assert.ok(
+    capped.some((f) => /cannot be judged/.test(f.message)),
+    JSON.stringify(capped),
+  );
+});
+
+/** What a whole value makes of `stored`: "ok", or the problem. */
+const whole = (stored: string, value: string): string =>
+  ((made) => (isString(made) ? "ok" : made.problem))(changedParagraph(stored, value));
+
+test("a whole value may keep a \\p code its text holds in the same place, and the picture approximates it", async () => {
+  const stored = "\\pxi-3,l3,q*;- FIRST\\P- SECOND";
+
+  assert.match(String(parseParagraph(stored).problem), /"q\*"/);
+  assert.equal(whole(stored, "\\pxi-3,l3,q*;- ONE\\P- TWO"), "ok");
+  // In another paragraph, written another way, or in a text that holds none, it is refused.
+  assert.match(whole(stored, "- ONE\\P\\pxi-3,l3,q*;- TWO"), /"q\*".*same paragraph/);
+  assert.match(whole(stored, "\\pxi-3,l4,q*;- ONE"), /"q\*"/);
+  assert.match(whole("PLAIN", "\\pq*;X"), /"q\*"/);
+  // A code is kept up to LONGEST_KEPT_PROPERTY characters, so the codes compare in bounded time.
+  const code = (length: number) => `\\px${",".repeat(length - 3)}q*;`;
+
+  for (const length of [LONGEST_KEPT_PROPERTY, LONGEST_KEPT_PROPERTY + 1]) {
+    const kept = whole(`${code(length)}A`, `${code(length)}B`);
+
+    assert.ok(
+      length <= LONGEST_KEPT_PROPERTY ? kept === "ok" : /none longer than 256/.test(kept),
+      `${length}: ${kept}`,
+    );
+  }
+
+  // A code a new text may hold is taken anywhere.
+  assert.equal(whole(stored, "\\pqc;ONE\\P\\pqr;\\pqj;\\pqd;\\pql;TWO"), "ok");
+
+  const { bytes, read } = await firmFile(stored);
+
+  const handle = read.model.entities!.find(
+    (e) => e.kind === "mtext" && e.value === stored,
+  )!.handle!;
+
+  const value = "\\pxi-3,l3,q*;- ONE\\P- TWO";
+  const edit = editOf(bytes, [{ kind: "change", handle, changes: { text: value } }]);
+  const found = lintEdit(edit, read);
+
+  assert.deepEqual(
+    found.map((f) => `${f.severity} ${f.rule}`),
+    ["warning edit-paragraph-code"],
+  );
+  assert.match(found[0]!.message, /\\pxi-3,l3,q\*;.*approximate/);
+
+  const back = await readDXF(new TextDecoder().decode(editDXF(bytes, edit, read)), {
+    geometry: true,
+  });
+
+  const after = back.model.entities!.find((e) => e.handle === handle);
+
+  assert.equal(after?.kind === "mtext" && after.value, value);
 });
 
 test("the cases reviewers raised: case, a path, an empty name and a stack", async () => {

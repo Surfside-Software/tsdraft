@@ -170,6 +170,21 @@
   value is written as given, and replaces the stored line feeds with the rest. A replacement is
   checked as it will be written, so one whose line's end would split a pair of surrogates is
   refused.
+- A replacement of the text alone in paragraph text whose columns the file gives one height, and
+  whose text holds a column break, `\N`, is taken when its replaced part holds no break, and keeps
+  each break; every change whose text after it held a break was refused before. It is refused when
+  it flows the text into more columns than it took before, and the refusal says how many it took
+  and would take, or when either layout reaches 1000 columns. Any other change whose text after it
+  holds a break is refused, as before.
+- A replacement whose replaced part holds a column break, `\N`, is refused in any paragraph text,
+  a multileader's note and an attribute of paragraph text included, where it turned the break into
+  a paragraph break or removed it.
+- A whole value of paragraph text may keep a `\p` code that tsdraft does not lay out, such as
+  `\pxi-3,l3,q*;`, which a firm's bulleted notes hold, when the text it replaces holds the same code
+  in the paragraph of the same number, up to 256 characters between `\p` and its `;`. `lintEdit`
+  gives one `edit-paragraph-code` warning for the statement, since the pictures approximate the
+  paragraph; it names up to four codes, each cut to 64 characters, and counts the rest. Any other
+  `\p` code is held to the rules of a new text.
 - A whole value that holds a character from U+0000 to U+001F but a tab, or U+007F, is refused
   with the character's code point, and a form feed is named as what a `\f` in a string that does not escape it gives.
 - An edit's whole value of paragraph text may keep a `\f` or `\F` code whose font is not one of

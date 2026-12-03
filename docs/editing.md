@@ -319,8 +319,18 @@ and every format its text does not replace.
   once. A line feed the file stores as itself is a line's end there too. `to` takes the format in
   force at the first character it replaces, written with `\`, `{` and `}` escaped and each line's
   end as `\P`. A group or a stack inside the replaced part goes with it, and a code that would
-  change the characters after it is refused. A whole value of paragraph text is refused where
-  `parseParagraph` does not lay it out.
+  change the characters after it is refused, and so is a column break, `\N`. A whole value of
+  paragraph text is refused where `parseParagraph` does not lay it out, but for a `\p` code it
+  keeps, below.
+- A whole value of paragraph text may keep a `\p` code that `parseParagraph` refuses, such as the
+  `\pxi-3,l3,q*;` of a firm's bulleted notes, where the text it replaces holds the same code,
+  character for character, in the paragraph of the same number, counted by `\P`, `\N` and stored
+  line feeds. A code of more than 256 characters between `\p` and its `;` is not kept. The picture
+  lays out what it reads of the code before the part it does not know, so `lintEdit` gives one
+  `edit-paragraph-code` warning for the statement. It names up to four codes, each cut to its
+  first 64 characters, and counts the rest. The copy keeps each code as given. Elsewhere, or in a
+  text that holds none, the code is refused as in a new text, and the refusal says when the text
+  holds it in another paragraph.
 - A bare line feed (U+000A), which a file can store in paragraph text in place of `\P`, reads as a
   line's end there, as the paragraph draws it, and as nothing in a stack's parts. The other control
   characters from U+0000 to U+001F but a tab, and U+007F, read as nothing in paragraph text, so a
@@ -363,6 +373,18 @@ and every format its text does not replace.
   Both keep the text's point and its attachment. Paragraph text of one column takes the width as
   its own and its column's; one of two or more columns, or one whose text the new width would
   flow into a second column, is refused. An aligned text's height its two points set.
+- Paragraph text whose columns the file gives one height, `{ height }` in the read, may take a
+  replacement of its text alone whose replaced part holds no column break, `\N`, though the text
+  holds one: the replacement keeps each break, and the copy keeps the count of columns the file
+  holds. It is refused when the text then takes more columns than it took before, laid out as the
+  picture lays it out, and the refusal says how many it took and would take; one that leaves fewer
+  is taken, and the count the file holds stays as it was. It is refused too where either layout
+  reaches 1000 columns, the most the layout lays out, since the columns cannot then be judged. Any
+  other change of one dynamic column of a height of its own whose text after the change holds a
+  column break is refused: a whole value, a width or a height, a replacement with either, and a
+  replacement where the file gives the columns as a list of one height. A whole value that holds
+  no break is judged as before, by the height of its column, and columns of a count or of two or
+  more heights are as before.
 - A justified single-line text whose value or height changes starts where the widths of its
   font's characters put it, and an aligned or a fitted one takes the height or the width factor
   that keeps it between its points. Where the widths do not give it exactly, such as a value with

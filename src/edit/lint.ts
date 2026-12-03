@@ -199,6 +199,11 @@ export type EditRule =
    * `FONTS`.
    */
   | "edit-font"
+  /**
+   * A warning, one for a statement, that its whole values of paragraph text keep `\p` codes the
+   * text holds that tsdraft does not lay out in full, so the pictures approximate the paragraph.
+   */
+  | "edit-paragraph-code"
   /** A layer's change it cannot make: a layer the file holds no record of. */
   | "edit-layer"
   /** A viewport's change it cannot make, or a viewport named by another kind of statement. */
