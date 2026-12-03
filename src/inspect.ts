@@ -1010,11 +1010,18 @@ function innerBox(
 
   if (!(length > 0 && height > 0 && Number.isFinite(length + side))) return undefined;
   const a = Math.min(TOLERANCE * height, length / 2) / length;
-  const u = Math.min(TOLERANCE * height, side / 2) / side;
+  const u = Math.min(TOLERANCE, 1 / 2);
+  // The part of the up side square to the baseline, as long as the height. The baseline is made a
+  // unit first, so that no length is squared and a long one stays finite.
+  const ex = alongX / length;
+  const ey = alongY / length;
+  const slide = ex * upX + ey * upY;
+  const crossX = upX - slide * ex;
+  const crossY = upY - slide * ey;
 
   const move = (p: Point, i: number, j: number): Point => [
-    p[0] + i * a * alongX + j * u * upX,
-    p[1] + i * a * alongY + j * u * upY,
+    p[0] + i * a * alongX + j * u * crossX,
+    p[1] + i * a * alongY + j * u * crossY,
   ];
 
   return {

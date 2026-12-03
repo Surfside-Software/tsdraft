@@ -183,6 +183,41 @@ test("an insert's texts and outlines count where it puts them, each named by its
   assert.equal(warnings[0]!.bounds!.max[0], -0.4);
 });
 
+test("a leaning text may reach past an outline's top by a tenth of its height", () => {
+  // Its capitals' top past the outline's top by 0.06, at any lean.
+  for (const obliqueAngle of [0, 85]) {
+    const d = createDrawing();
+    d.rect([-2, -2], 32, 3);
+    d.text([1, 0.06], "A", { height: 1, style: { name: "S", font: "Arial", obliqueAngle } });
+    assert.deepEqual(found(d.build()), [], `oblique ${obliqueAngle}`);
+  }
+});
+
+test("a leaning text past an upright frame and the paper is warned about", () => {
+  for (const obliqueAngle of [85, -85]) {
+    const measured = measureText({ value: "AB", height: 1, font: "Arial", obliqueAngle });
+    const xs = measured.corners.map((corner) => corner[0]);
+    // Half a height past the upright edge, whatever the letters' widths.
+    const x = obliqueAngle > 0 ? 36.5 - Math.max(...xs) : -0.5 - Math.min(...xs);
+    const d = createDrawing();
+    d.layout("A-1", { paper: "ARCH D" }, () => {
+      d.rect([0, 0], 36, 24);
+      d.text([x, 12], "AB", {
+        height: 1,
+        style: { name: "S", font: "Arial", obliqueAngle },
+      });
+    });
+    assert.deepEqual(
+      found(d.build()),
+      [
+        ["text-leaves-boundary", 1, 0],
+        ["text-off-paper", 1, undefined],
+      ],
+      `oblique ${obliqueAngle}`,
+    );
+  }
+});
+
 test("a text off the paper of a layout is warned about, and each space is checked by itself", () => {
   const d = createDrawing({ units: "ft" });
   d.text([0, 0], "MODEL", { height: 1 });
