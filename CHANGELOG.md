@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- An erasure in a DWG is no longer refused for an `XRECORD` whose data does not read to its end,
+  such as data with a group code no DXF group code type covers, where all three hold: every other
+  reference the record holds reads, the file's data storage holds none of its data, and the data
+  holds none of the handles the erasure takes out in any form the erasure looks for. It looks for
+  each handle as 8 bytes, lowest or highest byte first, at any byte, and for its hexadecimal digits,
+  in its shortest form and either case, anywhere in the data read as 8-bit text or as UTF-16 text
+  lowest byte first, whatever is beside them. Text stored highest byte first is not looked for. Past
+  where such data stops, its groups cannot be told apart, so this one rule holds for all of it, and
+  it refuses more than the data forbids: a short handle's digits can occur by chance in binary data.
+  This holds only where the record's data gives no reference before the point where it stops
+  reading; where it gives one there, the record refuses every erasure, as before. Any other record
+  whose references do not all read still refuses every erasure, and the refusal now names the
+  record, the part of it that does not read and why.
+- In an `XRECORD` of a DWG that reads, a group 1005 whose text is a handle refers to that handle,
+  as it does in a DXF, so an erasure of what it names is refused. Both formats take the text by
+  `handleText(value, below?)`, new: the handle a group's text names, past white space of ASCII and
+  U+00A0 at its ends, which a DXF's reader took off before too, or nothing, as for text that names
+  a handle from `below` on. A handle past what a DWG can hold names nothing in one. Text under
+  another group code names nothing, such as an edit's own record of its additions, which keeps
+  their handles as text.
 - `lintEdit` now refuses a change of a text the file holds that a DWG cannot store when the read
   says the file is one, by its new `fileFormat`, or when a writer passes `format: "dwg"`, whatever
   the edit calls the file: a new value or height for a justified single-line text or attribute

@@ -2,6 +2,7 @@
 // its handle, its owner and the handles it refers to, and where each header variable is. A
 // record runs from its group 0 to the next, so the records copied in order give the file back.
 // It holds offsets and no bytes of the file, and reads the bytes as they arrive.
+import { handleText } from "./model.ts";
 
 /** The most records, references, names and header variables a document lists. */
 const MOST_RECORDS = 1 << 22;
@@ -308,7 +309,8 @@ export class DxfDocumentReader {
     }
 
     if (!refersBy(code)) return;
-    const parts = halves(trimmed);
+    const handle = handleText(value);
+    const parts = handle === undefined ? undefined : halves(handle);
 
     if (!parts) return;
 

@@ -570,6 +570,8 @@ export { MARK_APP, markOf, recordAdditions } from "./read/mark.ts";
 
 export { editDXF } from "./edit/dxf.ts";
 
+export { handleText } from "./read/model.ts";
+
 export {
   addedBlocks,
   checkEditedCopy,

@@ -10,6 +10,7 @@ import {
   CENSUS_LIMIT,
   checkDrawingRead,
   createDrawing,
+  handleText,
   leaderCount,
   pictureDrawing,
   readDXF,
@@ -2290,5 +2291,58 @@ test("a block named apart leaves every other block as it is, whatever room is le
         if (!named.includes(i))
           assert.equal(apart[i], plain[i], `B${i} at ${blockItems}, ${named}`);
     }
+  }
+});
+
+test("handleText takes a group's text as a handle past white space at its ends, and nothing else", () => {
+  assert.equal(handleText(" 024f\r\t\v\f\n"), "24F");
+  assert.equal(handleText("\u00a024F\u00a0"), "24F");
+  assert.equal(handleText("0"), "0");
+  assert.equal(handleText("123456789ABCDEF0"), "123456789ABCDEF0");
+
+  for (const text of ["\u200324F", "24F\u0085", "24 F", "", " ", "1".repeat(17), "-1", "0x24F"])
+    assert.equal(handleText(text), undefined, JSON.stringify(text));
+  assert.equal(handleText("FFFFFFFFFFFFFFFF"), "FFFFFFFFFFFFFFFF");
+  assert.equal(handleText("FFFFFFFFFFFFFFFF", 2n ** 54n), undefined);
+  assert.equal(handleText("3FFFFFFFFFFFFF", 2n ** 54n), "3FFFFFFFFFFFFF");
+});
+
+test("handleText reads a value's ends and at most 16 characters between them", () => {
+  /** A string that counts the characters read of it: each one alone, or all for a copy of it. */
+  class Counted extends String {
+    reads = 0;
+    readonly #text: string;
+    constructor(text: string) {
+      super(text);
+      this.#text = text;
+    }
+    override charCodeAt(k: number): number {
+      this.reads++;
+
+      return this.#text.charCodeAt(k);
+    }
+    override toString(): string {
+      this.reads += this.#text.length;
+
+      return this.#text;
+    }
+  }
+
+  /** handleText given a String object, whose length and characters it reads as a string's. */
+  interface Reader {
+    read(value: String): string | undefined;
+  }
+
+  const reader: Reader = { read: handleText };
+  const n = 1 << 20;
+
+  for (const [text, handle, most] of [
+    [`24F${" ".repeat(n)}x`, undefined, 2],
+    [`${" ".repeat(n)}24F${" ".repeat(n)}`, "24F", 2 * n + 2 + 3],
+    [`${"\u00a0".repeat(n)}1${"2".repeat(n)}`, undefined, n + 2],
+  ] as const) {
+    const value = new Counted(text);
+    assert.equal(reader.read(value), handle);
+    assert.ok(value.reads <= most, `${value.reads} reads of ${text.length}`);
   }
 });

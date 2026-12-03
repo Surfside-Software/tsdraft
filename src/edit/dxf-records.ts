@@ -4,7 +4,7 @@
 import { isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
 import type { DxfDocument } from "../read/document.ts";
-import type { DrawingRead } from "../read/model.ts";
+import { handleText, type DrawingRead } from "../read/model.ts";
 import { changeSplices, type ChangeRecords } from "./dxf-changes.ts";
 import { groupsOf, leftOut, numberAs, spliced, type HeldGroup, type Splice } from "./dxf-groups.ts";
 import { facingOf, moveRecord } from "./dxf-move.ts";
@@ -550,9 +550,9 @@ function referencesOut(
 
     if (kind === "FIELDLIST" && g.code === 90 && fieldCount === undefined && braces === undefined)
       fieldCount = g;
-    const value = g.value.trim();
+    const value = handleText(g.value);
 
-    if (!/^[0-9A-Fa-f]{1,16}$/.test(value) || !gone.has(canonicalHandle(value))) continue;
+    if (value === undefined || !gone.has(value)) continue;
 
     if (
       !(

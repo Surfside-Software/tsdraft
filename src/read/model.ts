@@ -14,6 +14,44 @@ export const canonicalHandle = (handle: string): string =>
   handle.replace(/^0+(?=.)/, "").toUpperCase();
 
 /**
+ * White space at the ends of a group's text: ASCII's and U+00A0, what `trim` takes from text read
+ * as Latin-1, as a DXF's is.
+ */
+const isEnd = (c: number): boolean => c === 0x20 || (c >= 0x09 && c <= 0x0d) || c === 0xa0;
+
+const isHexDigit = (c: number): boolean =>
+  (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x46) || (c >= 0x61 && c <= 0x66);
+
+/**
+ * The handle a group's text names, `canonicalHandle`'s, past white space at either end, as the
+ * readers of both formats take it; undefined for text that is not then 1 to 16 hexadecimal digits,
+ * or that names a handle of `below` or more, which no object of the file can have. It reads the
+ * white space at each end and at most 16 characters between.
+ */
+export function handleText(value: string, below?: bigint): string | undefined {
+  let from = 0;
+  let to = value.length;
+
+  while (from < to && isEnd(value.charCodeAt(from))) from++;
+
+  while (to > from && isEnd(value.charCodeAt(to - 1))) to--;
+
+  if (to - from < 1 || to - from > 16) return undefined;
+  let digits = "";
+
+  for (let k = from; k < to; k++) {
+    const c = value.charCodeAt(k);
+
+    if (!isHexDigit(c)) return undefined;
+    digits += String.fromCharCode(c);
+  }
+
+  if (below !== undefined && BigInt(`0x${digits}`) >= below) return undefined;
+
+  return canonicalHandle(digits);
+}
+
+/**
  * A handle as the readers key and compare one, `canonicalHandle`'s, so that every spelling of it
  * finds it; undefined for a value that is not 1 to 16 hexadecimal digits, which finds nothing.
  */
