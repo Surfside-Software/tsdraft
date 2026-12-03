@@ -21,6 +21,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
 import { after, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { inScratch } from "./scratch.ts";
 import { BUILT_IN_STANDARD, fromJSON, pdfFace, toDXF } from "tsdraft";
 import { faces } from "../src/fonts.ts";
@@ -58,6 +59,8 @@ function renderRun(file: string, args: readonly string[], cwd?: string) {
   return spawnSync(process.execPath, [join(root, "src/cli.ts"), "render", file, ...args], {
     encoding: "utf8",
     cwd,
+    timeout: 60_000,
+    killSignal: "SIGKILL",
   });
 }
 
@@ -585,6 +588,240 @@ test("the pictures draw an attachment inside a drawing the file gives with its x
   assert.doesNotMatch(readFileSync(broken.state.outputs.svg!, "utf8"), /DETAIL\|/);
 });
 
+/** The newline-ended pids in a file, never a partial last line, which may still be being written. */
+function pidsIn(file: string): number[] {
+  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const end = text.endsWith("\n") ? text.length : text.lastIndexOf("\n") + 1;
+
+  return text.slice(0, end).split("\n").filter(Boolean).map(Number).filter(Number.isInteger);
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function kill(pid: number): void {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // Already gone.
+  }
+}
+
+/** Kills every complete pid record, with a moment for one being written to finish or arrive. */
+async function killRecordedPids(file: string, count: number): Promise<void> {
+  const until = Date.now() + 500;
+
+  for (;;) {
+    const pids = pidsIn(file);
+
+    for (const pid of pids) kill(pid);
+
+    if (pids.length >= count || Date.now() >= until) return;
+    await delay(20);
+  }
+}
+
+function grandchild(file: string, hold: string): string {
+  return `require("node:fs").appendFileSync(${JSON.stringify(file)}, process.pid + "\\n");${hold}`;
+}
+
+function loopingDrawing(file: string, helper: string, hold = "for (;;) {}"): string {
+  return `import { spawn } from "node:child_process";
+import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(file)}, process.pid + "\\n");
+spawn(process.execPath, ["-e", ${JSON.stringify(helper)}], { stdio: "inherit" });
+${hold}
+`;
+}
+
+function command(args: readonly string[]) {
+  const child = spawn(process.execPath, [join(root, "src/cli.ts"), ...args], {
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 30_000,
+    killSignal: "SIGKILL",
+  });
+
+  const closing = once(child, "close");
+  let stdout = "";
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (text: string) => (stdout += text));
+  child.stderr.resume();
+
+  return { child, closing, stdout: () => stdout };
+}
+
+async function waitForPids(file: string, count: number): Promise<number[]> {
+  const until = Date.now() + 10_000;
+
+  while (pidsIn(file).length < count && Date.now() < until) await delay(20);
+
+  return pidsIn(file);
+}
+
+async function assertEnded(file: string): Promise<void> {
+  const until = Date.now() + 2_000;
+
+  while (pidsIn(file).some(alive) && Date.now() < until) await delay(20);
+  assert.deepEqual(pidsIn(file).map(alive), [false, false]);
+}
+
+test("a timeout ends a build whose pipes a child of the drawing holds", { timeout: 15_000 }, () =>
+  inScratch(async (dir) => {
+    const pids = join(dir, "pids");
+    const loop = join(dir, "loop.ts");
+    writeFileSync(loop, loopingDrawing(pids, grandchild(pids, "setInterval(() => {}, 1000);")));
+
+    const { child, closing, stdout } = command(["render", loop, "--out", dir, "--timeout", "2000"]);
+    let ended = false;
+
+    try {
+      assert.equal((await waitForPids(pids, 2)).length, 2);
+      const [status] = await closing;
+      assert.equal(status, 1);
+      const state = stateOf(stdout());
+      assert.equal(state.error?.name, "Timeout");
+      assert.match(state.error?.message ?? "", /longer than 2000 ms/);
+      await assertEnded(pids);
+      ended = true;
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+
+      // Once they are seen gone, a pid may belong to someone else.
+      if (!ended) await killRecordedPids(pids, 2);
+    }
+  }),
+);
+
+test("SIGKILL of the command ends a build's helper, busy or idle", { timeout: 20_000 }, () =>
+  inScratch(async (dir) => {
+    for (const [name, hold] of [
+      ["busy", "for (;;) {}"],
+      ["idle", "await new Promise(() => {});"],
+    ]) {
+      const pids = join(dir, `${name}.pids`);
+      const loop = join(dir, `${name}.ts`);
+      writeFileSync(
+        loop,
+        loopingDrawing(pids, grandchild(pids, "setInterval(() => {}, 1000);"), hold),
+      );
+
+      const { child, closing } = command(["render", loop, "--out", dir, "--timeout", "600000"]);
+      let ended = false;
+
+      try {
+        assert.equal((await waitForPids(pids, 2)).length, 2, name);
+        child.kill("SIGKILL");
+        const [, signal] = await closing;
+        assert.equal(signal, "SIGKILL", name);
+        await assertEnded(pids);
+        ended = true;
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+
+        if (!ended) await killRecordedPids(pids, 2);
+      }
+    }
+  }),
+);
+
+test("SIGHUP ends a build's helper in render and dev", { timeout: 20_000 }, () =>
+  inScratch(async (dir) => {
+    for (const commandName of ["render", "dev"] as const) {
+      const pids = join(dir, `${commandName}.pids`);
+      const file = join(dir, `${commandName}.ts`);
+      writeFileSync(file, loopingDrawing(pids, grandchild(pids, "setInterval(() => {}, 1000);")));
+
+      const { child, closing } = command([commandName, file, "--timeout", "10000"]);
+      let ended = false;
+
+      try {
+        assert.equal((await waitForPids(pids, 2)).length, 2, commandName);
+        child.kill("SIGHUP");
+        const [, signal] = await closing;
+        assert.equal(signal, "SIGHUP", commandName);
+        await assertEnded(pids);
+        ended = true;
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+
+        if (!ended) await killRecordedPids(pids, 2);
+      }
+    }
+  }),
+);
+
+test("a successful build does not wait for a child holding its pipes", { timeout: 30_000 }, () =>
+  inScratch(async (dir) => {
+    const pids = join(dir, "pids");
+    const file = join(dir, "plan.ts");
+    const helper = grandchild(pids, "setTimeout(() => {}, 20_000);");
+    writeFileSync(
+      file,
+      `import { spawn } from "node:child_process";
+import { appendFileSync } from "node:fs";
+import { createDrawing } from "tsdraft";
+appendFileSync(${JSON.stringify(pids)}, process.pid + "\\n");
+spawn(process.execPath, ["-e", ${JSON.stringify(helper)}], { stdio: "inherit", detached: true });
+const d = createDrawing({ units: "ft" });
+d.line([0, 0], [10, 0]);
+export default d.build();
+`,
+    );
+
+    const { child, closing, stdout } = command([
+      "render",
+      file,
+      "--out",
+      dir,
+      "--timeout",
+      "10000",
+    ]);
+
+    try {
+      assert.equal((await waitForPids(pids, 2)).length, 2);
+      const started = Date.now();
+      const [status] = await closing;
+      const elapsed = Date.now() - started;
+      assert.equal(status, 0);
+      const state = stateOf(stdout());
+      assert.equal(state.drawing?.counts.entities, 1);
+      assert.ok(elapsed < 10_000, `${elapsed} ms`);
+
+      const helperPid = pidsIn(pids)[1]!;
+      assert.equal(alive(helperPid), true, "the helper did not hold the pipes");
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await killRecordedPids(pids, 2);
+    }
+  }),
+);
+
+test("a timeout longer than Node's timers keep is misuse", () => {
+  const withTimeout = (commandName: string, timeout: string) =>
+    spawnSync(
+      process.execPath,
+      [join(root, "src/cli.ts"), commandName, join(root, "examples/lot.ts"), "--timeout", timeout],
+      { encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL" },
+    );
+
+  for (const commandName of ["render", "dev", "write"]) {
+    const run = withTimeout(commandName, "2147483648");
+
+    assert.deepEqual([run.status, run.stdout], [64, ""], commandName);
+    assert.match(run.stderr, /^--timeout /);
+    assert.match(run.stderr, /not "2147483648"/);
+  }
+
+  assert.equal(withTimeout("render", "2147483647").status, 0);
+});
+
 test("a build that answered is drawn, though its process never ends on its own", () =>
   inScratch((dir) => {
     // Once its answer has left, the drawing holds its process in a loop.
@@ -725,6 +962,8 @@ async function withDev(
 ): Promise<void> {
   const server = spawn(process.execPath, [join(root, "src/cli.ts"), "dev", file, ...flags], {
     stdio: ["ignore", "pipe", "inherit"],
+    timeout: 60_000,
+    killSignal: "SIGKILL",
   });
 
   try {
@@ -2015,6 +2254,8 @@ test("render --view draws one rectangle of model space or of a layout, and nothi
   ]) {
     const run = spawnSync(process.execPath, [join(root, "src/cli.ts"), ...args], {
       encoding: "utf8",
+      timeout: 20_000,
+      killSignal: "SIGKILL",
     });
 
     assert.deepEqual([run.status, run.stdout], [64, ""], args.join(" "));
@@ -2046,7 +2287,8 @@ test("in the default folder a view replaces the whole pictures, and they replace
     assert.deepEqual([...there(names), ...there(views)], [true, true, true, true, false, false]);
   }));
 
-const prlimit = spawnSync("prlimit", ["--version"]).status === 0;
+const prlimit =
+  spawnSync("prlimit", ["--version"], { timeout: 5_000, killSignal: "SIGKILL" }).status === 0;
 
 // A core limit of one byte keeps the kernel from writing a dump of the renderer's process.
 test(
@@ -2084,7 +2326,7 @@ export default d.build();
     const run = spawnSync(
       "prlimit",
       ["--core=1:1", "--", process.execPath, join(root, "src/cli.ts"), "render", file],
-      { encoding: "utf8", timeout: 60_000 },
+      { encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" },
     );
 
     const state = stateOf(run.stdout);
@@ -2235,8 +2477,11 @@ test("render reads each image's file beside its drawing, an xref's beside the xr
 test("render reads no file a drawing names that is a pipe", { timeout: 60_000 }, (t) => {
   const dir = realpathSync(tempDir());
 
-  if (spawnSync("mkfifo", [join(dir, "held.pdf")]).status !== 0) return t.skip("no mkfifo");
-  spawnSync("mkfifo", [join(dir, "held.png")]);
+  const fifo = (name: string) =>
+    spawnSync("mkfifo", [join(dir, name)], { timeout: 5_000, killSignal: "SIGKILL" });
+
+  if (fifo("held.pdf").status !== 0) return t.skip("no mkfifo");
+  fifo("held.png");
 
   const underlay = { kind: "underlay", layer: "0", path: "held.pdf", at: [0, 0], pageSize: [1, 1] };
 
@@ -2348,6 +2593,8 @@ test("render fails when stdout cannot take its JSON, and ends quietly when its r
     const run = spawnSync(process.execPath, args, {
       encoding: "utf8",
       stdio: ["ignore", full, "pipe"],
+      timeout: 30_000,
+      killSignal: "SIGKILL",
     });
 
     assert.equal(run.status, 1);
@@ -2357,7 +2604,12 @@ test("render fails when stdout cannot take its JSON, and ends quietly when its r
   }
 
   // A reader that closes the pipe after one chunk, as `head` does.
-  const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, args, {
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 30_000,
+    killSignal: "SIGKILL",
+  });
+
   let stderr = "";
   child.stderr.on("data", (chunk) => (stderr += chunk));
   child.stdout.once("data", () => child.stdout.destroy());
@@ -2510,6 +2762,8 @@ test("only a failed write to stdout changes the exit code", (t) => {
     spawnSync(process.execPath, [join(root, "src/cli.ts"), ...args], {
       encoding: "utf8",
       stdio: ["ignore", ...stdio],
+      timeout: 20_000,
+      killSignal: "SIGKILL",
     });
 
   try {
@@ -2553,7 +2807,7 @@ test("render keeps its JSON when a warning finds stderr's reader gone", async ()
       dir,
       "--pdf",
     ],
-    { stdio: ["ignore", "pipe", "pipe"] },
+    { stdio: ["ignore", "pipe", "pipe"], timeout: 60_000, killSignal: "SIGKILL" },
   );
 
   child.stderr.destroy();

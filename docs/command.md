@@ -40,7 +40,8 @@ export `standard`, the firm's standard the drawing is drawn to, which each build
 see [Standards](standard.md#the-command).
 
 Each build runs the file in a new child process, so a crash cannot take the command down and
-every build sees the code as it is now. A build that runs longer than `--timeout`, 10 s by default, fails.
+every build sees the code as it is now. `--timeout` is how long a build may run, 10 s by
+default and at most 2147483647 ms; a build that runs longer fails.
 
 ## Commands
 

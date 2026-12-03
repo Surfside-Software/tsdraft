@@ -112,14 +112,15 @@
   resolve hook, before anything of it runs, and the library is not kept. A warm-up must end
   within `WARM_DEADLINE` of its request, or the parent ends the process. The process also
   ends itself, from a thread of its own that a step that never returns cannot hold, at twice
-  the deadline or when its parent is gone. A library that cannot be kept is not loaded ahead
-  again until its folder changes: a file or a folder in it, or the folder itself, so that one
-  taken away and put back counts. One that missed the deadline once is tried once more after
-  the next build, and after a second miss waits for a change too. A closed `Builder` starts no
-  process again, whatever answer or deadline of a spare comes after the close: two spares nobody
-  closes would keep the command, or a test file, from ever ending. What a warm-up writes is
-  dropped, since a build's `log` is what the drawing file wrote. A module loaded ahead that
-  the build reaches is reported to the parent with the version it was read at, as if the
+  the deadline. For the process's life it also watches the parent, so a command killed outright
+  leaves neither the process nor its group, busy or idle. A library that cannot be kept is not
+  loaded ahead again until its folder changes: a file or a folder in it, or the folder itself,
+  so that one taken away and put back counts. One that missed the deadline once is tried once
+  more after the next build, and after a second miss waits for a change too. A closed `Builder`
+  starts no process again, whatever answer or deadline of a spare comes after the close: two
+  spares nobody closes would keep the command, or a test file, from ever ending. What a warm-up
+  writes is dropped, since a build's `log` is what the drawing file wrote. A module loaded ahead
+  that the build reaches is reported to the parent with the version it was read at, as if the
   build had read it, so it is watched as before.
 - Never keep a process for a second build: what a drawing leaves in a global or in the
   library would reach the next one. A process ends itself only after its output has left
@@ -128,6 +129,11 @@
   is lost.
   `test/warm.test.ts` holds all of this by counting what a build reads and by comparing a
   warm answer with a cold one, never by timing.
+- Each build process is a process group of its own, outside Windows. Ending one ends its group,
+  so whatever the drawing file started ends with it, and so does a group whose process has ended.
+  A build never waits on a pipe that something the drawing started holds open: the parent closes
+  its own end a moment after the process has gone. The command ends every group on its exit, and
+  on SIGINT, SIGTERM and SIGHUP, which no longer reach the build processes from the terminal.
 - An edit file builds in two steps. Its own process, as any drawing file's, loads it, builds its
   edit, with the source's read from the cache only when the edit asks for it, and answers with
   the edit as data, `plan`. The process that keeps the reads, one for the life of a `Builder`,

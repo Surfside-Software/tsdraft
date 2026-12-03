@@ -5,7 +5,7 @@
 // and its library's files are compared with the disk before it builds, by the parent and
 // then by itself. When one has changed, the build runs in the second, which has started and
 // holds nothing, as every build does when the drawing uses another copy of the library.
-import { fork, type ChildProcess } from "node:child_process";
+import { fork, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isObject, isString } from "./guards.ts";
@@ -36,6 +36,64 @@ const SPARES = 2;
 
 /** A warm-up takes a fraction of a second. One that takes this long will not end. */
 const WARM_DEADLINE = 2_000;
+
+/** How long after a child has ended its output may take to arrive, should something hold its pipes. */
+const PIPE_GRACE = 500;
+
+const windows = process.platform === "win32";
+
+/**
+ * The children alive now. Each is a process group of its own, so that ending it ends what the
+ * drawing file started too, and so ended should the command end first: on its exit, and on SIGINT,
+ * SIGTERM and SIGHUP, which then take their course.
+ */
+const live = new Set<ChildProcess>();
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+/** Ends a child and what it started: its process group, or its tree on Windows. */
+function end(proc: ChildProcess, groupAfterExit = false): void {
+  const exited = proc.exitCode !== null || proc.signalCode !== null;
+
+  try {
+    if (proc.pid !== undefined) {
+      if (!windows) {
+        // A group id can be reused once the child is gone; only its own exit is close enough
+        // to end the group it leaves behind.
+        if (!exited || groupAfterExit) process.kill(-proc.pid, "SIGKILL");
+      } else if (!exited) {
+        // Windows has no process groups: a tree can be ended only while its root is alive.
+        spawnSync("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { stdio: "ignore" });
+      }
+    }
+  } catch {
+    // The group has gone already.
+  }
+
+  // Whether or not the group or tree could be ended, the child itself can.
+  proc.kill("SIGKILL");
+}
+
+function endLive(): void {
+  for (const proc of live) end(proc);
+}
+
+function onSignal(signal: NodeJS.Signals): void {
+  endLive();
+
+  for (const each of SIGNALS) process.off(each, onSignal);
+
+  // Another listener, such as `tsdraft dev`'s, decides what the signal does.
+  if (process.listenerCount(signal) === 0) {
+    try {
+      process.kill(process.pid, signal);
+    } catch {
+      // Windows has no SIGHUP to raise again.
+      process.exit();
+    }
+  }
+}
+
+process.on("exit", endLive);
 
 export interface Outcome extends WorkerResult {
   readonly ms: number;
@@ -255,7 +313,7 @@ export class Builder {
   /** Ends a spare that must not build. */
   #drop(spare: Child): void {
     spare.dropped = true;
-    spare.process.kill("SIGKILL");
+    end(spare.process);
     const at = this.#spares.indexOf(spare);
 
     if (at >= 0) this.#spares.splice(at, 1);
@@ -360,7 +418,7 @@ export class Builder {
 
     const result = await new Promise<WorkerResult | string>((settle) => {
       const timer = setTimeout(() => {
-        proc.kill("SIGKILL");
+        end(proc);
         settle(`The pictures of the edit took longer than ${READ_TIMEOUT} ms to draw`);
       }, READ_TIMEOUT);
 
@@ -439,17 +497,18 @@ export class Builder {
 
     if (!this.#running) return;
     this.#running.cancelled = true;
-    this.#running.process.kill("SIGKILL");
+    end(this.#running.process);
     this.#running = undefined;
   }
 
   close(): void {
     this.#closed = true;
     this.cancel();
-    this.#previewer?.process.kill("SIGKILL");
+
+    if (this.#previewer) end(this.#previewer.process);
     this.#previewer = undefined;
 
-    for (const spare of this.#spares.splice(0)) spare.process.kill("SIGKILL");
+    for (const spare of this.#spares.splice(0)) end(spare.process);
   }
 }
 
@@ -484,6 +543,24 @@ function spawn(serialization: "json" | "advanced" = "json"): Child {
     serialization,
     // The child takes no flags from the command's own invocation, such as --test.
     execArgv: ["--disable-warning=ExperimentalWarning"],
+    detached: !windows,
+  });
+
+  if (live.size === 0) for (const signal of SIGNALS) process.on(signal, onSignal);
+  live.add(proc);
+
+  proc.once("exit", () => {
+    // What the drawing file started ends with it, and output that something it started still
+    // holds open is not waited for: "close" would never come.
+    end(proc, true);
+    setTimeout(() => {
+      proc.stdout!.destroy();
+      proc.stderr!.destroy();
+    }, PIPE_GRACE).unref();
+
+    if (live.delete(proc) && live.size === 0) {
+      for (const signal of SIGNALS) process.off(signal, onSignal);
+    }
   });
 
   const child: Child = {
@@ -549,7 +626,7 @@ function run(
 
     const timer = setTimeout(() => {
       timedOut = true;
-      proc.kill("SIGKILL");
+      end(proc);
     }, timeout);
 
     proc.on("message", (m: WorkerMessage) => {

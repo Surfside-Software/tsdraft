@@ -24,7 +24,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { EditCheck, EditDiagnostic, EditSheet } from "tsdraft";
-import { isJsonObject, isString, type Json } from "./guards.ts";
+import { isJsonObject, isString, TIMER_MAX, type Json } from "./guards.ts";
 import { plot } from "./pdf.ts";
 import { RendererCrashed } from "./png-errors.ts";
 import { pngUnavailable, toPNG } from "./png.ts";
@@ -913,7 +913,7 @@ export async function writeEdits(
         shows: shownBy(made),
         reader: options.reader,
         cwd: options.cwd ?? process.cwd(),
-        timeoutMs: limits.timeoutMs * files.length,
+        timeoutMs: Math.min(limits.timeoutMs * files.length, TIMER_MAX),
       });
 
       const pictures = await sheetPictures(drawn, files, root, out, record);

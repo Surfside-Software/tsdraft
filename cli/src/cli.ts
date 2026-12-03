@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { brief } from "./brief.ts";
 import { Builder } from "./build.ts";
-import { readerGone } from "./guards.ts";
+import { readerGone, TIMER_MAX } from "./guards.ts";
 import { dxfPathProblem, render } from "./render.ts";
 import type { WriteOptions } from "./write.ts";
 
@@ -167,8 +167,9 @@ write   Makes the edited copy of the file each edit file names, and prints the
            the project or the path to its folder, when the project names none or
            more than one.
 --port     Default 4610. When it is taken and no port was given, a free one.
---timeout  How long a build may run. Default 10000. The build of a DXF or a
-           DWG takes at least 150000, as long as its read may take.
+--timeout  How long a build may run. Default 10000, at most 2147483647. The
+           build of a DXF or a DWG takes at least 150000, as long as its read
+           may take.
 
 Misuse prints this to stderr and exits 64, so stdout holds only JSON.
 
@@ -397,7 +398,7 @@ async function main(): Promise<number | undefined> {
       usage(error.message);
     }
 
-    const timeout = number(values.timeout, "--timeout");
+    const timeout = milliseconds(values.timeout);
 
     const options: WriteOptions = {
       readers,
@@ -478,7 +479,7 @@ async function main(): Promise<number | undefined> {
     if (problem !== undefined) usage(`${problem}.`);
   }
 
-  const timeout = number(values.timeout, "--timeout") ?? 10_000;
+  const timeout = milliseconds(values.timeout) ?? 10_000;
 
   if (values.view !== undefined && command !== "render") usage("--view goes with render.");
 
@@ -659,6 +660,15 @@ function number(value: string | undefined, flag: string): number | undefined {
   if (!Number.isInteger(n) || n <= 0) {
     usage(`${flag} must be a positive whole number, not ${JSON.stringify(value)}`);
   }
+
+  return n;
+}
+
+function milliseconds(value: string | undefined): number | undefined {
+  const n = number(value, "--timeout");
+
+  if (n !== undefined && n > TIMER_MAX)
+    usage(`--timeout must be at most ${TIMER_MAX}, not ${JSON.stringify(value)}`);
 
   return n;
 }

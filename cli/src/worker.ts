@@ -809,7 +809,18 @@ process.on(
   },
 );
 
-process.once("disconnect", () => process.exit(0));
+/** Ends this process and, where it leads one, its process group. */
+function endSelf(): void {
+  try {
+    if (process.platform !== "win32") process.kill(-process.pid, "SIGKILL");
+  } catch {
+    // Not a process group of its own: it still ends itself below.
+  }
+
+  process.kill(process.pid, "SIGKILL");
+}
+
+process.once("disconnect", endSelf);
 
 process.send!({ type: "ready", at: now() } satisfies WorkerMessage);
 
@@ -836,26 +847,48 @@ function leave(): void {
 }
 
 /**
- * A thread that ends this process when the warm-up has not said it is done by the deadline,
- * or when the parent is gone. It runs apart from the process's own thread, which a step that
- * never returns would hold.
+ * A thread that ends this process when a warm-up has not said it is done by the deadline,
+ * or when the parent is gone, however long the build then runs. It runs apart from the
+ * process's own thread, which a step that never returns would hold.
  */
-const WATCHDOG = `const { workerData: { flag, deadline, ppid } } = require("node:worker_threads");
-const end = performance.now() + deadline;
-while (Atomics.load(flag, 0) === 0) {
-  if (performance.now() > end || process.ppid !== ppid) process.kill(process.pid, "SIGKILL");
-  Atomics.wait(flag, 0, 0, 50);
+const WATCHDOG = `const { workerData: { state, end, ppid } } = require("node:worker_threads");
+for (;;) {
+  if (process.ppid !== ppid) {
+    try {
+      if (process.platform !== "win32") process.kill(-process.pid, "SIGKILL");
+    } catch {
+      // Not a process group of its own: it still ends itself below.
+    }
+    process.kill(process.pid, "SIGKILL");
+  }
+
+  if (Atomics.load(state, 0) === 1 && performance.now() > Number(Atomics.load(end, 0)))
+    process.kill(process.pid, "SIGKILL");
+  // Often while a warm-up has a deadline, and rarely otherwise, as an idle worker may wait all day.
+  const armed = Atomics.load(state, 0);
+  Atomics.wait(state, 0, armed, armed === 1 ? 50 : 500);
 }`;
 
-/** Starts the watchdog, and gives the function that tells it the warm-up is done. */
+const watchdogMemory = new SharedArrayBuffer(16);
+const watchdogState = new Int32Array(watchdogMemory, 0, 1);
+const watchdogEnd = new BigInt64Array(watchdogMemory, 8, 1);
+
+new Worker(WATCHDOG, {
+  eval: true,
+  workerData: { state: watchdogState, end: watchdogEnd, ppid: process.ppid },
+  stdout: true,
+  stderr: true,
+}).unref();
+
+/** Arms the watchdog for a warm-up, and gives the function that tells it the warm-up is done. */
 function watch(deadline: number): () => void {
-  const flag = new Int32Array(new SharedArrayBuffer(4));
-  const workerData = { flag, deadline, ppid: process.ppid };
-  new Worker(WATCHDOG, { eval: true, workerData, stdout: true, stderr: true }).unref();
+  Atomics.store(watchdogEnd, 0, BigInt(Math.ceil(performance.now() + deadline)));
+  Atomics.store(watchdogState, 0, 1);
+  Atomics.notify(watchdogState, 0);
 
   return () => {
-    Atomics.store(flag, 0, 1);
-    Atomics.notify(flag, 0);
+    Atomics.store(watchdogState, 0, 0);
+    Atomics.notify(watchdogState, 0);
   };
 }
 

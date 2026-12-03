@@ -38,3 +38,6 @@ export type JsonObject = { readonly [key: string]: Json };
 export function isJsonObject(value: Json | undefined): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+/** The longest delay Node's timers keep: a longer one fires at once. */
+export const TIMER_MAX = 2 ** 31 - 1;
