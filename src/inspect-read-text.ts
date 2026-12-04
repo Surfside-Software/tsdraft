@@ -2,13 +2,23 @@
 // text and against itself, as the file's picture draws both.
 import type { Entity } from "./drawing.ts";
 import {
-  inspectText,
   inspectTextConcerning,
+  inspectTextWith,
   type TextOccurrence,
   type TextWarning,
 } from "./inspect.ts";
+import type { PaperScale } from "./paper.ts";
 import type { DrawingRead } from "./read/model.ts";
-import { pictureDrawing, type UnderlayPageSizes, type XrefReads } from "./read/picture.ts";
+import { pictureDrawing, UNITS, type UnderlayPageSizes, type XrefReads } from "./read/picture.ts";
+
+/** The kinds of read entity that are dimensions, whose picture is an insert of lines. */
+const DIMENSIONS: ReadonlySet<string> = new Set([
+  "dimension",
+  "radial-dimension",
+  "angular-dimension",
+  "ordinate-dimension",
+  "arc-length-dimension",
+]);
 
 export interface ReadTextOptions {
   /**
@@ -30,6 +40,11 @@ export interface ReadTextOptions {
   readonly drawNoPlot?: boolean;
   /** The size of each page the underlays show, as `pictureDrawing` takes them. */
   readonly pageSizes?: UnderlayPageSizes;
+  /**
+   * The scale model space plots at, with the file's units, as `inspectText` takes it: with it,
+   * model space's text keeps 1/32 in on paper clear. A dimension's lines are then linework too.
+   */
+  readonly scale?: PaperScale;
 }
 
 /**
@@ -49,7 +64,11 @@ export interface ReadTextWarning extends TextWarning {
  * multileader's and an old leader's alike. Only the warnings about a text or a leader `handles`
  * names are kept, so an edit hears of the text it adds or moves landing on the firm's, and of a
  * leader it draws through the firm's text, and never of the firm's own, whose sheets often hold
- * text that touches.
+ * text that touches. With `handles` it also warns of a text they name laid over linework, the
+ * file's lines, polylines, arcs and circles and what its inserts draw, `text-over-linework`, and
+ * of two leaders that cross where one of them is theirs. With `scale`, model space's text keeps
+ * 1/32 in on paper clear of all of these, an insert by its symbol's box, and an old leader's note
+ * is the text it names.
  */
 export function inspectReadText(
   read: DrawingRead,
@@ -107,15 +126,105 @@ export function inspectReadText(
 
   const given = {
     ...(options.drawNoPlot !== undefined && { drawNoPlot: options.drawNoPlot }),
+    ...(options.scale !== undefined && { scale: options.scale }),
     xrefs: picture.xrefs,
   };
 
   // With handles, the check itself picks each text's partner among those that concern the edit,
   // so a collision the firm's sheet already has never hides the edit's.
+  /** Whether two entities of a space are one insert, or its attribute and the insert. */
+  const together = (layout: string | undefined, a: TextOccurrence, b: TextOccurrence) => {
+    const of = root(handleOf(layout, a));
+
+    return of !== undefined && of === root(handleOf(layout, b)) && inserts.has(of);
+  };
+
+  // A dimension's picture and a table's are drawn as inserts of lines, which are not linework a
+  // text may not lie on: their own texts are judged against the text instead. Under a plot scale a
+  // dimension's lines are linework, read as lines and never as a symbol; a table's grid stays none.
+  const dimensions = new Set<string>();
+  const tables = new Set<string>();
+
+  for (const list of [read.model.entities, ...read.layouts.map((l) => l.entities)]) {
+    for (const e of list ?? []) {
+      if (e.handle === undefined) continue;
+
+      if (DIMENSIONS.has(e.kind)) dimensions.add(e.handle);
+      else if (e.kind === "table") tables.add(e.handle);
+    }
+  }
+
+  const linework = {
+    counts: (layout: string | undefined, at: TextOccurrence) => {
+      const handle = handleOf(layout, at) ?? "";
+
+      // The scale is model space's: a layout keeps today's rules.
+      const scaled = options.scale !== undefined && layout === undefined;
+
+      return !tables.has(handle) && (scaled || !dimensions.has(handle));
+    },
+    own: together,
+    lines: (layout: string | undefined, at: TextOccurrence) =>
+      dimensions.has(handleOf(layout, at) ?? ""),
+  };
+
+  // The note each old leader names, by the leader's handle, and each entity of a space by its
+  // handle, worked out when a leader asks.
+  const leaderNotes = new Map<string, string>();
+
+  for (const list of [read.model.entities, ...read.layouts.map((l) => l.entities)]) {
+    for (const e of list ?? []) {
+      // Group 340 names the note whatever group 73 says, as a sheet reads an old leader.
+      const note = e.kind === "leader" ? (e.note ?? e.annotation) : undefined;
+
+      if (e.handle !== undefined && note !== undefined) leaderNotes.set(e.handle, note);
+    }
+  }
+
+  const indexes = new Map<string | undefined, Map<string, number>>();
+
+  const indexOf = (layout: string | undefined, handle: string): number | undefined => {
+    let found = indexes.get(layout);
+
+    if (!found) {
+      found = new Map();
+      indexes.set(layout, found);
+
+      space(layout).forEach((e, i) => {
+        const h = handles.get(e);
+
+        if (h !== undefined && !found!.has(h)) found!.set(h, i);
+      });
+    }
+
+    return found.get(handle);
+  };
+
+  // A note it names is its note only where it is a text or a paragraph text; else, as with none,
+  // its note is found by its end.
+  const noteOf = (layout: string | undefined, leader: TextOccurrence) => {
+    const note = leaderNotes.get(handleOf(layout, leader) ?? "");
+    const entity = note === undefined ? undefined : indexOf(layout, note);
+    const kind = entity === undefined ? undefined : space(layout)[entity]?.kind;
+
+    return kind === "text" || kind === "paragraph" ? { entity: entity! } : undefined;
+  };
+
+  // A file that states no units it draws in, `$INSUNITS` missing, 0 or a unit tsdraft does not
+  // draw in, is in the scale's, as an edit gives a file's units where it states none.
+  const scaled =
+    options.scale !== undefined && !UNITS.has(read.header.insunits ?? 0)
+      ? { ...drawing, units: options.scale.units }
+      : drawing;
+
+  // `text-over-linework` is the render's under a plot scale alone.
   const found =
     options.handles === undefined
-      ? inspectText(drawing, given)
-      : inspectTextConcerning(drawing, given, (layout, at) => named(handleOf(layout, at)));
+      ? inspectTextWith(scaled, given, { noteOf })
+      : inspectTextConcerning(scaled, given, (layout, at) => named(handleOf(layout, at)), {
+          ...(options.scale !== undefined && { linework }),
+          noteOf,
+        });
 
   return found.flatMap((w): ReadTextWarning[] => {
     const handle = handleOf(w.layout, w);
@@ -130,12 +239,17 @@ export function inspectReadText(
       root(handle) === root(otherHandle) &&
       inserts.has(root(handle) ?? "");
 
+    // A text over its own insert's linework, as a tag's number over its bubble, is the edit's only
+    // when it drew the insert: changing the number leaves the block's layout as it was.
+    const changed =
+      w.rule !== "text-over-linework" &&
+      (changedAttribute(handle) || changedAttribute(otherHandle));
+
     if (
       options.handles !== undefined &&
       inside &&
       !options.drawn?.has(root(handle) ?? "") &&
-      !changedAttribute(handle) &&
-      !changedAttribute(otherHandle)
+      !changed
     ) {
       return [];
     }

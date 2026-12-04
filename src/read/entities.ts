@@ -1730,7 +1730,8 @@ function leader(r: Rec, base: ReadEntityBase, face: Facing): Reading {
     points.push([Number(r.values[i]), r.codes[i + 1] === 20 ? Number(r.values[i + 1]) : 0]);
   }
 
-  const note = (num(r, 73) ?? 3) === 3 ? undefined : handleAt(r, 340);
+  const named = handleAt(r, 340);
+  const note = (num(r, 73) ?? 3) === 3 ? undefined : named;
 
   return {
     entity: {
@@ -1741,6 +1742,7 @@ function leader(r: Rec, base: ReadEntityBase, face: Facing): Reading {
       shaft: num(r, 72) === 1 ? "curved" : "straight",
       arrowhead: num(r, 71) !== 0,
       ...(note !== undefined && { note }),
+      ...(note === undefined && named !== undefined && { annotation: named }),
     },
   };
 }
@@ -1964,7 +1966,7 @@ export function costOf(e: ReadEntity): number {
     }
 
     case "leader":
-      return own + e.points.length + chars(e.style) + chars(e.note);
+      return own + e.points.length + chars(e.style) + chars(e.note) + chars(e.annotation);
     case "insert": {
       // An array is drawn once for each of its copies.
       let more = 2 + chars(e.block) + (e.array ? e.array.columns * e.array.rows : 0);

@@ -31,6 +31,7 @@ import type {
   IntentWarning,
   Layout,
   PaperInfo,
+  PaperScale,
   PaperUnit,
   Point,
   ReadEntity,
@@ -2681,9 +2682,13 @@ async function preview({
       // A warning the file gave before the edit, about the same texts, is the file's own: moving a
       // line of a block, say, leaves the collisions its text already had.
       const key = (w: BuildDiagnostic) => [w.rule, w.handle, w.otherHandle, w.message].join("\n");
-      const before = new Set(editTextWarnings(library, read, touched, drawn, options).map(key));
+      // The edit's ratio, with the file's units, is the scale its text keeps clear on paper by.
+      const scale = scaleOf(edit, read);
+      const textOptions = { ...options, ...(scale !== undefined && { scale }) };
 
-      for (const warning of editTextWarnings(library, after, touched, drawn, options)) {
+      const before = new Set(editTextWarnings(library, read, touched, drawn, textOptions).map(key));
+
+      for (const warning of editTextWarnings(library, after, touched, drawn, textOptions)) {
         if (warning.rule === "text-check-capped" || !before.has(key(warning))) {
           diagnostics.push(warning);
         }
@@ -3569,6 +3574,28 @@ function editDimensionWarnings(
   }
 }
 
+/** The units of `$INSUNITS` tsdraft draws in. */
+const FILE_UNITS = new Map<number, Units>([
+  [1, "in"],
+  [2, "ft"],
+  [4, "mm"],
+  [5, "cm"],
+  [6, "m"],
+]);
+
+/**
+ * The scale an edit's text keeps clear on paper by: its ratio, with the file's units, or the
+ * edit's own for a file that states none. Undefined without a ratio, or with no units.
+ */
+function scaleOf(edit: Edit, read: DrawingRead): PaperScale | undefined {
+  const ratio: unknown = edit.ratio;
+
+  if (!isNumber(ratio) || !Number.isFinite(ratio) || !(ratio > 0)) return undefined;
+  const units = FILE_UNITS.get(read.header.insunits ?? 0) ?? edit.units;
+
+  return units === undefined ? undefined : { ratio, units };
+}
+
 /**
  * What `inspectReadText` warns of the text an edit adds or moves, by their handles in the read
  * after the edit. A copy of tsdraft from before `inspectReadText` gives none; a throw from it
@@ -3583,6 +3610,7 @@ function editTextWarnings(
     readonly drawNoPlot?: boolean | undefined;
     readonly xrefs?: GivenXrefReads | undefined;
     readonly pageSizes?: UnderlayPageSizes | undefined;
+    readonly scale?: PaperScale | undefined;
   },
 ): BuildDiagnostic[] {
   if (handles.size === 0 || !isFunction(library.inspectReadText)) return [];
@@ -3595,6 +3623,7 @@ function editTextWarnings(
         ...(options.drawNoPlot !== undefined && { drawNoPlot: options.drawNoPlot }),
         ...(options.xrefs !== undefined && { xrefs: options.xrefs }),
         ...(options.pageSizes !== undefined && { pageSizes: options.pageSizes }),
+        ...(options.scale !== undefined && { scale: options.scale }),
       })
       .map((w): BuildDiagnostic => ({
         rule: w.rule,

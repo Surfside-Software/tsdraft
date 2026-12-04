@@ -310,6 +310,33 @@ test("render warns of text an edit adds that lands on the file's text, and never
     assert.ok(warned[0]!.handle);
   }));
 
+test("an edit file's ratio holds the text it adds 1/32 in on paper clear of the file's", () =>
+  inScratch((dir) => {
+    const d = createDrawing({ units: "ft" });
+    d.text([0, 0], "9.30", { height: 1.875 });
+    const bytes = new TextEncoder().encode(toDXF(d.build()));
+    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    // A note 0.3 ft over the spot elevation: clear of it, but not by 0.625 ft, 1/32 in at 1" = 20'.
+    const note = `e.model((d) => d.text([0, 2.175], "6 IN CLEANOUT", { height: 1.875 }));`;
+    const file = join(dir, "rev-1.edit.ts");
+
+    const warned = (ratio: string) => {
+      writeFileSync(
+        file,
+        editFile(sha, note).replace(`name: "rev-1" }`, `name: "rev-1"${ratio} }`),
+      );
+      const { status, state } = render(file, dir);
+      assert.equal(status, 0, JSON.stringify(state.error ?? state.diagnostics));
+
+      return state.diagnostics.filter((w) => w.rule === "text-overlaps-text");
+    };
+
+    assert.deepEqual(warned(""), []);
+    const [near] = warned(", ratio: 240");
+    assert.match(near?.message ?? "", /comes within 0\.015 in on paper of text "9\.30"/);
+  }));
+
 test("an edit that fills in a title block's attribute hears nothing of the block's own touching text", () =>
   inScratch(async (dir) => {
     const d = createDrawing({ units: "in" });

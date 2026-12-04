@@ -14,7 +14,12 @@ import {
   type Point,
 } from "../src/index.ts";
 import { isString } from "../src/guards.ts";
-import { inspectTextConcerning, inspectWithin, type TextConcerns } from "../src/inspect.ts";
+import {
+  inspectTextConcerning,
+  inspectWithin,
+  type TextConcerns,
+  type TextWarning,
+} from "../src/inspect.ts";
 import { hasKey, wrong } from "./values.ts";
 
 /** Each warning as its rule, its text and what it names beside it. */
@@ -493,8 +498,8 @@ test("a leader that concerns the caller is named through a text an earlier leade
   const d = noted();
   d.text([0, 0], "GENERAL NOTES", { height: 1 });
   // The firm's leader through the text, and the edit's, later, through it too.
-  d.leader("EXISTING", { style: "NOTES", at: [5, 4], to: [3, -3] });
-  d.leader("ADDED", { style: "NOTES", at: [-3, 6], to: [7, -3], side: "left" });
+  d.leader("EXISTING", { style: "NOTES", at: [5, 4], to: [3, -3], side: "left" });
+  d.leader("ADDED", { style: "NOTES", at: [12, 8], to: [9, -3], side: "right" });
   const built = d.build();
 
   assert.deepEqual(found(built), [["text-crossed-by-leader", 0, 1]]);
@@ -649,6 +654,156 @@ test("the outline of a leader's block pays for a nested block's list before it r
   assert.equal(placed.reads, readBy(false).reads);
 });
 
+test("the linework under a text is walked through every insert within the limit, and says where it stopped", () => {
+  const d = noted();
+  d.block("HATCH", {}, () => {
+    for (let i = 0; i < 1000; i++) d.line([i, 0], [i, 1]);
+  });
+
+  // Each over the text, so none is passed over by its box.
+  for (let i = 0; i < 1000; i++) d.insert("HATCH", [0, 0]);
+  d.text([0.5, 0], "ADDED", { height: 1 });
+  const built = d.build();
+
+  const rules = (most: number) =>
+    inspectWithin(built, {}, most, (_, at) => at.entity === 1000, { linework: {} }).map(
+      (w) => w.rule,
+    );
+
+  const started = performance.now();
+  assert.deepEqual(rules(1_000_000), ["text-check-capped"]);
+  assert.ok(performance.now() - started < 2000);
+});
+
+/** The warnings of `text-over-linework` for the texts of the entities given, by index. */
+const overLinework = (drawing: Drawing, most: number, ...entities: number[]): TextWarning[] =>
+  inspectWithin(drawing, {}, most, (_, at) => entities.includes(at.entity), { linework: {} });
+
+test("a text is held against an arc as an arc, however large, not as chords of it", () => {
+  const d = createDrawing();
+  d.circle([0, 0], 1000);
+  // On the circle, 5.625 degrees round, and under where a chord of a 32-sided circle would be.
+  d.text([993, 97.5], "LABEL", { height: 1 });
+  d.text([989.6, 97.5], "AB", { height: 1 });
+  const built = d.build();
+
+  assert.deepEqual(
+    overLinework(built, Infinity, 1).map((w) => [w.rule, w.entity, w.other?.entity]),
+    [["text-over-linework", 1, 0]],
+  );
+  assert.deepEqual(overLinework(built, Infinity, 2), []);
+});
+
+test("the linework under a text is paid for a point at a time, and stops at the limit", () => {
+  const d = createDrawing();
+
+  for (let i = 0; i < 40; i++) d.circle([i * 1000 + 5000, 0], 100);
+  d.text([0, 0], "ADDED", { height: 1 });
+  const built = d.build();
+
+  assert.deepEqual(
+    overLinework(built, 1, 40).map((w) => w.rule),
+    ["text-check-capped"],
+  );
+  assert.deepEqual(overLinework(built, Infinity, 40), []);
+});
+
+test("two old leaders with no note and no arrowhead cross unless they meet within a thousandth of a shaft's length of an end", () => {
+  const d = createDrawing();
+  d.leaderStyle({ name: "BARE", textHeight: 1, arrowSize: 0, landing: 0, gap: 0 });
+  const built = d.build();
+
+  const crossing = (x: number) =>
+    found({
+      ...built,
+      entities: [
+        { kind: "leader", layer: "0", style: "BARE", at: [10, 0], shafts: [[[0, 0]]] },
+        { kind: "leader", layer: "0", style: "BARE", at: [x, 5], shafts: [[[x, -5]]] },
+      ],
+    });
+
+  // A twentieth from the first's tip, and a two-hundredth.
+  assert.deepEqual(crossing(0.05), [["leader-crosses-leader", 1, 0]]);
+  assert.deepEqual(crossing(0.005), []);
+});
+
+test("a firm's crowd of leaders and notes costs nothing near each other when only an added text concerns", () => {
+  const d = noted();
+
+  // Leaders fanned from one note to tips a hair apart, every shaft near every other.
+  for (let i = 0; i < 6000; i++)
+    d.leader("N", { style: "NOTES", at: [10, 10], to: [0, i * 0.001] });
+  d.line([90, 100.5], [130, 100.5]);
+  d.text([100, 100], "ADDED", { height: 1 });
+  const built = d.build();
+  const started = performance.now();
+
+  assert.deepEqual(
+    overLinework(built, 16_000_000, 6001).map((w) => [w.rule, w.entity, w.other?.entity]),
+    [["text-over-linework", 6001, 6000]],
+  );
+  assert.ok(performance.now() - started < 5000);
+});
+
+test("a huge block far from the texts judged is not walked, and the linework waits for every space's other checks", () => {
+  const d = createDrawing({ units: "in" });
+  d.text([0, 0], "ADDED", { height: 1 });
+  d.layout("A-1", { paper: "ARCH D" }, () => {
+    d.text([2, 2], "FIRST", { height: 0.25 });
+    d.text([2.3, 2.05], "SECOND", { height: 0.25 });
+  });
+  const built = d.build();
+  const line: Entity = { kind: "line", layer: "0", from: [100_000, 0], to: [100_001, 0] };
+
+  const drawing: Drawing = {
+    ...built,
+    blocks: [
+      { name: "BIG", base: [0, 0], entities: Array.from({ length: 1_100_000 }, () => line) },
+    ],
+    entities: [...built.entities, { kind: "insert", layer: "0", block: "BIG", at: [0, 0] }],
+  };
+
+  const rules = inspectWithin(drawing, {}, 16_000_000, () => true, { linework: {} }).map((w) => [
+    w.rule,
+    w.layout,
+  ]);
+
+  assert.deepEqual(rules, [["text-overlaps-text", "A-1"]]);
+});
+
+test("bulged polylines placed many times over a text cost time only for what they are charged", () => {
+  const d = createDrawing();
+  const points = Array.from({ length: 10_000 }, (_, i): Point => [i * 0.01, (i % 2) * 0.01]);
+
+  d.block("WAVY", {}, () => d.polyline(points, false, { bulges: points.slice(1).map(() => 0.9) }));
+
+  for (let i = 0; i < 300; i++) d.insert("WAVY", [-1, 0]);
+  d.text([0, 0], "ADDED", { height: 1 });
+  const built = d.build();
+  const started = performance.now();
+
+  assert.deepEqual(
+    overLinework(built, 400_000, 300).map((w) => w.rule),
+    ["text-check-capped"],
+  );
+  assert.ok(performance.now() - started < 1000, `${performance.now() - started} ms`);
+});
+
+test("a text with a mask behind it hides the linework under it", () => {
+  const d = createDrawing();
+  d.line([-5, 0.5], [20, 0.5]);
+  d.line([-5, 5.5], [20, 5.5]);
+  d.paragraph("MASKED", { at: [0, 1], height: 1, mask: true });
+  d.paragraph("BARE", { at: [0, 6], height: 1 });
+  const built = d.build();
+
+  assert.deepEqual(overLinework(built, Infinity, 2), []);
+  assert.deepEqual(
+    overLinework(built, Infinity, 3).map((w) => [w.rule, w.entity, w.other?.entity]),
+    [["text-over-linework", 3, 1]],
+  );
+});
+
 test("the rules about a text alone warn only for a text that concerns the caller, on its space", () => {
   const d = createDrawing({ units: "in" });
   d.rect([0, 0], 4, 2);
@@ -671,6 +826,70 @@ test("the rules about a text alone warn only for a text that concerns the caller
   assert.deepEqual(concerning(built, 0, 1), [
     ["text-leaves-boundary", 1, 0],
     ["text-off-paper", 0, undefined],
+  ]);
+});
+
+test("two leaders whose shafts cross warn once, on the later, around where they cross", () => {
+  const d = noted();
+  // Up to the right, and up to the left across it, at 5, 5.
+  d.leader("RIGHT", { style: "NOTES", at: [10, 10], to: [0, 0], side: "right" });
+  d.leader("LEFT", { style: "NOTES", at: [0, 10], to: [10, 0], side: "left", id: "left" });
+  const [warning, ...rest] = inspectText(d.build());
+
+  assert.deepEqual(rest, []);
+  assert.deepEqual(
+    [warning!.rule, warning!.entity, warning!.id, warning!.other],
+    ["leader-crosses-leader", 1, "left", { entity: 0 }],
+  );
+  assert.equal(
+    warning!.message,
+    "A leader crosses another leader. Move or bend one of them so they do not cross",
+  );
+  // A text height of 1 around the crossing.
+  assert.deepEqual(warning!.bounds, { min: [4, 4], max: [6, 6] });
+});
+
+test("two leaders that meet at their ends, or two roots of one leader, do not warn", () => {
+  const d = noted();
+  d.leader("RIGHT", { style: "NOTES", at: [10, 10], to: [0, 0], side: "right" });
+  // Its tip on the first's tip, and another's tip on the first's shaft.
+  d.leader("UP", { style: "NOTES", at: [0, 10], to: [0, 0], side: "left" });
+  d.leader("AT", { style: "NOTES", at: [10, 3], to: [5, 5], side: "right" });
+  assert.deepEqual(found(d.build()), []);
+
+  // One leader whose second root crosses its first.
+  const e = noted();
+  e.leader("TWO ROOTS", {
+    style: "NOTES",
+    at: [10, 10],
+    to: [
+      [[0, 0]],
+      [
+        [8, -2],
+        [2, 6],
+      ],
+    ],
+  });
+  assert.deepEqual(found(e.build()), []);
+});
+
+test("with concerns, only a pair of crossing leaders one of which concerns the caller warns", () => {
+  const d = noted();
+  d.leader("A", { style: "NOTES", at: [10, 10], to: [0, 0], side: "right" });
+  // Across the first at 5, 5, and across it again further up, clear of the second.
+  d.leader("B", { style: "NOTES", at: [0, 10], to: [10, 0], side: "left" });
+  d.leader("C", { style: "NOTES", at: [14, 4], to: [6, 9], side: "right" });
+  const built = d.build();
+
+  assert.deepEqual(found(built), [
+    ["leader-crosses-leader", 1, 0],
+    ["leader-crosses-leader", 2, 0],
+  ]);
+  assert.deepEqual(concerning(built, 2), [["leader-crosses-leader", 2, 0]]);
+  assert.deepEqual(concerning(built, 1), [["leader-crosses-leader", 1, 0]]);
+  assert.deepEqual(concerning(built, 0), [
+    ["leader-crosses-leader", 1, 0],
+    ["leader-crosses-leader", 2, 0],
   ]);
 });
 

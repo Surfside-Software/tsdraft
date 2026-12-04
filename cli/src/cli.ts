@@ -50,6 +50,11 @@ stretches dashed in amber where it was and drawn where it goes, and what it copi
 or adds drawn where it goes. The JSON's edit
 gives each statement with its call and its box, and lintEdit's errors exit 2. A
 file whose SHA-256 is not the edit's is drawn as it is, with an edit-hash error.
+An edit file that gives ratio, the scale model space plots at (240 for
+1" = 20'), hears of each text and leader it adds or moves that comes within
+1/32 in on paper of other text, a leader, linework or a symbol, and of two
+leaders that cross by more than 1/64 in, as inspectReadText warns with a scale.
+Without ratio it hears of no linework.
 
 render  Builds the file once, writes <name>.svg and <name>.png to --out (default:
         an out folder beside the file), and prints the result as JSON. Exits 0

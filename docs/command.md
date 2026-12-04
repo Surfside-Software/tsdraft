@@ -577,8 +577,9 @@ copy of tsdraft that writes a view in the drawing's own coordinates, with the re
 `bounds`. It never changes the exit code.
 
 After what `lint` returned come the warnings of `inspectText`, about text as it plots: a rule
-of `text-overlaps-text`, `text-leaves-boundary`, `text-off-paper` or `text-crossed-by-leader`,
-which [Text](text.md#text-as-it-plots) describes. They never change the exit code, and
+of `text-overlaps-text`, `text-leaves-boundary`, `text-off-paper`, `text-crossed-by-leader` or
+`leader-crosses-leader`, which [Text](text.md#text-as-it-plots) describes, and for an edit file
+whose source gives `ratio` `text-over-linework` too. They never change the exit code, and
 `drawing.counts.warnings` counts them. Each has `bounds`, the box of the text as it plots,
 turned and justified, or of both texts of an overlap, in the coordinates of its picture: model
 space's, or the sheet's when it names a `layout`. `entity` is the index of the entity of that
@@ -590,7 +591,16 @@ the text runs past or the leader that passes through it. A drawing loaded with a
 tsdraft from before `inspectText` has no such warnings. The render of an edit file gives these
 warnings for the text the edit adds or moves, held against the file's text and its own and
 named by `handle`, and for a leader it draws through the file's text, as `inspectReadText` gives
-them, and never for the file's own text and leaders, which on a firm's sheet often touch.
+them, and never for the file's own text and leaders, which on a firm's sheet often touch. It
+warns of two leaders that cross where one is the edit's. An edit file whose source gives `ratio`,
+the scale model space plots at, as 240 for 1" = 20', holds the text and leaders it adds or moves
+1/32 in on paper clear in model space, with the file's units, as `inspectReadText` does with a
+`scale`, which [Text](text.md#clear-on-paper-under-a-plot-scale) describes: each of these rules
+then warns of what comes within 1/32 in, and says by how much on paper; two leaders cross by more
+than 1/64 in; and it warns of a text the edit adds or moves near linework, `text-over-linework`:
+the file's lines, polylines, arcs, circles, splines, ellipses and dimensions' lines, the symbols
+its inserts draw, and what the edit drew itself, a mask hiding nothing. Without `ratio` it gives
+no `text-over-linework`.
 
 Then come the warnings of `inspectDimensions`, about what a dimension measures: a rule of
 `dimension-off-geometry`, `dimension-check-capped` or `dimension-not-judged`, which

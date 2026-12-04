@@ -416,6 +416,7 @@ const ENTITY: EntityFields = {
     shaft: { oneOf: ["straight", "curved"] },
     arrowhead: "boolean",
     "note?": "string",
+    "annotation?": "string",
   },
   solid: {
     ...BASE,

@@ -2346,3 +2346,34 @@ test("handleText reads a value's ends and at most 16 characters between them", (
     assert.ok(value.reads <= most, `${value.reads} reads of ${text.length}`);
   }
 });
+
+test("readDXF keeps the handle an old leader's group 340 names, as its note or, where group 73 says it has none, as its annotation", async () => {
+  const leader = (handle: string, kind: number) =>
+    [
+      [0, "LEADER"],
+      [5, handle],
+      [8, "0"],
+      [3, "Standard"],
+      [71, 1],
+      [73, kind],
+      [76, 2],
+      [10, 0],
+      [20, 0],
+      [10, 5],
+      [20, 5],
+      [340, "30"],
+    ] as const;
+
+  const read = await readDXF(
+    dxf([...section("ENTITIES", leader("20", 0), leader("21", 3)), [0, "EOF"]]),
+    { geometry: true },
+  );
+
+  const [noted, named] = read.model.entities ?? [];
+
+  assert.equal(noted?.kind === "leader" ? noted.note : undefined, "30");
+  assert.deepEqual(named?.kind === "leader" ? [named.note, named.annotation] : undefined, [
+    undefined,
+    "30",
+  ]);
+});

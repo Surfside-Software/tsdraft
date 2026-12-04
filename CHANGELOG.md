@@ -59,6 +59,28 @@
   closes the pipe, as `head` does, and keeps serving when a warning cannot be written to stderr.
   Any other failed write to stdout, such as a full disk, still ends it with exit code 1, now with
   the error on one line of stderr. It ended with 1 and a stack trace in each case.
+- `inspectText` and `inspectReadText` take a `scale`, the `PaperScale` model space plots at, and
+  under it hold model space's text 1/32 in on paper clear: `text-overlaps-text`,
+  `text-crossed-by-leader` and `text-over-linework` warn of what comes within that, saying by how
+  much on paper, a leader's tip and landing included and only its own note exempt. An old
+  leader's note is the text its group 340 names, whatever group 73 says, or else the text nearest
+  its end, within that text's height, of those that concern the caller and no other leader has.
+  Two leaders cross by more than 1/64 in on paper, or run together that far along one line. An
+  insert is its symbol, the box around its linework, turned with it, or that linework past 1/2 in;
+  a dimension's lines, a spline and an ellipse are linework; and a mask hides nothing. A
+  paragraph's lines are one box around them all, which `text-leaves-boundary` holds to its outline
+  too. A ratio from 0.01 to 1,000,000, `PLOT_RATIOS`, and the drawing's units are taken; any other
+  throws a `RangeError`, and a read whose `$INSUNITS` is missing, 0 or a unit tsdraft does not draw
+  in is taken to be in the scale's units. A layout's text, and every call without `scale`, keeps the rules before,
+  apart from `leader-crosses-leader`, which is new on every call, below. An edit file's source
+  takes `ratio` in the same range, as 240 for 1" = 20', which the render holds its text to, and
+  `ReadLeader` keeps the handle group 340 names as `annotation` where group 73 says there is no
+  note.
+- `inspectText` warns of two leaders whose shafts cross away from their ends,
+  `leader-crosses-leader`, on every call, and with a plot scale the render of an edit file warns of
+  a text the edit adds or moves laid over linework, `text-over-linework`: the file's lines,
+  polylines, arcs, circles, splines and ellipses, the symbols its inserts draw, and the edit's own.
+  `TextRule` gains both.
 - The render of an edit file warns of the text the edit adds or moves that plots over the file's
   text or over other text it adds, and of a leader through a text, the edit's through the firm's
   or the firm's through the edit's: a note, a schedule's cells, a tag, a dimension's label or a

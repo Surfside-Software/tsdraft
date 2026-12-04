@@ -35,6 +35,9 @@ export default editDrawing({
 - `sheets` names the sheets that show a model file through an xref, by their paths from the edit
   file. `units` gives the units of a file whose `$INSUNITS` is 0, and `standard` the standard that
   judges what an edit adds.
+- `ratio` is the scale model space plots at, as `fromPaper` takes it, from 0.01 to 1,000,000: 240
+  for a sheet at 1" = 20'. With it, the render holds the text and leaders the edit adds or moves 1/32 in on paper
+  clear of the file's and its own, as [Text](text.md#clear-on-paper-under-a-plot-scale) says.
 
 A second argument, `(e, read) => { ... }`, states the edit. `read` is the file's read with
 geometry, read only when the function first uses it. The function may run more than once, such as

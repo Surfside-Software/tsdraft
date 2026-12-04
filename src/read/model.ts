@@ -967,6 +967,11 @@ export interface ReadLeader extends ReadEntityBase {
   readonly arrowhead: boolean;
   /** The handle of its note, an `MTEXT`, a tolerance or an insert, when it has one. */
   readonly note?: string;
+  /**
+   * The handle group 340 names when group 73 says the leader has no note, as some writers leave
+   * it with a text named there all the same.
+   */
+  readonly annotation?: string;
 }
 
 /** A cell of a table, as its file holds it: what it holds and what it changes of its cell style. */

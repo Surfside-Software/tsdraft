@@ -65,3 +65,21 @@ export function fromPaper<L extends number, R extends number>(
 
   return result;
 }
+
+/** The plot ratios a check of clearance on paper takes: from 100:1 to 1:1,000,000. */
+export const PLOT_RATIOS = { least: 0.01, most: 1_000_000 } as const;
+
+/**
+ * What is wrong with a plot ratio, as an edit file's `ratio` or a check's `scale` gives it, or
+ * undefined for none. In that range 1/64 in on paper is a length every unit writes.
+ */
+export function plotRatioProblem(ratio: number): string | undefined {
+  return isNumber(ratio) &&
+    Number.isFinite(ratio) &&
+    ratio >= PLOT_RATIOS.least &&
+    ratio <= PLOT_RATIOS.most
+    ? undefined
+    : isNumber(ratio)
+      ? `${ratio} is not a plot ratio from ${PLOT_RATIOS.least} to ${PLOT_RATIOS.most}, such as 240 for 1" = 20'`
+      : "it is not a number";
+}

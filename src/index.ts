@@ -424,7 +424,7 @@ export {
   type ParagraphToMeasure,
 } from "./paragraphs.ts";
 
-export { fromPaper, type PaperScale, type PaperUnit } from "./paper.ts";
+export { fromPaper, PLOT_RATIOS, type PaperScale, type PaperUnit } from "./paper.ts";
 
 export { boldFontKey, pdfFace, svgToPDF, toPDF, type PdfOptions, type PdfSheet } from "./pdf.ts";
 

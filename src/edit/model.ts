@@ -12,8 +12,9 @@ import {
   type Point,
   type Units,
 } from "../drawing.ts";
-import { isFunction, isRecord, isString } from "../guards.ts";
+import { isFunction, isNumber, isRecord, isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
+import { plotRatioProblem } from "../paper.ts";
 import { canonicalHandle, type DrawingRead, type ReadPart } from "../read/model.ts";
 import type { Standard } from "../standard/document.ts";
 import { editedRead } from "./edited.ts";
@@ -56,6 +57,8 @@ export interface Edit {
   readonly sheets?: readonly string[];
   /** What the edit's read keeps of the file, as `ReadOptions.only` takes it. */
   readonly only?: ReadPart;
+  /** How many times larger model space is than its plot, which the render holds text clear by. */
+  readonly ratio?: number;
   readonly statements: readonly EditStatement[];
   readonly additions?: EditAdditions;
   /** The revision the edit makes, which `lintEdit` holds its changes to the clouds of. */
@@ -205,6 +208,12 @@ export interface EditSource {
   readonly sheets?: readonly string[];
   /** What the edit's read keeps of the file, as `ReadOptions.only` takes it. */
   readonly only?: ReadPart;
+  /**
+   * How many times larger model space is than its plot, as `PaperScale.ratio`: 240 for a sheet
+   * at 1" = 20'. With it, the render holds the text and leaders the edit adds or moves 1/32 in on
+   * paper clear of the rest, as `inspectReadText` does with a `scale`.
+   */
+  readonly ratio?: number;
 }
 
 /**
@@ -342,6 +351,17 @@ export function editDrawing(
       const fail = (message: string): never => {
         throw new EditError(message, statements.length);
       };
+
+      const ratio: unknown = source.ratio;
+
+      const ratioProblem =
+        ratio === undefined
+          ? undefined
+          : isNumber(ratio)
+            ? plotRatioProblem(ratio)
+            : "it is not a number";
+
+      if (ratioProblem !== undefined) fail(`ratio: ${ratioProblem}`);
 
       const handlesOf = (list: readonly string[], what: string): string[] => {
         if (!Array.isArray(list) || list.length > EDIT_LIMITS.handles)
@@ -600,6 +620,7 @@ export function editDrawing(
         ...(source.units !== undefined && { units: source.units }),
         ...(source.sheets !== undefined && { sheets: [...source.sheets] }),
         ...(source.only !== undefined && { only: source.only }),
+        ...(source.ratio !== undefined && { ratio: source.ratio }),
         statements,
         ...(additions !== undefined && { additions }),
         ...(revision !== undefined && { revision }),
@@ -996,6 +1017,16 @@ export function checkEdit(value: unknown): string[] {
     else if (!everyOf(sheets, isPath)) problems.push("a sheet is not a path");
   }
 
+  const ratio = value["ratio"];
+
+  const ratioProblem =
+    ratio === undefined
+      ? undefined
+      : isNumber(ratio)
+        ? plotRatioProblem(ratio)
+        : "it is not a number";
+
+  if (ratioProblem !== undefined) problems.push(`ratio: ${ratioProblem}`);
   const only = value["only"];
 
   if (only !== undefined) {

@@ -214,7 +214,8 @@ export function readPictureWithin(
   return { svg, notes: made.notes, pieces: parts.pieces ?? [], defs: parts.defs ?? {} };
 }
 
-const UNITS = new Map<number, Units>([
+/** The units of each `$INSUNITS` a picture is drawn in; any other is drawn in inches. */
+export const UNITS: ReadonlyMap<number, Units> = new Map<number, Units>([
   [1, "in"],
   [2, "ft"],
   [4, "mm"],

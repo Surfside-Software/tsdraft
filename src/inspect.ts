@@ -17,6 +17,8 @@ import { leaderBlock, leaderPicture } from "./leaders.ts";
 import { outlineWithin } from "./leader-outline.ts";
 import { leaderRepeats } from "./leader-walks.ts";
 import { boxer, type Boxer } from "./extents.ts";
+import { ellipsePoint, fitSpline, splinePolyline } from "./curves.ts";
+import { maskOf } from "./fills.ts";
 import { tableMeasures, tableParagraph, tablePicture, type TablePicture } from "./tables.ts";
 import { tableCost } from "./table-walks.ts";
 import type {
@@ -30,6 +32,7 @@ import type {
   Point,
   Table,
   TextStyle,
+  Units,
 } from "./drawing.ts";
 import { written } from "./format.ts";
 import { layerKey } from "./layers.ts";
@@ -40,19 +43,25 @@ import {
   paragraphInStyle,
   paragraphMeasurer,
 } from "./paragraphs.ts";
+import { fromPaper, plotRatioProblem, type PaperScale } from "./paper.ts";
 import { paperInfo } from "./papers.ts";
 import { READ_PAPER, type ReadPaperLayout } from "./picture-marks.ts";
 import { shown, tableProblem } from "./rules.ts";
 import { filled, Strings } from "./shape.ts";
 import { visibility } from "./svg.ts";
-import { isObjectOrArray, isString } from "./guards.ts";
+import { isNumber, isObjectOrArray, isString } from "./guards.ts";
 
-/** The checks `inspectText` makes. `text-check-capped` says that it stopped short. */
+/**
+ * The checks `inspectText` makes. `text-check-capped` says that it stopped short. One of them,
+ * `leader-crosses-leader`, is about two leaders, not a text, though the type keeps its name.
+ */
 export type TextRule =
   | "text-overlaps-text"
   | "text-leaves-boundary"
   | "text-off-paper"
   | "text-crossed-by-leader"
+  | "leader-crosses-leader"
+  | "text-over-linework"
   | "text-check-capped";
 
 /** What names a text, or the outline it left, among the entities of its space. */
@@ -109,10 +118,63 @@ export interface InspectOptions {
    * drawings given for the drawing's own xrefs are checked, and not those of their attachments.
    */
   readonly xrefs?: XrefDrawings;
+  /**
+   * The scale model space plots at, with the drawing's units. With it, model space's text keeps
+   * 1/32 in on paper clear, as a sheet's notes do: `text-overlaps-text`, `text-crossed-by-leader`
+   * and `text-over-linework` warn of a text or a leader that comes within that of another, and
+   * two leaders cross when they meet more than 1/64 in on paper from all four of their ends, or
+   * run together for more than that. A layout's text keeps today's rules. A ratio outside
+   * `PLOT_RATIOS`, from 0.01 to 1,000,000, or units that are not the drawing's, throws a
+   * `RangeError`.
+   */
+  readonly scale?: PaperScale;
 }
 
 /** How far a text may reach into another, or past an outline, as a share of its height. */
 const TOLERANCE = 0.1;
+
+/** What a text keeps clear of everything else, on paper, in inches, under a plot scale. */
+const GAP = 1 / 32;
+
+/** How far from their ends two leaders may meet, or run together, on paper, in inches. */
+const SLACK = 1 / 64;
+
+/** A symbol whose box has a side longer than this on paper, in inches, is read by its lines. */
+const SYMBOL = 1 / 2;
+
+/** The clearances of a space under a plot scale, in drawing units. */
+interface Clearance {
+  readonly gap: number;
+  readonly slack: number;
+  readonly symbol: number;
+}
+
+/**
+ * The clearances a plot scale gives, in drawing units. Throws on a ratio `plotRatioProblem`
+ * refuses, and on units that are not the drawing's.
+ */
+function clearanceOf(scale: PaperScale, units: Units | undefined): Clearance {
+  const problem = plotRatioProblem(scale.ratio);
+
+  if (problem !== undefined) throw new RangeError(`scale.ratio: ${problem}`);
+
+  if (units !== undefined && scale.units !== units) {
+    throw new RangeError(
+      `scale.units: ${JSON.stringify(scale.units)} is not the drawing's units, ${JSON.stringify(units)}`,
+    );
+  }
+
+  return {
+    gap: fromPaper(GAP, "in", scale),
+    slack: fromPaper(SLACK, "in", scale),
+    symbol: fromPaper(SYMBOL, "in", scale),
+  };
+}
+
+/** A distance in drawing units as it plots, in inches, with a clearance's gap for 1/32 in. */
+function onPaper(distance: number, clear: Clearance): string {
+  return `${((distance / clear.gap) * GAP).toFixed(3)} in`;
+}
 
 /**
  * The most work one drawing is checked for, counted in what the checks look at: each box the
@@ -124,7 +186,11 @@ const TOLERANCE = 0.1;
  * each 32 characters of a text it reads there, or of what a dimension's label reads, and of the
  * lines of a leader's note with their characters. Each insert
  * takes its first `FREE` of those steps free, and the walks of all of them as many more as one
- * walk of every block and xref would take.
+ * walk of every block and xref would take. `text-over-linework` counts a unit for each point of
+ * linework it reads, two for a line and one for an arc or a circle, as many as the chords of an arc
+ * an insert stretches, `CROSSING` for each piece held against a text, and the walk of each insert
+ * whose box meets a text it judges as above, with free steps of its own reckoned the same way
+ * from the whole blocks and xrefs.
  */
 const MAX_WORK = 16_000_000;
 
@@ -167,12 +233,19 @@ interface PlacedText extends Placed {
   readonly owner: number | undefined;
   /** Which place of an entity drew it, the same for every line of one paragraph. */
   readonly group: number;
+  /** True for a text with a mask behind it, which hides the linework under it. */
+  readonly masked: boolean;
 }
 
 /** A shaft of a leader where it is drawn: from its tip, through its bends, to its landing or note. */
 interface Shaft extends Placed {
   /** Which place of a leader drew it, counted from 0 in its space. */
   readonly owner: number;
+  /**
+   * How near one of its ends another leader may cross it and not warn: a tenth of its text height,
+   * or of its arrowhead's size with no note, or a thousandth of its length with neither.
+   */
+  readonly reach: number;
   readonly tip: Point;
   readonly end: Point;
   /**
@@ -209,6 +282,11 @@ interface Outline extends Placed {
  *   `other` names: a note past the sheet's border, a label out of its room, a field out of
  *   its cell.
  * - `text-off-paper`: on a layout, a text whose box reaches that far past the paper.
+ * - `leader-crosses-leader`: two leaders whose shafts cross, more than a tenth of the larger one's
+ *   text height from each end of both shafts: of its arrowhead's size for a leader with no note,
+ *   and a thousandth of the shaft's length for one with no arrowhead either.
+ *   The warning is on the later leader, `other` names the earlier, and `bounds` hold the crossing
+ *   with that text height around it. A pair warns once, and two roots of one leader never do.
  * - `text-crossed-by-leader`: a text that a leader's shaft passes through, from its tip through
  *   its bends to where it meets its landing or note, reaching more than a tenth of the text's
  *   height inside its box, when its tip is not within a tenth of the text's height of the box: a
@@ -225,6 +303,11 @@ interface Outline extends Placed {
  * against what a viewport shows. An insert counts for the texts, the attributes and the
  * closed polylines its block draws, where the insert puts them, and a text with no characters
  * but spaces is left out. Each text gets one warning of a rule at most.
+ *
+ * Under `scale`, model space's text keeps 1/32 in on paper clear instead: a text within that of
+ * another's box, a leader within it of any text but its own note's, linework within it of a text,
+ * as `text-over-linework` warns for the render of an edit, and two leaders that meet more than
+ * 1/64 in from all four ends, or run together that far, each warning saying how near on paper.
  *
  * It never changes what `lint` reports or what `toDXF` writes. Its work is bounded: a drawing
  * with more text and outlines near each other than it checks gets one `text-check-capped`
@@ -253,8 +336,61 @@ export function inspectTextConcerning(
   drawing: Drawing,
   options: InspectOptions,
   concerns: TextConcerns,
+  judged: InternalChecks = {},
 ): TextWarning[] {
-  return inspectWithin(drawing, options, MAX_WORK, concerns);
+  return inspectWithin(drawing, options, MAX_WORK, concerns, judged);
+}
+
+/**
+ * Internal, not part of the library's interface: `inspectText` with checks of its own, for every
+ * text, as `inspectReadText` without handles asks for an old leader's note by its read.
+ */
+export function inspectTextWith(
+  drawing: Drawing,
+  options: InspectOptions,
+  judged: InternalChecks,
+): TextWarning[] {
+  return inspectWithin(drawing, options, MAX_WORK, undefined, judged);
+}
+
+/** Internal, not part of the library's interface: checks only an edit's render asks for. */
+export interface InternalChecks {
+  /**
+   * `text-over-linework`: a text that concerns the caller whose box a line, a polyline, an arc or
+   * a circle passes into by more than a tenth of its height, of the space's own or of what an
+   * insert or an xref draws. The earliest such entity is named by `other`, and apart from it the
+   * earliest whose linework is the text's own, as `own` says. It needs `concerns`.
+   */
+  readonly linework?: LineworkChecks;
+  /**
+   * Under a plot scale, the text an old leader names as its note, by the leader: the entity whose
+   * text it is, or undefined for a leader that names none here, whose note is then the text
+   * nearest its end, within that text's height, of those that concern the caller and that no
+   * leader has before it.
+   */
+  readonly noteOf?: (
+    layout: string | undefined,
+    leader: TextOccurrence,
+  ) => TextOccurrence | undefined;
+}
+
+/** Internal, not part of the library's interface: what `text-over-linework` holds a text against. */
+export interface LineworkChecks {
+  /**
+   * Whether an entity of a space draws linework that counts, as a dimension's picture does not.
+   * Missing, every entity's does.
+   */
+  readonly counts?: (layout: string | undefined, at: TextOccurrence) => boolean;
+  /**
+   * Whether the linework of the entity `by` is the text's own, as the symbol of the insert whose
+   * attribute it is. Missing, the entity that draws the text is its own.
+   */
+  readonly own?: (layout: string | undefined, text: TextOccurrence, by: TextOccurrence) => boolean;
+  /**
+   * Under a plot scale, whether an insert is read by its lines alone and never as a symbol, as a
+   * dimension's picture is. Missing, no insert is.
+   */
+  readonly lines?: (layout: string | undefined, at: TextOccurrence) => boolean;
 }
 
 /** `inspectText` with `most` units of work, and only what `concerns` says, when it is given. */
@@ -263,8 +399,13 @@ export function inspectWithin(
   options: InspectOptions,
   most: number,
   concerns?: TextConcerns,
+  judged: InternalChecks = {},
 ): TextWarning[] {
   const { tablesOf, hidden, frozen, styleOf, key } = visibility(drawing, options.drawNoPlot);
+
+  const clearance =
+    options.scale === undefined ? undefined : clearanceOf(options.scale, drawing.units);
+
   const out: TextWarning[] = [];
   let work = 0;
   let capped = false;
@@ -360,7 +501,11 @@ export function inspectWithin(
     readonly texts: Paragraph[];
     /** Whether it draws a note or a block of its own, which its shafts end beside. */
     readonly noted: boolean;
+    /** Its text height, or its arrowhead's size when it has no note of its own. */
+    readonly height: number;
     readonly shafts: readonly (readonly Point[])[];
+    /** The shafts by the file's own points, each on to the far end of its landing where it has one. */
+    readonly landed: readonly (readonly Point[])[];
     /** What reading the note again costs, as `walk` counts it. */
     readonly cost: number;
     /** How many points the shafts hold. */
@@ -476,7 +621,9 @@ export function inspectWithin(
         blocks: inner,
         texts: [],
         noted: false,
+        height: 0,
         shafts: [],
+        landed: [],
         cost: 0,
         points: 0,
       };
@@ -505,12 +652,40 @@ export function inspectWithin(
       return at[0] === start[0] && at[1] === start[1] ? drawn : [at, ...drawn];
     });
 
+    // Under a plot scale each shaft is the file's own points, from its tip through its bends to
+    // where it meets its landing, and on to the landing's far end: the first root's to its
+    // landing, the far root's to the far landing.
+    const rooted = (
+      list: Leader["shafts"] | undefined,
+      connection: Point | undefined,
+      landing: readonly [Point, Point] | undefined,
+    ): Point[][] =>
+      connection === undefined
+        ? []
+        : filled(list).flatMap((shaft) => {
+            const points = filled(shaft);
+
+            return points.length === 0
+              ? []
+              : [[...points, connection, ...(landing === undefined ? [] : [landing[1]])]];
+          });
+
+    // The file's own point where the shafts meet, not the picture's, which is rounded as written.
+    const landed = [
+      ...rooted(leader.shafts, leader.at, picture.landing),
+      ...rooted(leader.farShafts, picture.farConnection, picture.farLanding),
+    ];
+
     const result: LeaderParts = {
       style,
       textStyle,
       blocks: inner,
       texts,
+      landed,
       noted: texts.length > 0 || picture.block !== undefined,
+      // A leader with no note of its own, as an old leader a file holds, has a text height only
+      // because its style needs one: its arrowhead is what is drawn at its end.
+      height: texts.length > 0 ? picture.sizes.textHeight : picture.sizes.arrowSize,
       shafts,
       cost: Math.floor(note.value.length / 32),
       points,
@@ -521,8 +696,67 @@ export function inspectWithin(
     return result;
   };
 
+  /** The linework checks of each space, made once the other checks of every space are done. */
+  const lineworkChecks: (() => void)[] = [];
+
+  /**
+   * The steps the linework walks have left free of the limit, besides each insert's own: as many
+   * as one walk of every whole block and xref, worked out when first asked.
+   */
+  let lineSteps: number | undefined;
+  let linePooled = 0;
+
+  const linePool = (): number => {
+    if (lineSteps === undefined) {
+      const lists = new Set<unknown>();
+      let steps = 0;
+
+      const count = (list: readonly Entity[]): void => {
+        if (lists.has(list)) return;
+        lists.add(list);
+        steps += 1 + filled(list).length;
+      };
+
+      for (const block of allBlocks.values()) count(block.entities);
+
+      for (const xref of referenced.values()) {
+        count(xref.drawing.entities);
+
+        for (const block of xref.blocks.values()) count(block.entities);
+      }
+
+      lineSteps = steps;
+    }
+
+    return lineSteps - linePooled;
+  };
+
+  /** Boxes an insert where it is placed, from the box of its block, kept for the call. */
+  let placedBoxer: Boxer | undefined;
+
+  const placedBox = (insert: Insert): PlacedBox => {
+    placedBoxer ??= boxer(
+      drawing.textStyles,
+      drawing.blocks,
+      hidden,
+      frozen,
+      referenced,
+      drawing.dimensionStyles,
+      drawing.leaderStyles,
+      undefined,
+      undefined,
+      drawing.tableStyles,
+    );
+
+    const box = placedBoxer([insert]);
+
+    return { box, sure: placedBoxer.capped === undefined };
+  };
+
   const space = (entities: readonly Entity[], layout?: string, paper?: Box): void => {
-    const texts: PlacedText[] = [];
+    // The plot scale is model space's: a layout's text keeps today's rules.
+    const clear = layout === undefined ? clearance : undefined;
+    let texts: PlacedText[] = [];
     const outlines: Outline[] = [];
     const shafts: Shaft[] = [];
     const pieces: Piece[] = [];
@@ -543,10 +777,17 @@ export function inspectWithin(
       attribute?: string,
       made?: boolean,
       owner?: number,
+      behind?: boolean,
     ): void => {
       const { id, layer } = entities[index]!;
       const place = (p: Point): Point => (matrix ? mapPoint(matrix, p) : p);
       const group = groups++;
+
+      // A leader's mask is behind its note; a paragraph holds its own. Under a plot scale a mask
+      // hides nothing: the text keeps clear of what is under it all the same.
+      const masked =
+        clear === undefined &&
+        (behind === true || (drawn.kind === "paragraph" && maskOf(drawn.mask) !== undefined));
 
       const keepText = (value: string, corners: readonly Point[], anchor?: () => Point): void => {
         const placed = matrix ? corners.map(place) : corners;
@@ -566,6 +807,7 @@ export function inspectWithin(
           box: boxOf(placed),
           owner,
           group,
+          masked,
         });
       };
 
@@ -583,23 +825,53 @@ export function inspectWithin(
         if (!walk(note.cost) || !spend(Math.floor(note.points / 8))) return;
         const placing = leaders++;
 
+        // An insert scales the text height with the rest.
+        const scale = matrix
+          ? Math.sqrt(Math.abs(matrix[0] * matrix[3] - matrix[1] * matrix[2]))
+          : 1;
+
+        const reach = TOLERANCE * note.height * scale;
+
         for (const text of note.texts) {
-          keep(text, index, matrix, from, attribute, undefined, placing);
+          keep(
+            text,
+            index,
+            matrix,
+            from,
+            attribute,
+            undefined,
+            placing,
+            maskOf(drawn.mask) !== undefined,
+          );
         }
 
-        for (const listed of note.shafts) {
+        // Under a plot scale a leader's line runs on through its landing, as a sheet reads it.
+        for (const listed of clear ? note.landed : note.shafts) {
           const points = matrix ? listed.map(place) : listed;
           const tip = points[0];
           const end = points[points.length - 1];
 
           if (tip === undefined || end === undefined) continue;
           const shaft = shafts.length;
+          let length = 0;
+
+          for (let i = 1; i < points.length; i++) {
+            length += Math.hypot(
+              points[i]![0] - points[i - 1]![0],
+              points[i]![1] - points[i - 1]![1],
+            );
+          }
+
+          // With neither a height nor an arrowhead, a thousandth of the shaft's own length.
+          const near = reach > 0 ? reach : length / 1000;
+
           shafts.push({
             entity: index,
             attribute,
             id,
             layer,
             owner: placing,
+            reach: Number.isFinite(near) ? near : 0,
             tip,
             end,
             endPoints: !note.noted,
@@ -773,6 +1045,10 @@ export function inspectWithin(
       );
     });
 
+    // Under a plot scale the lines of one place of an entity, a paragraph's, are one box around
+    // them all, as a sheet's note is read.
+    if (clear) texts = joinedLines(texts);
+
     /**
      * Adds a warning. Its message quotes texts, tags and names, `quoted` characters in all, and
      * holds them, so it pays a unit for each before it is put into words. Its bounds hold the
@@ -780,17 +1056,19 @@ export function inspectWithin(
      */
     const warn = (
       rule: TextRule,
-      text: PlacedText,
+      text: Placed,
       message: () => string,
       quoted: number,
       other?: Placed,
       reach?: readonly Point[],
     ): void => {
       if (!spend(quoted)) return;
-      let box = text.box;
+      // What is no text, a leader, has its bounds from `reach` alone.
+      const corners = isPlacedText(text) ? text.corners : [];
+      let box = isPlacedText(text) ? text.box : boxOf(reach ?? []);
 
-      if (other && isPlacedText(other)) box = boxOf([...text.corners, ...other.corners]);
-      else if (reach) box = boxOf([...text.corners, ...reach]);
+      if (other && isPlacedText(other)) box = boxOf([...corners, ...other.corners]);
+      else if (reach) box = boxOf([...corners, ...reach]);
 
       const call = callOf(entities, text.entity);
       const warning: WarningMade = { rule, severity: "warning", message: message() };
@@ -819,6 +1097,12 @@ export function inspectWithin(
      * given, with whether any of the space does: a text that does not looks only for those that do.
      */
     const textConcerned = concerns && texts.map((t) => concerns(layout, occurrence(t)));
+
+    /** Under a plot scale, whether `by` is the text's own: of its entity, or as `own` says. */
+    const ownTo = (text: Placed, by: Placed): boolean =>
+      by.entity === text.entity ||
+      (judged.linework?.own?.(layout, occurrence(text), occurrence(by)) ?? false);
+
     const shaftConcerned = concerns && shafts.map((s) => concerns(layout, occurrence(s)));
     const anyText = textConcerned?.includes(true) ?? true;
     const anyShaft = shaftConcerned?.includes(true) ?? true;
@@ -839,14 +1123,17 @@ export function inspectWithin(
      */
     const overlapped = (text: PlacedText, index: number, mine: boolean): PlacedText[] => {
       const found: number[] = [];
-      nearText(
-        text.box,
+      (mine ? nearText : nearConcernedText)(
+        clear ? grown(text.box, clear.gap) : text.box,
         (other) => {
           if (
             (concerns !== undefined || found.length === 0 || other < found[0]!) &&
             (mine || textConcerned?.[other] === true) &&
+            !(clear && ownTo(text, texts[other]!)) &&
             spend(8) &&
-            overlap(text, texts[other]!)
+            (clear
+              ? polygonsApart(text.corners, texts[other]!.corners) < clear.gap
+              : overlap(text, texts[other]!))
           ) {
             if (concerns === undefined) found[0] = other;
             else found.push(other);
@@ -861,6 +1148,23 @@ export function inspectWithin(
 
     const nearPiece = grid(
       pieces.map((p) => p.box),
+      spend,
+    );
+
+    /**
+     * With `concerns`, grids of only the texts and the pieces of shafts that concern the caller,
+     * which one that does not searches: it looks at nothing else, so the firm's own crowded
+     * texts and leaders cost nothing near each other.
+     */
+    const nearConcernedText = concernedGrid(
+      texts.map((t) => t.box),
+      textConcerned,
+      spend,
+    );
+
+    const nearConcernedPiece = concernedGrid(
+      pieces.map((p) => p.box),
+      shaftConcerned && pieces.map((p) => shaftConcerned[p.shaft]!),
       spend,
     );
 
@@ -886,39 +1190,133 @@ export function inspectWithin(
      * not point into its paragraph, nor end in it with no note of its own, and whose note it is
      * not; of a leader that concerns the caller unless the text does.
      */
-    const crossing = (text: PlacedText, index: number, mine: boolean): Piece[] => {
+    /**
+     * Under a plot scale, the note of each shaft of a leader with no note of its own, by the shaft,
+     * as a sheet's old leader names it: the text it names, or else, of the texts that concern the
+     * caller and that no leader before it has, the one whose box is nearest its end, within that
+     * text's height. A multileader's note is its own and no other leader's.
+     */
+    const endNotes = new Map<number, number>();
+
+    if (clear) {
+      let tallest = 0;
+      /** The first text of each entity, by its index and attribute, for the note a leader names. */
+      const firstOf = new Map<string, number>();
+      /** The texts a leader has: a multileader's note, one named, or one taken by its end. */
+      const taken = new Set<number>();
+
+      texts.forEach((t, i) => {
+        tallest = Math.max(tallest, t.height);
+        const k = `${t.entity} ${t.attribute ?? ""}`;
+
+        if (!firstOf.has(k)) firstOf.set(k, i);
+
+        if (t.owner !== undefined) taken.add(i);
+      });
+
+      // Leader by leader, in the order the space holds them, as a sheet reads them: a note named
+      // is the leader's, and one found by its end is a text no leader before it has.
+      shafts.forEach((shaft, s) => {
+        if (!shaft.endPoints || capped) return;
+        const named = judged.noteOf?.(layout, occurrence(shaft));
+
+        const found =
+          named === undefined ? undefined : firstOf.get(`${named.entity} ${named.attribute ?? ""}`);
+
+        if (found !== undefined) {
+          endNotes.set(s, found);
+          taken.add(found);
+
+          return;
+        }
+
+        const [x, y] = shaft.end;
+        let best = Infinity;
+        let note: number | undefined;
+
+        nearText([x - tallest, y - tallest, x + tallest, y + tallest], (i) => {
+          if (taken.has(i) || textConcerned?.[i] === false || !spend(8)) return;
+          const t = texts[i]!;
+          const apart = pointApart(shaft.end, t.corners);
+
+          if (apart <= t.height && (apart < best || (apart === best && i < note!))) {
+            best = apart;
+            note = i;
+          }
+        });
+
+        if (note !== undefined) {
+          endNotes.set(s, note);
+          taken.add(note);
+        }
+      });
+    }
+
+    /**
+     * The pieces, by their index, of the leaders whose shafts pass through or near the text, each
+     * with, under a plot scale, the least distance any piece of its leader the grid finds comes to
+     * the text: each such piece is paid for as it is held against the text.
+     */
+    const crossing = (
+      text: PlacedText,
+      index: number,
+      mine: boolean,
+    ): { readonly piece: number; readonly apart: number }[] => {
       let by = -1;
       /** With `concerns`, the earliest piece through the text of each place of a leader. */
       const byLeader = new Map<number, number>();
+      /** Under a plot scale, how near each place of a leader comes, by its pieces found. */
+      const nearest = new Map<number, number>();
 
-      nearPiece(text.box, (other) => {
-        if (by >= 0 && other > by) return;
-        const piece = pieces[other]!;
-        const shaft = shafts[piece.shaft]!;
-        const earlier = byLeader.get(shaft.owner);
+      (mine ? nearPiece : nearConcernedPiece)(
+        clear ? grown(text.box, clear.gap) : text.box,
+        (other) => {
+          const piece = pieces[other]!;
+          const shaft = shafts[piece.shaft]!;
+          // Under a plot scale the rest of a leader found is read too, for how near it comes.
+          const found = by >= 0 ? shafts[pieces[by]!.shaft]!.owner : undefined;
 
-        if (earlier !== undefined && earlier < other) return;
+          if (by >= 0 && other > by && !(clear && shaft.owner === found)) return;
+          const earlier = byLeader.get(shaft.owner);
 
-        if (shaft.owner === text.owner || !(mine || shaftConcerned?.[piece.shaft] === true)) return;
+          if (earlier !== undefined && earlier < other && !clear) return;
 
-        if (!spend(CROSSING)) return;
+          if (shaft.owner === text.owner || !(mine || shaftConcerned?.[piece.shaft] === true))
+            return;
 
-        const aim = aimed[index]!;
-        const into = (p: Point): boolean => holds(aim.box, p) || holds(aim.grown, p);
+          // Under a plot scale a leader keeps clear of every text but its own note.
+          if (clear && (ownTo(text, shaft) || endNotes.get(piece.shaft) === index)) return;
 
-        if (
-          !into(shaft.tip) &&
-          !(shaft.endPoints && into(shaft.end)) &&
-          reachesInto(text.inner, piece.from, piece.to)
-        ) {
-          if (concerns === undefined) by = other;
-          else byLeader.set(shaft.owner, other);
-        }
+          if (!spend(CROSSING)) return;
+
+          const aim = aimed[index]!;
+          const into = (p: Point): boolean => holds(aim.box, p) || holds(aim.grown, p);
+          const apart = clear ? segmentApart(text.corners, piece.from, piece.to) : 0;
+
+          if (
+            clear
+              ? apart < clear.gap
+              : !into(shaft.tip) &&
+                !(shaft.endPoints && into(shaft.end)) &&
+                reachesInto(text.inner, piece.from, piece.to)
+          ) {
+            nearest.set(shaft.owner, Math.min(nearest.get(shaft.owner) ?? Infinity, apart));
+
+            if (concerns === undefined) {
+              if (by < 0 || other < by) by = other;
+            } else if (earlier === undefined || other < earlier) byLeader.set(shaft.owner, other);
+          }
+        },
+      );
+
+      const of = (piece: number) => ({
+        piece,
+        apart: nearest.get(shafts[pieces[piece]!.shaft]!.owner) ?? 0,
       });
 
-      if (concerns === undefined) return by < 0 ? [] : [pieces[by]!];
+      if (concerns === undefined) return by < 0 ? [] : [of(by)];
 
-      return [...byLeader.values()].sort((a, b) => a - b).map((i) => pieces[i]!);
+      return [...byLeader.values()].sort((a, b) => a - b).map(of);
     };
 
     /** The smallest closed polyline the text's point is in, when the text runs past it. */
@@ -945,6 +1343,483 @@ export function inspectWithin(
         : undefined;
     };
 
+    /**
+     * Warns of each pair of places of leaders whose shafts cross away from their ends, once a pair,
+     * on the later. The pieces of each place are together and in the order of the places, so a
+     * piece looks only at those before its place's first.
+     */
+    const leadersCrossing = (): void => {
+      for (let first = 0; first < pieces.length && !capped;) {
+        const owner = shafts[pieces[first]!.shaft]!.owner;
+        let last = first + 1;
+
+        while (last < pieces.length && shafts[pieces[last]!.shaft]!.owner === owner) last++;
+        /** Where this place crosses each earlier one, by the earlier's place. */
+        const met = new Map<number, { readonly shaft: number; readonly box: Box }>();
+        /** Under a plot scale, how far each pair of shafts runs together, by both shafts. */
+        const together = new Map<string, number>();
+
+        // A leader that does not concern the caller looks only at those that do.
+        const search =
+          shaftConcerned?.[pieces[first]!.shaft] === false ? nearConcernedPiece : nearPiece;
+
+        for (let i = first; i < last && !capped; i++) {
+          const piece = pieces[i]!;
+          const shaft = shafts[piece.shaft]!;
+
+          search(
+            // Under a plot scale, grown by the millionth of a unit two shafts on one line may lie
+            // apart, as a sheet reads them.
+            clear ? grown(piece.box, 1e-6) : piece.box,
+            (other) => {
+              const earlier = pieces[other]!;
+              const by = shafts[earlier.shaft]!;
+
+              if (met.has(by.owner)) return;
+
+              if (
+                shaftConcerned !== undefined &&
+                !shaftConcerned[piece.shaft] &&
+                !shaftConcerned[earlier.shaft]
+              ) {
+                return;
+              }
+
+              if (!spend(CROSSING)) return;
+              const reach = clear ? clear.slack : Math.max(shaft.reach, by.reach);
+              let crossed: Point | undefined;
+              /** Whether the shafts cross by running together, which no end excuses. */
+              let along = false;
+
+              if (clear) {
+                const found = meetingOrAlong(piece.from, piece.to, earlier.from, earlier.to);
+
+                if (found === undefined) return;
+
+                if ("along" in found) {
+                  // Two shafts that lie along one line cross once they run together for more
+                  // than the slack in all, however their pieces divide the stretch.
+                  const pair = `${piece.shaft} ${earlier.shaft}`;
+                  const length = (together.get(pair) ?? 0) + found.along;
+                  together.set(pair, length);
+
+                  if (!(length > reach)) return;
+                  along = true;
+                }
+
+                crossed = found.at;
+              } else crossed = meeting(piece.from, piece.to, earlier.from, earlier.to);
+
+              if (!crossed) return;
+              const [x, y] = crossed;
+              const ends = [shaft.tip, shaft.end, by.tip, by.end];
+
+              if (!along && ends.some((e) => Math.hypot(e[0] - x, e[1] - y) <= reach)) return;
+              // Around the crossing by the larger text height, ten times the reach.
+              const around = 10 * reach;
+              const box: Box = [x - around, y - around, x + around, y + around];
+              met.set(by.owner, { shaft: earlier.shaft, box });
+            },
+            first,
+          );
+        }
+
+        for (const owner of [...met.keys()].sort((a, b) => a - b)) {
+          const { shaft, box } = met.get(owner)!;
+
+          warn(
+            "leader-crosses-leader",
+            shafts[pieces[first]!.shaft]!,
+            () => "A leader crosses another leader. Move or bend one of them so they do not cross",
+            0,
+            shafts[shaft],
+            [
+              [box[0], box[1]],
+              [box[2], box[3]],
+            ],
+          );
+        }
+
+        first = last;
+      }
+    };
+
+    /**
+     * Warns of each text that concerns the caller and that linework passes into: the space's own
+     * lines, polylines, arcs and circles, and those its inserts and xrefs draw, walked through the
+     * whole blocks. The earliest is named, and apart from it the earliest that is the text's own.
+     * Each point read is paid for before it is read, and an arc is held against a box as an arc.
+     * Under a plot scale it warns of linework that comes within the gap instead, the text's own
+     * aside, and an insert is its symbol: the box around the linework it draws, turned with it,
+     * or that linework when the box has a side longer than 1/2 in on paper.
+     */
+    const overLinework = (mine: readonly boolean[], checks: LineworkChecks): void => {
+      // A text with a mask behind it hides what it lies over.
+      const judgedTexts = texts.flatMap((t, i) => (mine[i] && !t.masked ? [i] : []));
+
+      if (judgedTexts.length === 0) return;
+      at.space = where;
+      /** How near linework may come: under a plot scale the gap, or else not into the text. */
+      const reach = clear?.gap ?? 0;
+
+      const near = grid(
+        judgedTexts.map((i) => texts[i]!.box),
+        spend,
+      );
+
+      const all = grown(boxOf(judgedTexts.flatMap((i) => texts[i]!.corners)), reach);
+      let smallest = Infinity;
+
+      for (const i of judgedTexts) smallest = Math.min(smallest, texts[i]!.height);
+      /** For each text judged, the first linework of its own under it, and of any other. */
+      const own: (Placed | undefined)[] = [];
+      const others: (Placed | undefined)[] = [];
+      /** Under a plot scale, how near the linework `others` names comes, and whether a symbol. */
+      const apartBy: number[] = [];
+      const symbolBy: boolean[] = [];
+
+      const isOwn = (text: PlacedText, by: Placed): boolean =>
+        checks.own === undefined
+          ? by.entity === text.entity
+          : checks.own(layout, occurrence(text), occurrence(by));
+
+      /**
+       * Holds one piece of linework, by its box and how far it is from a text's box, against each
+       * text: 0 when it passes in, and with no plot scale, Infinity when it does not.
+       */
+      const stroke = (
+        box: Box,
+        apart: (text: PlacedText) => number,
+        by: Placed,
+        symbol = false,
+      ): void => {
+        // Most linework is nowhere near what an edit adds, and is passed over for nothing.
+        if (capped || !meets(box, all)) return;
+
+        near(grown(box, reach), (k) => {
+          const text = texts[judgedTexts[k]!]!;
+
+          if (own[k] !== undefined && others[k] !== undefined) return;
+
+          // Under a plot scale the text's own linework is no fault, and the earliest entity found
+          // stands, with the least distance any piece of it comes to.
+          if (clear && ((others[k] !== undefined && others[k] !== by) || ownTo(text, by))) return;
+
+          if (clear && others[k] === by && apartBy[k] === 0) return;
+
+          if (!spend(CROSSING)) return;
+          const d = apart(text);
+
+          if (!(clear ? d < clear.gap : d === 0)) return;
+          const found = isOwn(text, by) ? own : others;
+
+          if (found[k] === undefined || (found[k] === by && d < apartBy[k]!)) {
+            found[k] = by;
+            apartBy[k] = d;
+            symbolBy[k] = symbol;
+          }
+        });
+      };
+
+      const segment = (a: Point, b: Point, by: Placed): void =>
+        stroke(
+          boxOf([a, b]),
+          (text) =>
+            clear ? segmentApart(text.corners, a, b) : reachesInto(text.inner, a, b) ? 0 : Infinity,
+          by,
+        );
+
+      /** The chords of an arc a matrix stretches, close enough for the check that reads them. */
+      const chords = (arc: Arc, m: Matrix): number => {
+        const r = arc.r * Math.hypot(m[0], m[1], m[2], m[3]);
+        // No further from the arc than a quarter of what a text may reach past linework, or under
+        // a plot scale a sixteenth of the gap.
+        const sag = clear ? clear.gap / 16 : (TOLERANCE * smallest) / 4;
+        const step = r > sag ? 2 * Math.acos(1 - sag / r) : Math.PI / 2;
+        const wanted = Math.ceil((Math.abs(arc.sweep) * Math.PI) / 180 / step);
+
+        return Math.min(MOST_CHORDS, Math.max(1, Number.isFinite(wanted) ? wanted : 1));
+      };
+
+      /** An arc where its matrix puts it: as an arc, or as chords when the matrix stretches it. */
+      const curve = (arc: Arc, by: Placed, matrix: Matrix | undefined): void => {
+        const placed = matrix ? placedArc(matrix, arc) : arc;
+
+        if (placed) {
+          const { center, r } = placed;
+          const box: Box = [center[0] - r, center[1] - r, center[0] + r, center[1] + r];
+
+          stroke(
+            box,
+            (text) =>
+              clear ? arcApart(text.corners, placed) : arcInto(text.inner, placed) ? 0 : Infinity,
+            by,
+          );
+
+          return;
+        }
+
+        const m = matrix!;
+        const count = chords(arc, m);
+
+        if (!spend(count)) return;
+        let last = mapPoint(m, onArc(arc, arc.from));
+
+        for (let i = 1; i <= count && !capped; i++) {
+          const point = mapPoint(m, onArc(arc, arc.from + (arc.sweep * i) / count));
+          segment(last, point, by);
+          last = point;
+        }
+      };
+
+      /**
+       * Each piece of what one entity draws, where its matrix puts it, paying a unit for each point
+       * it reads: a straight piece to `straight` and an arc to `bent`.
+       */
+      const piecesOf = (
+        drawn: LineDrawn,
+        matrix: Matrix | undefined,
+        straight: (a: Point, b: Point) => void,
+        bent: (arc: Arc) => void,
+      ): void => {
+        const place = (p: Point): Point => (matrix ? mapPoint(matrix, p) : p);
+
+        if (drawn.kind === "line") {
+          if (spend(2)) straight(place(drawn.from), place(drawn.to));
+
+          return;
+        }
+
+        if (drawn.kind === "circle" || drawn.kind === "arc") {
+          if (!spend(1)) return;
+          const { center, radius } = drawn;
+
+          const sweep =
+            drawn.kind === "circle"
+              ? 360
+              : (((drawn.endAngle - drawn.startAngle) % 360) + 360) % 360 || 360;
+
+          const from = drawn.kind === "circle" ? 0 : drawn.startAngle;
+          bent({ center, r: radius, from, sweep });
+
+          return;
+        }
+
+        const listed: unknown = drawn.points;
+
+        if (!Array.isArray(listed) || !spend(listed.length)) return;
+        const points = filled(drawn.points);
+        // Each side's bulge is read by its index alone: a list of bulges longer than the points,
+        // which polylines may share, is never walked past them.
+        const bulges: unknown = drawn.bulges;
+
+        const bulgeAt = (i: number): number => {
+          const b: unknown = Array.isArray(bulges) ? bulges[i] : undefined;
+
+          return isNumber(b) ? b : 0;
+        };
+
+        const sides = drawn.closed && points.length > 2 ? points.length : points.length - 1;
+
+        for (let i = 0; i < sides && !capped; i++) {
+          const a = points[i]!;
+          const b = points[(i + 1) % points.length]!;
+          const arc = bulgeArc(a, b, bulgeAt(i));
+
+          if (arc) bent(arc);
+          else straight(place(a), place(b));
+        }
+      };
+
+      /** Holds what one entity draws against the texts. */
+      const lines = (drawn: LineDrawn, by: Placed, matrix: Matrix | undefined): void =>
+        piecesOf(
+          drawn,
+          matrix,
+          (a, b) => segment(a, b, by),
+          (arc) => curve(arc, by, matrix),
+        );
+
+      /**
+       * What an entity draws as linework: a line, a polyline, an arc or a circle as it is, and under
+       * a plot scale a spline or an ellipse as a polyline of chords within a sixty-fourth of the gap
+       * of it, its points paid for before they are worked out.
+       */
+      const linework = (e: Exclude<Entity, Insert>, matrix?: Matrix): LineDrawn | undefined => {
+        if (isLinework(e)) return e;
+
+        if (!clear || (e.kind !== "spline" && e.kind !== "ellipse")) return undefined;
+
+        // Flattened where the block draws it, finer by as much as the insert enlarges it, so its
+        // chords stray no further from it where it is placed.
+        const enlarged = matrix
+          ? Math.max(Math.hypot(matrix[0], matrix[1]), Math.hypot(matrix[2], matrix[3]))
+          : 1;
+
+        const by = enlarged > 0 && Number.isFinite(enlarged) ? enlarged : 1;
+        const points = curvePoints(e, clear.gap / 64 / by, clear.gap / 4 / by, spend);
+
+        return points && { kind: "polyline", layer: e.layer, points, closed: false };
+      };
+
+      /**
+       * Under a plot scale, holds an insert's symbol against the texts: the box around the linework
+       * it draws, in the frame of its turn, or that linework when a side of the box is longer than
+       * the symbol's limit. Each point is paid for once to box it and once more to hold it.
+       */
+      const symbol = (entity: Insert, by: Placed, walked: (draw: SymbolDraw) => void): void => {
+        const limit = clear!.symbol;
+        const turn = ((Number.isFinite(entity.rotation) ? entity.rotation! : 0) * Math.PI) / 180;
+        const u: Point = [Math.cos(turn), Math.sin(turn)];
+        const v: Point = [-u[1], u[0]];
+        const extent: [number, number, number, number] = [Infinity, -Infinity, Infinity, -Infinity];
+        const held: [LineDrawn, Matrix | undefined][] = [];
+
+        const add = (p: Point): void => {
+          const s = p[0] * u[0] + p[1] * u[1];
+          const t = p[0] * v[0] + p[1] * v[1];
+          extent[0] = Math.min(extent[0], s);
+          extent[1] = Math.max(extent[1], s);
+          extent[2] = Math.min(extent[2], t);
+          extent[3] = Math.max(extent[3], t);
+        };
+
+        walked((drawn, matrix) => {
+          held.push([drawn, matrix]);
+          piecesOf(
+            drawn,
+            matrix,
+            (a, b) => {
+              add(a);
+              add(b);
+            },
+            (arc) => {
+              const placed = matrix ? placedArc(matrix, arc) : arc;
+
+              if (placed) {
+                for (const p of arcReach(placed, turn)) add(p);
+
+                return;
+              }
+
+              const count = chords(arc, matrix!);
+
+              if (!spend(count)) return;
+
+              for (let i = 0; i <= count; i++) {
+                add(mapPoint(matrix!, onArc(arc, arc.from + (arc.sweep * i) / count)));
+              }
+            },
+          );
+        });
+
+        const [s0, s1, t0, t1] = extent;
+
+        if (capped || !(s1 >= s0 && t1 >= t0)) return;
+
+        if (s1 - s0 > limit || t1 - t0 > limit) {
+          for (const [drawn, matrix] of held) if (!capped) lines(drawn, by, matrix);
+
+          return;
+        }
+
+        const corner = (s: number, t: number): Point => [s * u[0] + t * v[0], s * u[1] + t * v[1]];
+
+        const box = [corner(s0, t0), corner(s1, t0), corner(s1, t1), corner(s0, t1)];
+        stroke(boxOf(box), (text) => polygonsApart(text.corners, box), by, true);
+      };
+
+      filled(entities).forEach((entity, index) => {
+        if (capped) return;
+        at.insert = entity.kind === "insert";
+        at.index = index;
+
+        const by: Placed = {
+          entity: index,
+          attribute: undefined,
+          id: entity.id,
+          layer: entity.layer,
+        };
+
+        if (checks.counts?.(layout, occurrence(by)) === false) return;
+
+        if (entity.kind !== "insert") {
+          const drawn = hidden({ name: entity.layer }) ? undefined : linework(entity);
+
+          if (drawn) lines(drawn, by, undefined);
+
+          return;
+        }
+
+        if (frozen({ name: entity.layer })) return;
+        // An insert whose box misses every text judged is not walked. Under a plot scale its
+        // symbol is turned with it, which may reach past the box of what it draws by as much again.
+        const placed = placedBox(entity);
+
+        const reached =
+          placed.box && clear
+            ? grown(
+                placed.box,
+                Math.hypot(placed.box[2] - placed.box[0], placed.box[3] - placed.box[1]),
+              )
+            : placed.box;
+
+        if (placed.sure && (reached === undefined || !meets(reached, all))) return;
+        let free = FREE;
+
+        const step = (cost: number): boolean => {
+          if (capped) return false;
+          const own = Math.min(free, cost);
+          free -= own;
+          const pooled = Math.min(linePool(), cost - own);
+          linePooled += pooled;
+
+          return own + pooled === cost || walk(cost - own - pooled);
+        };
+
+        const walked = (draw: SymbolDraw): void => {
+          eachDrawn(
+            entity,
+            allBlocks,
+            frozen,
+            (drawn, placement) => {
+              const curves =
+                capped || hidden(placement.layer) ? undefined : linework(drawn, placement.matrix);
+
+              if (curves) draw(curves, placement.matrix);
+            },
+            referenced,
+            step,
+            key,
+          );
+        };
+
+        if (clear && checks.lines?.(layout, occurrence(by)) !== true) symbol(entity, by, walked);
+        else walked((drawn, matrix) => lines(drawn, by, matrix));
+      });
+
+      judgedTexts.forEach((i, k) => {
+        const text = texts[i]!;
+
+        for (const by of [own[k], others[k]]) {
+          if (by === undefined) continue;
+          const apart = apartBy[k] ?? 0;
+          const what = symbolBy[k] === true ? "a symbol" : "linework";
+
+          warn(
+            "text-over-linework",
+            text,
+            () =>
+              clear && apart > 0
+                ? `${named(text)} comes within ${onPaper(apart, clear)} on paper of ${what}, closer than 1/32 in. Move it clear, or move what it is near`
+                : `${named(text)} plots over ${what}. Move it clear of the lines, or move what it covers`,
+            quotes(text),
+            by,
+          );
+        }
+      });
+    };
+
     texts.forEach((text, index) => {
       at.insert = entities[text.entity]!.kind === "insert";
       at.index = text.entity;
@@ -955,8 +1830,13 @@ export function inspectWithin(
         warn(
           "text-overlaps-text",
           text,
-          () =>
-            `${named(text)} plots over ${named(over, false)}. Move one of them or make it shorter`,
+          () => {
+            const apart = clear ? polygonsApart(text.corners, over.corners) : 0;
+
+            return clear && apart > 0
+              ? `${named(text)} comes within ${onPaper(apart, clear)} on paper of ${named(over, false)}, closer than 1/32 in. Move one of them or make it shorter`
+              : `${named(text)} plots over ${named(over, false)}. Move one of them or make it shorter`;
+          },
           quotes(text) + quotes(over),
           over,
         );
@@ -987,17 +1867,31 @@ export function inspectWithin(
 
       const throughs = capped || !(mine || anyShaft) ? [] : crossing(text, index, mine);
 
-      for (const through of throughs) {
+      for (const { piece: at, apart } of throughs) {
+        const through = pieces[at]!;
+
         warn(
           "text-crossed-by-leader",
           text,
-          () => `A leader passes through ${named(text, false)}. Move the text or the leader`,
+          () =>
+            clear && apart > 0
+              ? `A leader passes within ${onPaper(apart, clear)} on paper of ${named(text, false)}, closer than 1/32 in. Move the text or the leader`
+              : `A leader passes through ${named(text, false)}. Move the text or the leader`,
           quotes(text),
           shafts[through.shaft],
           [through.from, through.to],
         );
       }
     });
+
+    if (!capped && anyShaft) leadersCrossing();
+    const checks = judged.linework;
+
+    // The linework walks every block, so it waits for the other checks of every space. A plot
+    // scale is model space's, and a layout's text is held to no linework under one.
+    if (checks && !(clearance && layout !== undefined) && textConcerned?.includes(true) === true) {
+      lineworkChecks.push(() => overLinework(textConcerned, checks));
+    }
   };
 
   if (Array.isArray(drawing.entities)) space(drawing.entities);
@@ -1010,6 +1904,8 @@ export function inspectWithin(
     const paper = own ?? (isString(layout.paper) ? paperInfo(layout.paper) : undefined);
     space(layout.entities, layout.name, paper && [0, 0, paper.width, paper.height]);
   }
+
+  for (const check of lineworkChecks) if (!capped) check();
 
   if (capped) {
     out.push({
@@ -1289,11 +2185,13 @@ function named(text: PlacedText, first = true): string {
 }
 
 /**
- * A text's box made smaller on every side by what a text may reach past an outline, with the
- * text's height in the picture, or undefined for a box with no length or no height.
+ * A text's box made smaller on every side by what a text may reach past an outline, a tenth of its
+ * height or of `of`, with the text's height in the picture, or undefined for a box with no length
+ * or no height.
  */
 function innerBox(
   corners: readonly Point[],
+  of?: number,
 ): { corners: readonly Point[]; height: number } | undefined {
   const c0 = corners[0]!;
   const c1 = corners[1]!;
@@ -1309,8 +2207,10 @@ function innerBox(
   const height = Math.abs(alongX * upY - alongY * upX) / length;
 
   if (!(length > 0 && height > 0 && Number.isFinite(length + side))) return undefined;
-  const a = Math.min(TOLERANCE * height, length / 2) / length;
-  const u = Math.min(TOLERANCE, 1 / 2);
+  // By a tenth of the height, or of `of`, the height of a paragraph's first line.
+  const reach = TOLERANCE * (of ?? height);
+  const a = Math.min(reach, length / 2) / length;
+  const u = Math.min(reach / height, 1 / 2);
   // The part of the up side square to the baseline, as long as the height. The baseline is made a
   // unit first, so that no length is squared and a long one stays finite.
   const ex = alongX / length;
@@ -1499,6 +2399,468 @@ function around(texts: readonly PlacedText[], first: number, last: number): Aime
   };
 }
 
+/** The box of an insert where it is placed, and whether the boxer's work left it whole. */
+interface PlacedBox {
+  /** Undefined for one that draws nothing. */
+  readonly box: Box | undefined;
+  readonly sure: boolean;
+}
+
+/** Whether two boxes meet. */
+function meets(a: Box, b: Box): boolean {
+  return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+}
+
+/** Where two segments meet, or undefined when they do not, or lie along one line. */
+function meeting(a: Point, b: Point, c: Point, d: Point): Point | undefined {
+  const rx = b[0] - a[0];
+  const ry = b[1] - a[1];
+  const sx = d[0] - c[0];
+  const sy = d[1] - c[1];
+  const across = rx * sy - ry * sx;
+
+  if (!(across !== 0 && Number.isFinite(across))) return undefined;
+  const qx = c[0] - a[0];
+  const qy = c[1] - a[1];
+  const t = (qx * sy - qy * sx) / across;
+  const u = (qx * ry - qy * rx) / across;
+
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? [a[0] + t * rx, a[1] + t * ry] : undefined;
+}
+
+/**
+ * Where two segments meet, as a sheet's leaders are held against each other under a plot scale:
+ * the point where two that are not parallel cross, or where two parallel ones whose second starts
+ * within a millionth of a unit of the first's line start to share a stretch, with its length.
+ * Undefined when they do not meet.
+ */
+function meetingOrAlong(
+  a: Point,
+  b: Point,
+  c: Point,
+  d: Point,
+): { readonly at: Point; readonly along?: number } | undefined {
+  const rx = b[0] - a[0];
+  const ry = b[1] - a[1];
+  const sx = d[0] - c[0];
+  const sy = d[1] - c[1];
+  const across = rx * sy - ry * sx;
+  const qx = c[0] - a[0];
+  const qy = c[1] - a[1];
+  const length = Math.hypot(rx, ry);
+
+  if (Math.abs(across) > 1e-12 * Math.max(1, length * Math.hypot(sx, sy))) {
+    const t = (qx * sy - qy * sx) / across;
+    const u = (qx * ry - qy * rx) / across;
+    const slack = 1e-9;
+
+    return t >= -slack && t <= 1 + slack && u >= -slack && u <= 1 + slack
+      ? { at: [a[0] + t * rx, a[1] + t * ry] }
+      : undefined;
+  }
+
+  // Parallel: they share a stretch only when they lie on one line.
+  if (!(length > 0) || Math.abs(rx * qy - ry * qx) / length > 1e-6) return undefined;
+  const ux = rx / length;
+  const uy = ry / length;
+  const from = qx * ux + qy * uy;
+  const to = (d[0] - a[0]) * ux + (d[1] - a[1]) * uy;
+  const lo = Math.max(0, Math.min(from, to));
+  const hi = Math.min(length, Math.max(from, to));
+
+  return hi >= lo ? { at: [a[0] + ux * lo, a[1] + uy * lo], along: hi - lo } : undefined;
+}
+
+/** A box larger by `by` on every side. */
+function grown(box: Box, by: number): Box {
+  return by > 0 ? [box[0] - by, box[1] - by, box[2] + by, box[3] + by] : box;
+}
+
+/** The distance from a point to the segment from `a` to `b`. */
+function pointToSegment(p: Point, a: Point, b: Point): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const square = dx * dx + dy * dy;
+
+  const t =
+    square > 0 ? Math.min(1, Math.max(0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / square)) : 0;
+
+  return Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
+}
+
+/** The distance between two segments: 0 where they meet. */
+function segmentToSegment(a: Point, b: Point, c: Point, d: Point): number {
+  const abc = side(a, b, c);
+  const abd = side(a, b, d);
+  const cda = side(c, d, a);
+  const cdb = side(c, d, b);
+
+  if (
+    ((abc <= 0 && abd >= 0) || (abc >= 0 && abd <= 0)) &&
+    ((cda <= 0 && cdb >= 0) || (cda >= 0 && cdb <= 0))
+  ) {
+    // Both pairs of ends on either side, or on the line: they meet, unless the four lie on one
+    // line apart, which the distances below settle.
+    if (abc !== 0 || abd !== 0 || cda !== 0 || cdb !== 0) return 0;
+  }
+
+  return Math.min(
+    pointToSegment(a, c, d),
+    pointToSegment(b, c, d),
+    pointToSegment(c, a, b),
+    pointToSegment(d, a, b),
+  );
+}
+
+/** The distance from a point to a text's or a symbol's box, a parallelogram: 0 inside it. */
+function pointApart(p: Point, box: readonly Point[]): number {
+  if (holds(box, p)) return 0;
+  let least = Infinity;
+
+  for (let i = 0; i < box.length; i++) {
+    least = Math.min(least, pointToSegment(p, box[i]!, box[(i + 1) % box.length]!));
+  }
+
+  return least;
+}
+
+/** The distance from the segment from `a` to `b` to a box, a parallelogram: 0 where it meets it. */
+function segmentApart(box: readonly Point[], a: Point, b: Point): number {
+  if (holds(box, a)) return 0;
+  let least = Infinity;
+
+  for (let i = 0; i < box.length && least > 0; i++) {
+    least = Math.min(least, segmentToSegment(a, b, box[i]!, box[(i + 1) % box.length]!));
+  }
+
+  return least;
+}
+
+/** The distance between two boxes, parallelograms: 0 where they overlap or touch. */
+function polygonsApart(one: readonly Point[], other: readonly Point[]): number {
+  if (holds(other, one[0]!) || holds(one, other[0]!)) return 0;
+  let least = Infinity;
+
+  for (let i = 0; i < one.length && least > 0; i++) {
+    least = Math.min(least, segmentApart(other, one[i]!, one[(i + 1) % one.length]!));
+  }
+
+  return least;
+}
+
+/** The distance from a point to an arc. */
+function pointToArc(p: Point, arc: Arc): number {
+  const dx = p[0] - arc.center[0];
+  const dy = p[1] - arc.center[1];
+  const far = Math.hypot(dx, dy);
+
+  if (far > 0 && alongArc(arc, (Math.atan2(dy, dx) * 180) / Math.PI)) return Math.abs(far - arc.r);
+  const start = onArc(arc, arc.from);
+  const end = onArc(arc, arc.from + arc.sweep);
+
+  return Math.min(
+    Math.hypot(p[0] - start[0], p[1] - start[1]),
+    Math.hypot(p[0] - end[0], p[1] - end[1]),
+  );
+}
+
+/**
+ * The distance from the segment from `a` to `b` to an arc: 0 where they meet, or else the least
+ * of each one's ends to the other and of the point of the arc square to the segment's line.
+ */
+function segmentToArc(a: Point, b: Point, arc: Arc): number {
+  const [cx, cy] = arc.center;
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const fx = a[0] - cx;
+  const fy = a[1] - cy;
+  const square = dx * dx + dy * dy;
+
+  if (square > 0) {
+    // Where the segment meets the circle: |a + t (b - a) - center| = r, for t from 0 to 1.
+    const half = fx * dx + fy * dy;
+    const c = fx * fx + fy * fy - arc.r * arc.r;
+    const d = half * half - square * c;
+
+    if (d >= 0) {
+      for (const t of [(-half - Math.sqrt(d)) / square, (-half + Math.sqrt(d)) / square]) {
+        if (t < 0 || t > 1) continue;
+
+        if (alongArc(arc, (Math.atan2(fy + t * dy, fx + t * dx) * 180) / Math.PI)) return 0;
+      }
+    }
+  }
+
+  const start = onArc(arc, arc.from);
+  const end = onArc(arc, arc.from + arc.sweep);
+
+  let least = Math.min(
+    pointToArc(a, arc),
+    pointToArc(b, arc),
+    pointToSegment(start, a, b),
+    pointToSegment(end, a, b),
+  );
+
+  // The foot of the center on the segment, and the arc's point toward it.
+  const t = square > 0 ? -(fx * dx + fy * dy) / square : -1;
+
+  if (t > 0 && t < 1) {
+    const px = fx + t * dx;
+    const py = fy + t * dy;
+    const far = Math.hypot(px, py);
+
+    if (far > 0 && alongArc(arc, (Math.atan2(py, px) * 180) / Math.PI)) {
+      least = Math.min(least, Math.abs(far - arc.r));
+    }
+  }
+
+  return least;
+}
+
+/** The distance from an arc to a box, a parallelogram: 0 where it meets it or lies inside. */
+function arcApart(box: readonly Point[], arc: Arc): number {
+  if (holds(box, onArc(arc, arc.from))) return 0;
+  let least = Infinity;
+
+  for (let i = 0; i < box.length && least > 0; i++) {
+    least = Math.min(least, segmentToArc(box[i]!, box[(i + 1) % box.length]!, arc));
+  }
+
+  return least;
+}
+
+/**
+ * The points of an arc that reach furthest along each side of a frame turned by `turn` radians:
+ * its ends, and each point square to a side that it holds.
+ */
+function arcReach(arc: Arc, turn: number): Point[] {
+  const out = [onArc(arc, arc.from), onArc(arc, arc.from + arc.sweep)];
+
+  for (let quarter = 0; quarter < 4; quarter++) {
+    const angle = (turn * 180) / Math.PI + quarter * 90;
+
+    if (alongArc(arc, angle)) out.push(onArc(arc, angle));
+  }
+
+  return out;
+}
+
+/**
+ * The points of a spline or an ellipse, close enough for a clearance: an ellipse in chords no
+ * further from it than `sag`, a spline in pieces of chords about `chord` long. Each point is paid
+ * for before it is worked out; undefined past the limit, or for a curve its numbers cannot make.
+ */
+function curvePoints(
+  e: Extract<Entity, { kind: "spline" | "ellipse" }>,
+  sag: number,
+  chord: number,
+  spend: (cost: number) => boolean,
+): Point[] | undefined {
+  try {
+    if (e.kind === "ellipse") {
+      const major = Math.hypot(e.majorAxis[0], e.majorAxis[1]);
+      const from = e.startParameter ?? 0;
+      const sweep = ((((e.endParameter ?? 360) - from) % 360) + 360) % 360 || 360;
+      // An ellipse is its major circle squashed, so a chord strays no further than that circle's.
+      const step = major > sag ? 2 * Math.acos(1 - sag / major) : Math.PI / 2;
+      const wanted = Math.ceil((sweep * Math.PI) / 180 / step);
+      const count = Math.min(MOST_CHORDS, Math.max(1, Number.isFinite(wanted) ? wanted : 1));
+
+      if (!spend(count + 1)) return undefined;
+
+      return Array.from({ length: count + 1 }, (_, i) =>
+        ellipsePoint(
+          e.center,
+          e.majorAxis,
+          e.ratio,
+          ((from + (sweep * i) / count) * Math.PI) / 180,
+        ),
+      );
+    }
+
+    const given: unknown = "fitPoints" in e ? e.fitPoints : e.controlPoints;
+
+    if (!Array.isArray(given) || !spend(given.length)) return undefined;
+
+    // A spline through fit points is the cubic fitted through them by chord, as the writers write it.
+    const fitted =
+      "fitPoints" in e
+        ? fitSpline(e.fitPoints, "chord", e.startTangent, e.endTangent, e.closed === true)
+        : undefined;
+
+    const degree = fitted ? 3 : "degree" in e ? e.degree : 3;
+    const knots = fitted ? fitted.knots : "knots" in e ? e.knots : [];
+    const points = fitted ? fitted.controlPoints : "controlPoints" in e ? e.controlPoints : [];
+    const weights = fitted || !("weights" in e) ? undefined : e.weights;
+
+    let length = 0;
+
+    for (let i = 1; i < points.length; i++)
+      length += Math.hypot(points[i]![0] - points[i - 1]![0], points[i]![1] - points[i - 1]![1]);
+    const pieces = Math.max(1, points.length - degree);
+    const wanted = Math.ceil(length / pieces / chord);
+    const steps = Math.min(256, Math.max(4, Number.isFinite(wanted) ? wanted : 4));
+
+    if (!spend(pieces * steps + 1)) return undefined;
+
+    return splinePolyline(degree, knots, points, weights, steps);
+  } catch {
+    // A spline the rules refuse draws nothing here.
+    return undefined;
+  }
+}
+
+/** What draws a piece of a symbol, where the insert's matrix puts it. */
+type SymbolDraw = (drawn: LineDrawn, matrix: Matrix | undefined) => void;
+
+/**
+ * The texts with each run of lines of one place of an entity, a paragraph's, joined into one: its
+ * box around them all, in the frame of the first, and the first's height and the rest of it.
+ */
+function joinedLines(texts: readonly PlacedText[]): PlacedText[] {
+  const out: PlacedText[] = [];
+
+  for (let first = 0; first < texts.length;) {
+    const lead = texts[first]!;
+    let last = first + 1;
+
+    while (last < texts.length && texts[last]!.group === lead.group) last++;
+    const corners = last > first + 1 ? around(texts, first, last).box : undefined;
+    const inner = corners && innerBox(corners, lead.height);
+
+    if (corners && inner) {
+      out.push({
+        ...lead,
+        value: texts
+          .slice(first, last)
+          .map((t) => t.value)
+          .join(" "),
+        corners,
+        inner: inner.corners,
+        box: boxOf(corners),
+      });
+    } else out.push(...texts.slice(first, last));
+
+    first = last;
+  }
+
+  return out;
+}
+
+/** What `text-over-linework` holds a text against. */
+type LineDrawn = Extract<Exclude<Entity, Insert>, { kind: "line" | "polyline" | "arc" | "circle" }>;
+
+function isLinework(e: Exclude<Entity, Insert>): e is LineDrawn {
+  return e.kind === "line" || e.kind === "polyline" || e.kind === "arc" || e.kind === "circle";
+}
+
+/** The most chords an arc an insert stretches unevenly is cut into, for `text-over-linework`. */
+const MOST_CHORDS = 4096;
+
+/** An arc: its center, radius, and the angles, in degrees, it starts at and sweeps, below 0 clockwise. */
+interface Arc {
+  readonly center: Point;
+  readonly r: number;
+  readonly from: number;
+  readonly sweep: number;
+}
+
+/** The arc a polyline's side from `a` to `b` bulges into, or undefined for a straight side. */
+function bulgeArc(a: Point, b: Point, bulge: number): Arc | undefined {
+  const chord = Math.hypot(b[0] - a[0], b[1] - a[1]);
+
+  if (!(bulge !== 0 && Number.isFinite(bulge) && chord > 0)) return undefined;
+  // It turns four times the angle whose tangent is the bulge, left of the chord when it is above
+  // 0; its center is off the chord's middle by half the chord times the cotangent of half the turn.
+  const off = ((1 - bulge * bulge) / (4 * bulge)) * chord;
+  const cx = (a[0] + b[0]) / 2 - ((b[1] - a[1]) / chord) * off;
+  const cy = (a[1] + b[1]) / 2 + ((b[0] - a[0]) / chord) * off;
+
+  return {
+    center: [cx, cy],
+    r: Math.hypot(a[0] - cx, a[1] - cy),
+    from: (Math.atan2(a[1] - cy, a[0] - cx) * 180) / Math.PI,
+    sweep: (4 * Math.atan(bulge) * 180) / Math.PI,
+  };
+}
+
+/** The point of an arc at an angle, in degrees. */
+function onArc(arc: Arc, angle: number): Point {
+  const t = (angle * Math.PI) / 180;
+
+  return [arc.center[0] + arc.r * Math.cos(t), arc.center[1] + arc.r * Math.sin(t)];
+}
+
+/**
+ * An arc where a matrix puts it, when the matrix keeps a circle a circle: turned, scaled the same
+ * both ways, and perhaps mirrored. Undefined for one that stretches it into an ellipse.
+ */
+function placedArc(m: Matrix, arc: Arc): Arc | undefined {
+  const det = m[0] * m[3] - m[1] * m[2];
+  const size = Math.abs(det);
+  const slack = 1e-9 * size;
+
+  if (
+    !(size > 0) ||
+    Math.abs(m[0] * m[0] + m[1] * m[1] - size) > slack ||
+    Math.abs(m[2] * m[2] + m[3] * m[3] - size) > slack ||
+    Math.abs(m[0] * m[2] + m[1] * m[3]) > slack
+  ) {
+    return undefined;
+  }
+
+  const center = mapPoint(m, arc.center);
+  const start = mapPoint(m, onArc(arc, arc.from));
+
+  return {
+    center,
+    r: arc.r * Math.sqrt(size),
+    from: (Math.atan2(start[1] - center[1], start[0] - center[0]) * 180) / Math.PI,
+    sweep: det > 0 ? arc.sweep : -arc.sweep,
+  };
+}
+
+/** Whether an angle, in degrees, is on an arc. */
+function alongArc(arc: Arc, angle: number): boolean {
+  if (Math.abs(arc.sweep) >= 360) return true;
+  const turned = arc.sweep >= 0 ? angle - arc.from : arc.from - angle;
+
+  return ((turned % 360) + 360) % 360 <= Math.abs(arc.sweep);
+}
+
+/** Whether an arc reaches inside a text's box, past its edges: it crosses one, or lies inside. */
+function arcInto(box: readonly Point[], arc: Arc): boolean {
+  const [cx, cy] = arc.center;
+
+  for (let i = 0; i < 4; i++) {
+    const p = box[i]!;
+    const q = box[(i + 1) % 4]!;
+    const dx = q[0] - p[0];
+    const dy = q[1] - p[1];
+    const fx = p[0] - cx;
+    const fy = p[1] - cy;
+    // Where the side meets the circle: |p + t (q - p) - center| = r, for t from 0 to 1.
+    const a = dx * dx + dy * dy;
+    const b = 2 * (fx * dx + fy * dy);
+    const c = fx * fx + fy * fy - arc.r * arc.r;
+    const d = b * b - 4 * a * c;
+
+    if (!(a > 0 && d >= 0)) continue;
+
+    for (const t of [(-b - Math.sqrt(d)) / (2 * a), (-b + Math.sqrt(d)) / (2 * a)]) {
+      if (t < 0 || t > 1) continue;
+      const angle = (Math.atan2(fy + t * dy, fx + t * dx) * 180) / Math.PI;
+
+      if (alongArc(arc, angle)) return true;
+    }
+  }
+
+  // Crossing no side, it is inside the box wholly or not at all.
+  const at = framed(box)?.(onArc(arc, arc.from));
+
+  return at !== undefined && at[0] > 0 && at[0] < 1 && at[1] > 0 && at[1] < 1;
+}
+
 /** Whether a point is in a text's box, or on its edge, within what the arithmetic can tell. */
 function holds(box: readonly Point[], p: Point): boolean {
   const at = framed(box)?.(p);
@@ -1587,6 +2949,31 @@ function within(box: readonly Point[], polygon: readonly Point[]): boolean {
   }
 
   return true;
+}
+
+/**
+ * A grid of the boxes `flags` marks alone, which gives each by its index among all of them, below
+ * `below`. Without `flags`, the grid of every box.
+ */
+function concernedGrid(
+  boxes: readonly Box[],
+  flags: readonly boolean[] | undefined,
+  spend: (cost: number) => boolean,
+): (box: Box, found: (index: number) => void, below?: number) => void {
+  if (flags === undefined) return grid(boxes, spend);
+  const picked = boxes.flatMap((_, i) => (flags[i] ? [i] : []));
+
+  const near = grid(
+    picked.map((i) => boxes[i]!),
+    spend,
+  );
+
+  return (box, found, below = boxes.length) =>
+    near(box, (k) => {
+      const i = picked[k]!;
+
+      if (i < below) found(i);
+    });
 }
 
 /** The most cells one box is filed under. A larger box is held against every other. */
