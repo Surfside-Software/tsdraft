@@ -9,6 +9,7 @@ import {
   toDXF,
   toSVG,
   type Drawing,
+  type Entity,
 } from "../src/index.ts";
 
 import { pairs } from "./dxf-groups.ts";
@@ -602,4 +603,105 @@ test("an entity's id gives its handle, whatever else the drawing holds", () => {
   assert.deepEqual([a.counted, b.counted], [["22"], ["25", "26"]]);
   // The seed is 2^53, above every handle an id can give.
   assert.deepEqual([a.seed, b.seed], ["20000000000000", "20000000000000"]);
+});
+
+test("a viewport culls what an insert holds outside its view", () => {
+  const d = createDrawing({ units: "ft" });
+  d.layer("NEAR", { color: 1 }).layer("FAR", { color: 2 });
+  d.block("INNER", {}, () => d.attribute("TAG", [0, 0], { value: "INNER", height: 1 }));
+  d.block("PARTS", {}, () => {
+    d.layer("NEAR", {}, () => d.line([0, 0], [1, 0]));
+    d.layer("FAR", {}, () => d.line([100, 0], [101, 0]));
+    d.insert("INNER", [100, 0]);
+  });
+  d.insert("PARTS", [0, 0]);
+  d.layout("S", { paper: "ARCH D" }, (page) => {
+    page.viewport([1, 1], 4, 4, { center: [0, 0], ratio: 1 });
+  });
+
+  const svg = toSVG(d.build(), { layout: "S" });
+
+  assert.match(svg, /data-layer="NEAR"/);
+  assert.doesNotMatch(svg, /data-layer="FAR"/);
+  assert.doesNotMatch(svg, />INNER</);
+});
+
+test("a viewport culls a layer 0 entity by the layer its insert draws on", () => {
+  const d = createDrawing({ units: "ft" });
+  d.layer("NEAR", { color: 1 });
+  d.block("PARTS", {}, () => {
+    d.layer("NEAR", {}, () => d.line([0, 0], [1, 0]));
+    d.line([100, 0], [101, 0]);
+  });
+  d.layer("NEAR", {}, () => d.insert("PARTS", [0, 0]));
+  d.layout("S", { paper: "ARCH D" }, (page) => {
+    page.viewport([1, 1], 4, 4, { center: [0, 0], ratio: 1 });
+  });
+  const built = d.build();
+
+  const drawing: Drawing = {
+    ...built,
+    layers: built.layers.map((layer, index) => (index === 0 ? { ...layer, off: true } : layer)),
+  };
+
+  const svg = toSVG(drawing, { layout: "S" });
+
+  assert.equal(svg.match(/<line [^>]*data-layer="NEAR"/g)?.length, 1);
+});
+
+test("a viewport does not cull an insert whose drawing can reach a missing underlay", () => {
+  const base = createDrawing({ units: "ft" });
+  base.block("UNDERLAY", {}, () => base.underlay("missing.pdf", [0, 0], { pageSize: [1, 1] }));
+  base.line([0, 0], [1, 0]);
+  base.insert("UNDERLAY", [100, 0]);
+
+  const d = createDrawing({ units: "ft" });
+  d.xref("BASE", "base.dwg");
+  d.insert("BASE", [0, 0]);
+  d.layout("S", { paper: "ARCH D" }, (page) => {
+    page.viewport([1, 1], 4, 4, { center: [0, 0], ratio: 1 });
+  });
+
+  const svg = toSVG(d.build(), { layout: "S", xrefs: { BASE: base.build() } });
+
+  assert.match(svg, />Missing or invalid reference</);
+});
+
+test("a list many blocks share is read once when a viewport culls", () => {
+  const readsWith = (sharing: number): number => {
+    const d = createDrawing({ units: "ft" });
+    d.block("INNER", {}, () => d.line([0, 0], [1, 0]));
+    d.block("OUTER", {}, () => {
+      d.insert("INNER", [0, 0]);
+      d.insert("INNER", [500, 0]);
+    });
+    d.insert("OUTER", [0, 0]);
+    d.layout("S", { paper: "ARCH D" }, (page) => {
+      page.viewport([1, 1], 4, 4, { center: [0, 0], ratio: 1 });
+    });
+    const built = d.build();
+    let reads = 0;
+
+    const line = built.blocks![0]!.entities[0]!;
+    // Each item is a getter, so the test counts every read of the list.
+    const list: Entity[] = [];
+
+    for (let i = 0; i < 50; i++) {
+      Object.defineProperty(list, i, {
+        enumerable: true,
+        get: () => {
+          reads++;
+
+          return line;
+        },
+      });
+    }
+
+    const shared = Array.from({ length: sharing }, (_, i) => ({ name: `S${i}`, entities: list }));
+    toSVG({ ...built, blocks: [...built.blocks!, ...shared] }, { layout: "S" });
+
+    return reads;
+  };
+
+  assert.equal(readsWith(100), readsWith(1));
 });

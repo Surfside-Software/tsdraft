@@ -8,6 +8,7 @@ import {
   mapPoint,
   referencedByKey,
   type BlockColor,
+  type CullPlacement,
   type LayerRef,
   type Matrix,
   type Referenced,
@@ -1058,6 +1059,78 @@ export function svgWithin(
     return held.known.get(k);
   };
 
+  /** Whether each drawing environment holds an underlay anywhere an insert may reach. */
+  const underlayEnvironments = new Map<Referenced | undefined, boolean>();
+  /** Whether each list holds an underlay, read once a picture however many places share it. */
+  const underlayLists = new WeakMap<object, boolean>();
+  /** Whether each drawing's own entities and blocks hold an underlay, its xrefs aside. */
+  const underlayDrawings = new Map<Referenced | undefined, boolean>();
+
+  const hasUnderlay = (list: readonly Entity[] | undefined): boolean => {
+    if (!isObjectOrArray(list)) return false;
+    const known = underlayLists.get(list);
+
+    if (known !== undefined) return known;
+    const found = filled(list).some((item) => isRecord(item) && item.kind === "underlay");
+    underlayLists.set(list, found);
+
+    return found;
+  };
+
+  const holdsUnderlay = (inside: Referenced | undefined): boolean => {
+    const known = underlayDrawings.get(inside);
+
+    if (known !== undefined) return known;
+    const held = inside?.drawing ?? drawing;
+    let found = hasUnderlay(held.entities);
+
+    for (const block of (inside?.blocks ?? blocks).values()) {
+      if (found) break;
+      found = hasUnderlay(block.entities);
+    }
+
+    underlayDrawings.set(inside, found);
+
+    return found;
+  };
+
+  /**
+   * True when an insert in `inside` may reach an underlay, however deep. A missing underlay's
+   * message reaches past the box its page has, so such an insert is never culled by its box.
+   * The scan errs toward drawing: it looks in every block and referenced drawing of the
+   * environment, whether or not an insert of the drawing reaches them. Each list and each
+   * drawing is read once a picture, so a list many blocks share costs its length once.
+   */
+  const environmentHasUnderlay = (inside: Referenced | undefined): boolean => {
+    const known = underlayEnvironments.get(inside);
+
+    if (known !== undefined) return known;
+
+    const referencedSeen = new Set<Referenced>();
+
+    const scanDrawing = (
+      at: Referenced | undefined,
+      attached: ReadonlyMap<string, Referenced> | undefined,
+    ): boolean => {
+      if (holdsUnderlay(at)) return true;
+
+      for (const referenced of attached?.values() ?? []) {
+        if (referencedSeen.has(referenced)) continue;
+        referencedSeen.add(referenced);
+
+        if (scanDrawing(referenced, referenced.xrefs)) return true;
+      }
+
+      return false;
+    };
+
+    const found = scanDrawing(inside, inside?.xrefs ?? xrefs);
+
+    underlayEnvironments.set(inside, found);
+
+    return found;
+  };
+
   /** The picture of each table, worked out once for each drawing it is drawn from. */
   const tablePictures = new WeakMap<Table, Map<Referenced | undefined, TablePicture | undefined>>();
 
@@ -1976,6 +2049,7 @@ export function svgWithin(
     space: string,
     frozenHere?: (layer: LayerRef) => boolean,
     run?: Run,
+    cull?: { readonly rect: readonly number[]; readonly pen: number; readonly height: number },
   ): string[] => {
     // A layer frozen in a viewport is frozen there for the walk of an insert too.
     const isFrozen = frozenHere ? (ref: LayerRef) => frozen(ref) || frozenHere(ref) : frozen;
@@ -2072,6 +2146,70 @@ export function svgWithin(
       if (work + boxes.walkCost(e) > most) refuse(where());
 
       if (boxes.capped) refuse(where(), true);
+
+      const culling =
+        cull === undefined
+          ? undefined
+          : (item: Entity, at: CullPlacement): boolean => {
+              if (item.kind === "insert" && environmentHasUnderlay(at.inside)) return true;
+
+              if (
+                item.kind !== "insert" &&
+                (item.kind === "table" ||
+                  item.kind === "leader" ||
+                  isDimension(item) ||
+                  item.kind === "underlay")
+              ) {
+                return true;
+              }
+
+              const box = boxes.entityBox(item, {
+                ...(at.inside !== undefined && { inside: at.inside }),
+                inner: at.inner,
+                hidden: hidden(at.layer),
+              });
+
+              if (boxes.capped) refuse(where(), true);
+
+              if (!box) return false;
+
+              const corners: Point[] = at.matrix
+                ? [
+                    mapPoint(at.matrix, [box[0], box[1]]),
+                    mapPoint(at.matrix, [box[0], box[3]]),
+                    mapPoint(at.matrix, [box[2], box[1]]),
+                    mapPoint(at.matrix, [box[2], box[3]]),
+                  ]
+                : [
+                    [box[0], box[1]],
+                    [box[2], box[3]],
+                  ];
+
+              const placed: [number, number, number, number] = [
+                Math.min(...corners.map((point) => point[0])),
+                Math.min(...corners.map((point) => point[1])),
+                Math.max(...corners.map((point) => point[0])),
+                Math.max(...corners.map((point) => point[1])),
+              ];
+
+              const lettered =
+                item.kind === "insert" || item.kind === "text" || item.kind === "paragraph";
+
+              const point = pointReach(pointStyle, cull.height) ?? 0;
+
+              const slack =
+                cull.pen +
+                point +
+                (lettered ? Math.max(placed[2] - placed[0], placed[3] - placed[1]) : 0);
+
+              return (
+                placed[0] - slack <= cull.rect[2]! &&
+                placed[2] + slack >= cull.rect[0]! &&
+                placed[1] - slack <= cull.rect[3]! &&
+                placed[3] + slack >= cull.rect[1]!
+              );
+            };
+
       const between = `\n${look.indent}  `;
       // An element is made of many small strings, so every `JOINED` of them are joined into one,
       // which holds no more than its characters, with what joins them as the group joins them.
@@ -2112,6 +2250,7 @@ export function svgWithin(
         isFrozen,
         (held, at) => {
           if (hidden(at.layer) || frozenHere?.(at.layer)) return;
+
           // The leading CAD app names a layer of an xref by the xref's name, a bar and the layer's.
           const { name, of } = at.layer;
           const mark = `data-layer="${esc(of ? `${of.name}|${name}` : name)}"`;
@@ -2181,6 +2320,8 @@ export function svgWithin(
         },
         leaderHeld,
         top,
+        false,
+        culling,
       );
 
       if (top !== undefined) ({ scope, using, gradients, clips } = outer);
@@ -2563,6 +2704,7 @@ export function svgWithin(
         `model space in ${at}`,
         frozenHere,
         modelRun(index),
+        { rect: shows, pen: widest, height: view.height / view.scale },
       );
 
       const shownRun = runs.at(-1);

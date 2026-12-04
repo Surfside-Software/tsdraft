@@ -904,6 +904,18 @@ function insertAlpha(insert: Insert, outer: number | undefined): number | undefi
   return entityTransparencyProblem(own) === undefined && isNumber(own) ? alphaOf(own) : undefined;
 }
 
+/** Where an entity is held when a walk asks whether it can show. */
+export interface CullPlacement {
+  /** The matrix from the holding block or drawing's coordinates to the drawing's. */
+  readonly matrix: Matrix | undefined;
+  /** The referenced drawing whose names the entity uses. */
+  readonly inside: Referenced | undefined;
+  /** The blocks an insert in the same place finds its block among. */
+  readonly inner: ReadonlyMap<string, Block>;
+  /** The layer the entity draws on: its own, or its insert's for an entity on layer `"0"`. */
+  readonly layer: LayerRef;
+}
+
 /** Where one entity is drawn. */
 export interface Placement {
   /** The matrix from the entity's coordinates to the drawing's, or undefined in model space. */
@@ -1007,6 +1019,8 @@ function holds(list: readonly unknown[], index: number): boolean {
  * @param top - Told the index of each entity of the insert's own block or drawing as the walk
  *   reaches it, before what it draws.
  * @param withInserts - Gives each placement the inserts the walk came through, as `inserts`.
+ * @param cull - Asked of each entity an item holds before it is read, false when it cannot show
+ *   where the walk is drawn. What it holds is not walked.
  * @returns False when `spend` ended the walk.
  */
 export function eachDrawn(
@@ -1021,6 +1035,7 @@ export function eachDrawn(
   heldByBlock?: (from: Referenced | undefined) => ReadonlySet<string>,
   top?: (index: number) => void,
   withInserts = false,
+  cull?: (entity: Entity, placement: CullPlacement) => boolean,
 ): boolean {
   if (entity.kind !== "insert") {
     draw(entity, {
@@ -1141,13 +1156,22 @@ export function eachDrawn(
     if (at.entities) {
       const item: unknown = at.items[at.next++];
 
+      // An item that is no object, which `lint` reports, draws nothing.
+      if (!isEntity(item)) {
+        if (!spend(1)) return false;
+        continue;
+      }
+
       if (!spend(1)) return false;
+
+      if (
+        cull?.(item, { matrix: at.matrix, inside, inner: at.inner, layer: layerOf(item.layer) }) ===
+        false
+      )
+        continue;
 
       // Each entity the insert's own block or drawing holds starts with its index.
       if (stack.length === 1) top?.(at.next - 1);
-
-      // An item that is no object, which `lint` reports, draws nothing.
-      if (!isEntity(item)) continue;
 
       if (item.kind !== "insert") {
         const matrix = at.matrix;
