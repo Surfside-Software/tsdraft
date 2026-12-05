@@ -40,18 +40,27 @@ export `standard`, the firm's standard the drawing is drawn to, which each build
 see [Standards](standard.md#the-command).
 
 Each build runs the file in a new child process, so a crash cannot take the command down and
-every build sees the code as it is now. A build that runs longer than `--timeout`, 10 s by default, fails.
+every build sees the code as it is now. `--timeout` is how long a build may run, 10 s by
+default and at most 2147483647 ms; a build that runs longer fails.
 
 ## Commands
 
-`tsdraft render <file> [--out <dir>] [--width <px>] [--draw-no-plot] [--pdf] [--drawing-json]` builds once, runs `lint`,
+`tsdraft render <file> [--out <dir>] [--width <px>] [--draw-no-plot] [--pdf] [--drawing-json] [--dxf <path>] [--brief] [--check]` builds once, runs `lint`,
 with the file's export `standard` when it has one,
 `inspectText` and, for a file that exports `intent`, `checkIntent`, writes `<name>.svg` and a `<name>.png` 1600 px wide to `out/` beside the
 file, and prints one JSON object. With `--view`, it writes one rectangle of the drawing and
 no other picture: see [A closer look](#a-closer-look). It exits 0 when the drawing built with no lint errors, 2 when `lint` reported
 errors, and 1 when the build failed before `lint` could report or a picture could not be
 written. Wrong usage prints help to stderr
-and exits 64, so stdout only ever holds the JSON. Read the pictures at the paths in `outputs`. A
+and exits 64, so stdout only ever holds the JSON. The command ends once its output has left it.
+When stdout cannot take it, as on a full disk, it exits 1 with the error on stderr; a reader that
+closes the pipe early, as `head` does, ends it quietly with its own exit code, and so does a
+failure to write stderr alone. `tsdraft dev` serves until it is stopped, and splits the same way:
+a reader of its log that has gone ends it with exit code 0, and it writes nothing more to stderr;
+any other failed write to stdout ends it with the error on stderr and exit code 1; and a failed
+write to stderr alone leaves it serving.
+Read the pictures at the paths in
+`outputs`. A
 picture this run does not write, because the build failed or there is no PNG renderer, is
 removed from the default `out/` folder, so a file there is never from an earlier run. In a
 folder named with `--out` the command removes nothing: a `<name>.svg` or `<name>.png` it did not
@@ -75,9 +84,10 @@ through [the read cache](#the-read-cache), with the edit's `only`, and drawn at 
 the xrefs, images and pages found beside it. A file of another format needs its reader, not its
 editor. The edit of a model file draws through each sheet its `sheets` names as well, with the
 edited read in place of the sheet's xref of the file: each such entry of `outputs.layouts` is named
-`<sheet's file name>/<layout>` and gives the sheet's `file`. A second picture of each, the picture of changes, draws every entity the edit does not
-reach faint, each it erases dashed in red where it was, each it moves or stretches dashed in
-amber where it was and at full strength where it goes, and each it copies or adds at full strength. `render` writes it as `<name>.changes.svg` and `.png`, and
+`<sheet's file name>/<layout>` and gives the sheet's `file`, and `--view` with `--layout` takes
+that name. A second picture of each, the picture of changes, draws every entity the edit does not
+reach faint, each it erases dashed in red where it was, each it moves, stretches or changes dashed
+in amber where it was and at full strength where it goes, and each it copies or adds at full strength. `render` writes it as `<name>.changes.svg` and `.png`, and
 `<name>.layout-<layout>.changes.svg` and `.png` for each of the file's own sheets, in
 `outputs.changes`. `lintEdit`'s
 diagnostics come first in `diagnostics`, and its errors give exit code 2. A file whose SHA-256 is
@@ -133,6 +143,47 @@ Read the file with `fromJSON` of the version of tsdraft that wrote it, the one t
 imports, or of a later one that still reads its drawing format. Since 0.6.0, `fromJSON` refuses
 the older `shape` of a linetype's mark, which a mark now gives as `glyph`.
 
+With `--dxf <path>`, `render` also writes the drawing's DXF to that path, from the working folder,
+as the `toDXF` of the copy of tsdraft the drawing file imports writes it, and gives the path in
+`outputs.dxf`, so a loop needs no script of its own to write it. A drawing file's is written
+when the build reported no error and `lint` checked the whole drawing; otherwise `outputs.dxf` is
+`null` and `outputs.dxfError` says why: when the build reported an error, the file at the path is removed, so it never holds an older build's DXF; a build that failed leaves the path alone. A run that would exit 0 and writes no DXF exits 1. The path must end in `.dxf`, may not lead to the drawing file, and a DXF or a DWG input is refused. It is
+written as `drawing.json` is, to a temporary name and then renamed, and the exit code is the
+build's, or 1 when the file cannot be written. Without the flag both fields are missing.
+
+For an edit file of a DXF, `--dxf <path>` writes the edited copy to the path, made by
+[`tsdraft write`](#writing-an-edited-copy)'s own code once the build reported no error and the
+render wrote its other outputs: the same checks, the same refusals and the same bytes as the copy
+`tsdraft write <edit file>` writes, of the source and SHA-256 the build drew. Its pictures of the
+changed sheets are drawn for the check and not kept; the picture of changes shows the edit. As
+`tsdraft write` does, it replaces a file at the path only when `.tsdraft-write.json` in the path's
+folder lists it with the bytes it holds, and lists the copy there: so a render replaces its own
+copy and one `tsdraft write --out` made in that folder, and the other way round, but never another
+file, a copy a person changed, a file it cannot read, the source, or a sheet the edit names, and
+never a file at the record's path that is no record. A render that replaces a copy `tsdraft write`
+made leaves write's pictures in that folder as they were. When write refuses, as for those, or an
+edit file that names another source or SHA-256 than the build drew on any of its loads,
+`outputs.dxfError` is its reason and the run exits 1. The path is left as it was whenever no copy
+is written. A copy written whose record cannot be saved is left at the path, and `outputs.dxfError`
+says so: no later write replaces it. A copy
+is in its source's format, so the edit of a DWG writes no DXF: `outputs.dxfError` gives the
+`tsdraft write` command that writes its copy to an out folder beside the edit file. `tsdraft write`
+also writes the copies of many edits as one job, and into the firm's file with `--in-place`.
+
+With `--brief`, `render` prints the brief that [the MCP server](#the-mcp-server)'s `render`
+answers with, in place of the whole JSON, with its paths from the working folder: whether it
+built, the exit code, the counts, every diagnostic counted by rule and the first 12, and the path
+of each picture. The exit code and the files written are the same.
+
+With `--check`, `render` also runs the project's own TypeScript as `tsc --noEmit`, with the
+tsconfig.json of the nearest folder that has one, from the drawing file's up to its project's,
+the folder of its nearest package.json, while it builds,
+and gives what it reports in `typescript`: `ok` and each diagnostic, with its file by its absolute
+path, or `error`, why it could not run, as where no TypeScript or no tsconfig.json is there. It
+checks the whole project, so an error in another file of it counts too. An option name the types lack is dropped when the drawing file
+runs, so only tsc sees it: a tsc error makes a run that would exit 0 exit 2. The brief gives the
+first 12 of tsc's diagnostics, each `at` its `file:line:column`, and `more`.
+
 `tsdraft dev <file> [--port <n>]` serves a live preview at `http://127.0.0.1:4610`, or the next
 free port when that one is taken. It rebuilds when you save the file or any file it imports,
 inside the project or not, including one it tried to import before you created it, a workspace
@@ -141,7 +192,14 @@ including a package's link in `node_modules`.
 Packages installed under `node_modules` are not watched, and neither are files the drawing reads
 with `fs`. The page draws linetypes, pen weights and text styles as `toSVG` does, with each text as long as it plots and in its style's font where the browser has it. The browser picks the typeface there, so the height of a text's letters is approximate on the page, and exact in a PNG: see [Fonts in a PNG](#fonts-in-a-png). The page has pan and zoom, layer
 toggles and the diagnostics, and marks a layer the drawing has off, frozen or set not to plot, whose
-entities are not drawn. Each diagnostic shows the call that drew its entity. Click a diagnostic to find its entity. While a build runs, the status reads
+entities are not drawn. Each diagnostic shows the call that drew its entity. Click a diagnostic to find its entity. Click an entity, or a viewport's border, to copy a line that refers to it, such as
+`plan.ts:42:7 entities[12] id "wall-n" layer A-WALL`: the call that drew it, its path in the
+drawing as a diagnostic's `item` gives it, then its id, layer and block when it has them. A click
+inside an insert refers to the insert. On a sheet, an entity of model space adds the viewport it
+shows through, as `in layouts[0].viewports[1]`. Shift-drag a box to copy `view [x0, y0, x1, y1]`,
+in drawing units, or on a sheet in paper units with `layout "<name>"`: what `render --view` and
+`--layout` take. The page shows the line it copied, or asks you to select it where the browser
+refuses to copy. While a build runs, the status reads
 "building N…". When a build fails, the page dims the last good drawing and shows the error. For an agent without a browser it serves:
 
 | Path                                 | What it is                                                                |
@@ -154,7 +212,17 @@ entities are not drawn. Each diagnostic shows the call that drew its entity. Cli
 | `/drawing.pdf`                       | The set: a page for each layout, in order, made when asked for            |
 | `/drawing.pdf?layout=<name>`         | The sheet of that layout alone, as a PDF                                  |
 | `/drawing.svg?changes=1`             | For an edit file, the picture of changes, drawn when asked for            |
+| `/calls.json?session=<s>&build=<n>`  | The call that drew each entity and viewport of the drawing on screen      |
 | `/events`                            | Server-Sent Events: `hello`, then `start` and `build` per build           |
+
+`/calls.json` has `entities`, a `file:line:column` or `null` for each entity of model space, and
+`layouts`, each layout's `name`, `entities` and `viewports` the same way, in the order of
+`drawing.layouts`. When the sheet's picture leaves a viewport out, as `drawing.omitted` lists,
+`drawnViewports` gives the index in `viewports` of each one it draws, by its `data-viewport`.
+`sheets` gives each sheet's picture by its `name`, with `layout`, the index in `layouts` of the
+layout it draws. A file inside the project is named from the project's folder. A DXF, a DWG, an
+edit file, or a drawing whose copy of tsdraft has no `callOf`, has no calls, and so lists none: a
+reference then starts at the path, and names a sheet as `layout "<name>" entities[3]`.
 
 Each response has an `x-tsdraft-session` header, and each state or picture an `x-tsdraft-build`
 header that gives the build it came from. The page links the PDF of the sheet on screen and of
@@ -190,6 +258,10 @@ project's folder:
 claude mcp add tsdraft -- npx tsdraft mcp
 ```
 
+When its client closes stdin, the server ends once its last answers have left stdout. A client
+that closes stdin and leaves stdout unread keeps it waiting until it reads or closes stdout, which
+ends the server at once.
+
 It has two tools. Paths in either are from the folder it was started in.
 
 `render` builds a drawing file once, as `tsdraft render` does, and writes the same pictures to the
@@ -200,7 +272,7 @@ pictures of changes, then each layout's sheet, then model space, then any sheet 
 such as the unused layout a DXF file carries, marked `blank`. Only those pictures get a PNG,
 and each other picture has its SVG alone, with a `png` of `null`, and in the whole BuildState a
 `pngError` that says it was not drawn. Its options
-are the flags of `render`: `view`, `layout`, `pdf`, `drawingJson`, `drawNoPlot`, `width`, `timeout` and `reader`,
+are the flags of `render`: `view`, `layout`, `pdf`, `drawingJson`, `dxf`, `check`, `drawNoPlot`, `width`, `timeout` and `reader`,
 held to the same rules. The brief gives:
 
 | Field         | What it is                                                                                                                           |
@@ -215,6 +287,8 @@ held to the same rules. The brief gives:
 | `pictures`    | Each picture, what it `shows`, its `svg` and `png` paths, `attached` when it is an image, and `blank` for a sheet that holds nothing |
 | `pdf`, `log`  | The set's PDF, with `pdf`, and the end of what the drawing file printed                                                              |
 | `drawingJson` | The drawing's JSON, with `drawingJson`, or `drawingJsonError`, why it was not written                                                |
+| `dxf`         | The drawing's DXF, with `dxf`, or `dxfError`, why it was not written                                                                 |
+| `typescript`  | With `check`, `ok`, tsc's first 12 diagnostics, each `at` its line, and `more`, or `error`, why tsc could not run                    |
 
 `execute` runs a JavaScript program, the body of an async function, in a process of its own, and
 answers with only what the program returns: a build of a whole set never passes through the agent's
@@ -270,13 +344,13 @@ While [agent feedback](#agent-feedback) is on, the server lists a third tool, `f
 instructions say when to call it.
 
 The server also serves how to use its tools, as the skill `draw` of MCP's
-[skills extension](https://modelcontextprotocol.io/extensions/skills/overview): `SKILL.md`, the
-loop of a drawing with `render` and `execute`, and `references/GUIDE.md`, the guide this package
-ships. A harness that loads skills from MCP servers offers it beside its own; Claude Code names it
-`tsdraft:draw` when the server is added as `tsdraft`. The extension needs MCP 2026-07-28, which
-has no `initialize`, and the server speaks it beside 2025-11-25, 2025-06-18 and 2024-11-05. A
-client that speaks an older version reads the same two files as resources, at
-`skill://draw/SKILL.md` and `skill://draw/references/GUIDE.md`.
+[skills extension](https://modelcontextprotocol.io/extensions/skills/overview): `SKILL.md` is
+[the guide](guide.md) with the skill's frontmatter, and each page beside the guide is a file of
+the skill under its own name, such as `dimensions.md`, so the guide's links resolve. A harness that
+loads skills from MCP servers offers it beside its own; Claude Code names it `tsdraft:draw` when
+the server is added as `tsdraft`. The extension needs MCP 2026-07-28, which has no `initialize`,
+and the server speaks it beside 2025-11-25, 2025-06-18 and 2024-11-05. A client that speaks an
+older version reads the same files as resources, from `skill://draw/SKILL.md`.
 
 ## Agent feedback
 
@@ -378,9 +452,31 @@ them in `outputs.view`, with the `layout` and the `box`. It draws no other pictu
 the rectangle shows it, and a rectangle that misses every viewport shows the sheet's own
 entities alone. A layout the drawing does not have fails the build, with exit code 1.
 
+`outputs.view.box` and the `bounds` of every diagnostic stay in the drawing's own coordinates,
+or the sheet's paper units with `--layout`. The SVG of a view of model space is written from its
+lower-left corner, so its own numbers start at `box.min`: a point at `x,y` in the drawing is at
+`x - box.min[0], y - box.min[1]` in the SVG. A sheet's SVG keeps paper units, and the model space
+in each of its viewports is written from the view's center.
+
+A renderer, the command's and a browser's, keeps the numbers of a picture in single precision,
+whose step grows with the distance from the origin: 1/16 at 1,000,000, and 4 near 37,000,000.
+What matters is that step against the size of a pixel. The picture of the whole of model space is
+written in the drawing's own coordinates, so it draws true as long as model space is large
+against its distance from the origin, as a plan on state plane coordinates usually is, and may
+draw lines out of place and texts on top of each other when it is small and far off. The run gives
+a `picture-far-from-origin` warning when the step of single precision at the farthest coordinate
+of model space, the spacing of 32-bit floats there, is more than half a pixel of the PNG: the
+picture's width, with its margin, over the width in pixels it is drawn, which is `--width` unless
+a tall picture is drawn narrower to stay within 16 million pixels. Ten feet at 900,000, where the
+step is 1/16 and a pixel 0.0065, gets it; a 600 by 450 foot site at 1,300,000, where the step is
+1/8 and a pixel 0.39, does not. Then read model space with `--view`. With a copy of tsdraft that writes them from their own corners, as this one does, a
+view and a sheet draw true anywhere. A copy from before that writes them in the drawing's own
+coordinates too, and a `--view` with it gives the same warning when its rectangle is far off for
+its size: update the copy.
+
 Give `--view` the `bounds` of a diagnostic, a little larger, to see what the diagnostic is
 about, and read a sheet's title block and notes with it. `--view` limits only the pictures:
-with `--drawing-json` the run still writes the whole drawing as JSON. `tsdraft dev` has no such flag: its
+with `--drawing-json` the run still writes the whole drawing as JSON, and with `--dxf` as DXF. `tsdraft dev` has no such flag: its
 page pans and zooms.
 
 ## Images
@@ -492,18 +588,49 @@ tsdraft the drawing imports is from before standards and has no `defineStandard`
 was not held to the export, and `drawing.standard.checked` is false. It never changes the exit
 code.
 
+A run that draws the whole of model space gives `picture-far-from-origin`, a warning of the
+command's own, when model space lies so far from the origin for its size that its picture may
+draw out of place: its `bounds` are model space's extents, and a `--view` draws true there, as
+[A closer look](#a-closer-look) says, which also gives the rule. A `--view` gets it only from a
+copy of tsdraft that writes a view in the drawing's own coordinates, with the rectangle's
+`bounds`. It never changes the exit code.
+
 After what `lint` returned come the warnings of `inspectText`, about text as it plots: a rule
-of `text-overlaps-text`, `text-leaves-boundary` or `text-off-paper`, which
-[Text](text.md#text-as-it-plots) describes. They never change the exit code, and
+of `text-overlaps-text`, `text-leaves-boundary`, `text-off-paper`, `text-crossed-by-leader` or
+`leader-crosses-leader`, which [Text](text.md#text-as-it-plots) describes, and for an edit file
+whose source gives `ratio` `text-over-linework` too. They never change the exit code, and
 `drawing.counts.warnings` counts them. Each has `bounds`, the box of the text as it plots,
 turned and justified, or of both texts of an overlap, in the coordinates of its picture: model
 space's, or the sheet's when it names a `layout`. `entity` is the index of the entity of that
 space that draws the text. For a text inside a block it is the insert, with the tag in
 `attribute` when the text is one of the insert's attributes, and `block` is never set, so two
 inserts of one block give two warnings that can be told apart. `kind` and `layer` are that
-entity's. `other` names, the same way, the other text of an overlap or the closed polyline
-the text runs past. A drawing loaded with a copy of tsdraft from before `inspectText` has no
-such warnings.
+entity's. `other` names, the same way, the other text of an overlap, the closed polyline
+the text runs past or the leader that passes through it. A drawing loaded with a copy of
+tsdraft from before `inspectText` has no such warnings. The render of an edit file gives these
+warnings for the text the edit adds or moves, held against the file's text and its own and
+named by `handle`, and for a leader it draws through the file's text, as `inspectReadText` gives
+them, and never for the file's own text and leaders, which on a firm's sheet often touch. It
+warns of two leaders that cross where one is the edit's. An edit file whose source gives `ratio`,
+the scale model space plots at, as 240 for 1" = 20', holds the text and leaders it adds or moves
+1/32 in on paper clear in model space, with the file's units, as `inspectReadText` does with a
+`scale`, which [Text](text.md#clear-on-paper-under-a-plot-scale) describes: each of these rules
+then warns of what comes within 1/32 in, and says by how much on paper; two leaders cross by more
+than 1/64 in; and it warns of a text the edit adds or moves near linework, `text-over-linework`:
+the file's lines, polylines, arcs, circles, splines, ellipses and dimensions' lines, the symbols
+its inserts draw, and what the edit drew itself, a mask hiding nothing. Without `ratio` it gives
+no `text-over-linework`.
+
+Then come the warnings of `inspectDimensions`, about what a dimension measures: a rule of
+`dimension-off-geometry`, `dimension-check-capped` or `dimension-not-judged`, which
+[Dimensions](dimensions.md#a-dimension-that-measures-blank-paper) describes. They never change the
+exit code, and `drawing.counts.warnings` counts them. `entity` is the dimension's index in its
+space, with its `kind`, `layer`, `id` and `call`, `point` the field whose point missed, `at`
+where that point is, and `bounds` the box of the dimension's points with room around them, in
+the coordinates of its picture. A drawing loaded with a copy of tsdraft from before
+`inspectDimensions` has no such warnings. The render of an edit file gives these warnings for the
+dimensions the edit adds or moves, named by `handle`, as `inspectReadDimensions` gives them, and
+never for the file's own; a DXF or a DWG rendered as it is gets none.
 
 After them, for a file that exports `intent`, come the warnings of `checkIntent`: a rule of
 `footprint-in-setback`, `footprint-off-property` or `intent-unchecked`, which
@@ -558,13 +685,18 @@ the line of a helper when the helper threw, and your call when tsdraft threw. A 
 which is inside a helper function or a package when one of those drew the entity.
 
 For an edit file, `edit` gives the `source` it edits, the edit's `name` and `sha256`, `read`, the
-SHA-256 of the file as it is, `applied`, false when the two differ, how many entities the
-pictures draw `erased` and `moved`, and each of its `statements`: its `kind`, the `call` that made
+SHA-256 of the file as it is, `applied`, false when the two differ, `erased`, how many of the
+file's own entities at the top of model space or a layout the edit erases, and `moved`, how many
+of them it moves, stretches or changes in any other way: an edit that changes the value of seven
+texts and moves nothing gives 7. The picture of changes, when it is drawn, marks in amber where
+each of them was that the picture of the file before the edit shows, so not one on a layer that
+is off. Both are 0 when the edit is not applied. Then each of its `statements`: its `kind`, the `call` that made
 it, the `handles` it names, and its `box` in model space and on each sheet in `layouts`, where it
 was and, for a move, where it goes, which `--view` takes. A change's box is its entity's before
 the change. `lintEdit`'s diagnostics have a rule that starts
 with `edit-`, the `statement` and the `call` that made it, the `handle`, and `bounds` where the
-handle's entity draws. Any other drawing file has no `edit`, and `outputs.changes` is `null`.
+handle's entity draws. Any other drawing file has no `edit`, and `outputs.changes` is `null`, as
+it is for an edit that gives an xref a new path, which is not drawn.
 
 In `tsdraft dev`, `session` changes each time the server starts, and `pending` is the number of
 the build that is queued or running, or `null` when the state is the latest.
@@ -580,7 +712,10 @@ This is the loop from the shell, with `tsdraft dev`. Through MCP, the guide's lo
    diagnostics and the drawing all come from your edit. A 202 means no newer build finished in
    time: when `pending` is set a build is still due or running, so ask again; when it is `null`
    the server saw no change to any file it watches, which can mean the save was to a file the
-   drawing reads with `fs` or from `node_modules`. Without `tsdraft dev`, run `tsdraft render`.
+   drawing reads with `fs` or from `node_modules`. Without `tsdraft dev`, run `tsdraft render`:
+   with `--brief` it prints only the brief, where `error.at` and each diagnostic's `at` are the
+   line to fix and `pictures` has the PNGs, `--check` runs `tsc --noEmit` beside the build, and
+   `--dxf <path>` writes the DXF in the same run, for an edit file of a DXF its edited copy.
 4. If `ok` is false, fix `error.file` at `error.line`. If `diagnostics` is not empty, fix each
    one, starting with the errors. For a `text-` warning, run `tsdraft render` with `--view` on
    its `bounds` to see the text.
@@ -708,7 +843,9 @@ takes, in order:
 the edited copy of the file each edit file names, runs the checks of every job on it, and writes it
 only when they pass. With `--in-place` it writes into the firm's file itself, keeping the file it
 replaces as `<name>.bak`, and writes every file of the job or none. The last check draws each sheet whose picture the job changes as a PNG and a PDF
-beside the copies, and lists them in the check's `sheets`. [Editing a firm's drawing](editing.md#tsdraft-write) says how, and gives its
+beside the copies, and lists them in the check's `sheets`. Each file's `diagnostics` gives what
+`lintEdit` gives for its edit, errors first, as `render` gives the edit file's: the errors that
+refused it, and the warnings of any edit, which do not change the exit code. [Editing a firm's drawing](editing.md#tsdraft-write) says how, and gives its
 limits. It finds the editor of a file of another format in the package that reads it, by the
 rules below, where that package names an editor too.
 
@@ -721,19 +858,40 @@ command that reads one.
 
 ### Which reader
 
-Readers come from one project: the nearest folder, from the folder the command runs in upward,
-whose `package.json` lists `tsdraft` in `dependencies` or `devDependencies`, and from which Node
-resolves `tsdraft` to the very copy that is running, compared by real path. In a pnpm or npm
-workspace that is the workspace's package. A folder that lists tsdraft and resolves another copy,
-or none, ends the search with no project. A folder inside a file or folder the command was given
-to read is passed over, so a folder of drawings never supplies a reader.
+The command looks in two places, in this order, and never in the folder of a file it reads.
 
-From the project, the command looks at each package in `dependencies` and `devDependencies`, and
-keeps those that name a reader for the file's extension with a module inside the package. It
-reads no other `package.json`.
+1. The project: the nearest folder, from the folder the command runs in upward, whose
+   `package.json` lists `tsdraft` in `dependencies` or `devDependencies`, and from which Node
+   resolves `tsdraft` to the very copy that is running, compared by real path. In a pnpm or npm
+   workspace that is the workspace's package. A folder that lists tsdraft and resolves another
+   copy, or none, ends the search with no project. A folder inside a file or folder the command was
+   given to read is passed over, so a folder of drawings never supplies a reader. From the
+   project, the command looks at each package in `dependencies` and `devDependencies`, and keeps
+   those that name a reader for the file's extension with a module inside the package.
+2. Beside the running tsdraft, for an extension the project reads with no package: each package
+   that the folder which ended the first search lists, and that the project the running tsdraft is
+   installed in lists, where Node finds it from the running tsdraft's own folder, through links as
+   Node follows them, or else, for an unscoped name, in the folder of its name beside that folder,
+   as in a workspace. That folder is taken only when its real path is directly in the folder that
+   holds the running tsdraft and outside every path the command was given to read, its
+   `package.json` has the name, and its own `tsdraft` resolves to the running one. So a folder
+   whose `package.json` resolves `tsdraft` to another copy still finds its reader where the
+   tsdraft that runs has one.
 
-- One package that reads an extension is used.
-- Two or more are refused, with a message that names them and says to pick one with `--reader`.
+It reads no `package.json` but those on the two walks up, those of the packages they list, and the
+one `--reader` names.
+
+- One package of the first place that reads an extension is used, or else one of the second.
+- Two or more of one place are refused, with a message that names them, and their folders when
+  they were found beside the running tsdraft, and says to pick one with `--reader`.
+- The command does not check which `tsdraft` a reader it finds would load. Its reading process
+  may read the running tsdraft's folder, the reader's own and the reader's link to the running
+  tsdraft, as [What the limits do not enforce](#what-the-limits-do-not-enforce) says.
+- With none, the file is refused with a message that names each place looked and says
+  `--reader`. That message, and why a reader could not be loaded, stand where the file is left
+  out: as the reason `shows` skips it, with exit code 1 for the drawing it was asked for and 0
+  when only an xref it was given is skipped, or in the warning for a direct xref of the host that
+  the pictures leave out.
 - `--reader <package>` names a package resolved from the project, or a path to a package's
   folder, and it is the only reader used. With no project, as in a global install, it takes a
   path.
@@ -789,7 +947,12 @@ On Node 22 and 24 nothing stops a reader from opening a network connection. Node
 permission model a seat belt for trusted code, not a boundary against malicious code: a reader is
 code you chose to install, as any dependency is, and these limits hold its mistakes. Under the
 model a reader can import the files of its own package and `tsdraft`, and nothing else, so a
-reader bundles its dependencies.
+reader bundles its dependencies. A reader denied reading a file as it loads is skipped with "the
+reader could not be loaded: it was denied reading `<path>`, which is outside its own folder and the
+running tsdraft's", and, when the path is in a `node_modules/tsdraft`, "Link the reader's tsdraft
+directly to the running tsdraft's folder": a link on the way to the running tsdraft that leads
+outside those folders is one such file. Any other failure to load, a denied write among them,
+gives Node's own message.
 
 ## Speed
 

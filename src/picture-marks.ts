@@ -1,6 +1,7 @@
 // What the picture of a read file gives `toSVG` beside the `Drawing` it draws, under keys no
 // `Drawing` holds, so that a drawing made in code draws as it always has.
 import { isString } from "./guards.ts";
+import type { Point } from "./drawing.ts";
 import type { PaperInfo } from "./papers.ts";
 
 /** On a layout: the paper of a read layout, which need not be one of `PAPERS`. */
@@ -24,6 +25,9 @@ export const IMAGE_FADE: unique symbol = Symbol("tsdraft image fade");
 /** On a layer: its true color as 0xRRGGBB, which a `Drawing`'s layer does not hold. */
 export const LAYER_TRUE_COLOR: unique symbol = Symbol("tsdraft layer true color");
 
+/** On an insert of a read: the clip of its block, in the block's coordinates. */
+export const READ_INSERT_CLIP: unique symbol = Symbol("tsdraft read insert clip");
+
 /** On the options of `svgPieces`: which top-level entity of the read each entity came from. */
 export const READ_SOURCES: unique symbol = Symbol("tsdraft read sources");
 
@@ -35,6 +39,14 @@ export interface ReadPaperLayout {
 /** An entity with its own linetype scale. */
 export interface OwnLinetypeScale {
   readonly [OWN_LINETYPE_SCALE]?: number;
+}
+
+/** An insert with the clip of its block. */
+export interface ReadInsertClip {
+  readonly [READ_INSERT_CLIP]?: {
+    readonly outline: readonly Point[];
+    readonly inverted?: boolean;
+  };
 }
 
 /** The top-level entity of a read an entity of the drawing was made from. */

@@ -34,7 +34,7 @@ export function underlayDrawable(underlay: Underlay, checked?: WeakMap<object, b
 }
 
 /** The page's name an underlay shows: its number from 1, `"1"` when it gives none. */
-export const pageOf = (underlay: Underlay): string => underlay.page ?? "1";
+export const pageOf = (underlay: Pick<Underlay, "page">): string => underlay.page ?? "1";
 
 /**
  * The vectors of one inch of an underlay's page in the drawing: along its bottom edge, and up its
@@ -295,7 +295,9 @@ export function* drawingUnderlays(drawing: Drawing): Generator<Underlay> {
  * each with its baseline's start in the page's inches: one fifth of an inch high, a third apart,
  * the last on the insertion point.
  */
-export function missingLines(underlay: Underlay): { value: string; at: Point }[] {
+export function missingLines(
+  underlay: Pick<Underlay, "path" | "page">,
+): { value: string; at: Point }[] {
   const path = underlay.path.replaceAll("/", "\\");
 
   return [

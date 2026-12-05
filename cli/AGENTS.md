@@ -112,14 +112,15 @@
   resolve hook, before anything of it runs, and the library is not kept. A warm-up must end
   within `WARM_DEADLINE` of its request, or the parent ends the process. The process also
   ends itself, from a thread of its own that a step that never returns cannot hold, at twice
-  the deadline or when its parent is gone. A library that cannot be kept is not loaded ahead
-  again until its folder changes: a file or a folder in it, or the folder itself, so that one
-  taken away and put back counts. One that missed the deadline once is tried once more after
-  the next build, and after a second miss waits for a change too. A closed `Builder` starts no
-  process again, whatever answer or deadline of a spare comes after the close: two spares nobody
-  closes would keep the command, or a test file, from ever ending. What a warm-up writes is
-  dropped, since a build's `log` is what the drawing file wrote. A module loaded ahead that
-  the build reaches is reported to the parent with the version it was read at, as if the
+  the deadline. For the process's life it also watches the parent, so a command killed outright
+  leaves neither the process nor its group, busy or idle. A library that cannot be kept is not
+  loaded ahead again until its folder changes: a file or a folder in it, or the folder itself,
+  so that one taken away and put back counts. One that missed the deadline once is tried once
+  more after the next build, and after a second miss waits for a change too. A closed `Builder`
+  starts no process again, whatever answer or deadline of a spare comes after the close: two
+  spares nobody closes would keep the command, or a test file, from ever ending. What a warm-up
+  writes is dropped, since a build's `log` is what the drawing file wrote. A module loaded ahead
+  that the build reaches is reported to the parent with the version it was read at, as if the
   build had read it, so it is watched as before.
 - Never keep a process for a second build: what a drawing leaves in a global or in the
   library would reach the next one. A process ends itself only after its output has left
@@ -128,6 +129,11 @@
   is lost.
   `test/warm.test.ts` holds all of this by counting what a build reads and by comparing a
   warm answer with a cold one, never by timing.
+- Each build process is a process group of its own, outside Windows. Ending one ends its group,
+  so whatever the drawing file started ends with it, and so does a group whose process has ended.
+  A build never waits on a pipe that something the drawing started holds open: the parent closes
+  its own end a moment after the process has gone. The command ends every group on its exit, and
+  on SIGINT, SIGTERM and SIGHUP, which no longer reach the build processes from the terminal.
 - An edit file builds in two steps. Its own process, as any drawing file's, loads it, builds its
   edit, with the source's read from the cache only when the edit asks for it, and answers with
   the edit as data, `plan`. The process that keeps the reads, one for the life of a `Builder`,
@@ -141,6 +147,14 @@
   `toSVG` leaves out entities on layers that are off or frozen. The fallback to position among
   the children of `toSVG`'s group serves only a copy of tsdraft older than `data-entity`, which
   drew every entity, one element each, in order.
+- Every build records the call that draws each entity, but only `tsdraft dev` reads them all, into
+  `calls`, which `/calls.json` serves beside the build and never in `BuildState`. Reading formats
+  each call's stack, about 10 ms for 5,000 entities with the plain format the worker sets for the
+  read and three times that with Node's own, so no other build pays for it. The plain format
+  stands in only for Node's own, and never after a preload of `NODE_OPTIONS`, which may have replaced
+  or wrapped it, so a call names the place a diagnostic's does. A call that cannot be read is `null` and keeps the indexes
+  of sheets and viewports; a table that cannot be made leaves the build as it is. The page
+  copies a reference to what is clicked from that table and the element's `data-` marks.
 - `toSVG` draws dashes as geometry and writes a `stroke-width` in screen pixels on elements whose
   pen is not the default. resvg ignores `non-scaling-stroke`, so `src/png.ts` turns every
   `stroke-width` into drawing units in proportion to the group's. Change both together.
@@ -171,8 +185,17 @@
   parent ends live reads on SIGINT and SIGTERM,
   then raises the signal again unless another listener, such as `tsdraft dev`'s, handles it.
   An answer is joined and parsed in one step that never awaits, so two are never parsed at once.
-  `src/readers.ts` reads no package.json but those on the walk to the project, the project's
-  dependencies' and the one `--reader` names, and none inside an input path. Keep "Reading
+  `src/readers.ts` reads no package.json but those on the walks to the project and to the
+  running tsdraft's own, the packages they list and the one `--reader` names, and none inside an
+  input path, on either walk. Beside the running tsdraft it looks
+  only for a name one of those lists, never by listing a folder. It takes a package where Node's
+  lookup from the running tsdraft's folder finds it, through links, or else from the folder of
+  that unscoped name beside it, only when that folder's real path is a direct child of the running
+  tsdraft's parent folder and outside every input path, checked before its package.json is read,
+  its package.json has the name, and its tsdraft resolves to the running one: that decides where
+  the command looks, not whether a reader it found is used. Nothing checks in advance which
+  tsdraft a found reader would load; `src/read-child.ts` says in the command's words when Node
+  denies it a file read as it loads, and keeps Node's message for anything else. Keep "Reading
   drawing files" in [docs/command.md](../docs/command.md) true when a limit or a rule changes.
 - `src/png-api.ts` is `tsdraft/png`, the library's PNG writer for Node: `toSVG`'s picture drawn
   by `toPNG` in `src/png.ts`, so its bytes are the command's. A consumer type-checks its
@@ -186,3 +209,7 @@
   or the setup changes, and run the guide's commands and snippets again. Both tell an agent
   to fit text with `measureText`, to act on the `text-` warnings, and to read small text with
   `--view`: the pictures show what the plot shows, and no page may say otherwise.
+- A command, an option or an argument of an MCP tool that the skill or the guide stops using keeps
+  working, hidden if need be, for 30 days after the release that stopped using it, since agents
+  and their saved prompts keep using what an older skill taught. The pull request that removes it
+  after the 30 days says so. [agent-text.md](../docs/agents/agent-text.md) has the rules for the text itself.

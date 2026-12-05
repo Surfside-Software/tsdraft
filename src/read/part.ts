@@ -6,15 +6,17 @@ import { isNumber, isObjectOrArray, isString } from "../guards.ts";
 import { layerKey, layoutNameKey } from "../layers.ts";
 import { paragraphGutter, type ParagraphColumns } from "../paragraphs.ts";
 import { ReadError } from "./groups.ts";
-import type {
-  DrawingRead,
-  ReadBlock,
-  ReadEntity,
-  ReadLayout,
-  ReadMtext,
-  ReadOptions,
-  ReadPart,
-  ReadViewport,
+import {
+  canonicalHandle,
+  handleKey,
+  type DrawingRead,
+  type ReadBlock,
+  type ReadEntity,
+  type ReadLayout,
+  type ReadMtext,
+  type ReadOptions,
+  type ReadPart,
+  type ReadViewport,
 } from "./model.ts";
 
 /** The key a space's `other` counts what a read with `only` left out of model space under. */
@@ -48,7 +50,7 @@ export function ownBlocks(blocks: ReadOptions["blocks"]): ReadonlySet<string> {
   for (const h of list) {
     if (!isString(h) || !/^[0-9A-Fa-f]{1,16}$/.test(h))
       throw new ReadError("`blocks` names a block by a value that is not a handle");
-    out.add(h.replace(/^0+(?=.)/, "").toUpperCase());
+    out.add(canonicalHandle(h));
   }
 
   return out;
@@ -419,8 +421,9 @@ class BlockBoxes {
     }
 
     for (const block of read.blocks) {
-      if (block.handle !== undefined && !this.#byHandle.has(block.handle.toUpperCase()))
-        this.#byHandle.set(block.handle.toUpperCase(), block);
+      const at = handleKey(block.handle);
+
+      if (at !== undefined && !this.#byHandle.has(at)) this.#byHandle.set(at, block);
       // A name two blocks hold names neither.
       const key = layerKey(block.name);
       this.#byName.set(key, this.#byName.has(key) ? null : block);
@@ -428,7 +431,13 @@ class BlockBoxes {
   }
 
   #block(name: string | undefined, handle: string | undefined): ReadBlock | undefined {
-    if (handle !== undefined) return this.#byHandle.get(handle.toUpperCase());
+    if (handle !== undefined) {
+      const at = handleKey(handle);
+      const hit = at === undefined ? undefined : this.#byHandle.get(at);
+
+      if (hit !== undefined && (name === undefined || layerKey(hit.name) === layerKey(name)))
+        return hit;
+    }
 
     return name === undefined ? undefined : (this.#byName.get(layerKey(name)) ?? undefined);
   }
@@ -559,7 +568,24 @@ class BlockBoxes {
         const box = block === undefined ? undefined : this.#ofBlock(block, depth);
 
         if (box === undefined) return undefined;
-        b.points(placed(box, block!.base, e.at, e.scale, e.rotation));
+
+        // An array reaches as far as its corner copies, each placed along the insert's own axes.
+        const turn = (e.rotation * Math.PI) / 180;
+        const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+
+        const [dx, dy] = e.array
+          ? [(e.array.columns - 1) * e.array.columnSpacing, (e.array.rows - 1) * e.array.rowSpacing]
+          : [0, 0];
+
+        for (const [x, y] of [
+          [0, 0],
+          [dx, 0],
+          [0, dy],
+          [dx, dy],
+        ] as const) {
+          const at: Point = [e.at[0] + x * cos - y * sin, e.at[1] + x * sin + y * cos];
+          b.points(placed(box, block!.base, at, e.scale, e.rotation));
+        }
 
         for (const a of e.attributes ?? [])
           b.points([a.at, a.stored], this.#reach(a, a.value.length));

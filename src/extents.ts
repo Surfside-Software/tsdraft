@@ -172,6 +172,22 @@ export interface Boxer {
    * 0 through a cycle, where the walk skips a block that is open.
    */
   walkCost(insert: Insert): number;
+  /**
+   * The box of one entity in the coordinates of the block or drawing that holds it. `within`
+   * names that place for an entity of a block or of a referenced drawing; at the top of the
+   * drawing it is omitted. The box is never smaller than what the entity draws there.
+   */
+  entityBox(entity: Entity, within?: BoxWithin): [number, number, number, number] | undefined;
+}
+
+/** Where an entity `Boxer.entityBox` boxes is held. */
+export interface BoxWithin {
+  /** The referenced drawing whose names the entity uses, or undefined for the drawing itself. */
+  readonly inside?: Referenced;
+  /** The blocks its inserts find theirs among. */
+  readonly inner?: ReadonlyMap<string, Block>;
+  /** Whether entities on layer `0` are hidden there. False when omitted, which boxes more. */
+  readonly hidden?: boolean;
 }
 
 /** A block in one drawing, with its layer `"0"` hidden or not, and what it holds there. */
@@ -1461,7 +1477,48 @@ export function boxer(
     },
   });
 
-  // SAFETY: the properties defined above are the getters and the method a Boxer has beside its call.
+  Object.defineProperty(fn, "entityBox", {
+    value: (entity: Entity, within?: BoxWithin): Bounds | undefined => {
+      boxing = entity;
+      const inside = within?.inside;
+      const hidden = within?.hidden ?? false;
+      const inner = within?.inner ?? top.inner;
+      const box = empty();
+
+      if (entity.kind === "insert") {
+        const held = placedBy(entity, { inside, inner, hidden }, false);
+
+        if (held) {
+          const matrix = insertMatrix(entity, held.block?.base);
+
+          place(held, matrix, box);
+          const [a, b, c, d, x0, y0] = matrix;
+
+          attributes(
+            entity,
+            held,
+            (x, y) => include(box, a * x + c * y + x0, b * x + d * y + y0),
+            (x, y) => include(box, x, y),
+          );
+        }
+      } else {
+        const layer = layerOf(entity.layer, inside);
+        const hiddenHere = entity.layer === "0" ? hidden : isHidden(layer) || isFrozen(layer);
+
+        if (!hiddenHere) {
+          const add: Add = (x, y) => include(box, x, y);
+
+          bounds(entity, names(inside), add);
+        }
+      }
+
+      boxing = undefined;
+
+      return box[0] === Infinity ? undefined : box;
+    },
+  });
+
+  // SAFETY: the properties defined above are the getters and the methods a Boxer has beside its call.
   return fn as Boxer;
 }
 

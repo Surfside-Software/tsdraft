@@ -4,7 +4,7 @@
 // compares with the source as it was, so a defect the firm's file already had is told from a new
 // one.
 import { isKeyed, isNumber, isString, type Json } from "../guards.ts";
-import type { DrawingRead, ReadPart } from "../read/model.ts";
+import type { DrawingRead, ReadPart, ReadXref } from "../read/model.ts";
 import { DxfDocumentReader, type DxfDocument } from "../read/document.ts";
 import { readDXFDocument } from "../read/dxf.ts";
 import { MOST_OWN_BLOCKS } from "../read/part.ts";
@@ -18,6 +18,8 @@ import { canonicalHandle, handleNumber } from "./model.ts";
 import { layerNamed } from "./changed.ts";
 import { editReach, indexRead, ownPicture } from "./reach.ts";
 import { dxfStructure, newDefects, type StructureReport } from "./structure.ts";
+import { xrefPathsSpliced } from "./dxf-xref.ts";
+import { xrefChangeProblems, xrefOf } from "./xref.ts";
 
 /**
  * What a format's editor gives the checks: its read with geometry, its edit, its structure check,
@@ -43,6 +45,30 @@ export interface FileEditor {
    * check holds a copy's header to the source's but for those.
    */
   headerWithoutSeed?(bytes: Uint8Array, visretain?: boolean): string;
+  /**
+   * The source with each xref's path made the edit's, where the format's copy of new paths is the
+   * source's bytes with those values alone replaced, or undefined where the source holds no one
+   * place for one of them. The check holds such a copy to these bytes, whole.
+   */
+  xrefPathsWritten?(
+    source: Uint8Array,
+    paths: ReadonlyMap<ReadXref, string>,
+  ): Uint8Array | undefined;
+  /**
+   * For a format without `xrefPathsWritten`: true when the record `key`, `was` in the source and
+   * `now` in the copy, is the one record the format holds the path of `xref` in, and the copy's is
+   * the source's with that path made `path`, and nothing else. The check lets a new path change
+   * that and nothing else, and no record where the editor has no such check. A path the file
+   * already holds changes nothing.
+   */
+  xrefPathOnly?(
+    was: Uint8Array,
+    now: Uint8Array,
+    key: string,
+    source: Uint8Array,
+    xref: ReadXref,
+    path: string,
+  ): boolean;
 }
 
 /** What a record names: its owner, and every handle it refers to, its owner's among them. */
@@ -177,6 +203,7 @@ export const dxfEditor: FileEditor = {
 
     return "";
   },
+  xrefPathsWritten: xrefPathsSpliced,
   records(bytes) {
     // A record keyed by its handle, or by its place among the records with none.
     const out = new Map<string, Uint8Array>();
@@ -397,6 +424,20 @@ const content = (read: DrawingRead): CopyContent => {
   };
 };
 
+/** True when a read counts entities past its limit of items in a space or a block. */
+const pastLimit = (read: DrawingRead): boolean =>
+  [read.model, ...read.layouts, ...read.blocks].some((s) => (s.other?.["past the limit"] ?? 0) > 0);
+
+/** A possible cause of a difference where a read counts past its limit, and what to do. */
+const PAST_LIMIT =
+  "The file holds more than one read keeps, so the cause may be the limit and not the copy: an " +
+  "edit that changes what an entity costs, such as a text made shorter or longer, an erasure or " +
+  "an addition, changes which entities the read of the copy keeps. Read only the part the edit " +
+  "works on: name in the edit's only the areas of model space around what it changes, or the " +
+  "layouts that show it. That settles a difference in model space or a layout. Where the " +
+  "difference is in a block's entities, the file's blocks are past their limit, and only does " +
+  "not change that.";
+
 /** The edited read held to the copy's limit, and the blocks it holds to a count alone. */
 interface WithinLimit {
   readonly read: DrawingRead;
@@ -544,6 +585,21 @@ function allowed(read: DrawingRead, edit: Edit, links: ReadonlyMap<string, Recor
   return { gone, moved: new Set(reach.moved.keys()), pictures, changed, visretain };
 }
 
+/** Each xref an edit gives a new path, with the path, or null where two statements name it. */
+function repathedOf(read: DrawingRead, edit: Edit): Map<ReadXref, string | null> {
+  const repathed = new Map<ReadXref, string | null>();
+
+  for (const s of edit.statements) {
+    if (s.kind !== "xref") continue;
+    const x = xrefOf(read, s);
+
+    if (x !== undefined && xrefChangeProblems(read, s).length === 0)
+      repathed.set(x, repathed.has(x) ? null : s.changes.path);
+  }
+
+  return repathed;
+}
+
 /** Each count of `after` above `before`'s, as `kind: before → after`, past a key's place. */
 const countsAbove = (
   what: string,
@@ -612,7 +668,10 @@ export async function checkEditedCopy(
   const nowLinks = editor.links(written);
   // A later edit of the same name erases the earlier additions it replaces or drops, and writes
   // each it replaces again under its handle.
-  const replaced = writesAdditions(read, edit) ? replacement(read, edit) : undefined;
+  // An edit that gives an xref a new path holds nothing else, and its copy differs from the source
+  // in that path alone: no other rule applies to it.
+  const repathing = edit.statements.some((s) => s.kind === "xref");
+  const replaced = !repathing && writesAdditions(read, edit) ? replacement(read, edit) : undefined;
   const may = allowed(read, replaced ? withReplacement(edit, replaced) : edit, wasLinks);
   const rewritten = new Set([...(replaced?.reuse.values() ?? [])].map(canonicalHandle));
   // The record of the edit's name, which a later edit writes again.
@@ -632,8 +691,20 @@ export async function checkEditedCopy(
     return may.moved.has(o) || may.pictures.has(o) || may.changed.has(o);
   };
 
+  // An xref's new path: the one record the format holds it in, that differs in the path alone, as
+  // the editor tells it. A DWG holds the path in the block record, and a DXF in the BLOCK.
+  const repathed = repathing ? repathedOf(read, edit) : new Map<ReadXref, string | null>();
+
+  const repaths = (key: string, was: Uint8Array, copy: Uint8Array): boolean => {
+    for (const [x, path] of repathed)
+      if (path !== null && editor.xrefPathOnly?.(was, copy, key, source, x, path) === true)
+        return true;
+
+    return false;
+  };
+
   // Additions and copies alike write new records, from the source's seed on.
-  const adds = writesAdditions(read, edit) || copies(edit);
+  const adds = !repathing && (writesAdditions(read, edit) || copies(edit));
   const seed = read.header.handseed === undefined ? undefined : handleNumber(read.header.handseed);
 
   // A handle the additions or the copies gave: from the source's seed on.
@@ -643,79 +714,104 @@ export async function checkEditedCopy(
     return n !== undefined && seed !== undefined && n >= seed;
   };
 
-  for (const [key, bytes] of was) {
-    if (problems.length >= MOST_PROBLEMS) break;
-    const copy = now.get(key);
+  // A format whose copy of new paths is the source with those values alone replaced holds the copy
+  // to those bytes, whole: no record of it is compared on its own.
+  const whole = repathing ? editor.xrefPathsWritten : undefined;
 
-    if (copy === undefined) {
-      if (!may.gone.has(key))
-        problems.push(`the record ${key} is gone, and the edit does not erase it`);
-    } else if (may.gone.has(key)) {
-      if (!rewritten.has(key)) problems.push(`the record ${key} is kept, and the edit erases it`);
-    } else if (
-      !sameBytes(bytes, copy) &&
-      !moves(key) &&
-      !(may.visretain && key.startsWith("#") && sameButVisretain(bytes, copy))
-    ) {
-      // A record an erasure reaches holds the source's references less what the erasure took,
-      // and one the additions name holds them with what they added.
-      // A record written again under its handle is named as it was.
-      const again = (h: string): boolean => rewritten.has(canonicalHandle(h));
-      const from = (wasLinks.get(key)?.references ?? []).filter((h) => !again(h));
+  if (whole !== undefined) {
+    const paths = new Map<ReadXref, string>();
 
-      const to = (nowLinks.get(key)?.references ?? []).filter(
-        (h) => !fromSeed(canonicalHandle(h)) && !again(h),
-      );
+    for (const [x, path] of repathed) if (path !== null) paths.set(x, path);
+    const expected = paths.size === repathed.size ? whole(source, paths) : undefined;
+    const at = expected === undefined ? undefined : firstByteDifference(expected, written);
 
-      const gained = (nowLinks.get(key)?.references.length ?? 0) > to.length;
-      const less = from.filter((h) => !may.gone.has(canonicalHandle(h)));
-      const same = less.length === to.length && less.every((h, i) => h === to[i]);
-
-      const counted =
-        adds &&
-        (ADDED_TO.has(key) || ADDED_TO.has(wasLinks.get(key)?.kind ?? "") || rewritten.has(key));
-
-      if (!same || (less.length === from.length && !gained && !counted))
-        problems.push(`the record ${key} changed, and the edit does not change it`);
-    }
-  }
-
-  // The header but for its seed, and its `$VISRETAIN` where a change of an xref's layer sets it.
-  if (
-    adds &&
-    editor.headerWithoutSeed !== undefined &&
-    editor.headerWithoutSeed(source, may.visretain) !==
-      editor.headerWithoutSeed(written, may.visretain)
-  )
-    problems.push("the header changed past its $HANDSEED, and the edit does not change it");
-
-  for (const key of now.keys()) {
-    if (problems.length >= MOST_PROBLEMS) break;
-
-    if (!was.has(key) && !fromSeed(key) && !(adds && key.startsWith("CLASS:")))
+    if (expected === undefined)
+      problems.push("the source holds no one path to replace for each xref the edit names");
+    else if (at !== undefined)
       problems.push(
-        adds
-          ? `the record ${key} is new, and its handle is not one the additions give`
-          : `the record ${key} is new, and the edit adds nothing`,
+        `the written file is not the source with only its xrefs' paths replaced: it differs at byte ${at}`,
       );
+  } else {
+    for (const [key, bytes] of was) {
+      if (problems.length >= MOST_PROBLEMS) break;
+      const copy = now.get(key);
+
+      if (copy === undefined) {
+        if (repathing || !may.gone.has(key))
+          problems.push(`the record ${key} is gone, and the edit does not erase it`);
+      } else if (repathing) {
+        if (!sameBytes(bytes, copy) && !repaths(key, bytes, copy))
+          problems.push(`the record ${key} changed, and the edit does not change it`);
+      } else if (may.gone.has(key)) {
+        if (!rewritten.has(key)) problems.push(`the record ${key} is kept, and the edit erases it`);
+      } else if (
+        !sameBytes(bytes, copy) &&
+        !moves(key) &&
+        !(may.visretain && key.startsWith("#") && sameButVisretain(bytes, copy))
+      ) {
+        // A record an erasure reaches holds the source's references less what the erasure took,
+        // and one the additions name holds them with what they added.
+        // A record written again under its handle is named as it was.
+        const again = (h: string): boolean => rewritten.has(canonicalHandle(h));
+        const from = (wasLinks.get(key)?.references ?? []).filter((h) => !again(h));
+
+        const to = (nowLinks.get(key)?.references ?? []).filter(
+          (h) => !fromSeed(canonicalHandle(h)) && !again(h),
+        );
+
+        const gained = (nowLinks.get(key)?.references.length ?? 0) > to.length;
+        const less = from.filter((h) => !may.gone.has(canonicalHandle(h)));
+        const same = less.length === to.length && less.every((h, i) => h === to[i]);
+
+        const counted =
+          adds &&
+          (ADDED_TO.has(key) || ADDED_TO.has(wasLinks.get(key)?.kind ?? "") || rewritten.has(key));
+
+        if (!same || (less.length === from.length && !gained && !counted))
+          problems.push(`the record ${key} changed, and the edit does not change it`);
+      }
+    }
+
+    // The header but for its seed, and its `$VISRETAIN` where a change of an xref's layer sets it.
+    if (
+      adds &&
+      editor.headerWithoutSeed !== undefined &&
+      editor.headerWithoutSeed(source, may.visretain) !==
+        editor.headerWithoutSeed(written, may.visretain)
+    )
+      problems.push("the header changed past its $HANDSEED, and the edit does not change it");
+
+    for (const key of now.keys()) {
+      if (problems.length >= MOST_PROBLEMS) break;
+
+      if (!was.has(key) && !fromSeed(key) && !(adds && key.startsWith("CLASS:")))
+        problems.push(
+          adds
+            ? `the record ${key} is new, and its handle is not one the additions give`
+            : `the record ${key} is new, and the edit adds nothing`,
+        );
+    }
+
+    // The records both hold come in the same order: a record keeps its place.
+    const order = (
+      from: ReadonlyMap<string, Uint8Array>,
+      other: ReadonlyMap<string, Uint8Array>,
+    ) => {
+      const keys: string[] = [];
+
+      for (const key of from.keys()) if (other.has(key)) keys.push(key);
+
+      return keys;
+    };
+
+    // A record written again under its handle may be written last, as a DWG's are.
+    const sourceOrder = order(was, now).filter((k) => !rewritten.has(k));
+    const copyOrder = order(now, was).filter((k) => !rewritten.has(k));
+    const moved = sourceOrder.findIndex((key, i) => copyOrder[i] !== key);
+
+    if (moved >= 0 && problems.length < MOST_PROBLEMS)
+      problems.push(`the record ${sourceOrder[moved]} is not in its place`);
   }
-
-  // The records both hold come in the same order: a record keeps its place.
-  const order = (from: ReadonlyMap<string, Uint8Array>, other: ReadonlyMap<string, Uint8Array>) => {
-    const keys: string[] = [];
-
-    for (const key of from.keys()) if (other.has(key)) keys.push(key);
-
-    return keys;
-  };
-
-  // A record written again under its handle may be written last, as a DWG's are.
-  const sourceOrder = order(was, now).filter((k) => !rewritten.has(k));
-  const copyOrder = order(now, was).filter((k) => !rewritten.has(k));
-  const moved = sourceOrder.findIndex((key, i) => copyOrder[i] !== key);
-
-  if (moved >= 0 && problems.length < MOST_PROBLEMS)
-    problems.push(`the record ${sourceOrder[moved]} is not in its place`);
 
   const notCompared: string[] = [];
 
@@ -725,7 +821,10 @@ export async function checkEditedCopy(
     const difference = firstDifferenceNear(content(limited.read), content(back));
 
     if (difference !== undefined)
-      problems.push(`the written file reads otherwise than the edit says: ${difference}`);
+      problems.push(
+        `the written file reads otherwise than the edit says: ${difference}` +
+          (pastLimit(read) || pastLimit(back) ? `. ${PAST_LIMIT}` : ""),
+      );
 
     // A copy may take objects the reader does not read, such as a DIMASSOC: as many more of a kind
     // as the new records hold of it.
@@ -768,6 +867,15 @@ export function addedBlocks(read: DrawingRead, edited: DrawingRead): string[] {
   }
 
   return out;
+}
+
+/** The first place two byte arrays differ, or undefined where they are the same. */
+function firstByteDifference(a: Uint8Array, b: Uint8Array): number | undefined {
+  const n = Math.min(a.length, b.length);
+
+  for (let i = 0; i < n; i++) if (a[i] !== b[i]) return i;
+
+  return a.length === b.length ? undefined : n;
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {

@@ -165,6 +165,17 @@ export default d.build();
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
 
+const DOCS = new URL("../../docs/", import.meta.url);
+
+/** The skill draw's files: `SKILL.md`, then each page beside the guide. */
+const SKILL_FILES = [
+  "skill://draw/SKILL.md",
+  ...readdirSync(DOCS)
+    .filter((name) => name.endsWith(".md"))
+    .sort()
+    .map((name) => `skill://draw/${name}`),
+];
+
 test("initialize names the server, and tools/list gives render and execute", async () => {
   await inScratch(async (dir) => {
     await withServer(dir, async (server) => {
@@ -174,14 +185,15 @@ test("initialize names the server, and tools/list gives render and execute", asy
         ["render", "execute"],
       );
 
-      // Neither only reads, and a program may do anything its user may.
+      // Neither only reads: render may write over or remove the DXF a call names, and a program
+      // may do anything its user may.
       assert.deepEqual(
         tools.result?.tools?.map((tool) => [
           tool.annotations?.readOnlyHint,
           tool.annotations?.destructiveHint,
         ]),
         [
-          [false, false],
+          [false, true],
           [false, true],
         ],
       );
@@ -278,7 +290,7 @@ test("the skill draw is served whole, and each of its files is what its manifest
         assert.equal(draw?.uri, "skill://draw/SKILL.md");
         assert.deepEqual(
           draw?.resources.map((r) => r.uri),
-          ["skill://draw/SKILL.md", "skill://draw/references/GUIDE.md"],
+          SKILL_FILES,
         );
 
         const texts = new Map<string, string>();
@@ -300,12 +312,12 @@ test("the skill draw is served whole, and each of its files is what its manifest
           Object.fromEntries(head.split("\n").map((line) => line.split(/: (.*)/s).slice(0, 2))),
         );
         assert.equal(draw?.frontmatter.name, "draw");
-        // A file the skill sends its reader to is one the manifest has.
-        assert.match(skill, /`references\/GUIDE\.md`/);
-        assert.equal(
-          texts.get("skill://draw/references/GUIDE.md"),
-          readFileSync(fileURLToPath(new URL("../../docs/guide.md", import.meta.url)), "utf8"),
-        );
+        // The skill is the guide, and every page the guide links to is a file of the skill.
+        assert.ok(skill.endsWith(readFileSync(new URL("guide.md", DOCS), "utf8")));
+
+        for (const [, page] of skill.matchAll(/\]\(([\w-]+\.md)(#[\w-]*)?\)/g)) {
+          assert.ok(texts.has(`skill://draw/${page}`), `The skill links to ${page}`);
+        }
 
         const got = await server.ask("skills/get", { uri: "skill://draw/SKILL.md", ...STATELESS });
         assert.deepEqual(got.result?.skill, draw);
@@ -328,7 +340,7 @@ test("after initialize, the skill's files are resources an older client can read
       const listed = await server.ask("resources/list");
       assert.deepEqual(
         listed.result?.resources?.map((r) => r.uri),
-        ["skill://draw/SKILL.md", "skill://draw/references/GUIDE.md"],
+        SKILL_FILES,
       );
       // An older client gets the result it knows, with nothing of 2026-07-28 added.
       assert.equal(listed.result?.resultType, undefined);
@@ -380,6 +392,49 @@ test("render answers with a brief and draws only the PNGs it attaches", async ()
         readdirSync(join(dir, "out")).filter((f) => f.endsWith(".png")),
         [],
       );
+    });
+  });
+});
+
+test("render writes the DXF dxf names, as toDXF writes it", async () => {
+  await inScratch(async (dir) => {
+    writeFileSync(join(dir, "sheet.ts"), SHEET);
+
+    await withServer(dir, async (server) => {
+      const made = textOf(
+        await call(server, "render", { file: "sheet.ts", images: 0, dxf: "sheet.dxf" }),
+      );
+
+      assert.equal(made.dxf, "sheet.dxf");
+      assert.match(readFileSync(join(dir, "sheet.dxf"), "utf8"), /^0\r?\nSECTION/);
+    });
+  });
+});
+
+test("render of an edit file whose build fails is the tool's error, and leaves the dxf as it was", async () => {
+  await inScratch(async (dir) => {
+    const d = createDrawing({ units: "ft" });
+    d.layer("WALLS", { color: 3 }, () => d.line([0, 0], [10, 0]));
+    const bytes = new TextEncoder().encode(toDXF(d.build()));
+    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+
+    writeFileSync(
+      join(dir, "rev-1.edit.ts"),
+      `import { editDrawing } from "tsdraft";\nexport default editDrawing({ file: "./plan.dxf", sha256: "${sha}", name: "rev-1" }, () => {\n  throw new Error("mid-edit");\n});\n`,
+    );
+
+    await withServer(dir, async (server) => {
+      const reply = await server.ask("tools/call", {
+        name: "render",
+        arguments: { file: "rev-1.edit.ts", images: 0, dxf: "plan.dxf" },
+      });
+
+      assert.equal(reply.result?.isError, true);
+      const made = textOf(reply.result?.content ?? []);
+      assert.equal(made.ok, false);
+      assert.match(String(made.dxfError), /The build failed/);
+      assert.deepEqual(readFileSync(join(dir, "plan.dxf")), Buffer.from(bytes));
     });
   });
 });
@@ -453,6 +508,7 @@ test("render refuses input it cannot use as the tool's own error", async () => {
         [{ file: "a.ts", pdf: true, view: [0, 0, 1, 1] }, /pdf plots whole sheets/],
         [{ file: "a.ts", images: 9 }, /images must be/],
         [{ file: "a.ts", timeout: 600_001 }, /timeout is at most/],
+        [{ file: "a.ts", dxf: "" }, /dxf is the path/],
       ] as const) {
         const reply = await server.ask("tools/call", { name: "render", arguments: args });
         assert.equal(reply.result?.isError, true, JSON.stringify(args));
@@ -1103,5 +1159,40 @@ test("a program's log keeps its end, however much it printed", async () => {
       assert.equal(answer.value, 1);
       assert.match(String(answer.logs), /THE END\n$/);
     });
+  });
+});
+
+test("a warning to a closed stderr never ends the server after it has answered", async () => {
+  await inScratch(async (dir) => {
+    // Without the optional PNG renderer, a render warns on stderr.
+    const without = fileURLToPath(new URL("fixtures/without-renderer.cjs", import.meta.url));
+    const sheet = fileURLToPath(new URL("../../examples/site-plan.ts", import.meta.url));
+
+    const child = spawn(process.execPath, ["--require", without, cli, "mcp"], {
+      cwd: dir,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+
+    child.stderr.destroy();
+
+    const write = (message: JsonObject) =>
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+
+    const answers: Reply[] = [];
+
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      // SAFETY: every line the server writes is JSON-RPC.
+      const reply = JSON.parse(line) as Reply;
+      answers.push(reply);
+
+      if (reply.id === 2) child.stdin.end();
+    });
+
+    write({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
+    write({ method: "notifications/initialized" });
+    write({ id: 2, method: "tools/call", params: { name: "render", arguments: { file: sheet } } });
+    const status = await new Promise((done) => child.once("close", done));
+    assert.equal(status, 0);
+    assert.ok(answers.some((reply) => reply.id === 2 && reply.result?.content?.length));
   });
 });

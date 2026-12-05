@@ -10,8 +10,9 @@ and adds a row to a schedule: `e.erase(...handles)`, `e.move(handles, transform)
 `e.change(handle, changes)`,
 `e.layer(name, changes)`, `e.viewport(handle, changes)`, `e.stretch(handles, { window, by })`,
 `e.vertices(handle, { points, bulges })`, `e.model(draw)`, `e.layout(name, draw)`,
-`e.row(schedule, row)`, and a revision's clouds, delta and row: `e.revision(record)`,
-`e.cloud(around, options)` and `e.delta(at, options)`. Later versions build on this footing.
+`e.row(schedule, row)`, a new path for an xref, `e.xref(name, { path })`, and a revision's clouds,
+delta and row: `e.revision(record)`, `e.cloud(around, options)` and `e.delta(at, options)`. Later
+versions build on this footing.
 
 ## The edit file
 
@@ -34,6 +35,9 @@ export default editDrawing({
 - `sheets` names the sheets that show a model file through an xref, by their paths from the edit
   file. `units` gives the units of a file whose `$INSUNITS` is 0, and `standard` the standard that
   judges what an edit adds.
+- `ratio` is the scale model space plots at, as `fromPaper` takes it, from 0.01 to 1,000,000: 240
+  for a sheet at 1" = 20'. With it, the render holds the text and leaders the edit adds or moves 1/32 in on paper
+  clear of the file's and its own, as [Text](text.md#clear-on-paper-under-a-plot-scale) says.
 
 A second argument, `(e, read) => { ... }`, states the edit. `read` is the file's read with
 geometry, read only when the function first uses it. The function may run more than once, such as
@@ -315,10 +319,56 @@ and every format its text does not replace.
   or a single-line attribute, `from` is found in the value as held, `%%` codes as written, once
   and only once. In paragraph text, and an attribute of paragraph text, `from` is found in the
   characters as the paragraph reads, codes left out and each `\P` a line's end, once and only
-  once. `to` takes the format in force at the first character it replaces, written with `\`, `{`
-  and `}` escaped and each line's end as `\P`. A group or a stack inside the replaced part goes
-  with it, and a code that would change the characters after it is refused. A whole value of
-  paragraph text is refused where `parseParagraph` does not lay it out.
+  once. A line feed the file stores as itself is a line's end there too. `to` takes the format in
+  force at the first character it replaces, written with `\`, `{` and `}` escaped and each line's
+  end as `\P`. A group or a stack inside the replaced part goes with it, and a code that would
+  change the characters after it is refused, and so is a column break, `\N`. A whole value of
+  paragraph text is refused where `parseParagraph` does not lay it out, but for a `\p` code it
+  keeps, below.
+- A whole value of paragraph text may keep a `\p` code that `parseParagraph` refuses, such as the
+  `\pxi-3,l3,q*;` of a firm's bulleted notes, where the text it replaces holds the same code,
+  character for character, in the paragraph of the same number, counted by `\P`, `\N` and stored
+  line feeds. A code of more than 256 characters between `\p` and its `;` is not kept. The picture
+  lays out what it reads of the code before the part it does not know, so `lintEdit` gives one
+  `edit-paragraph-code` warning for the statement. It names up to four codes, each cut to its
+  first 64 characters, and counts the rest. The copy keeps each code as given. Elsewhere, or in a
+  text that holds none, the code is refused as in a new text, and the refusal says when the text
+  holds it in another paragraph.
+- A bare line feed (U+000A), which a file can store in paragraph text in place of `\P`, reads as a
+  line's end there, as the paragraph draws it, and as nothing in a stack's parts. The other control
+  characters from U+0000 to U+001F but a tab, and U+007F, read as nothing in paragraph text, so a
+  carriage return before a line feed leaves one line's end. A single-line text keeps each of them
+  in the place the file gives it. A replacement keeps each where it is, and one that would remove
+  one is refused, in a single-line text too, so replace the characters on each side of it:
+  `{ replace: ["NOTE\nSECOND", "NOTE SECOND"] }` is refused where the line's end is a stored line
+  feed, and taken where it is `\P`. A whole new value is written as given, and replaces them with
+  the rest of the value. A replacement is checked as it will be written, its line's ends as `\P`,
+  and one that would cut a pair of surrogates in two is refused. A whole value holds no character
+  from U+0000 to U+001F but a tab, and no U+007F, and the refusal names the character by its code
+  point. A form feed,
+  U+000C, is most often a `\f` typed in a string that does not escape it: write `\\f` there.
+- A whole value of paragraph text may keep a `\f` or `\F` code whose font is not one of `FONTS`
+  when the file already holds that code as it is written: the same letter, the same name and the
+  same options, such as `|b0|i0|c0|p34`, character for character. That is what an edit of a firm's
+  text needs: take the value as the file holds it, change the words, and keep the codes. A text
+  style's font authorizes no code: for a font only a style names, write the text in that style
+  with no font code. Nothing else is taken: no name in another case, with or without a folder or
+  an extension, or by another name of the same font, and never a code with no name, such as
+  `\f;`. A name of `FONTS` keeps its rules. The refusal says what may be kept, and, where it
+  applies, that the file holds the name with other options or under the other letter, that a text
+  style of the file sets that font, so a text in that style needs no font code, that the name is
+  longer than the 255 characters the scan keeps, or that the scan stopped at its limit before it
+  read every text. The copy keeps the code as given, and `lintEdit` gives one
+  `edit-font` warning for the statement, naming each font and the font of `FONTS` that stands in
+  for it in the pictures: for a `\f` code the font nearest it, and for a `\F` code an SHX font,
+  the one around it when that is one, else `simplex.shx`. The stand-in decides only how the text
+  is drawn and measured, never what is refused. A new drawing takes only the fonts of `FONTS`.
+- The codes the file holds are those the paragraph parser finds in what the read keeps: the
+  paragraph texts, attributes, multileader notes, table cells and dimension texts of model space,
+  the layouts and the blocks, but not a stack's parts, where `\F` is two characters. A code held
+  only outside an edit's `only`, or past a read's limit, is not one the file is known to hold. The
+  scan reads texts of 256 characters or more up to 64 Mi characters in all, and one that many
+  places share once.
 - A text that shows a field takes a whole value only: the field goes with its objects, and the
   text holds the value, as a CAD program's conversion of a field to text leaves it. A replacement
   in one is refused, since the field writes its own value back over it.
@@ -326,12 +376,45 @@ and every format its text does not replace.
   Both keep the text's point and its attachment. Paragraph text of one column takes the width as
   its own and its column's; one of two or more columns, or one whose text the new width would
   flow into a second column, is refused. An aligned text's height its two points set.
+- Paragraph text whose columns the file gives one height, `{ height }` in the read, may take a
+  replacement of its text alone whose replaced part holds no column break, `\N`, though the text
+  holds one: the replacement keeps each break, and the copy keeps the count of columns the file
+  holds. It is refused when the text then takes more columns than it took before, laid out as the
+  picture lays it out, and the refusal says how many it took and would take; one that leaves fewer
+  is taken, and the count the file holds stays as it was. It is refused too where either layout
+  reaches 1000 columns, the most the layout lays out, since the columns cannot then be judged. Any
+  other change of one dynamic column of a height of its own whose text after the change holds a
+  column break is refused: a whole value, a width or a height, a replacement with either, and a
+  replacement where the file gives the columns as a list of one height. A whole value that holds
+  no break is judged as before, by the height of its column, and columns of a count or of two or
+  more heights are as before.
 - A justified single-line text whose value or height changes starts where the widths of its
   font's characters put it, and an aligned or a fitted one takes the height or the width factor
-  that keeps it between its points. Where the widths do not give it exactly, such as a value with
-  `%%` codes or a TrueType text justified Middle, a DXF keeps the start it holds, which a CAD
-  program works out again when it reads the file, and a DWG, which stores the start a CAD
-  program draws from, refuses the change.
+  that keeps it between its points. tsdraft works these out from the widths of the font of `FONTS`
+  the style names, by its family or else its file. A font outside `FONTS`, such as a firm's SHX
+  font or another TrueType family, a TrueType text justified Middle, which sits by its ink, a
+  centered or right-justified value that starts or ends with a space, a value with `%%` codes or a
+  character the widths do not cover, and a text drawn backward or upside down give none.
+- A DXF stores the start too. Where tsdraft works it out, a change writes it; elsewhere the change
+  leaves the start the file stores, which a CAD program works out again when it reads the file. A
+  DWG stores the start, and the size of an aligned or a fitted text, and the leading CAD app draws
+  the text by what it stores, so `lintEdit` refuses such a change with `edit-change` where the
+  read's `fileFormat`, or the `format` the writer gives it, is `dwg`, whatever the edit calls the
+  file. The message names the text's style and font, what changed and why. To change such a text,
+  erase it and add a text justified left in its place, which the app draws from the point the edit
+  gives: a style of the file whose font tsdraft does not measure takes a text justified left. An
+  attribute is erased only with its insert, so an edit cannot change such an attribute of a DWG.
+- A DWG holds at most 65,534 characters in a text, `MOST_STORED_TEXT`, counted as it stores them:
+  a backslash that starts `\M+`, a digit from 1 to 5 and four hexadecimal digits takes eight, as
+  `storedLength` counts. `lintEdit` refuses a change of a DWG that stores a longer value: a new
+  value of a text, note or attribute, and any value the edit gives paragraph text or an attribute
+  of paragraph text, changed or not, which the copy stores again.
+- `lintEdit` gives these refusals of the writer of a DWG, for a justified text's start and size and
+  for the length of a value the edit gives, in the writer's words. The writer can still refuse a
+  change after `lintEdit` passes it. A text seen from below is one case: one whose extrusion points
+  down and whose backward flag turns it back, so that the read gives it as neither, when the change
+  moves its start or changes its width factor. tsdraft holds no rule for where such a text starts,
+  so the writer refuses the change.
 - `boxHeight: 0` fits a multileader's note box to its text. A file can store a box taller than
   its note, and the leading CAD app sizes the note's mask by that height, so the mask can hide what
   lies below. 0 is what the app writes for a new note that does not wrap, and the only height set.
@@ -380,6 +463,141 @@ nowhere or more than once, a layer, linetype or attribute tag the file lacks, a 
 entity of a block the file inserts more than once, and a viewport re-aimed out of what the read
 with `only` keeps. A change on a locked layer is made with the warning `edit-locked-layer`, and
 one of a block inserted once with `edit-block-definition`.
+
+## A new path for an xref
+
+```ts
+export default editDrawing(
+  { file: "./2_Sheets/A-101.dwg", sha256: "9c1f…", name: "repath" },
+  (e) => {
+    // The sheet's model was moved into a folder of its own.
+    e.xref("FLOOR PLAN", { path: "../1_Model/FLOOR PLAN.dwg" });
+  },
+);
+```
+
+`e.xref(name, { path })` gives the xref the file holds under the block name `name`, found as CAD
+programs find a block's name, a new path, written as given: a firm's files hold relative and
+absolute paths, with either slash, and the edit keeps that choice the firm's. A relative path is
+read from the folder of the file the edit changes, as CAD programs read it, not from the edit
+file's. `read.xrefs` lists each xref with the path it holds. Nothing else of the xref changes: its
+inserts, the host's overrides of its layers, its clip, and whether it is attached or overlaid stay
+as they are. A DXF holds the path in the group 1 of the xref's `BLOCK`, a DWG in the xref's block
+record, and the copy changes that alone. Where every `e.xref` of an edit names the path its xref
+already holds, the copy is the source, byte for byte.
+
+A new path is an edit of its own. An edit that holds `e.xref` holds only `e.xref`: no erase, move,
+copy, change, layer's or viewport's change, addition, row or revision. Put the new paths in an edit
+of their own and the other changes in another. The copy of such an edit differs from the source in
+those paths alone, and `before-after` holds it to that. A DXF's copy must be the source's bytes,
+the whole file, with the value of the group 1 of each named xref's one `BLOCK` made the edit's path,
+and no other byte changed, line endings and anything after `EOF` included. In a DWG each named
+xref's block record must be the source's with only its path changed, byte for byte, and every other
+record of the drawing the source's. The file around those records is written anew, as for any edit
+of a DWG: the sections that name the program that last saved the file are left out, and the
+records are laid out afresh.
+
+A DWG may also hold a list of the files it depends on. The copy keeps that list as the file holds
+it, so the list still names the old path. CAD programs load the xref from the path its block
+holds.
+
+An edit that gives an xref a new path names no `sheets`, and `lintEdit` refuses one that does
+with `edit-xref`. The new path is checked in the file's bytes, as above, and tsdraft draws no
+picture for the edit: `tsdraft write`'s changed sheets' check draws nothing for it and passes, and
+the preview, `render` and `dev`, draws the file as it is, without the new path. Each gives the
+warning `edit-xref`, which says so. To look at the new path, render the written copy as any file.
+A relative path is read from the copy's folder, so write the copy where its path finds the file,
+with `--in-place` or an `--out` folder beside the source's folder, and render it there.
+
+An edit file changes one file, so a job that repaths many sheets writes one edit file for each, each
+with its sheet's `sha256`: the SHA-256 of the file's bytes, from `sha256sum`, or from `edit.read`
+in `render`'s JSON, which gives the hash of the file as it is. `tsdraft write` takes them together
+as one job, every edit file named on its command line. With ten edit files in the job's folder,
+beside `1_Model` and `2_Sheets`, each named for its sheet, as `A-101.repath.edit.ts`:
+
+```sh
+tsdraft write A-101.repath.edit.ts A-102.repath.edit.ts … A-110.repath.edit.ts --out 2_Sheets-repathed
+tsdraft render 2_Sheets-repathed/A-101.dwg
+```
+
+`*.repath.edit.ts` names them all from a shell that expands the pattern. The copies go to
+`2_Sheets-repathed`, beside `2_Sheets`, so from a copy `../1_Model/FLOOR PLAN.dwg` finds the model
+as it does from the sheet, and the render draws it. With `--in-place` the sheets themselves are
+written. Each edit of such a job stands alone, as no edit's result depends on another's: one that
+is refused or fails a check does not stop the others. `--in-place` still writes every file of its
+job or none.
+
+A job that gives an xref a new path holds only such edits. Where one edit of a job gives a new
+path and another makes any other change, `write` writes neither, and each says, with `edit-xref`,
+to put the new paths in a job of their own. An edit refused before it is built, for a changed
+SHA-256 or a file that does not read, is not written and does not count. The edit can find the
+xrefs from the read:
+
+```ts
+export default editDrawing(
+  { file: "./2_Sheets/A-102.dwg", sha256: "4b7e…", name: "repath" },
+  (e, read) => {
+    for (const x of read.xrefs) {
+      // A name with `|` is nested in another xref, whose file holds its path.
+      if (x.name.includes("|")) continue;
+      const path = x.path.replaceAll("\\", "/");
+      const name = path.split("/").pop()!;
+      if (path.startsWith("../MODEL/")) e.xref(x.name, { path: `../1_Model/${name}` });
+    }
+  },
+);
+```
+
+`lintEdit` refuses, with `edit-xref`:
+
+- any statement beside `e.xref`, any addition or revision, and an edit named as an earlier edit
+  whose additions the file holds, which it would replace;
+- any sheet the edit names in `sheets`;
+- a name the file holds as no xref, a block's among them, and a name the file holds twice;
+- an xref nested in another, `BASE|SITE`, whose path is held by the file that attaches it: edit
+  that file;
+- an xref whose block record another xref or block of the file has too, since the edit could not
+  tell their records apart; one for which the file holds no path, since an edit replaces a path
+  and adds none; and one whose `BLOCK` holds two paths, since the edit could not tell which one CAD
+  programs load;
+- an empty path, with which the leading CAD app looks for a DWG named as the xref is;
+- a path that does not end in `.dwg`: the leading CAD app loads only a DWG as an xref, and its own
+  change of a path adds `.dwg` to a path that does not end in it;
+- a path that holds `* ? < > | "`, or `:` anywhere but after a drive's letter, which CAD programs
+  find no file by;
+- a path that holds a backslash before `M+`, a digit from 1 to 5 and four hex digits, which the
+  leading CAD app reads as one character once it saves the file;
+- a path that holds a character `lint` refuses in a text: one from U+0000 to U+001F or U+007F,
+  half of a surrogate pair, a character above U+FFFF or one of U+E800 to U+E8FF;
+- a path that starts or ends with a space. The leading CAD app loads such a path, but the edit
+  writes none, as the space is most likely a slip.
+
+A path longer than 32,000 characters, past which the leading CAD app finds no file once the folder
+of the drawing is added, is no edit at all: `e.xref` throws an `EditError` for it, and `lintEdit`
+refuses an `Edit` that holds one with `edit-malformed`. Two statements for one xref are refused
+with `edit-twice`. `lintEdit` does not refuse an absolute path, as `lint` does for a drawing
+tsdraft writes: a firm's own file is the firm's to point where it likes. Nor does it refuse a
+relative path that leads out of the project, such as `../../other job/plan.dwg`, as a file's own
+path may.
+
+`editedRead` gives the read with the new path. `tsdraft write` looks for the file a new path names
+as the pictures look for the file of any path a file holds:
+
+- a relative path, from the folder of the file that holds it, wherever it leads;
+- then, as CAD programs look next, a file of the path's file name in that folder;
+- an absolute path, from `/` or `\`, a path with a drive, `C:\Jobs\plan.dwg` or `C:plan.dwg`, and
+  a network path, `\\server\jobs\plan.dwg`, by that file name in that folder alone, since such a
+  path names a place on another machine.
+
+A path that finds no file is one of `warnings` in `write`'s JSON, not a refusal: a firm may give a
+sheet the path of a model it has not copied in yet. Until the file is there, CAD programs draw the
+xref's path at each insert in its place. A path that finds the file itself, through a link too, is
+a warning as well.
+
+In a picture, one xref name draws one file, the names compared without regard to case. So where
+the files a picture reads attach one name to two different files, the picture draws one of them
+for both. Names scoped to the file that attaches them, so that such a tree draws each file, are
+planned.
 
 ## Additions
 
@@ -467,6 +685,95 @@ a justified text in the file's `Standard` when its font is not the one tsdraft m
 `Standard` in, an id used twice across the spaces, a definition of a name the file holds other than
 the file's, and an image or an underlay, which an edit does not add yet. It warns of an addition on a layer that is off, frozen, set not to plot, `Defpoints`
 or `0`, or that a viewport of the file freezes.
+
+### Callouts placed clear
+
+On a crowded sheet, let tsdraft place an edit's notes. `drawCallouts(d, read, callouts)` finds a
+clear place for each callout in model space, at the edit's `ratio`, and draws it on `d`'s current
+layer as one multileader. `read` is the file read with `geometry`, as the edit's function gets it:
+
+```ts
+export default editDrawing(
+  { file: "../1_Model/FLOOR PLAN.dxf", sha256: "9c1f…", name: "e-2", ratio: 48 },
+  (e, read) =>
+    e.model((d) =>
+      d.layer("E-ANNO", () => {
+        const placed = drawCallouts(d, read, [
+          { id: "gfci", text: "GFCI RECEPTACLE 20A", to: [312, 96], style: "NOTES" },
+          {
+            id: "run",
+            text: '3/4" EMT TO PANEL A',
+            along: [
+              [300, 40],
+              [420, 40],
+            ],
+            style: "NOTES",
+            maxLines: 2,
+          },
+        ]);
+        // Each is { placed: true, text, leader, lengthInches } or { placed: false, code, reason }.
+      }),
+    ),
+);
+```
+
+Clear is what the render warns by under the edit's `ratio`: each note 1/32 in on paper from every
+text, symbol and line of the file and of what `d` has drawn, read as the file will hold it, and
+from every leader; each leader 1/32 in from every text but its note; and no two leaders crossing
+past 1/64 in from their ends. The search reads the sheet through those checks, keeps a margin of a
+quarter of the gap, and holds what it places to the checks before it returns, so a callout it
+places draws none of those warnings.
+
+A callout gives an `id`, its `text`, a line or a list of lines, and a leader `style`, named as
+`d.leader` names it: the file's, the edit's, or a standard's id; and either the point its tip
+touches, `to`, or a path it may touch anywhere along, `along`, as a wall, a pipe or a property
+line, tried from the middle out. It may give the note's `textStyle`, `textHeight` and `width` and
+the leader's `arrowSize`, `landing` and `gap`, in drawing units as `d.leader` takes them; the `side`
+it prefers; `reachInches`, the longest leader on paper, from its tip through a bend to the far end
+of its landing, from 1/16 to 12 in and 4 1/2 in by default; and `maxLines`, how many lines a note of
+one line may be broken into between words, 1 by default and at most 4. Under a standard it may
+give the `view` and the `role` `d.leader` takes, and the placed leader's options keep them, so they
+suit the builder the callout suits. `lengthInches` is a placed leader's length, measured the same
+way.
+
+The landing may start on a lattice 1/8 in apart on paper, finer for a short reach, and 1/4 in apart
+past 1 1/2 in from the tip. A leader is straight, or else bent once, and its note is level, on the
+side away from its tip. The cheapest clear straight leader wins; a bent one is taken only where no
+straight one is clear. Its cost is the leader's length, with 1/4 in more for a bend or for each
+line the note is broken into, and 1/2 in for the side not preferred. Callouts are
+placed greedily, one at a time: those at a point before those along a path, and the most crowded
+first. One that finds no place goes first and all are placed again, up to four times, and then it
+tries to swap with one of the six placed nearest it. One that still finds no room with its style's
+landing, and gave no `landing` of its own, tries a landing of 1/16 in on paper, or half its style's,
+at 1/8 in more, and then none, at 1/4 in more; the placed leader's `landing` says which. Each note
+and landing is measured, and each placement checked, as an edit writes the multileader and the
+render reads it again, in the file's own text styles. A curved leader style of the edit or the
+standard is refused, since the search does not measure the curve; one only the file holds is not
+detected, and is placed as if straight. The same input gives the same places, and
+the work is bounded, with no callout taking more than its share: about 15 callouts over a sheet of
+400 entities take a few tenths of a second.
+
+A callout that is not placed is not drawn, and says why, by `code`:
+
+- `bad-input`: its fields are of the wrong shape, or `d.leader` would refuse them, with its message;
+- `tip-on-text`: its tip, or every point tried along its path, is within 5/128 in on paper of a
+  text: the gap and the margin;
+- `no-room`: no clear place within its reach;
+- `work-limit`: the search, or the checks, reached their limit of work;
+- `warned`: placed, but the checks still warned of it.
+
+`drawCallouts` takes `ratio` from the edit, and throws for another, for no ratio at all, and in
+`e.layout`. A sheet that shows an xref is placed against the xref's read, given as `xrefs`, as
+`inspectReadText` takes them; both throw for an xref model space inserts with no read given, which
+would place against nothing there. An xref attached inside another needs its read given under its
+host's, `{ CHILD: { read, xrefs: { SUB: read } } }`, or the notes are placed against nothing there. `placeCallouts(read, callouts, { ratio, drawing, standard })`
+gives the places alone:
+`drawing` is what the notes keep clear of besides the file and what defines the styles they name,
+as `d.build()` gives it, and `standard` the edit's standard; draw each with
+`d.leader(p.text, p.leader)`. Both throw for a read without geometry, which would place against an
+empty sheet, and for more than 1,000 callouts. What the edit erases, moves or changes is not seen:
+the file is held as it stands. Finding a standard's leader style defines it in `d`, as drawing a
+leader in it would.
 
 ## A row added to a schedule
 
@@ -684,13 +991,24 @@ leaves it, each against the source as it was, so a defect the firm's file alread
 a new one. The fifth, the changed sheets, draws the job's sheets with every copy in place, so
 `tsdraft write` runs it once every copy of the job is made:
 
-| Check          | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read-back`    | The written file reads, with no more of `unread.malformed` than the source                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `structure`    | The structure check finds no defect the source does not hold. `own` counts the source's                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `before-after` | Every record the edit does not reach is the source's, byte for byte, in its place. A record is gone only where the edit erases it or what owns it, and changes only where the edit moves it or what owns it, takes references to what it erases out of it, or gains references to what it adds. A new record takes a handle from the source's `$HANDSEED` on, and the header changes in its seed alone. The written file reads as `editedRead` says, to nine digits, and counts no more objects of a kind the reader does not read than the source and the new records hold. The copy is read with the blocks the edit adds, `addedBlocks`, kept apart (`ReadOptions.blocks`), so a file read in part reads them whole; one still past its limit is held to the edit's count of entities and listed in `notCompared` |
-| `lint`         | `lintEdit`'s errors, those of the additions among them                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `sheets`       | Each layout of the file, and of each sheet the edit names, whose picture the copies change, drawn as it plots with every copy of the job that passed the other checks in place of its source, as a PNG and a PDF, listed in `sheets`. A sheet it cannot draw fails it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Check          | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read-back`    | The written file reads, with no more of `unread.malformed` than the source                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `structure`    | The structure check finds no defect the source does not hold. `own` counts the source's                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `before-after` | Every record the edit does not reach is the source's, byte for byte, in its place. A record is gone only where the edit erases it or what owns it, and changes only where the edit moves it or what owns it, takes references to what it erases out of it, or gains references to what it adds. An edit that gives an xref a new path holds nothing else, and no other rule applies to it: a DXF's copy is the source's bytes, the whole file, with the value of the group 1 of each named xref's one `BLOCK` made the edit's path and no other byte changed; in a DWG each named xref's block record is the source's with only its path changed, byte for byte, and every other record is the source's. A new record takes a handle from the source's `$HANDSEED` on, and the header changes in its seed alone. The written file reads as `editedRead` says, to nine digits, and counts no more objects of a kind the reader does not read than the source and the new records hold. The copy is read with the blocks the edit adds, `addedBlocks`, kept apart (`ReadOptions.blocks`), so a file read in part reads them whole; one still past its limit is held to the edit's count of entities and listed in `notCompared` |
+| `lint`         | `lintEdit`'s errors, those of the additions among them                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `sheets`       | Each layout of the file, and of each sheet the edit names, whose picture the copies change, drawn as it plots with every copy of the job that passed the other checks in place of its source, as a PNG and a PDF, listed in `sheets`. A sheet it cannot draw fails it. For an edit that gives an xref a new path it draws nothing and passes, and the edit gives the warning `edit-xref`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+
+A file that does not read whole, where a read counts entities past its limit of items, is edited
+with the edit's `only`: `{ areas }` of model space around what the edit works on, or `{ layouts }`
+by name. A read keeps each entity that fits what is left of its limit, in the order of the file, so
+an edit that changes what an entity costs, such as a text made shorter or longer, an erasure or an
+addition, changes which entities the read of the copy keeps, and the two reads can differ though
+the copy is right. `before-after` fails a copy whose reads differ, names the first difference, and
+where either read counts past its limit, adds this as a possible cause and says to read with
+`only`. `only` settles a difference in model space or a layout. Where the difference is in a
+block's entities, the file's blocks are past their limit, and `only` does not change that: it
+reads the blocks whole, and they spend `BLOCK_ITEMS` as they would without it.
 
 `dxfStructure(bytes)` is the structure check of a DXF, as the leading CAD app's `AUDIT` would find a
 fault: every handle once and below `$HANDSEED`, every owner and pointer, groups 330 to 369, 390 to
@@ -703,15 +1021,21 @@ defect, `unreadable`.
 ## `tsdraft write`
 
 `tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>]` makes the edited copy of
-each file the edit files name, as one job, and prints the job as JSON. For each edit file:
+each file the edit files name, as one job, and prints the job as JSON. `tsdraft render <edit file>
+--dxf <path>` runs the same job for an edit file of a DXF, once its build has no error, and puts the
+copy at the path, listed in the record of the path's folder: [`--dxf`](command.md#commands) says
+how. For each edit file:
 
 1. It loads the edit file and finds the file it names.
 2. It looks for a lock beside the file: one named as it with `.dwl` or `.dwl2` for its extension,
    in any case. A lock is a warning, since a copy writes nothing of the firm's.
 3. It checks the file's SHA-256 against the edit's. Another is refused: the file changed after
    the edit was planned.
-4. It reads the file and makes the edit. An edit `lintEdit` gives an error for is refused, and
-   its JSON gives each error with the call of its statement in `diagnostics`.
+4. It reads the file and makes the edit. An edit `lintEdit` gives an error for is refused. The
+   file's `diagnostics` gives what `lintEdit` gives, errors first, each with the call of its
+   statement: the errors of a refused edit, and the warnings of any edit, such as `edit-font`,
+   which says the pictures draw a text in another font than the copy names. A warning refuses
+   nothing and does not change the exit code.
 5. It makes the copy and runs the first four checks of every job on what it made, in a
    process of its own, under the limits below.
 6. It writes the copy to a temporary file in the folder it goes to and checks that the bytes on
@@ -728,7 +1052,10 @@ each file the edit files name, as one job, and prints the job as JSON. For each 
    is, with its `file`, `layout`, `png` and `pdf`. A layout the copies cannot draw fails the check,
    and so does a sheet an edit names that attaches no xref found as its file, and a copy that holds
    more of model space where a sheet shows it than a read keeps, whose pictures could miss the
-   edit.
+   edit. An edit that gives an xref a new path is checked in its bytes alone: this check draws
+   nothing for it and passes, and its `diagnostics` give the warning `edit-xref`. Where one edit of
+   the job gives a new path and another makes any other change, neither is written
+   ([A new path for an xref](#a-new-path-for-an-xref)).
 8. It renames each copy that passed all five to the source's path from the job's root, under
    `--out`, `out/` beside the edit files by default. The root is `--root`, or else the deepest
    folder that holds every source of the job and every sheet the edits name, so an edited sheet's

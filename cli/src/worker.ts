@@ -20,6 +20,7 @@ import type {
   CallSite,
   Diagnostic,
   DimensionPicture,
+  DimensionWarning,
   DimensionStyle,
   Drawing,
   DrawingRead,
@@ -30,6 +31,7 @@ import type {
   IntentWarning,
   Layout,
   PaperInfo,
+  PaperScale,
   PaperUnit,
   Point,
   ReadEntity,
@@ -39,6 +41,9 @@ import type {
   Viewport,
   ViewportView,
   Xref,
+  XrefDrawings,
+  UnderlayPageSizes,
+  XrefReads as GivenXrefReads,
 } from "tsdraft";
 import type {
   BlockSummary,
@@ -54,11 +59,12 @@ import type {
   StandardSummary,
   XrefSummary,
 } from "./state.ts";
-import { framed } from "./framed.ts";
+import { fitted, framed } from "./framed.ts";
 import { LEFT_OUT, without } from "./omit.ts";
 import { fileVersion } from "./version.ts";
 import { isFunction, isNumber, isObject, isString } from "./guards.ts";
 import { formatSteps, librarySteps, stripSteps, type Library as OwnLibrary } from "./warmup.ts";
+import { realPath, XREF_NOT_DRAWN, xrefFile } from "./xref-file.ts";
 
 export interface BuildRequest {
   readonly type: "build";
@@ -79,6 +85,34 @@ export interface BuildRequest {
     | undefined;
   /** Writes the drawing of a drawing file as `toJSON` gives it, in `drawingJson`. */
   readonly drawingJson?: boolean;
+  /** Writes the drawing of a drawing file as `toDXF` gives it, in `dxf`. */
+  readonly dxf?: boolean;
+  /** The width in pixels its PNGs are drawn at, which `picture-far-from-origin` judges by. */
+  readonly width?: number;
+  /** Gives the call that drew each entity and viewport, in `calls`, as `tsdraft dev` asks. */
+  readonly calls?: boolean;
+}
+
+/**
+ * Where in the drawing's code each entity and viewport was drawn, as `file:line:column`, the file
+ * relative to the project when inside it, or `null` where the builder recorded none. Indexes are
+ * those of the drawing's lists, the same in its pictures' `data-entity` and `data-viewport`.
+ */
+export interface CallTable {
+  readonly entities: readonly (string | null)[];
+  /** Each layout, by its index in `drawing.layouts`. */
+  readonly layouts: readonly {
+    readonly name: string;
+    readonly entities: readonly (string | null)[];
+    readonly viewports: readonly (string | null)[];
+    /**
+     * When the sheet's picture leaves a viewport out, the index in `viewports` of each one it
+     * draws, by its `data-viewport`.
+     */
+    readonly drawnViewports?: readonly number[];
+  }[];
+  /** Each sheet's picture, by its name, with the index in `layouts` of the layout it draws. */
+  readonly sheets: readonly { readonly name: string; readonly layout: number }[];
 }
 
 /** What the build of an edit file gives: its edit, as data, and the file it names. */
@@ -102,6 +136,7 @@ export interface PreviewRequest {
   readonly plan: EditPlan;
   readonly drawNoPlot?: boolean;
   readonly view?: BuildRequest["view"];
+  readonly width?: number;
   /** Whether to draw the pictures of changes now. Otherwise `ChangesRequest` asks for them. */
   readonly changes?: boolean;
   readonly reader?: string;
@@ -243,6 +278,10 @@ export interface WorkerResult {
    * it is not written.
    */
   readonly drawingJson?: { readonly json: string } | { readonly error: string };
+  /** For a drawing file whose build asked for them, made with a copy of tsdraft that has `callOf`. */
+  readonly calls?: CallTable;
+  /** For a drawing file whose build was asked for it: the drawing's DXF, or why it is not written. */
+  readonly dxf?: { readonly text: string } | { readonly error: string };
 }
 
 /** How long each step of a build took, in milliseconds. */
@@ -250,8 +289,16 @@ interface Timings {
   load?: number;
   lint?: number;
   inspect?: number;
+  dimensions?: number;
   intent?: number;
   svg?: number;
+}
+
+/** The fields of a layout the call table reads, as the drawing gives each. */
+interface LayoutFields {
+  readonly name?: unknown;
+  readonly entities?: unknown;
+  readonly viewports?: unknown;
 }
 
 /** The fields of a value given as a drawing that the worker reads first, as the file gives each. */
@@ -356,6 +403,8 @@ interface PictureOptions extends PictureFiles, ShxFiles {
 interface Library extends OlderShxKey {
   /** The call that made a statement of an edit. A copy of tsdraft from before edits has none. */
   readonly statementCall?: (edit: Edit, index: number) => CallSite | undefined;
+  /** The call that drew an item of a list. A copy of tsdraft from before it has none. */
+  readonly callOf?: (list: readonly object[], index: number) => CallSite | undefined;
   readonly lint: (drawing: Drawing, options?: LintOptions) => Diagnostic[];
   /** A copy of tsdraft from before standards has none, and its `lint` takes no standard. */
   readonly defineStandard?: unknown;
@@ -363,6 +412,7 @@ interface Library extends OlderShxKey {
   /** The drawing as canonical JSON, and the drawing read from it. A copy from before them has neither. */
   readonly toJSON?: (drawing: Drawing) => string;
   readonly fromJSON?: (json: string) => Drawing;
+  readonly toDXF?: (drawing: Drawing) => string;
   /**
    * The key a shape file is found by. A copy of tsdraft from before the SHX names has
    * `OLDER_SHX.key` in its place, and one from before shapes has neither.
@@ -382,6 +432,11 @@ interface Library extends OlderShxKey {
     drawing: Drawing,
     options?: { drawNoPlot?: boolean; xrefs?: GivenXrefs },
   ) => TextWarning[];
+  /** What the dimensions measure. A copy of tsdraft from before it has none. */
+  readonly inspectDimensions?: (
+    drawing: Drawing,
+    options?: { drawNoPlot?: boolean; xrefs?: GivenXrefs },
+  ) => DimensionWarning[];
   /** Where the drawing does not hold to its intent. A copy of tsdraft from before it has none. */
   readonly checkIntent?: (drawing: Drawing, intent: Intent) => IntentWarning[];
   /** What a viewport shows, and the papers. A copy of tsdraft from before layouts has neither. */
@@ -389,6 +444,8 @@ interface Library extends OlderShxKey {
   readonly PAPERS?: Readonly<Record<string, PaperInfo>>;
   /** The fonts a text style may have. A copy of tsdraft from before text styles has none. */
   readonly FONTS?: Readonly<Record<string, { readonly family: string }>>;
+  /** The layout of a name, as `toSVG` finds it. A copy of tsdraft from before it has none. */
+  readonly findLayout?: (drawing: Drawing, name: string) => Layout | undefined;
   /** The block an insert of a name places. A copy of tsdraft from before blocks has none. */
   readonly findBlock?: (drawing: Drawing, name: string) => Block | undefined;
   /** The xref an insert of a name places. A copy of tsdraft from before xrefs has none. */
@@ -755,7 +812,18 @@ process.on(
   },
 );
 
-process.once("disconnect", () => process.exit(0));
+/** Ends this process and, where it leads one, its process group. */
+function endSelf(): void {
+  try {
+    if (process.platform !== "win32") process.kill(-process.pid, "SIGKILL");
+  } catch {
+    // Not a process group of its own: it still ends itself below.
+  }
+
+  process.kill(process.pid, "SIGKILL");
+}
+
+process.once("disconnect", endSelf);
 
 process.send!({ type: "ready", at: now() } satisfies WorkerMessage);
 
@@ -782,26 +850,48 @@ function leave(): void {
 }
 
 /**
- * A thread that ends this process when the warm-up has not said it is done by the deadline,
- * or when the parent is gone. It runs apart from the process's own thread, which a step that
- * never returns would hold.
+ * A thread that ends this process when a warm-up has not said it is done by the deadline,
+ * or when the parent is gone, however long the build then runs. It runs apart from the
+ * process's own thread, which a step that never returns would hold.
  */
-const WATCHDOG = `const { workerData: { flag, deadline, ppid } } = require("node:worker_threads");
-const end = performance.now() + deadline;
-while (Atomics.load(flag, 0) === 0) {
-  if (performance.now() > end || process.ppid !== ppid) process.kill(process.pid, "SIGKILL");
-  Atomics.wait(flag, 0, 0, 50);
+const WATCHDOG = `const { workerData: { state, end, ppid } } = require("node:worker_threads");
+for (;;) {
+  if (process.ppid !== ppid) {
+    try {
+      if (process.platform !== "win32") process.kill(-process.pid, "SIGKILL");
+    } catch {
+      // Not a process group of its own: it still ends itself below.
+    }
+    process.kill(process.pid, "SIGKILL");
+  }
+
+  if (Atomics.load(state, 0) === 1 && performance.now() > Number(Atomics.load(end, 0)))
+    process.kill(process.pid, "SIGKILL");
+  // Often while a warm-up has a deadline, and rarely otherwise, as an idle worker may wait all day.
+  const armed = Atomics.load(state, 0);
+  Atomics.wait(state, 0, armed, armed === 1 ? 50 : 500);
 }`;
 
-/** Starts the watchdog, and gives the function that tells it the warm-up is done. */
+const watchdogMemory = new SharedArrayBuffer(16);
+const watchdogState = new Int32Array(watchdogMemory, 0, 1);
+const watchdogEnd = new BigInt64Array(watchdogMemory, 8, 1);
+
+new Worker(WATCHDOG, {
+  eval: true,
+  workerData: { state: watchdogState, end: watchdogEnd, ppid: process.ppid },
+  stdout: true,
+  stderr: true,
+}).unref();
+
+/** Arms the watchdog for a warm-up, and gives the function that tells it the warm-up is done. */
 function watch(deadline: number): () => void {
-  const flag = new Int32Array(new SharedArrayBuffer(4));
-  const workerData = { flag, deadline, ppid: process.ppid };
-  new Worker(WATCHDOG, { eval: true, workerData, stdout: true, stderr: true }).unref();
+  Atomics.store(watchdogEnd, 0, BigInt(Math.ceil(performance.now() + deadline)));
+  Atomics.store(watchdogState, 0, 1);
+  Atomics.notify(watchdogState, 0);
 
   return () => {
-    Atomics.store(flag, 0, 1);
-    Atomics.notify(flag, 0);
+    Atomics.store(watchdogState, 0, 0);
+    Atomics.notify(watchdogState, 0);
   };
 }
 
@@ -880,8 +970,11 @@ const caches = new Map<string, InstanceType<typeof import("./read-cache.ts").Rea
  * reader of each extension, `--reader`'s or the project's.
  */
 async function readersOf(file: string, named: string | undefined, cwd: string | undefined) {
-  const { findProject, findReaders, readerFor, ReaderRefusal } = await import("./readers.ts");
+  const { findProject, findReaders, noReader, readerFor, ReaderRefusal } =
+    await import("./readers.ts");
+
   const { cacheFolder, ReadCache } = await import("./read-cache.ts");
+  const { NOT_LOADED } = await import("./read.ts");
   const at = cwd ?? process.cwd();
   const folder = cacheFolder(findProject(at, [file]));
   let cache = caches.get(folder);
@@ -889,13 +982,24 @@ async function readersOf(file: string, named: string | undefined, cwd: string | 
   if (!cache) caches.set(folder, (cache = new ReadCache(folder)));
 
   // Never from the drawing's own folder, or a drawing from elsewhere would pick the code that reads it.
-  const readerOf = (extension: string) =>
-    readerFor(
-      findReaders({ cwd: at, inputs: [file], ...(named !== undefined && { reader: named }) }),
-      extension,
-    );
+  // A file no package reads is refused with the places looked.
+  const readerOf = (extension: string) => {
+    const readers = findReaders({
+      cwd: at,
+      inputs: [file],
+      ...(named !== undefined && { reader: named }),
+    });
 
-  return { cache, readerOf, ReaderRefusal };
+    const reader = readerFor(readers, extension);
+
+    if (reader === null && extension.toLowerCase() !== ".dxf") {
+      throw new ReaderRefusal(noReader(readers, extension, "reads"));
+    }
+
+    return reader;
+  };
+
+  return { cache, readerOf, ReaderRefusal, NOT_LOADED };
 }
 
 type Readers = Awaited<ReturnType<typeof readersOf>>;
@@ -942,7 +1046,7 @@ interface XrefReads {
  */
 async function readContext(
   library: CoreLibrary,
-  { cache, readerOf }: Readers,
+  { cache, readerOf, ReaderRefusal, NOT_LOADED }: Readers,
   file: string,
   read: DrawingRead,
   drawNoPlot: boolean,
@@ -991,6 +1095,7 @@ async function readContext(
   const diagnostics: BuildDiagnostic[] = [];
   const xrefs: Record<string, Given> = Object.create(null);
   const foundAs = new Map<string, string>();
+  const named = new Set<string>();
   const parts = how.byArea ? xrefParts(library, read) : undefined;
 
   let level: { readonly list: DrawingRead["xrefs"]; readonly from: string }[] = [
@@ -998,20 +1103,29 @@ async function readContext(
   ];
 
   let reads = 0;
+  // The host's xrefs whose warning says why they are not drawn, by name as the library keys it.
+  const refused = new Set<string>();
+
+  /** An xref's own warning of why it is not drawn; the count of the host's not given leaves it out. */
+  const notDrawn = (depth: number, name: string, key: string, at: string, why: string) => {
+    if (depth === 0) refused.add(key);
+    diagnostics.push({
+      rule: "read-picture",
+      severity: "warning",
+      message: `The xref ${JSON.stringify(name)}, ${at}, is not drawn: ${why}`,
+    });
+  };
 
   for (let depth = 0; depth < 2 && level.length > 0; depth++) {
     const next: typeof level = [];
 
     for (const { list, from } of level) {
       for (const xref of list) {
-        if (Object.hasOwn(xrefs, xref.name) || reads >= XREFS_READ) continue;
-        const path = xref.path.replaceAll("\\", "/");
-        const name = path.slice(path.lastIndexOf("/") + 1);
+        // One drawing for each name, compared as CAD programs compare block names.
+        const key = library.layerKey(xref.name);
 
-        const found = [
-          ...(isAbsolute(path) || /^[A-Za-z]:/.test(path) ? [] : [join(dirname(from), path)]),
-          join(dirname(from), name),
-        ].find((at) => existsSync(at) && statSync(at).isFile());
+        if (named.has(key) || reads >= XREFS_READ) continue;
+        const found = xrefFile(from, xref.path);
 
         if (found === undefined || !/\.(dxf|dwg)$/i.test(found) || found === file) continue;
         // Of the host's own xrefs, by area: what its layouts show, or nothing when none does.
@@ -1034,7 +1148,11 @@ async function readContext(
 
           try {
             xrefReader = readerOf(/\.[^.]*$/.exec(actual)![0]);
-          } catch {
+          } catch (error) {
+            // The xref is not drawn, and the warning says why: no reader, or two.
+            if (error instanceof ReaderRefusal)
+              notDrawn(depth, xref.name, key, actual, error.message);
+
             continue;
           }
 
@@ -1050,7 +1168,14 @@ async function readContext(
           );
         }
 
-        if (!("read" in got)) continue;
+        if (!("read" in got)) {
+          // A reader that could not be loaded says why, as `shows` does.
+          if (got.skipped.startsWith(NOT_LOADED))
+            notDrawn(depth, xref.name, key, actual, got.skipped);
+
+          continue;
+        }
+
         foundAs.set(xref.name, found);
 
         // Its images, from its own folder.
@@ -1063,6 +1188,7 @@ async function readContext(
         );
 
         diagnostics.push(...rasters.diagnostics);
+        named.add(key);
         xrefs[xref.name] = {
           read: got.read,
           xrefs,
@@ -1102,7 +1228,22 @@ async function readContext(
     });
   }
 
-  for (const [kind, n] of Object.entries(notes.notDrawn)) {
+  for (const [kind, all] of Object.entries(notes.notDrawn)) {
+    // The count of xrefs not given leaves out those with a warning of their own, unless a drawing
+    // of that name came from elsewhere, as from an xref of an xref.
+    const supplied = new Set(Object.keys(xrefs).map((name) => library.layerKey(name)));
+
+    const n =
+      kind === "an xref whose drawing is not given"
+        ? all -
+          read.xrefs.filter((x) => {
+            const k = library.layerKey(x.name);
+
+            return refused.has(k) && !supplied.has(k);
+          }).length
+        : all;
+
+    if (n <= 0) continue;
     diagnostics.push({
       rule: "read-picture",
       severity: "warning",
@@ -1118,7 +1259,36 @@ async function readContext(
     });
   }
 
-  return { options, shown, diagnostics, fontsOf: fontsIn(library, [shown]), found: foundAs };
+  return {
+    options,
+    shown,
+    diagnostics,
+    fontsOf: fontsIn(library, [shown, ...xrefDrawings(made.xrefs)]),
+    found: foundAs,
+  };
+}
+
+/** The drawings of a picture's xrefs, theirs among them, each once. */
+function xrefDrawings(xrefs: XrefDrawings): Drawing[] {
+  const out = new Set<Drawing>();
+  const seen = new Set<XrefDrawings>();
+
+  const walk = (list: XrefDrawings): void => {
+    if (seen.has(list)) return;
+    seen.add(list);
+
+    for (const given of Object.values(list)) {
+      if ("drawing" in given) {
+        out.add(given.drawing);
+
+        if (given.xrefs !== undefined) walk(given.xrefs);
+      } else out.add(given);
+    }
+  };
+
+  walk(xrefs);
+
+  return [...out];
 }
 
 /**
@@ -1188,6 +1358,83 @@ function xrefParts(
       ],
     ];
   };
+}
+
+/**
+ * The spacing of 32-bit floats at a size, which has 24 significant bits. `Math.log2` may round up
+ * to the next power of two just under one, so the power is checked against the size itself.
+ */
+function floatStep(size: number): number {
+  if (!(size > 0) || !Number.isFinite(size)) return 0;
+  let power = Math.floor(Math.log2(size));
+
+  if (2 ** power > size) power--;
+  else if (2 ** (power + 1) <= size) power++;
+
+  return 2 ** (power - 23);
+}
+
+/** The width in pixels a picture is judged at when the request names none: the command's own. */
+const PICTURE_WIDTH = 1600;
+
+/**
+ * The warning of a picture written in the drawing's own coordinates, `svg`, whose drawing reaches
+ * from `min` to `max`, when single precision steps there by more than half a pixel. A renderer
+ * keeps numbers in single precision, whose step at the farthest coordinate is the spacing of
+ * 32-bit floats there. A pixel is the picture's width over the width its PNG is drawn, as `toPNG`
+ * fits it to `width`; past half of one, lines may draw out of place and texts on top of each other.
+ * `older` is a view a copy of tsdraft that writes every picture in the drawing's coordinates drew.
+ */
+function farFromOrigin(
+  min: readonly number[],
+  max: readonly number[],
+  svg: string,
+  width = PICTURE_WIDTH,
+  older = false,
+): BuildDiagnostic[] {
+  const reach = Math.max(...[...min, ...max].map(Math.abs));
+  const drawn = fitted(svg, width);
+  const pixel = drawn.across / drawn.width;
+  const step = floatStep(reach);
+
+  if (!(step > pixel / 2)) return [];
+  const far = Math.round(reach).toLocaleString("en-US");
+  const size = Number(pixel.toPrecision(2));
+
+  const why = `A renderer keeps the picture's numbers in single precision, whose step there is ${step}, more than half a pixel: its PNG is ${drawn.width} pixels across, each ${size}, so lines may draw out of place and texts on top of each other`;
+
+  return [
+    {
+      rule: "picture-far-from-origin",
+      severity: "warning",
+      message: older
+        ? `The copy of tsdraft this drawing imports writes a view in the drawing's own coordinates, and this one is ${far} from the origin. ${why}. Update it: a newer copy writes a view from its own corner`
+        : `Model space reaches ${far} from the origin, and its whole picture is written in the drawing's own coordinates. ${why}. Look at a closer view of the part you need, which is written from its own corner`,
+      bounds: { min: [min[0] ?? 0, min[1] ?? 0], max: [max[0] ?? 0, max[1] ?? 0] },
+    },
+  ];
+}
+
+/**
+ * Whether a copy of tsdraft writes a view of model space from its own corner, which a copy from
+ * before it does not: it draws a view of an empty drawing of its own and reads where the picture
+ * starts. It reads nothing of the build's drawing, and a throw is taken as yes, so it never warns
+ * where it cannot tell and never fails a build.
+ */
+function writesViewsNearOrigin(library: Library): boolean {
+  try {
+    const empty: Drawing = {
+      format: 0,
+      units: "ft",
+      dxf: "R2018",
+      layers: [{ name: "0", color: 7 }],
+      entities: [],
+    };
+
+    return /viewBox="0 /.test(String(library.toSVG(empty, { view: [1, 1, 2, 2] })));
+  } catch {
+    return true;
+  }
 }
 
 /** The summary of a read file's drawing, as the picture of its read makes it. */
@@ -1278,6 +1525,7 @@ async function buildRead({
   file,
   drawNoPlot,
   view,
+  width,
   reader: named,
   cwd,
 }: BuildRequest): Promise<WorkerResult> {
@@ -1317,6 +1565,7 @@ async function buildRead({
     let svg: string | null = null;
     let min: [number, number] = [0, 0];
     let max: [number, number] = [0, 0];
+    let far: BuildDiagnostic[] = [];
     const sheets: { name: string; svg: string; fonts: string[]; blank?: true }[] = [];
 
     if (view) {
@@ -1329,6 +1578,7 @@ async function buildRead({
       viewed = { layout: view.layout ?? null, svg: one, fonts: fontsOf(one) };
     } else {
       ({ svg, min, max } = framed(library.readPicture(read, { ...options, margin: 0 }).svg));
+      far = farFromOrigin(min, max, svg, width);
 
       const blank = blankLayouts(read);
 
@@ -1349,8 +1599,8 @@ async function buildRead({
       ok: true,
       files: readFiles(file),
       timings,
-      drawing: readSummary(library, read, shown, { min, max }, diagnostics.length),
-      diagnostics,
+      drawing: readSummary(library, read, shown, { min, max }, diagnostics.length + far.length),
+      diagnostics: [...diagnostics, ...far],
       svg,
       fonts: svg === null ? [] : fontsOf(svg),
       layouts: sheets,
@@ -1369,7 +1619,7 @@ async function buildRead({
 }
 
 async function buildCode(request: BuildRequest): Promise<WorkerResult> {
-  const { file, root, drawNoPlot, view, drawingJson } = request;
+  const { file, root, drawNoPlot, view, drawingJson, dxf, width, calls } = request;
   const timings: Timings = {};
 
   const fail = (error: BuildError, cause?: unknown): WorkerResult => ({
@@ -1489,6 +1739,14 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
       ];
 
       timings.inspect = now() - t;
+      t = now();
+
+      // One at a time: a drawing may give more warnings than a call takes arguments.
+      for (const warning of dimensionWarnings(library, shown, drawn, drawNoPlot === true)) {
+        diagnostics.push(warning);
+      }
+
+      timings.dimensions = now() - t;
 
       if (intent !== undefined) {
         t = now();
@@ -1534,6 +1792,10 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
           ...shxGiven,
         }),
       );
+
+      // A view is drawn from its own corner, so only the whole picture can draw out of place,
+      // unless the copy of tsdraft is from before that, which the view's own drawing judges.
+      if (!view) diagnostics.push(...farFromOrigin(min, max, svg, width));
 
       // Each layout's sheet. A copy of tsdraft from before layouts would draw model space for
       // each, so it draws none. Two layouts of one name are one picture, the first's.
@@ -1585,6 +1847,20 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
         });
 
         viewed = { layout: view.layout ?? null, svg: one, fonts: fontsOf(one) };
+
+        // A copy of tsdraft from before views were written from their corner draws one where the
+        // drawing is: a view of model space is judged by its rectangle, one of a sheet by model
+        // space's whole picture.
+        if (!writesViewsNearOrigin(library)) {
+          const [x0, y0, x1, y1] = view.box;
+          const model = view.layout === undefined;
+
+          diagnostics.push(
+            ...(model
+              ? farFromOrigin([x0, y0], [x1, y1], one, width, true)
+              : farFromOrigin(min, max, svg, width, true)),
+          );
+        }
       }
 
       timings.svg = now() - t;
@@ -1635,6 +1911,17 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
         ...(drawingJson === true && {
           drawingJson: jsonOf(library, drawing, diagnostics, file, root),
         }),
+        // From the drawing as given: a stand-in of `without` keeps the indexes, not the calls.
+        ...(calls === true &&
+          callTable(
+            library,
+            drawing,
+            shown,
+            sheets.map((sheet) => sheet.name),
+            root,
+            omitted,
+          )),
+        ...(dxf === true && { dxf: dxfOf(library, drawing, diagnostics) }),
       };
     };
 
@@ -1663,6 +1950,175 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
     // The drawing is malformed in a way `lint` cannot get past.
     return fail(describe(thrown, root), thrown);
   }
+}
+
+/**
+ * The call that drew each item of each list a picture marks, read by index up to its first empty
+ * slot, with `null` for an item that is no object or whose call cannot be read. Each call's stack is
+ * formatted here, when first read, which costs most of the table, so Node's own formatting is set
+ * aside for a plain one of the frame alone while it is read, unless source maps or any other
+ * formatter would name another place. `shown` is the drawing the pictures draw, without `omitted`:
+ * a viewport left out moves the ones after it in its sheet's picture, and a layout left out moves
+ * the sheets after it. Those indexes hold whether or not a call is read.
+ */
+function callTable(
+  library: Library,
+  drawing: Drawing,
+  shown: Drawing,
+  sheets: readonly string[],
+  root: string,
+  omitted: readonly string[],
+): Pick<WorkerResult, "calls"> {
+  const callOf = library.callOf;
+
+  if (callOf === undefined) return {};
+  /** Each file a call names, as the table shows it. */
+  const files = new Map<string, string>();
+
+  /** The length of a list up to its first empty slot. */
+  const filled = (list: readonly unknown[]): number => {
+    let n = 0;
+
+    while (n < list.length && n in list) n++;
+
+    return n;
+  };
+
+  /** The call that drew an item, or `null`: a stack that cannot be read leaves the index. */
+  const callAt = (list: readonly unknown[], index: number): string | null => {
+    try {
+      // SAFETY: an array; callOf reads only its own record of it, and nothing of its items.
+      const call = isObject(list[index]) ? callOf(list as object[], index) : undefined;
+
+      if (call === undefined) return null;
+      let file = files.get(call.file);
+
+      if (file === undefined) {
+        const path = toPath(call.file);
+        file = within(root, path) ? relative(root, path) : path;
+        files.set(call.file, file);
+      }
+
+      return `${file}:${call.line}:${call.column}`;
+    } catch {
+      return null;
+    }
+  };
+
+  const of = (list: readonly unknown[]): (string | null)[] => {
+    const out: (string | null)[] = [];
+
+    for (let index = 0, end = filled(list); index < end; index++) out.push(callAt(list, index));
+
+    return out;
+  };
+
+  const left = new Set(omitted);
+  let formatting = NODE_FORMATTER;
+  let swapped = false;
+
+  try {
+    formatting = Error.prepareStackTrace;
+
+    if (!process.sourceMapsEnabled && formatting === NODE_FORMATTER && NODE_OWN) {
+      Error.prepareStackTrace = plainStack;
+      swapped = Error.prepareStackTrace === plainStack;
+    }
+  } catch {
+    // A drawing that froze `Error` or gave it a getter: read with what is in place.
+  }
+
+  // The table serves the page alone: a drawing of a shape it cannot walk leaves the build as it
+  // is, without one.
+  try {
+    const layouts: CallTable["layouts"][number][] = [];
+    /** The index in `drawing.layouts` of each layout of `shown.layouts`. */
+    const kept: number[] = [];
+    const listed: unknown = drawing.layouts;
+
+    for (let i = 0, end = Array.isArray(listed) ? filled(listed) : 0; i < end; i++) {
+      // SAFETY: `end` is 0 unless `listed` is an array.
+      const layout: unknown = (listed as unknown[])[i];
+
+      if (!left.has("layouts") && !left.has(`layouts[${i}]`)) kept.push(i);
+
+      if (!isObject(layout)) {
+        layouts.push({ name: "", entities: [], viewports: [] });
+        continue;
+      }
+
+      const { name, entities, viewports }: LayoutFields = layout;
+      const calls = of(Array.isArray(viewports) ? viewports : []);
+      const at = `layouts[${i}].viewports`;
+
+      const drawn = left.has(at)
+        ? []
+        : calls.flatMap((_, v) => (left.has(`${at}[${v}]`) ? [] : [v]));
+
+      layouts.push({
+        name: isString(name) ? name : "",
+        entities: of(Array.isArray(entities) ? entities : []),
+        viewports: calls,
+        ...(drawn.length < calls.length && { drawnViewports: drawn }),
+      });
+    }
+
+    // The layout each sheet's picture draws, found by its name as `toSVG` finds it.
+    const drawnLayouts = shown.layouts ?? [];
+
+    const sheetLayouts = sheets.flatMap((name) => {
+      const found =
+        library.findLayout?.(shown, name) ?? drawnLayouts.find((layout) => layout.name === name);
+
+      const at = found === undefined ? -1 : drawnLayouts.indexOf(found);
+
+      return at < 0 || kept[at] === undefined ? [] : [{ name, layout: kept[at] }];
+    });
+
+    const entities: unknown = drawing.entities;
+
+    return {
+      calls: {
+        entities: of(Array.isArray(entities) ? entities : []),
+        layouts,
+        sheets: sheetLayouts,
+      },
+    };
+  } catch {
+    return {};
+  } finally {
+    try {
+      if (swapped) Error.prepareStackTrace = formatting;
+    } catch {
+      // A formatter that cannot be put back is the drawing's doing, after its build.
+    }
+  }
+}
+
+/** `Error.prepareStackTrace` as it is when the worker loads, before a drawing runs. */
+const NODE_FORMATTER = Error.prepareStackTrace;
+
+/**
+ * Whether that is Node's own. Only a preload of `NODE_OPTIONS` runs before the worker loads, and
+ * one may replace it, or wrap it under its name, so with any preload, quoted or not, it is not
+ * taken for Node's.
+ */
+const NODE_OWN =
+  ![process.env["NODE_OPTIONS"] ?? "", ...process.execArgv].some((flags) =>
+    /--(?:import|require|loader|experimental-loader)\b|(?:^|[\s"'])-r(?:[=\s"']|$)/.test(flags),
+  ) &&
+  (NODE_FORMATTER === undefined ||
+    (isFunction(NODE_FORMATTER) &&
+      NODE_FORMATTER.name === "ErrorPrepareStackTrace" &&
+      Function.prototype.toString.call(NODE_FORMATTER).includes("internalPrepareStackTrace")));
+
+/** A stack as V8 writes it, `at file:line:column` for each frame, which `parseStack` reads. */
+function plainStack(_error: Error, frames: NodeJS.CallSite[]): string {
+  return frames
+    .map(
+      (f) => `    at ${f.getScriptNameOrSourceURL()}:${f.getLineNumber()}:${f.getColumnNumber()}`,
+    )
+    .join("\n");
 }
 
 /**
@@ -1715,6 +2171,38 @@ function jsonOf(
     const reason = thrown instanceof Error ? thrown.message : String(thrown);
 
     return { error: `The drawing cannot be written as JSON that reads back: ${reason}` };
+  }
+}
+
+/**
+ * The drawing as the library's `toDXF` writes it, or why it is not written: only when the build
+ * reported no error and `lint` checked the whole drawing, as `toDXF` itself refuses otherwise.
+ */
+function dxfOf(
+  library: Library,
+  drawing: Drawing,
+  diagnostics: readonly BuildDiagnostic[],
+): NonNullable<WorkerResult["dxf"]> {
+  if (diagnostics.some((d) => d.severity === "error")) {
+    return { error: "The build reported errors, so no DXF is written" };
+  }
+
+  if (diagnostics.some((d) => d.rule === "check-capped")) {
+    return {
+      error: "lint stopped before the end of the drawing (check-capped), so no DXF is written",
+    };
+  }
+
+  if (library.toDXF === undefined) {
+    return { error: "The copy of tsdraft this drawing imports has no toDXF, so no DXF is written" };
+  }
+
+  try {
+    return { text: library.toDXF(drawing) };
+  } catch (thrown) {
+    const reason = thrown instanceof Error ? thrown.message : String(thrown);
+
+    return { error: `The drawing cannot be written as DXF: ${reason}` };
   }
 }
 
@@ -1978,9 +2466,14 @@ interface KeptSheet {
   readonly file: string;
   /** What the preview names its layouts by: the file's name, or its path where two share it. */
   readonly label: string;
-  readonly drawn:
-    | { readonly read: DrawingRead; readonly context: ReadContext; readonly names: string[] }
-    | string;
+  readonly drawn: SheetRead | string;
+}
+
+/** A named sheet's read and what draws it, with the names of its xrefs that are the source. */
+interface SheetRead {
+  readonly read: DrawingRead;
+  readonly context: ReadContext;
+  readonly names: string[];
 }
 
 let keptPreview: KeptPreview | undefined;
@@ -1999,12 +2492,15 @@ async function preview({
   plan,
   drawNoPlot = false,
   view,
+  width,
   changes: changesNow = true,
   reader: named,
   cwd,
 }: PreviewRequest): Promise<WorkerResult> {
   const { source, edit, calls } = plan;
-  const sheetPaths = plan.sheets ?? [];
+  // tsdraft draws no picture of a new path for an xref: such an edit is drawn as the file is.
+  const repaths = edit.statements.some((s) => s.kind === "xref");
+  const sheetPaths = repaths ? [] : (plan.sheets ?? []);
   const timings: Timings = {};
   const files: FileVersion[] = [];
   collecting = files;
@@ -2114,26 +2610,93 @@ async function preview({
         })
         .sort(errorsBefore),
       ...context.diagnostics,
+      ...(repaths
+        ? [{ rule: "edit-xref", severity: "warning", message: XREF_NOT_DRAWN } as const]
+        : []),
     ];
 
     timings.lint = now() - t;
 
     t = now();
 
-    const shown = applied
-      ? library.editPreview(read, edit)
-      : {
-          edited: read,
-          erased: new Set<string>(),
-          moved: new Set<string>(),
-          added: new Set<string>(),
-          drawn: read,
-          blocks: new Set<string>(),
-          redrawn: new Set<string>(),
-          whole: false,
-        };
+    const shown =
+      applied && !repaths
+        ? library.editPreview(read, edit)
+        : {
+            edited: read,
+            erased: new Set<string>(),
+            moved: new Set<string>(),
+            added: new Set<string>(),
+            drawn: read,
+            blocks: new Set<string>(),
+            redrawn: new Set<string>(),
+            whole: false,
+          };
 
     const after = shown.edited;
+
+    // The dimensions the edit adds or moves are held against what the file draws after it. The
+    // file's own are never judged: a firm's drawing keeps sample dimensions that measure nothing.
+    if (applied && shown.edited !== read) {
+      t = now();
+      // An existing dimension is judged when the edit moves a point it measures, not when it
+      // changes only how it looks.
+
+      const [was, is] = [dimensionsByHandle(read), dimensionsByHandle(after)];
+
+      // Each dimension the edit adds, or whose points it moves, whatever the preview calls it: a
+      // revision that replaces an addition keeps its handle.
+      const judged = new Set(
+        [...is].flatMap(([h, now]) => {
+          const before = was.get(h);
+
+          return before === undefined ||
+            JSON.stringify(measuredOf(now)) !== JSON.stringify(measuredOf(before))
+            ? [h]
+            : [];
+        }),
+      );
+
+      for (const warning of editDimensionWarnings(library, after, judged, options)) {
+        diagnostics.push(warning);
+      }
+
+      timings.dimensions = now() - t;
+
+      // The text the edit adds or moves is held against the file's and against itself; the
+      // file's own text that touches is never judged.
+      t = now();
+
+      // What the edit adds or moves, and what it changes in place under the same handle, as a
+      // revision that replaces an addition does.
+      const changed = placedOnly(
+        read,
+        after,
+        new Set([...shown.moved, ...changedInPlace(read, after)]),
+      );
+
+      // What the edit drew as it stands: what it adds, and what places a block it redefined.
+      const drawn = new Set([...shown.added, ...ofChangedBlocks(library, read, after)]);
+      const touched = new Set([...drawn, ...attributesOnly(read, after, changed)]);
+
+      // A warning the file gave before the edit, about the same texts, is the file's own: moving a
+      // line of a block, say, leaves the collisions its text already had.
+      const key = (w: BuildDiagnostic) => [w.rule, w.handle, w.otherHandle, w.message].join("\n");
+      // The edit's ratio, with the file's units, is the scale its text keeps clear on paper by.
+      const scale = scaleOf(edit, read);
+      const textOptions = { ...options, ...(scale !== undefined && { scale }) };
+
+      const before = new Set(editTextWarnings(library, read, touched, drawn, textOptions).map(key));
+
+      for (const warning of editTextWarnings(library, after, touched, drawn, textOptions)) {
+        if (warning.rule === "text-check-capped" || !before.has(key(warning))) {
+          diagnostics.push(warning);
+        }
+      }
+
+      timings.inspect = now() - t;
+    }
+
     const changed = after !== read;
     const { fontsOf } = context;
     const change = { erased: shown.erased, changed: shown.moved };
@@ -2149,14 +2712,61 @@ async function preview({
 
     const toDraw: { name: string | null; before: Picture; drawn: Picture | undefined }[] = [];
 
-    if (view) {
-      const one = library.readPicture(after, {
-        ...options,
-        view: view.box,
-        ...(view.layout !== undefined && { layout: view.layout }),
-      }).svg;
+    /** A named sheet's options, with the edited read in place of each xref that is the file. */
+    const sheetOptions = ({ context: sheetContext, names }: SheetRead) => {
+      const xrefs = { ...sheetContext.options.xrefs };
 
-      viewed = { layout: view.layout ?? null, svg: one, fonts: fontsOf(one) };
+      for (const n of names) {
+        const given = xrefs[n];
+        const shown = given !== undefined && "read" in given ? given.read : given;
+
+        const edited = shown === undefined || shown === read ? after : laidOver(shown, read, after);
+
+        xrefs[n] = given !== undefined && "read" in given ? { ...given, read: edited } : edited;
+      }
+
+      return { ...sheetContext.options, xrefs };
+    };
+
+    if (view) {
+      // A layout of the file's own comes first; else a named sheet's, by the name the preview
+      // gives it, `<label>/<layout>`.
+      const asked = view.layout;
+
+      /** The named sheets whose label `asked` starts with, and the layout it then names. */
+      const matched =
+        asked === undefined || pictured(after).includes(asked)
+          ? []
+          : namedSheets.flatMap(({ label, drawn }) =>
+              asked.startsWith(`${label}/`)
+                ? [{ drawn, layout: asked.slice(label.length + 1) }]
+                : [],
+            );
+
+      // A sheet that draws the layout comes first, then the reason one that matched was not read.
+      const sheet = matched.flatMap(({ drawn, layout }) =>
+        !isString(drawn) && pictured(drawn.read).includes(layout) ? [{ drawn, layout }] : [],
+      )[0];
+
+      const unread = matched.find(({ drawn }) => isString(drawn))?.drawn;
+
+      if (sheet === undefined && isString(unread)) throw new Error(unread);
+
+      const one =
+        sheet === undefined
+          ? library.readPicture(after, {
+              ...options,
+              view: view.box,
+              ...(view.layout !== undefined && { layout: view.layout }),
+            }).svg
+          : library.readPicture(sheet.drawn.read, {
+              ...sheetOptions(sheet.drawn),
+              view: view.box,
+              layout: sheet.layout,
+            }).svg;
+
+      const fontsOfView = sheet === undefined ? fontsOf : sheet.drawn.context.fontsOf;
+      viewed = { layout: view.layout ?? null, svg: one, fonts: fontsOfView(one) };
     } else {
       const drawnModel =
         changed && !shown.whole
@@ -2170,6 +2780,7 @@ async function preview({
           : library.editedPicture(model, { ...change, drawn: drawnModel! });
 
       ({ svg, min, max } = framed(modelSvg));
+      diagnostics.push(...farFromOrigin(min, max, svg, width));
       toDraw.push({ name: null, before: model, drawn: drawnModel });
 
       for (const [name, before] of layouts) {
@@ -2197,26 +2808,12 @@ async function preview({
           continue;
         }
 
-        const { read: sheetRead, context: sheetContext, names } = named.drawn;
-        const xrefs = { ...sheetContext.options.xrefs };
-
-        for (const n of names) {
-          const given = xrefs[n];
-          const shown = given !== undefined && "read" in given ? given.read : given;
-
-          const edited =
-            shown === undefined || shown === read ? after : laidOver(shown, read, after);
-
-          xrefs[n] = given !== undefined && "read" in given ? { ...given, read: edited } : edited;
-        }
+        const { read: sheetRead, context: sheetContext } = named.drawn;
+        const sheetOwn = sheetOptions(named.drawn);
 
         for (const layout of pictured(sheetRead)) {
           try {
-            const svg = library.readPicture(sheetRead, {
-              ...sheetContext.options,
-              xrefs,
-              layout,
-            }).svg;
+            const svg = library.readPicture(sheetRead, { ...sheetOwn, layout }).svg;
 
             sheets.push({
               name: `${named.label}/${layout}`,
@@ -2249,8 +2846,10 @@ async function preview({
       };
     };
 
-    lastChanges = view ? undefined : { id, draw: drawChanges };
-    const changes = view ? undefined : changesNow ? drawChanges() : undefined;
+    // A new path is not drawn, so an edit that gives one has no picture of changes.
+    const drawsChanges = !view && !repaths;
+    lastChanges = drawsChanges ? { id, draw: drawChanges } : undefined;
+    const changes = drawsChanges && changesNow ? drawChanges() : undefined;
     timings.svg = now() - t;
 
     const statements = edit.statements.map((statement, i) => {
@@ -2261,7 +2860,7 @@ async function preview({
         kind: statement.kind,
         call: calls[i] ?? null,
         handles:
-          statement.kind === "layer"
+          statement.kind === "layer" || statement.kind === "xref"
             ? []
             : "handles" in statement
               ? [...statement.handles]
@@ -2305,7 +2904,7 @@ async function preview({
         statements,
       },
       ...(changes && { changes }),
-      ...(!view && !changesNow && { changesLater: id }),
+      ...(drawsChanges && !changesNow && { changesLater: id }),
     };
   } finally {
     collecting = undefined;
@@ -2365,15 +2964,6 @@ function pastBlocks(read: DrawingRead): string[] {
     }
 
   return [...out];
-}
-
-/** A file's real path, or the path as given when it is not there. */
-function realPath(path: string): string {
-  try {
-    return realpathSync.native(path);
-  } catch {
-    return path;
-  }
 }
 
 /** True when a read left something of model space out past its limit. */
@@ -2717,6 +3307,345 @@ function textWarnings(
     });
   } catch {
     return [];
+  }
+}
+
+/**
+ * What `inspectDimensions` warns of in what the drawing's dimensions measure, each with the kind
+ * of the dimension, on the same terms as `textWarnings`.
+ */
+function dimensionWarnings(
+  library: Library,
+  drawing: Drawing,
+  referenced: GivenXrefs,
+  drawNoPlot: boolean,
+): BuildDiagnostic[] {
+  try {
+    const found = library.inspectDimensions?.(drawing, { drawNoPlot, xrefs: referenced }) ?? [];
+
+    return found.map((warning) => {
+      const entities =
+        warning.layout === undefined
+          ? drawing.entities
+          : drawing.layouts?.find((l) => l.name === warning.layout)?.entities;
+
+      const kind = warning.entity === undefined ? undefined : entities?.[warning.entity]?.kind;
+
+      return withPath(kind === undefined ? warning : { ...warning, kind });
+    });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The inserts and multileaders of model space and the layouts that place a block the edit changed
+ * in more than how it looks, whose text and shafts move with the block's definition.
+ */
+function ofChangedBlocks(library: CoreLibrary, read: DrawingRead, after: DrawingRead): string[] {
+  // A block's base and its entities, each less how it looks.
+  const placed = (b: DrawingRead["blocks"][number]) =>
+    JSON.stringify([
+      b.base,
+      (b.entities ?? []).map((e) => Object.entries(e).filter(([key]) => !LOOKS.has(key))),
+    ]);
+
+  // A block's name is compared as CAD programs compare it.
+  const was = new Map(read.blocks.map((b) => [library.layerKey(b.name), b]));
+
+  const changed = new Set(
+    after.blocks.flatMap((b) => {
+      const before = was.get(library.layerKey(b.name));
+
+      return before !== undefined && before !== b && placed(before) !== placed(b)
+        ? [library.layerKey(b.name)]
+        : [];
+    }),
+  );
+
+  if (changed.size === 0) return [];
+
+  return [after.model.entities, ...after.layouts.map((l) => l.entities)].flatMap((list) =>
+    (list ?? []).flatMap((e) => {
+      if (e.handle === undefined) return [];
+
+      if (e.kind === "insert") return changed.has(library.layerKey(e.block)) ? [e.handle] : [];
+
+      return e.kind === "multileader" &&
+        e.block !== undefined &&
+        changed.has(library.layerKey(e.block.name))
+        ? [e.handle]
+        : [];
+    }),
+  );
+}
+
+/** The handles of the entities of model space and the layouts that an edit changed in place. */
+function changedInPlace(read: DrawingRead, after: DrawingRead): string[] {
+  const byHandle = (r: DrawingRead) => {
+    const out = new Map<string, ReadEntity>();
+
+    for (const list of [r.model.entities, ...r.layouts.map((l) => l.entities)]) {
+      for (const e of list ?? []) if (e.handle !== undefined) out.set(e.handle, e);
+    }
+
+    return out;
+  };
+
+  const was = byHandle(read);
+
+  return [...byHandle(after)].flatMap(([handle, now]) => {
+    const before = was.get(handle);
+
+    return before !== undefined && before !== now && JSON.stringify(before) !== JSON.stringify(now)
+      ? [handle]
+      : [];
+  });
+}
+
+/** What an entity holds that changes how it looks, and not where it plots or what it reads. */
+// A layer is not among them: moving a text to another layer may show what was hidden.
+const LOOKS = new Set([
+  "color",
+  "trueColor",
+  "linetype",
+  "linetypeScale",
+  "lineweight",
+  "transparency",
+  "plotStyle",
+]);
+
+/**
+ * The handles to judge, less those of the entities the edit changed only in how they look, as a
+ * text given another color or layer: its place is the file's, and so are its collisions.
+ */
+function placedOnly(read: DrawingRead, after: DrawingRead, handles: Set<string>): Set<string> {
+  const byHandle = (r: DrawingRead) => {
+    const out = new Map<string, ReadEntity>();
+
+    for (const list of [r.model.entities, ...r.layouts.map((l) => l.entities)]) {
+      for (const e of list ?? [])
+        if (e.handle !== undefined && handles.has(e.handle)) out.set(e.handle, e);
+    }
+
+    return out;
+  };
+
+  // The entity's own fields less how it looks; an attribute's look changes with its insert's.
+  const placed = (e: ReadEntity) =>
+    JSON.stringify(Object.entries(e).filter(([key]) => !LOOKS.has(key)));
+
+  const [was, is] = [byHandle(read), byHandle(after)];
+
+  return new Set(
+    [...handles].filter((h) => {
+      const before = was.get(h);
+      const now = is.get(h);
+
+      return before === undefined || now === undefined || placed(before) !== placed(now);
+    }),
+  );
+}
+
+/**
+ * The handles to judge, with each insert the edit changed only in its attributes standing as the
+ * attributes it changed: filling in a title block's revision moves nothing else of it.
+ */
+function attributesOnly(read: DrawingRead, after: DrawingRead, handles: Set<string>): Set<string> {
+  const inserts = (r: DrawingRead) => {
+    const out = new Map<string, ReadEntity & { readonly kind: "insert" }>();
+
+    for (const list of [r.model.entities, ...r.layouts.map((l) => l.entities)]) {
+      for (const e of list ?? [])
+        if (e.kind === "insert" && e.handle !== undefined) out.set(e.handle, e);
+    }
+
+    return out;
+  };
+
+  const [was, is] = [inserts(read), inserts(after)];
+  const out = new Set(handles);
+
+  for (const handle of handles) {
+    const before = was.get(handle);
+    const now = is.get(handle);
+
+    if (before === undefined || now === undefined) continue;
+
+    const { attributes: a, ...restBefore } = before;
+    const { attributes: b, ...restNow } = now;
+
+    // Its look may change with its attributes: an insert given a color is still where it was.
+    const unlooked = (rest: typeof restNow) =>
+      JSON.stringify(Object.entries(rest).filter(([k]) => !LOOKS.has(k)));
+
+    // Only an insert whose attributes are all that changed: one the edit left as it was, as an
+    // insert of a block it redefined, is judged whole.
+    if (unlooked(restBefore) !== unlooked(restNow)) continue;
+
+    if (JSON.stringify(a ?? []) === JSON.stringify(b ?? [])) continue;
+
+    out.delete(handle);
+    const old = new Map((a ?? []).map((x) => [x.handle, JSON.stringify(x)]));
+
+    for (const x of b ?? []) {
+      if (x.handle !== undefined && old.get(x.handle) !== JSON.stringify(x)) out.add(x.handle);
+    }
+  }
+
+  return out;
+}
+
+/** The dimensions of a read's spaces, by handle. */
+function dimensionsByHandle(read: DrawingRead): Map<string, ReadEntity> {
+  const out = new Map<string, ReadEntity>();
+
+  for (const list of [read.model.entities, ...read.layouts.map((l) => l.entities)]) {
+    for (const e of list ?? []) {
+      if (e.handle !== undefined && /dimension/.test(e.kind)) out.set(e.handle, e);
+    }
+  }
+
+  return out;
+}
+
+/** The points a read dimension measures. */
+function measuredOf(e: ReadEntity): readonly unknown[] {
+  switch (e.kind) {
+    case "dimension":
+      return [e.from, e.to];
+    case "radial-dimension":
+      return [e.center, e.point];
+    case "angular-dimension":
+      return [e.vertex, e.from, e.to, e.first, e.second];
+    case "ordinate-dimension":
+      return [e.feature, e.origin];
+    case "arc-length-dimension":
+      return [e.center, e.radius, e.startAngle, e.endAngle];
+    default:
+      return [];
+  }
+}
+
+/**
+ * What `inspectReadDimensions` warns of the dimensions an edit adds or moves, by their handles in
+ * the read after the edit. A throw from it, as from a drawing it cannot read, gives no warnings.
+ */
+function editDimensionWarnings(
+  library: CoreLibrary,
+  after: DrawingRead,
+  handles: ReadonlySet<string>,
+  options: {
+    readonly drawNoPlot?: boolean | undefined;
+    readonly xrefs?: GivenXrefReads | undefined;
+    readonly pageSizes?: UnderlayPageSizes | undefined;
+  },
+): BuildDiagnostic[] {
+  try {
+    return library
+      .inspectReadDimensions(after, {
+        handles,
+        ...(options.drawNoPlot !== undefined && { drawNoPlot: options.drawNoPlot }),
+        ...(options.xrefs !== undefined && { xrefs: options.xrefs }),
+        ...(options.pageSizes !== undefined && { pageSizes: options.pageSizes }),
+      })
+      .map((w): BuildDiagnostic => ({
+        rule: w.rule,
+        severity: w.severity,
+        message: w.message,
+        ...(w.handle !== undefined && { handle: w.handle }),
+        ...(w.layout !== undefined && { layout: w.layout }),
+        ...(w.layer !== undefined && { layer: w.layer }),
+        ...(w.point !== undefined && { point: w.point }),
+        ...(w.at !== undefined && { at: w.at }),
+        ...(w.bounds !== undefined && { bounds: w.bounds }),
+      }));
+  } catch (thrown) {
+    const reason = thrown instanceof Error ? thrown.message : String(thrown);
+
+    // A check that could not run judged nothing, and says so.
+    return [
+      {
+        rule: "dimension-check-capped",
+        severity: "warning",
+        message: `inspectReadDimensions stopped with an error, so the dimensions the edit adds or moves were not judged: ${reason}`,
+      },
+    ];
+  }
+}
+
+/** The units of `$INSUNITS` tsdraft draws in. */
+const FILE_UNITS = new Map<number, Units>([
+  [1, "in"],
+  [2, "ft"],
+  [4, "mm"],
+  [5, "cm"],
+  [6, "m"],
+]);
+
+/**
+ * The scale an edit's text keeps clear on paper by: its ratio, with the file's units, or the
+ * edit's own for a file that states none. Undefined without a ratio, or with no units.
+ */
+function scaleOf(edit: Edit, read: DrawingRead): PaperScale | undefined {
+  const ratio: unknown = edit.ratio;
+
+  if (!isNumber(ratio) || !Number.isFinite(ratio) || !(ratio > 0)) return undefined;
+  const units = FILE_UNITS.get(read.header.insunits ?? 0) ?? edit.units;
+
+  return units === undefined ? undefined : { ratio, units };
+}
+
+/**
+ * What `inspectReadText` warns of the text an edit adds or moves, by their handles in the read
+ * after the edit. A copy of tsdraft from before `inspectReadText` gives none; a throw from it
+ * gives one warning that the text was not judged.
+ */
+function editTextWarnings(
+  library: CoreLibrary,
+  after: DrawingRead,
+  handles: ReadonlySet<string>,
+  drawn: ReadonlySet<string>,
+  options: {
+    readonly drawNoPlot?: boolean | undefined;
+    readonly xrefs?: GivenXrefReads | undefined;
+    readonly pageSizes?: UnderlayPageSizes | undefined;
+    readonly scale?: PaperScale | undefined;
+  },
+): BuildDiagnostic[] {
+  if (handles.size === 0 || !isFunction(library.inspectReadText)) return [];
+
+  try {
+    return library
+      .inspectReadText(after, {
+        handles,
+        drawn,
+        ...(options.drawNoPlot !== undefined && { drawNoPlot: options.drawNoPlot }),
+        ...(options.xrefs !== undefined && { xrefs: options.xrefs }),
+        ...(options.pageSizes !== undefined && { pageSizes: options.pageSizes }),
+        ...(options.scale !== undefined && { scale: options.scale }),
+      })
+      .map((w): BuildDiagnostic => ({
+        rule: w.rule,
+        severity: w.severity,
+        message: w.message,
+        ...(w.handle !== undefined && { handle: w.handle }),
+        ...(w.otherHandle !== undefined && { otherHandle: w.otherHandle }),
+        ...(w.layout !== undefined && { layout: w.layout }),
+        ...(w.layer !== undefined && { layer: w.layer }),
+        ...(w.bounds !== undefined && { bounds: w.bounds }),
+      }));
+  } catch (thrown) {
+    const reason = thrown instanceof Error ? thrown.message : String(thrown);
+
+    // A check that could not run judged nothing, and says so.
+    return [
+      {
+        rule: "text-check-capped",
+        severity: "warning",
+        message: `inspectReadText stopped with an error, so the text the edit adds or moves was not judged: ${reason}`,
+      },
+    ];
   }
 }
 

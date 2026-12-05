@@ -99,7 +99,11 @@ export function recordCalls(
   recorded.set(entities, calls);
 }
 
-/** The call that drew the entity at `index` of `entities`, when the builder recorded it. */
+/**
+ * The call in the drawing's code that drew the entity at `index` of `entities`, a list of the
+ * drawing a builder made, such as `drawing.entities`, a layout's `entities` or its `viewports`,
+ * when the builder recorded it: see `recordCalls`.
+ */
 export function callOf(entities: readonly object[], index: number): CallSite | undefined {
   return readCall(recorded.get(entities)?.[index]);
 }

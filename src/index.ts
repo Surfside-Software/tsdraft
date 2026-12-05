@@ -35,7 +35,7 @@ export {
   type LeaderArrowheadStroke,
 } from "./arrowheads.ts";
 
-export type { CallSite } from "./callsite.ts";
+export { callOf, type CallSite } from "./callsite.ts";
 
 export {
   angleNumber,
@@ -305,6 +305,34 @@ export {
 } from "./inspect.ts";
 
 export {
+  inspectDimensions,
+  inspectReadDimensions,
+  type DimensionRule,
+  type DimensionWarning,
+  type ReadDimensionsOptions,
+  type ReadDimensionWarning,
+} from "./inspect-dimensions.ts";
+
+export {
+  inspectReadText,
+  type ReadTextOptions,
+  type ReadTextWarning,
+} from "./inspect-read-text.ts";
+
+export {
+  drawCallouts,
+  MOST_CALLOUTS,
+  placeCallouts,
+  type Callout,
+  type CalloutPlaced,
+  type CalloutPlacement,
+  type CalloutUnplaced,
+  type CalloutUnplacedCode,
+  type DrawCalloutsOptions,
+  type PlaceCalloutsOptions,
+} from "./place-callouts.ts";
+
+export {
   checkIntent,
   type Intent,
   type IntentOccurrence,
@@ -315,7 +343,13 @@ export {
 
 export { fromJSON, toJSON } from "./json.ts";
 
-export { layoutHandles, viewportView, type LayoutHandles, type ViewportView } from "./layouts.ts";
+export {
+  findLayout,
+  layoutHandles,
+  viewportView,
+  type LayoutHandles,
+  type ViewportView,
+} from "./layouts.ts";
 
 export {
   attachmentCode,
@@ -403,7 +437,7 @@ export {
   type ParagraphToMeasure,
 } from "./paragraphs.ts";
 
-export { fromPaper, type PaperScale, type PaperUnit } from "./paper.ts";
+export { fromPaper, PLOT_RATIOS, type PaperScale, type PaperUnit } from "./paper.ts";
 
 export { boldFontKey, pdfFace, svgToPDF, toPDF, type PdfOptions, type PdfSheet } from "./pdf.ts";
 
@@ -549,6 +583,8 @@ export { MARK_APP, markOf, recordAdditions } from "./read/mark.ts";
 
 export { editDXF } from "./edit/dxf.ts";
 
+export { handleText } from "./read/model.ts";
+
 export {
   addedBlocks,
   checkEditedCopy,
@@ -586,6 +622,7 @@ export {
   type Transform,
   type Vertices,
   type ViewportChanges,
+  type XrefChanges,
 } from "./edit/model.ts";
 
 export {
@@ -597,6 +634,8 @@ export {
   type StretchPlan,
   type Stretched,
 } from "./edit/stretch.ts";
+
+export { xrefOf, xrefPathsHeld } from "./edit/xref.ts";
 
 export { dxfStructure, type StructureDefect, type StructureReport } from "./edit/structure.ts";
 
@@ -686,7 +725,16 @@ export {
   linetypeNamed,
 } from "./edit/changed.ts";
 
-export { changedParagraph, placedText, paragraphReads } from "./edit/text-change.ts";
+export { attributeNamed } from "./edit/lint-change.ts";
+
+export {
+  changedParagraph,
+  MOST_STORED_TEXT,
+  placedText,
+  paragraphReads,
+  storedLength,
+  storedStartProblem,
+} from "./edit/text-change.ts";
 
 export {
   MOST_NOTE,

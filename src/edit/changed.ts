@@ -13,8 +13,9 @@ import type {
   ReadViewport,
 } from "../read/model.ts";
 import type { EntityChanges, LayerChanges, TextChange, ViewportChanges } from "./model.ts";
+import { fileFonts, type FileFonts } from "./file-fonts.ts";
 import { changedNote } from "./note-change.ts";
-import { changedLine, changedParagraph, placedText } from "./text-change.ts";
+import { changedLine, changedParagraphIn, placedText } from "./text-change.ts";
 
 /** A layer's name as the file's table spells it, or undefined when the file holds none of it. */
 export function layerNamed(read: DrawingRead, name: string): ReadLayer | undefined {
@@ -68,13 +69,17 @@ export function changedPen<E extends ReadEntityBase>(e: E, c: EntityChanges, rea
   } as E;
 }
 
-/** What a change of a text's value gives, a single-line text's or a paragraph's. */
+/**
+ * What a change of a text's value gives, a single-line text's or a paragraph's, whose whole value
+ * may name a font of `fonts`, the fonts its file names.
+ */
 export const changedValue = (
   value: string,
   change: TextChange,
   paragraph: boolean,
+  fonts?: FileFonts,
 ): string | { problem: string } =>
-  paragraph ? changedParagraph(value, change) : changedLine(value, change);
+  paragraph ? changedParagraphIn(value, change, fonts) : changedLine(value, change);
 
 /** An attribute after a change of its value, placed again where its justification needs it. */
 function changedAttribute(
@@ -82,7 +87,7 @@ function changedAttribute(
   change: TextChange,
   read: DrawingRead,
 ): ReadAttribute | { problem: string } {
-  const value = changedValue(a.value, change, a.paragraph !== undefined);
+  const value = changedValue(a.value, change, a.paragraph !== undefined, fileFonts(read));
 
   if (!isString(value)) return value;
 
@@ -168,7 +173,8 @@ export function changedEntity(
         out = { ...rest, value, ...placedFields(out, placed) };
       }
     } else if (out.kind === "mtext") {
-      const value = c.text === undefined ? out.value : changedParagraph(out.value, c.text);
+      const value =
+        c.text === undefined ? out.value : changedParagraphIn(out.value, c.text, fileFonts(read));
 
       if (!isString(value)) return value;
       out = { ...out, value, height: c.height ?? out.height };

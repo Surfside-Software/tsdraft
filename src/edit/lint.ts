@@ -8,7 +8,14 @@ import { OUTSIDE_THE_READ, partFilter, type PartFilter } from "../read/part.ts";
 import type { DrawingRead, ReadEntity, ReadTable } from "../read/model.ts";
 import { addedOf, readAdditionsFile, type Added } from "./added.ts";
 import { changedEntity } from "./changed.ts";
-import { canonicalHandle, checkEdit, MADE_KINDS, statementCall, type Edit } from "./model.ts";
+import {
+  addsNothing,
+  canonicalHandle,
+  checkEdit,
+  MADE_KINDS,
+  statementCall,
+  type Edit,
+} from "./model.ts";
 import { replacement, writesAdditions } from "./replaced.ts";
 import { revisionProblems } from "./revision.ts";
 import { movedEntity, NOT_MOVED, NOT_SCALED } from "./moved.ts";
@@ -24,6 +31,7 @@ import {
   EDIT_ANONYMOUS_LIMIT,
 } from "./copy.ts";
 import { applied } from "./transform.ts";
+import { XREF_ALONE, XREF_NO_SHEETS, xrefAloneNamed, xrefChangeProblems } from "./xref.ts";
 import {
   entityChangeProblems,
   layerChangeProblems,
@@ -185,10 +193,26 @@ export type EditRule =
    * copy keeps the place the file stores for a note in a font tsdraft does not measure.
    */
   | "edit-multileader"
+  /**
+   * A warning, one for a statement, that its whole values of paragraph text keep font codes the file
+   * holds whose fonts `FONTS` does not hold, so the pictures draw and measure them in fonts of
+   * `FONTS`.
+   */
+  | "edit-font"
+  /**
+   * A warning, one for a statement, that its whole values of paragraph text keep `\p` codes the
+   * text holds that tsdraft does not lay out in full, so the pictures approximate the paragraph.
+   */
+  | "edit-paragraph-code"
   /** A layer's change it cannot make: a layer the file holds no record of. */
   | "edit-layer"
   /** A viewport's change it cannot make, or a viewport named by another kind of statement. */
   | "edit-viewport"
+  /**
+   * A new path it cannot give an xref: a name the file holds as no xref of its own, a path it
+   * refuses, or an edit that does anything else too.
+   */
+  | "edit-xref"
   /** An entity a revision changes that no cloud of the revision encloses, a warning. */
   | "edit-revision-cloud"
   | "edit-limit";
@@ -205,8 +229,17 @@ export interface EditDiagnostic {
 }
 
 export interface LintEditOptions {
-  /** The most diagnostics listed; past them one more says how many there were. Default 1000. */
+  /**
+   * The most diagnostics listed; past them one more, `edit-limit`, says how many there were, an
+   * error only when one of them is. Default 1000.
+   */
   readonly most?: number;
+  /**
+   * The format of the bytes the edit is written into, which the writer of a format knows. Default
+   * the read's `fileFormat`. A DWG stores what a DXF leaves to the program that reads it, so an
+   * edit of one is refused more; with neither, nothing is refused for the format.
+   */
+  readonly format?: "dxf" | "dwg";
 }
 
 const parts = new WeakMap<DrawingRead, PartFilter>();
@@ -231,7 +264,7 @@ function missingWhy(read: DrawingRead): string {
   if (read.only !== undefined || left)
     return ", or the read leaves it out: name the layout that shows it, or its area, in the edit's only";
 
-  // The readers count an insert in rows and columns and do not read it.
+  // A DWG's reader counts an insert in rows and columns and does not read it.
   if (counts.some((c) => (c?.["INSERT with columns and rows"] ?? 0) > 0))
     return ", or it is an insert in rows and columns, which the read counts and does not read, so no edit reaches it";
 
@@ -484,6 +517,12 @@ export function handleProblem(
   if (s.kind === "move" || s.kind === "copy") {
     const t = applied(s.transform);
 
+    if (t.scale !== 1 && e.kind === "insert" && e.array !== undefined)
+      return error(
+        "edit-transform",
+        `${h} is an insert in rows and columns: a scale would leave the spaces between them as they are, so it is refused`,
+      );
+
     if (t.scale !== 1 && NOT_SCALED.has(e.kind))
       return error(
         "edit-transform",
@@ -630,23 +669,29 @@ export function lintEdit(
   options: LintEditOptions = {},
 ): EditDiagnostic[] {
   const most = options.most ?? 1000;
+  const format = options.format ?? read.fileFormat;
   const out: EditDiagnostic[] = [];
   let past = 0;
+  let errorPast = false;
 
   const report = (d: EditDiagnostic): void => {
     if (out.length < most) {
       const call = d.statement === undefined ? undefined : statementCall(edit, d.statement);
       out.push(call === undefined ? d : { ...d, call });
-    } else past++;
+    } else {
+      past++;
+      errorPast ||= d.severity === "error";
+    }
   };
 
-  // What goes past the limit is one error, which the list ends with.
+  // What goes past the limit is one diagnostic, which the list ends with: an error only when an
+  // error is among them, so a full list never makes a warning refuse the edit.
   const finish = (): EditDiagnostic[] => {
     if (past > 0)
       out.push({
         rule: "edit-limit",
-        severity: "error",
-        message: `${past} more diagnostics past the ${most} listed`,
+        severity: errorPast ? "error" : "warning",
+        message: `${past} more diagnostics past the ${most} listed${errorPast ? ", an error among them" : ", all warnings"}`,
       });
 
     return out;
@@ -687,6 +732,26 @@ export function lintEdit(
           message: `This version of tsdraft makes no ${s.kind} statement yet`,
         });
     });
+
+    // A new path is an edit of its own, which the check after it holds to that difference alone.
+    if (edit.statements.some((s) => s.kind === "xref")) {
+      const alone = (message: string, statement?: number): void =>
+        report({
+          rule: "edit-xref",
+          severity: "error",
+          message,
+          ...(statement !== undefined && { statement }),
+        });
+
+      edit.statements.forEach((s, i) => {
+        if (s.kind !== "xref") alone(XREF_ALONE, i);
+      });
+
+      if (!addsNothing(edit) || edit.revision !== undefined) alone(XREF_ALONE);
+      else if (writesAdditions(read, edit)) alone(xrefAloneNamed(edit.name));
+
+      if (edit.sheets !== undefined && edit.sheets.length > 0) alone(XREF_NO_SHEETS);
+    }
 
     if (read.model.entities === undefined) {
       report({
@@ -824,6 +889,12 @@ export function lintEdit(
         return;
       }
 
+      if (s.kind === "xref") {
+        for (const p of xrefChangeProblems(read, s)) report({ ...p, statement: i });
+
+        return;
+      }
+
       if (s.kind === "viewport") {
         for (const p of viewportChangeProblems(read, index, s, missingWhy(read)))
           report({ ...p, statement: i });
@@ -842,7 +913,8 @@ export function lintEdit(
 
       if (at?.kind !== "entity") return;
 
-      for (const p of entityChangeProblems(read, at.entity, s)) report({ ...p, statement: i });
+      for (const p of entityChangeProblems(read, at.entity, s, format))
+        report({ ...p, statement: i });
 
       if (locked.has(layerKey(at.entity.layer)))
         report({

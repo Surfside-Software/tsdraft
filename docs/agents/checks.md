@@ -12,7 +12,39 @@ has the rules that hold for every change.
   limit, which ends the checks with `text-check-capped`, saying where, when it is reached. The walk reads blocks and xrefs cut to
   what the checks keep, `looked` in `src/inspect.ts`, so linework costs it nothing, and its
   steps are free for the first 64 of each insert and for as many more as one walk of every
-  block and xref takes.
+  block and xref takes. The one exception is `text-over-linework`, which only the render of an
+  edit asks for: after every space's other checks, it walks the whole blocks and xrefs of an
+  insert whose box, from the boxer, meets a text the edit adds or moves, with free steps of its
+  own reckoned the same way, and pays for each point of linework before it reads it. Under a plot
+  scale, `scale`, an insert's box is grown by its own diagonal before it is held against the texts,
+  since its symbol, turned with it, may reach past the box of what it draws; the symbol's points
+  are paid for once to box them and once more when a large symbol is read by its lines.
+- `placeCallouts` in `src/place-callouts.ts` reads model space through the same checks, by
+  `inspectObstacles` and `readTextFrame`: the texts, leaders and linework they hold a text against,
+  with the distances they measure, over the read `editedRead` gives with what the edit's builder
+  drew added, as the render reads it. It measures each note, and checks what it places with
+  `inspectReadText`, the same way: written as an edit writes the multileaders, under an edit name
+  no edit of the file holds, and read again. It makes each callout's leader by the builder's own
+  `#leader`, through `leaderAsDrawn`, so what `d.leader` refuses it refuses with the same message. It holds a note and a leader to nothing of its own, and runs the
+  checks on what it places before it returns, so a change to a clearance rule changes what it
+  places, and it needs no change of its own. Its search is bounded by a limit of its own.
+- `inspectDimensions` in `src/inspect-dimensions.ts` warns of a point a dimension measures that
+  lands on nothing drawn. It is not `lint` either, and shares `visibility` with `toSVG` and
+  `inspectText`. What counts as on what is measured, and how far short along its extension line a
+  point may stop, are its constants; they were chosen by a hill climb against real drawings and
+  faults planted in them, and a change to one needs that evidence again. A false warning on a
+  drawing a person would make, and a missed one, both count. It walks inserts with `eachDrawn` and
+  pays for each step, for each piece of what is drawn, for each box the grid looks at and for a
+  long list of points by its length before it reads it, against one limit; past it,
+  `dimension-check-capped` says where it stopped, and no dimension of that space or a later one is
+  judged. A capped check is never a pass. A space that shows an xref no drawing is given for is
+  not judged.
+- `inspectReadDimensions` judges a read file's dimensions by handle through `inspectDimensions`,
+  each at the text height its picture's text plots at. The command never judges a read file's own
+  dimensions: a firm's drawings keep the template's sample dimensions, which measure nothing, at
+  the same points in drawing after drawing. An edit's render judges only what the edit adds or
+  moves. Count false warnings on firm drawings with those samples left out, or the count measures
+  the template.
 - `checkIntent` in `src/intent.ts` checks a drawing against the intent given beside it: so
   far, setbacks. It is not `lint` either, and its rules and type are its own. It finds
   entities of model space by id, with `idKey`, and reads no layer's state. It takes any value

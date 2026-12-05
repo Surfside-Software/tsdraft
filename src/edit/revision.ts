@@ -2168,7 +2168,14 @@ export function revisionProblems(edit: Edit, read: DrawingRead): EditDiagnostic[
   };
 
   edit.statements.forEach((s: EditStatement, i) => {
-    if (own.has(i) || s.kind === "layer" || s.kind === "viewport" || judged > MOST_JUDGED) return;
+    if (
+      own.has(i) ||
+      s.kind === "layer" ||
+      s.kind === "viewport" ||
+      s.kind === "xref" ||
+      judged > MOST_JUDGED
+    )
+      return;
     const was = s.kind !== "move" && s.kind !== "copy";
     const is = s.kind !== "erase";
     const handles = s.kind === "change" || s.kind === "vertices" ? [s.handle] : s.handles;

@@ -14,6 +14,74 @@ export const canonicalHandle = (handle: string): string =>
   handle.replace(/^0+(?=.)/, "").toUpperCase();
 
 /**
+ * White space at the ends of a group's text: ASCII's and U+00A0, what `trim` takes from text read
+ * as Latin-1, as a DXF's is.
+ */
+const isEnd = (c: number): boolean => c === 0x20 || (c >= 0x09 && c <= 0x0d) || c === 0xa0;
+
+const isHexDigit = (c: number): boolean =>
+  (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x46) || (c >= 0x61 && c <= 0x66);
+
+/**
+ * The handle a group's text names, `canonicalHandle`'s, past white space at either end, as the
+ * readers of both formats take it; undefined for text that is not then 1 to 16 hexadecimal digits,
+ * or that names a handle of `below` or more, which no object of the file can have. It reads the
+ * white space at each end and at most 16 characters between.
+ */
+export function handleText(value: string, below?: bigint): string | undefined {
+  let from = 0;
+  let to = value.length;
+
+  while (from < to && isEnd(value.charCodeAt(from))) from++;
+
+  while (to > from && isEnd(value.charCodeAt(to - 1))) to--;
+
+  if (to - from < 1 || to - from > 16) return undefined;
+  let digits = "";
+
+  for (let k = from; k < to; k++) {
+    const c = value.charCodeAt(k);
+
+    if (!isHexDigit(c)) return undefined;
+    digits += String.fromCharCode(c);
+  }
+
+  if (below !== undefined && BigInt(`0x${digits}`) >= below) return undefined;
+
+  return canonicalHandle(digits);
+}
+
+/**
+ * A handle as the readers key and compare one, `canonicalHandle`'s, so that every spelling of it
+ * finds it; undefined for a value that is not 1 to 16 hexadecimal digits, which finds nothing.
+ */
+export const handleKey = (handle: string | undefined): string | undefined =>
+  handle !== undefined && /^[0-9A-Fa-f]{1,16}$/.test(handle) ? canonicalHandle(handle) : undefined;
+
+/** What a map keyed by `handleKey` holds for a handle, in any spelling of it. */
+export function byHandle<T>(
+  map: ReadonlyMap<string, T>,
+  handle: string | undefined,
+): T | undefined {
+  const key = handleKey(handle);
+
+  return key === undefined ? undefined : map.get(key);
+}
+
+/** The valid handles of a set as `handleKey`s. */
+export function handleKeys(handles: Iterable<string>): ReadonlySet<string> {
+  const out = new Set<string>();
+
+  for (const handle of handles) {
+    const key = handleKey(handle);
+
+    if (key !== undefined) out.add(key);
+  }
+
+  return out;
+}
+
+/**
  * What a reader read from one drawing file. Its size grows with the file's tables, and with
  * its entities only up to the limit of each list: `CENSUS_LIMIT` for a space's census, its
  * viewports and its inserts and for the fields, `BLOCK_ITEMS` for the blocks, `GEOMETRY_ITEMS`
@@ -36,6 +104,12 @@ export interface DrawingRead {
    * `ibm850` for the two DOS code pages.
    */
   readonly encoding: string;
+  /**
+   * The format of the bytes read, where the reader says: `dxf` or `dwg`. A DWG stores what a DXF
+   * leaves to the program that reads it, such as where a justified text starts, so `lintEdit`
+   * refuses more of an edit of one. A reader built for an earlier tsdraft gives none.
+   */
+  readonly fileFormat?: "dxf" | "dwg";
   readonly header: ReadHeader;
   readonly layers: readonly ReadLayer[];
   readonly linetypes: readonly ReadLinetype[];
@@ -568,6 +642,16 @@ export interface ReadInsert extends ReadEntityBase {
   /** Each attribute, in the order of the file, when the read asked for geometry. */
   readonly attributes?: readonly ReadAttribute[];
   /**
+   * For an array of the block, a `MINSERT`: how many columns and rows it places, and how far apart,
+   * along the insert's own axes, turned with it. Missing for one.
+   */
+  readonly array?: {
+    readonly columns: number;
+    readonly rows: number;
+    readonly columnSpacing: number;
+    readonly rowSpacing: number;
+  };
+  /**
    * The clip of the block it places, as an xref's or a block's clip holds it: a polygon of three
    * or more points in the block's coordinates. It shows only what lies inside, or with
    * `inverted` only what lies outside.
@@ -883,6 +967,11 @@ export interface ReadLeader extends ReadEntityBase {
   readonly arrowhead: boolean;
   /** The handle of its note, an `MTEXT`, a tolerance or an insert, when it has one. */
   readonly note?: string;
+  /**
+   * The handle group 340 names when group 73 says the leader has no note, as some writers leave
+   * it with a text named there all the same.
+   */
+  readonly annotation?: string;
 }
 
 /** A cell of a table, as its file holds it: what it holds and what it changes of its cell style. */
@@ -1128,6 +1217,30 @@ export interface ReadWipeout extends ReadEntityBase {
   readonly points: readonly Point[];
 }
 
+/**
+ * A ray, from its point on through `direction` without end, or with `both` a construction line,
+ * through its point both ways. CAD programs draw one across the whole view and leave it out of
+ * the extents; tsdraft's pictures draw neither, and a check may measure to one.
+ */
+export interface ReadRay extends ReadEntityBase {
+  readonly kind: "ray";
+  readonly at: Point;
+  /** Of length 1. */
+  readonly direction: Point;
+  /** True for a construction line, which runs both ways. */
+  readonly both: boolean;
+}
+
+/**
+ * A multiline: its elements, each the line through its vertices at the element's offset, as the
+ * file places them from its vertices, their miter directions and each element's parameters.
+ */
+export interface ReadMline extends ReadEntityBase {
+  readonly kind: "mline";
+  readonly elements: readonly (readonly Point[])[];
+  readonly closed: boolean;
+}
+
 /** A point, as `PointEntity` holds it: its figure's turn counterclockwise, from 0 up to 360. */
 export interface ReadPoint extends ReadEntityBase {
   readonly kind: "point";
@@ -1240,6 +1353,8 @@ export interface ReadModelerGeometry extends ReadEntityBase {
 /** What a space or a block draws, of the kinds the writers write. */
 export type ReadEntity =
   | ReadLine
+  | ReadRay
+  | ReadMline
   | ReadPolyline
   | ReadCircle
   | ReadPoint
@@ -1296,6 +1411,11 @@ export interface ReadXref {
   readonly name: string;
   /** The path as the file holds it, relative or absolute. */
   readonly path: string;
+  /**
+   * How many paths the file states for the xref, given only where it states more than one, as a
+   * DXF's `BLOCK` that holds group 1 twice. `path` is the first.
+   */
+  readonly paths?: number;
   readonly overlay: boolean;
 }
 

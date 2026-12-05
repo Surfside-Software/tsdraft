@@ -156,6 +156,9 @@ const INSERT: Fields = {
   tags: { map: "boolean" },
   "attributes?": { list: { fields: ATTRIBUTE } },
   "clip?": { fields: { outline: { list: "point" }, "inverted?": "boolean" } },
+  "array?": {
+    fields: { columns: "count", rows: "count", columnSpacing: "number", rowSpacing: "number" },
+  },
 };
 
 /** An edge of a solid, a region or a body. */
@@ -201,6 +204,13 @@ const ENTITY: EntityFields = {
   region: MODELER("region"),
   body: MODELER("body"),
   line: { ...BASE, kind: { oneOf: ["line"] }, from: "point", to: "point" },
+  ray: { ...BASE, kind: { oneOf: ["ray"] }, at: "point", direction: "point", both: "boolean" },
+  mline: {
+    ...BASE,
+    kind: { oneOf: ["mline"] },
+    elements: { list: { list: "point" } },
+    closed: "boolean",
+  },
   polyline: {
     ...BASE,
     kind: { oneOf: ["polyline"] },
@@ -406,6 +416,7 @@ const ENTITY: EntityFields = {
     shaft: { oneOf: ["straight", "curved"] },
     arrowhead: "boolean",
     "note?": "string",
+    "annotation?": "string",
   },
   solid: {
     ...BASE,
@@ -548,6 +559,7 @@ const DRAWING_READ: Fields = {
   "version?": "string",
   "codepage?": "string",
   encoding: "string",
+  "fileFormat?": { oneOf: ["dxf", "dwg"] },
   header: {
     fields: {
       "insunits?": "number",
@@ -714,7 +726,15 @@ const DRAWING_READ: Fields = {
     },
   },
   xrefs: {
-    list: { fields: { "handle?": "string", name: "string", path: "string", overlay: "boolean" } },
+    list: {
+      fields: {
+        "handle?": "string",
+        name: "string",
+        path: "string",
+        "paths?": "number",
+        overlay: "boolean",
+      },
+    },
   },
   images: {
     list: {

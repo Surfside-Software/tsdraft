@@ -231,6 +231,14 @@ On the model tab the same dashes are that many drawing units long: a quarter of 
 a plan 100 feet wide, which reads as a solid line. The picture of model space, `toSVG` with no
 `layout`, shows them that way too. Judge linetypes on the picture of the layout.
 
+Letter a pipe with its linetype, not with texts beside it, so the letters move with the line:
+`parseLinetypes(text)` reads the firm's linetype file, a linetype's `marks` draw its letters at
+each repeat of its pattern, and a polyline drawn with `linetypeGeneration: true` runs the pattern
+on past its vertices, so short runs between bends still get their letters. A fence's circles or
+batt insulation's loops are shapes of the firm's shape file: copy the file beside the drawing,
+where the command reads it, and give its bytes to `toSVG`, `toPDF` and `lint` as `shx`. Without it
+the plot leaves a gap where each shape goes, and `lint` warns `linetype-shape`.
+
 ## What is drawn on a sheet
 
 Lines, circles, arcs, polylines, texts and inserts of blocks and of xrefs are drawn on a sheet

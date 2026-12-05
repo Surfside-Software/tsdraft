@@ -4,6 +4,7 @@ import sheet, { images } from "../examples/site-plan.ts";
 import { isString } from "../src/guards.ts";
 import { timeLimit, within } from "./time-limit.ts";
 import { dataOf, wrong, type Field } from "./values.ts";
+import { storedPng } from "../src/raster.ts";
 import {
   createDrawing,
   joinPicture,
@@ -17,6 +18,8 @@ import {
   type PicturePiece,
   type PictureRun,
   type Point,
+  type ReadBlock,
+  type ReadEntity,
 } from "../src/index.ts";
 
 const read = await readDXF(toDXF(sheet), { geometry: true });
@@ -142,6 +145,194 @@ test("an xref at the top of a space is a run of its own, a fragment for each of 
   }
 });
 
+test("an insert's clip hides what lies wholly outside it", async () => {
+  const d = createDrawing({ units: "in" });
+  d.line([1, 1], [2, 2]);
+  d.line([100, 100], [101, 101]);
+  d.line([-5, 5], [15, 5]);
+  d.line([11, 1], [12, 1]);
+  const base = await readDXF(toDXF(d.build()), { geometry: true });
+
+  const outline: Point[] = [
+    [0, 0],
+    [10, 0],
+    [10, 10],
+    [0, 10],
+  ];
+
+  const insert: ReadEntity = {
+    kind: "insert",
+    handle: "F00",
+    layer: "0",
+    block: "BASE",
+    at: [0, 0],
+    scale: [1, 1],
+    rotation: 0,
+    tags: {},
+    clip: { outline },
+  };
+
+  const sheet = read.layouts[0]!;
+  const viewport = sheet.viewports[0]!;
+
+  const host: DrawingRead = {
+    ...base,
+    xrefs: [{ name: "BASE", path: "base.dwg", overlay: false }],
+    model: { ...base.model, entities: [insert], drawOrder: [] },
+    layouts: [
+      {
+        ...sheet,
+        name: "SHEET",
+        viewports: [
+          {
+            ...viewport,
+            center: [5, 4],
+            width: 10,
+            height: 8,
+            viewCenter: [5, 4],
+            viewHeight: 8,
+            ratio: 1,
+            twist: 0,
+            on: true,
+            frozenLayers: [],
+          },
+        ],
+        entities: [],
+      },
+    ],
+  };
+
+  const svg = readPicture(host, { layout: "SHEET", xrefs: { BASE: base } }).svg;
+  assert.doesNotMatch(svg, /<clipPath id="tsdraft-insert-clip-/);
+  assert.match(svg, /<line x1="-4" y1="-3" x2="-3" y2="-2"/);
+  assert.doesNotMatch(svg, /<line x1="100"/);
+  assert.match(svg, /<line x1="-10" y1="1" x2="10" y2="1"/);
+
+  const scaled: DrawingRead = {
+    ...host,
+    model: {
+      ...host.model,
+      entities: [{ ...insert, scale: [0.5, 0.5] }],
+    },
+  };
+
+  const scaledSvg = readPicture(scaled, { layout: "SHEET", xrefs: { BASE: base } }).svg;
+
+  assert.match(scaledSvg, /<line x1="-4.5" y1="-3.5" x2="-4" y2="-3"/);
+  assert.doesNotMatch(scaledSvg, /<line x1="0.5" y1="-3.5" x2="1" y2="-3.5"/);
+
+  const sheet0 = host.layouts[0]!;
+  const viewport0 = sheet0.viewports[0]!;
+
+  const inverted: DrawingRead = {
+    ...host,
+    model: {
+      ...host.model,
+      entities: [{ ...insert, clip: { outline, inverted: true } }],
+    },
+    layouts: [
+      {
+        ...sheet0,
+        viewports: [
+          { ...viewport0, center: [10, 4], width: 20, viewCenter: [10, 4], viewHeight: 8 },
+        ],
+      },
+    ],
+  };
+
+  const invertedSvg = readPicture(inverted, { layout: "SHEET", xrefs: { BASE: base } }).svg;
+
+  assert.doesNotMatch(invertedSvg, /<line x1="-9" y1="-3" x2="-8" y2="-2"/);
+  assert.match(invertedSvg, /<line x1="1" y1="-3" x2="2" y2="-3"/);
+});
+
+test("an insert's clip is read once as the walk enters it, not again for each entity inside", () => {
+  // A clipped insert that nests a block 4,000 deep, the last holding 50,000 lines: the cull asks
+  // of the clips above each line, so it must not read the whole chain of inserts for each.
+  const depth = 4_000;
+
+  const lines = Array.from({ length: 50_000 }, (_, i): ReadEntity => ({
+    kind: "line",
+    layer: "0",
+    from: [i % 8, 1],
+    to: [i % 8, 2],
+  }));
+
+  const block = (k: number): ReadBlock => ({
+    name: `B${k}`,
+    base: [0, 0],
+    anonymous: false,
+    attributeDefinitions: [],
+    other: {},
+    entities:
+      k + 1 < depth
+        ? [
+            {
+              kind: "insert",
+              layer: "0",
+              block: `B${k + 1}`,
+              at: [0, 0],
+              scale: [1, 1],
+              rotation: 0,
+              tags: {},
+            },
+          ]
+        : lines,
+  });
+
+  const insert: ReadEntity = {
+    kind: "insert",
+    handle: "F00",
+    layer: "0",
+    block: "B0",
+    at: [0, 0],
+    scale: [1, 1],
+    rotation: 0,
+    tags: {},
+    clip: {
+      outline: [
+        [0, 0],
+        [10, 0],
+        [10, 10],
+        [0, 10],
+      ],
+    },
+  };
+
+  const sheet = read.layouts[0]!;
+  const viewport = sheet.viewports[0]!;
+
+  const host: DrawingRead = {
+    ...read,
+    blocks: Array.from({ length: depth }, (_, k) => block(k)),
+    model: { ...read.model, entities: [insert], drawOrder: [] },
+    layouts: [
+      {
+        ...sheet,
+        name: "SHEET",
+        viewports: [
+          {
+            ...viewport,
+            center: [5, 4],
+            width: 10,
+            height: 8,
+            viewCenter: [5, 4],
+            viewHeight: 8,
+            ratio: 1,
+            twist: 0,
+            on: true,
+            frozenLayers: [],
+          },
+        ],
+        entities: [],
+      },
+    ],
+  };
+
+  const { svg } = within(timeLimit(3000), () => readPicture(host, { layout: "SHEET" }));
+  assert.match(svg, /<line /);
+});
+
 test("the notes count what a read keeps and the picture cannot draw as the file holds it", () => {
   const firm: DrawingRead = {
     ...read,
@@ -156,6 +347,59 @@ test("the notes count what a read keeps and the picture cannot draw as the file 
     { style: "Standard", font: "romans2.shx", drawnIn: "romans.shx" },
   ]);
   assert.equal(notes.notDrawn["AEC_WALL"], 2);
+});
+
+test("an underlay whose page size is not given draws as a missing file", () => {
+  const underlay: ReadEntity = {
+    kind: "underlay",
+    layer: "0",
+    path: "missing.pdf",
+    page: "2",
+    at: [10, 20],
+    scale: [2, 2],
+    rotation: 30,
+  };
+
+  const withUnderlay: DrawingRead = {
+    ...read,
+    model: { ...read.model, entities: [underlay] },
+  };
+
+  const { notes, svg } = readPicture(withUnderlay);
+
+  assert.equal(notes.notDrawn["an underlay whose page's size is not given"], undefined);
+  assert.match(svg, />Missing or invalid reference</);
+  assert.match(svg, />File: missing\.pdf</);
+  assert.match(svg, />Sheet: 2</);
+
+  // A picture of the page may be given without the page's size. It is not the missing file's,
+  // so it is neither drawn nor measured against a nominal page.
+  const pixels = new Uint8Array(2 * 1 * 4);
+  pixels[3] = 255;
+  const page = storedPng(2, 1, 4, pixels);
+  const given = readPicture(withUnderlay, { underlays: { "missing.pdf": { "2": page } } });
+
+  assert.match(given.svg, />Missing or invalid reference</);
+  assert.doesNotMatch(given.svg, /data:image\/png/);
+
+  // The lines are placed as a sized underlay places them when its page picture is missing.
+  const sized = readPicture(withUnderlay, { pageSizes: { "missing.pdf": { "2": [11, 8.5] } } });
+
+  for (const at of [
+    "translate(9.333333 21.154701)",
+    "translate(9.666667 20.57735)",
+    "translate(10 20)",
+  ]) {
+    assert.ok(sized.svg.includes(at), at);
+  }
+
+  const hidden = readPicture({
+    ...withUnderlay,
+    model: { ...read.model, entities: [{ ...underlay, hidden: true }] },
+  });
+
+  assert.equal(hidden.notes.notDrawn["an underlay whose page's size is not given"], undefined);
+  assert.doesNotMatch(hidden.svg, />Missing or invalid reference</);
 });
 
 test("a value that is not a read is refused with a RangeError", () => {
@@ -346,6 +590,73 @@ test("a handle the readers do not make keys nothing and scopes no id", () => {
   const picture = within(timeLimit(4000), () => readPicture(hostile));
   assert.doesNotMatch(picture.svg, /<script/);
   assert.equal(joinPicture(picture.pieces, picture.defs), picture.svg);
+});
+
+test("picture conversion orders entities however their handles are spelled", () => {
+  const lines = read.model.entities!.filter((e) => e.kind === "line").slice(0, 2);
+
+  const entities = [
+    { ...lines[0]!, handle: "00A" },
+    { ...lines[1]!, handle: "0B" },
+  ];
+
+  const picture = readPicture({
+    ...read,
+    model: { ...read.model, entities, drawOrder: ["0b", "a"] },
+  });
+
+  const run = runsOf(picture.pieces).find((r) => r.space === "model")!;
+
+  assert.deepEqual([...new Set(run.fragments.map((f) => f.index))], [1, 0]);
+});
+
+test("blocks whose handles collide after canonicalizing keep their own names", () => {
+  const line = (handle: string, x: number): ReadEntity => ({
+    kind: "line",
+    handle,
+    layer: "0",
+    from: [x, 0],
+    to: [x, 1],
+  });
+
+  const block = (handle: string, name: string, x: number): ReadBlock => ({
+    handle,
+    name,
+    base: [0, 0],
+    anonymous: false,
+    attributeDefinitions: [],
+    entities: [line(name === "FIRST" ? "10" : "11", x)],
+    other: {},
+  });
+
+  const colliding: DrawingRead = {
+    ...read,
+    blocks: [block("00a", "SECOND", 2), block("A", "FIRST", 0)],
+    model: {
+      ...read.model,
+      entities: [
+        {
+          kind: "insert",
+          handle: "E",
+          layer: "0",
+          block: "FIRST",
+          blockHandle: "A",
+          at: [0, 0],
+          scale: [1, 1],
+          rotation: 0,
+          tags: {},
+        },
+      ],
+    },
+  };
+
+  const picture = pictureDrawing(colliding);
+  const insert = picture.drawing.entities[0];
+  const first = picture.drawing.blocks?.find((b) => b.name === "FIRST");
+  const lineOfFirst = first?.entities[0];
+
+  assert.equal(insert?.kind === "insert" && insert.block, "FIRST");
+  assert.deepEqual(lineOfFirst?.kind === "line" && lineOfFirst.from, [0, 0]);
 });
 
 test("xrefs given as a cycle, or shared by many, are converted once and draw", () => {

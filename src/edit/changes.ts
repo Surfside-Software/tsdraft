@@ -12,8 +12,15 @@ import {
   type PicturePiece,
   type PictureRun,
 } from "../picture-marks.ts";
-import { runKey, runsOf, type PictureInPieces } from "../read/kept.ts";
-import type { DrawingRead, ReadCensus, ReadEntity, ReadViewport } from "../read/model.ts";
+import { runKey, runsOf, xrefRunKey, type PictureInPieces } from "../read/kept.ts";
+import {
+  handleKey,
+  handleKeys,
+  type DrawingRead,
+  type ReadCensus,
+  type ReadEntity,
+  type ReadViewport,
+} from "../read/model.ts";
 import { sheetShows, spaceShows, viewportToPaper } from "../read/questions.ts";
 import { editedRead } from "./edited.ts";
 import { canonicalHandle, type Edit, type EditStatement } from "./model.ts";
@@ -67,13 +74,14 @@ const round = (n: number): number => Number(n.toPrecision(6));
  * fragments of the picture and of `drawn`.
  */
 export function changesPicture(kept: PictureInPieces, change: PictureChanges): string {
-  const erased = change.erased ?? new Set<string>();
-  const moved = change.moved ?? new Set<string>();
-  const added = change.added ?? new Set<string>();
+  const erased = handleKeys(change.erased ?? []);
+  const moved = handleKeys(change.moved ?? []);
+  const added = handleKeys(change.added ?? []);
   const sizes = change.read ? sizesOf(change.read) : undefined;
 
   const dashes = (handle: string | undefined): string => {
-    const size = handle === undefined ? undefined : sizes?.get(canonicalHandle(handle));
+    const key = handleKey(handle);
+    const size = key === undefined ? undefined : sizes?.get(key);
 
     return size === undefined || !(size > 0)
       ? ""
@@ -83,11 +91,12 @@ export function changesPicture(kept: PictureInPieces, change: PictureChanges): s
   /** The group a fragment is drawn in: as erased, as where a moved one was, or faint. */
   const markOf = (f: PictureFragment): string => {
     const h = f.handle;
+    const key = handleKey(h);
 
-    if (h !== undefined && erased.has(h))
+    if (key !== undefined && erased.has(key))
       return `<g class="tsdraft-erased"${dashes(h)} data-change="erased">`;
 
-    if (h !== undefined && moved.has(h))
+    if (key !== undefined && moved.has(key))
       return `<g class="tsdraft-moved-from"${dashes(h)} data-change="moved-from">`;
 
     return FAINT_GROUP;
@@ -118,12 +127,14 @@ export function changesPicture(kept: PictureInPieces, change: PictureChanges): s
     const fragments = run.fragments.map((f) => wrap(f, markOf(f)));
 
     for (const f of drawn?.fragments ?? []) {
+      const key = handleKey(f.handle);
+
       const kind =
-        f.handle === undefined
+        key === undefined
           ? undefined
-          : moved.has(f.handle)
+          : moved.has(key)
             ? "moved"
-            : added.has(f.handle)
+            : added.has(key)
               ? "added"
               : undefined;
 
@@ -148,7 +159,7 @@ export function changesPicture(kept: PictureInPieces, change: PictureChanges): s
         f.run?.xref === xref
           ? {
               ...f,
-              run: marked(f.run, drawnRuns.get(`${key}|${xref}|${f.handle ?? `#${f.index}`}`)),
+              run: marked(f.run, drawnRuns.get(xrefRunKey(key, xref, f))),
             }
           : wrap(f, FAINT_GROUP),
       );
@@ -289,11 +300,12 @@ function sizesOf(read: DrawingRead): Map<string, number> {
  * space and on each sheet that shows them, with an insert's whole picture, and for a move where
  * they were and where they go, its turn and scale taken by the corners of the box. What draws
  * nothing, on a layer that is off, frozen or does not plot, has no box. A change's box is its
- * entity's before the change; a layer's or a viewport's statement has none. The boxes of the
+ * entity's before the change; a layer's, a viewport's or an xref's statement has none. The boxes of the
  * read are worked out once, as `sheetShows` gives them.
  */
 export function statementPlace(read: DrawingRead, statement: EditStatement): EditPlace {
-  if (statement.kind === "layer" || statement.kind === "viewport") return { layouts: [] };
+  if (statement.kind === "layer" || statement.kind === "viewport" || statement.kind === "xref")
+    return { layouts: [] };
   const p = placesOf(read);
 
   // A stretch's box is where its entities were and where they would go moved whole.
@@ -411,8 +423,10 @@ export function editPreview(read: DrawingRead, edit: Edit): EditPreview {
   // What it reaches at the top of each space, by the space, with the entity as it was.
   const reached = new Map<string, Map<string, ReadEntity>>();
 
-  // A layer's change changes every picture that draws on the layer: each is drawn again whole.
-  for (const h of reach.changed.keys()) if (h.startsWith("layer:")) whole = true;
+  // A layer's change changes every picture that draws on the layer, and an xref's new path every
+  // picture that draws the xref: each is drawn again whole.
+  for (const h of reach.changed.keys())
+    if (h.startsWith("layer:") || h.startsWith("xref:")) whole = true;
 
   for (const h of [...reach.erased.keys(), ...reach.moved.keys(), ...reach.changed.keys()]) {
     const at = index.byHandle.get(h);

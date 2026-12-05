@@ -109,6 +109,13 @@ A path is as the leading CAD app stores it. That app takes all of these:
 - A path longer than 32,000 characters. The leading CAD app finds no file by a path that comes to
   more than 32,767 characters with the folder of the drawing.
 
+### The path of an xref in a firm's file
+
+The rules above are for a drawing tsdraft writes. A firm's own file may hold any path the leading
+CAD app took, an absolute one on another drive among them. An edit gives such an xref a new path
+with `e.xref(name, { path })`, written as given: see
+[A new path for an xref](editing.md#a-new-path-for-an-xref).
+
 ## A missing file
 
 `lint` cannot see a file system, so it does not know whether the path leads to a file.

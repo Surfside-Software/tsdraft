@@ -32,6 +32,7 @@ import {
 import { boxer, extents } from "../src/extents.ts";
 import { written } from "../src/format.ts";
 import { inspectWithin } from "../src/inspect.ts";
+import { inspectDimensionsWithin } from "../src/inspect-dimensions.ts";
 import { lintWithin, type Diagnostic } from "../src/lint.ts";
 import { lintStandard } from "../src/standard/lint.ts";
 import { measureText } from "../src/measure.ts";
@@ -59,6 +60,7 @@ const embedded = { Arial: shipped, Calibri: shipped, "Times New Roman": shipped 
 type Outcome =
   | ReturnType<typeof lintWithin>
   | ReturnType<typeof inspectWithin>
+  | ReturnType<typeof inspectDimensionsWithin>
   | ReturnType<ReturnType<typeof boxer>>
   | string
   | Uint8Array
@@ -350,6 +352,7 @@ test("every walk stops at the first empty slot of a list", () => {
 
     for (const fn of [
       () => inspectText(drawing),
+      () => inspectDimensionsWithin(drawing, {}, 200_000),
       () => toSVG(drawing),
       () => toSVG(drawing, { layout: "C-101" }),
       () => extents(drawing.entities, drawing.textStyles, drawing.blocks),
@@ -2631,6 +2634,7 @@ test("lint, inspectText, extents and toSVG stay bounded on any drawing, and lint
     const fns: [string, () => Outcome][] = [
       ["lint", () => lintWithin(d, {}, 20_000)],
       ["inspectText", () => inspectWithin(d, {}, 200_000)],
+      ["inspectDimensions", () => inspectDimensionsWithin(d, {}, 200_000)],
       [
         "extents",
         () =>
@@ -2754,6 +2758,31 @@ test("a chain of references ends however the drawings given share, circle or nes
     const fns: [string, () => Outcome][] = [
       ["lint", () => lintWithin(host, options, 20_000)],
       ["inspectText", () => inspectWithin(host, options, 200_000)],
+      [
+        "inspectDimensions",
+        () => {
+          // A dimension to hold against what the references draw.
+          const style = sheet.dimensionStyles![0]!;
+
+          const measured: Drawing = {
+            ...host,
+            dimensionStyles: [style],
+            entities: [
+              ...host.entities,
+              {
+                kind: "linear-dimension",
+                layer: "0",
+                style: style.name,
+                from: [0, 0],
+                to: [9, 0],
+                line: [0, -1],
+              },
+            ],
+          };
+
+          return inspectDimensionsWithin(measured, options, 200_000);
+        },
+      ],
       [
         "extents",
         () =>
@@ -2987,6 +3016,7 @@ test("a paragraph of many lines, runs or braces, a long word and numbers past dr
     const fns: [string, () => Outcome][] = [
       ["lint", () => lintWithin(d, {}, 20_000)],
       ["inspectText", () => inspectWithin(d, {}, 200_000)],
+      ["inspectDimensions", () => inspectDimensionsWithin(d, {}, 200_000)],
       [
         "extents",
         () =>

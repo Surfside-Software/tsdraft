@@ -1,6 +1,6 @@
-// `check` in a program of `tsdraft mcp`'s `execute`: the project's own TypeScript compiler, run as
-// `tsc --noEmit`, with what it reports as data. It runs in the server, so that the end of the
-// program, its cancel or its deadline ends the compiler too.
+// `check` in a program of `tsdraft mcp`'s `execute`, and `render --check`: the project's own
+// TypeScript compiler, run as `tsc --noEmit`, with what it reports as data. It runs in the server,
+// so that the end of the program, its cancel or its deadline ends the compiler too.
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -54,9 +54,12 @@ const OUTPUT_MAX = 64 * 1024 * 1024;
  */
 const running = new Set<() => void>();
 
-process.on("exit", () => {
+/** Ends every compiler running, as before the process ends on a signal. */
+export function endChecks(): void {
   for (const end of running) end();
-});
+}
+
+process.on("exit", endChecks);
 
 /** Runs the compiler of the project in `cwd` as `tsc --noEmit`, with the tsconfig.json there. */
 export async function check(cwd: string, options: CheckOptions): Promise<Checked> {
@@ -132,10 +135,12 @@ export async function check(cwd: string, options: CheckOptions): Promise<Checked
 
     // A check that was ended answers once its process has gone, without waiting for pipes that
     // something it started may still hold.
-    child.once("exit", () => {
+    // So does one that a signal ended, after its group, which may hold the pipes, is ended too.
+    child.once("exit", (_code, signal) => {
       exited = true;
 
       if (why !== null) settle(new Error(why));
+      else if (signal !== null) end("tsc was ended by a signal");
     });
 
     child.once("close", (exitCode) => {
@@ -179,7 +184,7 @@ function typescriptOf(from: string): Typescript {
     manifest = createRequire(join(from, "package.json")).resolve("typescript/package.json");
   } catch {
     throw new Error(
-      `check runs the project's own TypeScript, and none is installed from ${from}: install typescript and @types/node, as the guide's "Rules as compile errors" says`,
+      `check runs the project's own TypeScript, and none is installed from ${from}: install typescript and @types/node, as the guide's "Setup" says`,
     );
   }
 

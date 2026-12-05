@@ -4,7 +4,7 @@
 import { extname, resolve } from "node:path";
 import { nearPoint, sheetShows, spaceShows, type DrawingRead, type Point } from "tsdraft";
 import { cacheFolder, ReadCache, type CachedRead } from "./read-cache.ts";
-import { findReaders, readerFor } from "./readers.ts";
+import { findReaders, noReader, ReaderRefusal, readerFor } from "./readers.ts";
 
 /** The most xrefs inside xrefs followed, as the picture of an xref follows them. */
 const XREF_DEPTH = 16;
@@ -37,8 +37,24 @@ export async function shows(request: ShowsRequest): Promise<{ json: unknown; cod
   const readers = findReaders({ cwd, inputs: files, reader: request.reader });
   const cache = new ReadCache(cacheFolder(readers.project));
 
-  const read = async (file: string): Promise<CachedRead> =>
-    cache.read(file, readerFor(readers, extname(file)), {}, { geometry: true });
+  // A file no package reads, or whose reader is refused, is skipped with why, before it is read.
+  const read = async (file: string): Promise<CachedRead | { file: string; skipped: string }> => {
+    const extension = extname(file);
+    let reader;
+
+    try {
+      reader = readerFor(readers, extension);
+    } catch (error) {
+      if (error instanceof ReaderRefusal) return { file, skipped: error.message };
+      throw error;
+    }
+
+    if (reader === null && extension.toLowerCase() !== ".dxf") {
+      return { file, skipped: noReader(readers, extension, "reads") };
+    }
+
+    return cache.read(file, reader, {}, { geometry: true });
+  };
 
   const host = await read(resolve(request.file));
 

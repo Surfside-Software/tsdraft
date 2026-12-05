@@ -6,10 +6,13 @@ import { test } from "node:test";
 import kitchen from "../examples/outdoor-kitchen.ts";
 import sheet from "../examples/site-plan.ts";
 import {
+  canonicalHandle,
   CENSUS_LIMIT,
   checkDrawingRead,
   createDrawing,
+  handleText,
   leaderCount,
+  pictureDrawing,
   readDXF,
   ReadError,
   toDXF,
@@ -21,6 +24,7 @@ import { inlineHeights, READ_LIMITS, readDXFDocument, readDXFWithin } from "../s
 import { isNumber } from "../src/guards.ts";
 import { Sha256 } from "../src/sha256.ts";
 import { readProblems } from "./read-agreement.ts";
+import { seedFiles } from "./read-fuzz.ts";
 import { dataOf, isData, recordAt, recordsIn, type Data, type Field } from "./values.ts";
 
 const encoder = new TextEncoder();
@@ -798,6 +802,626 @@ test("readDXF finds an entity's owner outside its reactors", async () => {
       ["S1", 1, ["0"]],
     ],
   );
+});
+
+/**
+ * A DXF with its handles spelled otherwise: each record's own in lower case after a zero, and
+ * each pointer in capitals after two zeros, so no pointer is spelled as what it names.
+ */
+function respelled(text: string): string {
+  const lines = text.split("\r\n");
+
+  for (let i = 0; i + 1 < lines.length; i += 2) {
+    const [code, value] = [Number(lines[i]), lines[i + 1]!];
+
+    if (!/^[0-9A-Fa-f]{1,14}$/.test(value)) continue;
+
+    if (code === 5 || code === 105) lines[i + 1] = `0${value.toLowerCase()}`;
+    else if ((code >= 320 && code <= 369) || (code >= 390 && code <= 399) || code === 1005)
+      lines[i + 1] = `00${value.toUpperCase()}`;
+  }
+
+  return lines.join("\r\n");
+}
+
+/** A read as JSON with every handle canonical, and without what the bytes alone decide. */
+const spellingFree = (read: DrawingRead): string =>
+  JSON.stringify({ ...read, sha256: "", bytes: 0 }).replace(
+    /"([0-9A-Fa-f]{1,16})"/g,
+    (_, h: string) => `"${canonicalHandle(h)}"`,
+  );
+
+/** Groups of records whose pointers spell their handles otherwise than the records do. */
+const spellingsFile = (): string =>
+  dxf([
+    ...section(
+      "TABLES",
+      [
+        [0, "TABLE"],
+        [2, "BLOCK_RECORD"],
+      ],
+      [
+        [0, "BLOCK_RECORD"],
+        [5, "00A"],
+        [2, "*Paper_Space"],
+      ],
+      [
+        [0, "BLOCK_RECORD"],
+        [5, "1b"],
+        [2, "*Model_Space"],
+      ],
+      [
+        [0, "BLOCK_RECORD"],
+        [5, "0C"],
+        [2, "BOX"],
+      ],
+      [[0, "ENDTAB"]],
+    ),
+    ...section(
+      "BLOCKS",
+      [
+        [0, "BLOCK"],
+        [330, "c"],
+        [2, "BOX"],
+        [70, 0],
+        [10, 0],
+        [20, 0],
+      ],
+      [[0, "ENDBLK"]],
+    ),
+    ...section(
+      "ENTITIES",
+      ...["A", "0A", "00a"].map((owner, i) => [
+        [0, "LINE"] as const,
+        [5, `1${i}`] as const,
+        [330, owner] as const,
+        [8, "0"] as const,
+        [10, i] as const,
+        [20, 0] as const,
+        [11, i] as const,
+        [21, 1] as const,
+      ]),
+      [
+        [0, "INSERT"],
+        [5, "13"],
+        [102, "{ACAD_XDICTIONARY"],
+        [360, "0d"],
+        [102, "}"],
+        [330, "1B"],
+        [8, "0"],
+        [2, "BOX"],
+        [10, 0],
+        [20, 0],
+      ],
+    ),
+    ...section(
+      "OBJECTS",
+      [
+        [0, "DICTIONARY"],
+        [5, "0E"],
+        [3, "TSDRAFT"],
+        [350, "f"],
+        [3, "AcDbVariableDictionary"],
+        [350, "0020"],
+      ],
+      [
+        [0, "DICTIONARY"],
+        [5, "F"],
+        [3, "rev-1"],
+        [350, "021"],
+      ],
+      [
+        [0, "XRECORD"],
+        [5, "21"],
+        [330, "0f"],
+        [1, "a"],
+        [2, "10"],
+      ],
+      [
+        [0, "DICTIONARY"],
+        [5, "20"],
+        [3, "WIPEOUTFRAME"],
+        [350, "22"],
+      ],
+      [
+        [0, "DICTIONARYVAR"],
+        [5, "0022"],
+        [100, "DictionaryVariables"],
+        [280, 0],
+        [1, "2"],
+      ],
+      [
+        [0, "DICTIONARY"],
+        [5, "D"],
+        [3, "ACAD_FILTER"],
+        [360, "023"],
+      ],
+      [
+        [0, "DICTIONARY"],
+        [5, "23"],
+        [3, "SPATIAL"],
+        [360, "24"],
+      ],
+      [
+        [0, "SPATIAL_FILTER"],
+        [5, "024"],
+        [100, "AcDbSpatialFilter"],
+        [70, 2],
+        [10, 0],
+        [20, 0],
+        [10, 1],
+        [20, 1],
+        [71, 1],
+      ],
+      [
+        [0, "LAYOUT"],
+        [5, "30"],
+        [100, "AcDbLayout"],
+        [1, "Layout1"],
+        [71, 1],
+        [330, "0a"],
+      ],
+    ),
+    [0, "EOF"],
+  ]);
+
+test("readDXF finds a record by its handle however a pointer spells it", async () => {
+  const read = await readDXF(spellingsFile(), { geometry: true });
+  const [layout] = read.layouts;
+
+  assert.equal(layout?.name, "Layout1");
+  assert.deepEqual(
+    layout.entities?.map((e) => e.handle),
+    ["10", "11", "12"],
+  );
+  const insert = read.model.entities?.[0];
+  assert.equal(insert?.kind === "insert" && insert.clip?.outline.length, 4);
+  assert.deepEqual(read.edits, [
+    { name: "rev-1", handle: "021", additions: [{ id: "a", handle: "10" }] },
+  ]);
+  assert.equal(read.header.wipeoutFrame, 2);
+
+  // An image whose definition is not loaded shows its frame alone.
+  const d = createDrawing({ units: "ft" });
+  d.layer("A", {}, () => d.image("a.png", [0, 0], { pixels: [4, 2], width: 4 }));
+
+  const unloaded = toDXF(d.build()).replace(
+    /(\r\n0\r\nIMAGEDEF\r\n[^]*?\r\n280\r\n)1\r\n/,
+    "$10\r\n",
+  );
+
+  for (const text of [unloaded, respelled(unloaded)]) {
+    const picture = pictureDrawing(await readDXF(text, { geometry: true }));
+    assert.deepEqual(
+      picture.drawing.entities.map((e) => e.kind),
+      ["polyline"],
+    );
+  }
+
+  // The same files with every handle spelled otherwise read as the same.
+  for (const bytes of [
+    ...seedFiles(),
+    encoder.encode(fieldsFile()),
+    encoder.encode(spellingsFile()),
+  ]) {
+    const text = new TextDecoder().decode(bytes);
+
+    for (const geometry of [false, true]) {
+      assert.equal(
+        spellingFree(await readDXF(respelled(text), { geometry })),
+        spellingFree(await readDXF(text, { geometry })),
+      );
+    }
+  }
+});
+
+test("a block whose record collides keeps its own picture", async () => {
+  const line = (x: number): (readonly [number, string | number])[] => [
+    [0, "LINE"],
+    [8, "0"],
+    [10, x],
+    [20, 0],
+    [11, x],
+    [21, 1],
+  ];
+
+  const text = dxf([
+    ...section(
+      "TABLES",
+      [
+        [0, "TABLE"],
+        [2, "BLOCK_RECORD"],
+      ],
+      [
+        [0, "BLOCK_RECORD"],
+        [5, "M"],
+        [2, "*Model_Space"],
+      ],
+      [
+        [0, "BLOCK_RECORD"],
+        [5, "A"],
+        [2, "FIRST"],
+      ],
+      [
+        [0, "BLOCK_RECORD"],
+        [5, "0A"],
+        [2, "SECOND"],
+      ],
+      [[0, "ENDTAB"]],
+    ),
+    ...section(
+      "BLOCKS",
+      [
+        [0, "BLOCK"],
+        [330, "0A"],
+        [2, "SECOND"],
+        [70, 0],
+        [10, 0],
+        [20, 0],
+        ...line(100),
+        [0, "ENDBLK"],
+      ],
+      [
+        [0, "BLOCK"],
+        [330, "A"],
+        [2, "FIRST"],
+        [70, 0],
+        [10, 0],
+        [20, 0],
+        ...line(0),
+        [0, "ENDBLK"],
+      ],
+    ),
+    ...section("ENTITIES", [
+      [0, "INSERT"],
+      [5, "E"],
+      [330, "M"],
+      [8, "0"],
+      [2, "FIRST"],
+      [10, 0],
+      [20, 0],
+    ]),
+    [0, "EOF"],
+  ]);
+
+  const read = await readDXF(text, { geometry: true });
+  const insert = read.model.entities?.[0];
+
+  assert.equal(insert?.kind, "insert");
+  assert.equal(insert?.kind === "insert" && insert.blockHandle, "A");
+  const picture = pictureDrawing(read);
+  const drawn = picture.drawing.entities[0];
+
+  assert.equal(drawn?.kind === "insert" && drawn.block, "FIRST");
+  const first = picture.drawing.blocks?.find((b) => b.name === "FIRST");
+  const drawnLine = first?.entities[0];
+
+  assert.deepEqual(drawnLine?.kind === "line" && drawnLine.from, [0, 0]);
+  assert.deepEqual(plain(JSON.stringify(read.unread.malformed)), {
+    "BLOCK_RECORD of a handle another has": 1,
+  });
+
+  const part = await readDXF(text, {
+    geometry: true,
+    only: {
+      areas: [
+        [
+          [-1, -1],
+          [1, 1],
+        ],
+      ],
+    },
+  });
+
+  assert.equal(part.model.entities?.length, 1);
+});
+
+test("the first of two records whose handles collide is the one lookups find", async () => {
+  const read = await readDXF(
+    dxf([
+      ...section(
+        "OBJECTS",
+        [
+          [0, "DICTIONARY"],
+          [5, "0A"],
+        ],
+        [
+          [0, "DICTIONARY"],
+          [5, "A"],
+          [3, "TSDRAFT"],
+          [350, "F"],
+        ],
+        [
+          [0, "DICTIONARY"],
+          [5, "F"],
+          [3, "rev-1"],
+          [350, "21"],
+        ],
+        [
+          [0, "XRECORD"],
+          [5, "21"],
+          [330, "F"],
+          [1, "a"],
+          [2, "10"],
+        ],
+      ),
+      [0, "EOF"],
+    ]),
+  );
+
+  assert.deepEqual(read.edits, []);
+  assert.deepEqual(plain(JSON.stringify(read.unread.malformed)), {
+    "DICTIONARY of a handle another has": 1,
+  });
+});
+
+test("the first of two image definitions whose handles collide is the one lookups find", async () => {
+  const definition = (handle: string, path: string): (readonly [number, string | number])[] => [
+    [0, "IMAGEDEF"],
+    [5, handle],
+    [100, "AcDbRasterImageDef"],
+    [1, path],
+    [10, 1],
+    [20, 1],
+    [11, 1],
+    [21, 1],
+    [280, 1],
+  ];
+
+  const read = await readDXF(
+    dxf([
+      ...section("ENTITIES", [
+        [0, "IMAGE"],
+        [5, "E"],
+        [8, "0"],
+        [100, "AcDbRasterImage"],
+        [10, 0],
+        [20, 0],
+        [11, 1],
+        [21, 0],
+        [12, 0],
+        [22, 1],
+        [13, 1],
+        [23, 1],
+        [340, "00a0"],
+        [70, 7],
+        [280, 0],
+        [281, 50],
+        [282, 50],
+        [283, 0],
+        [290, 0],
+        [71, 1],
+      ]),
+      ...section(
+        "OBJECTS",
+        [
+          [0, "DICTIONARY"],
+          [5, "1"],
+          [3, "ACAD_IMAGE_DICT"],
+          [350, "10"],
+        ],
+        [
+          [0, "DICTIONARY"],
+          [5, "10"],
+          [3, "first"],
+          [350, "A0"],
+          [3, "second"],
+          [350, "0A0"],
+        ],
+        definition("A0", "first.png"),
+        definition("0A0", "second.png"),
+      ),
+      [0, "EOF"],
+    ]),
+    { geometry: true },
+  );
+
+  assert.deepEqual(
+    read.images.map((i) => [i.name, i.handle, i.path, i.images]),
+    [["first", "A0", "first.png", 1]],
+  );
+  assert.equal(
+    read.model.entities?.[0]?.kind === "image" && read.model.entities[0].path,
+    "first.png",
+  );
+  assert.deepEqual(plain(JSON.stringify(read.unread.malformed)), {
+    "IMAGEDEF of a handle another has": 1,
+  });
+});
+
+test("the first of two PDF definitions whose handles collide is the one lookups find", async () => {
+  const definition = (handle: string, path: string): (readonly [number, string | number])[] => [
+    [0, "PDFDEFINITION"],
+    [5, handle],
+    [100, "AcDbUnderlayDefinition"],
+    [1, path],
+    [2, "1"],
+  ];
+
+  const read = await readDXF(
+    dxf([
+      ...section(
+        "OBJECTS",
+        [
+          [0, "DICTIONARY"],
+          [5, "1"],
+          [3, "ACAD_PDFDEFINITIONS"],
+          [350, "10"],
+        ],
+        [
+          [0, "DICTIONARY"],
+          [5, "10"],
+          [3, "first"],
+          [350, "A0"],
+          [3, "second"],
+          [350, "0A0"],
+        ],
+        definition("A0", "first.pdf"),
+        definition("0A0", "second.pdf"),
+      ),
+      [0, "EOF"],
+    ]),
+  );
+
+  assert.deepEqual(
+    read.underlays.map((u) => [u.name, u.handle, u.path]),
+    [["first", "A0", "first.pdf"]],
+  );
+  assert.deepEqual(plain(JSON.stringify(read.unread.malformed)), {
+    "PDFDEFINITION of a handle another has": 1,
+  });
+});
+
+test("the first of two styles whose handles collide is the one lookups find", async () => {
+  const read = await readDXF(
+    dxf([
+      ...section(
+        "TABLES",
+        [
+          [0, "TABLE"],
+          [2, "STYLE"],
+        ],
+        [
+          [0, "STYLE"],
+          [5, "A0"],
+          [2, "FIRST"],
+          [3, "first.ttf"],
+          [70, 0],
+        ],
+        [
+          [0, "STYLE"],
+          [5, "0A0"],
+          [2, "SECOND"],
+          [3, "second.ttf"],
+          [70, 0],
+        ],
+        [[0, "ENDTAB"]],
+        [
+          [0, "TABLE"],
+          [2, "DIMSTYLE"],
+        ],
+        [
+          [0, "DIMSTYLE"],
+          [5, "D"],
+          [2, "DIM"],
+          [340, "00a0"],
+          [70, 0],
+        ],
+        [[0, "ENDTAB"]],
+      ),
+      [0, "EOF"],
+    ]),
+  );
+
+  assert.equal(read.dimensionStyles[0]?.textStyle, "FIRST");
+  assert.deepEqual(plain(JSON.stringify(read.unread.malformed)), {
+    "STYLE of a handle another has": 1,
+  });
+});
+
+test("a field keeps its own handle's spelling, and the first of a collision wins", async () => {
+  const spelled = fieldsFile()
+    .replace("  5\r\nF2\r\n", "  5\r\n0f2\r\n")
+    .replace("360\r\nF2\r\n", "360\r\n00F2\r\n");
+
+  const duplicate = dxf([
+    [0, "FIELD"],
+    [5, "00F2"],
+    [100, "AcDbField"],
+    [1, "AcVar"],
+    [2, "\\AcVar SaveDate"],
+  ]);
+
+  const end = spelled.lastIndexOf("  0\r\nENDSEC\r\n");
+  const read = await readDXF(spelled.slice(0, end) + duplicate + spelled.slice(end));
+
+  assert.deepEqual(
+    read.fields.map((f) => [f.handle, f.code]),
+    [["0f2", '\\AcVar Filename \\f "%fn2"']],
+  );
+  assert.deepEqual(plain(JSON.stringify(read.unread.malformed)), {
+    "FIELD of a handle another has": 1,
+  });
+});
+
+test("the first sort a table gives an entity is the one that orders it", async () => {
+  const line = (handle: string, x: number): (readonly [number, string | number])[] => [
+    [0, "LINE"],
+    [5, handle],
+    [330, "1"],
+    [8, "0"],
+    [10, x],
+    [20, 0],
+    [11, x],
+    [21, 1],
+  ];
+
+  const read = await readDXF(
+    dxf([
+      ...section(
+        "TABLES",
+        [
+          [0, "TABLE"],
+          [2, "BLOCK_RECORD"],
+        ],
+        [
+          [0, "BLOCK_RECORD"],
+          [5, "1"],
+          [2, "*Model_Space"],
+        ],
+        [[0, "ENDTAB"]],
+      ),
+      ...section("ENTITIES", line("10", 0), line("11", 1)),
+      ...section("OBJECTS", [
+        [0, "SORTENTSTABLE"],
+        [5, "S"],
+        [100, "AcDbSortentsTable"],
+        [330, "1"],
+        [331, "10"],
+        [5, "20"],
+        [331, "010"],
+        [5, "05"],
+      ]),
+      [0, "EOF"],
+    ]),
+    { geometry: true },
+  );
+
+  assert.deepEqual(read.model.drawOrder, ["11", "10"]);
+});
+
+test("the collision key set's limit does not stop dictionaries reading", async () => {
+  const read = await readDXFWithin(
+    dxf([
+      ...section(
+        "OBJECTS",
+        [
+          [0, "DICTIONARY"],
+          [5, "A"],
+          [3, "AcDbVariableDictionary"],
+          [350, "10"],
+        ],
+        ...["1", "2", "3"].map((handle) => [[0, "DICTIONARY"] as const, [5, handle] as const]),
+        [
+          [0, "DICTIONARY"],
+          [5, "10"],
+          [3, "WIPEOUTFRAME"],
+          [350, "11"],
+        ],
+        [
+          [0, "DICTIONARYVAR"],
+          [5, "11"],
+          [100, "DictionaryVariables"],
+          [1, "2"],
+        ],
+      ),
+      [0, "EOF"],
+    ]),
+    {},
+    { ...READ_LIMITS, census: 2 },
+  );
+
+  assert.equal(read.header.wipeoutFrame, 2);
 });
 
 test("readDXF decodes the DOS code pages, and keeps MTEXT heights to their scopes", async () => {
@@ -1668,4 +2292,88 @@ test("a block named apart leaves every other block as it is, whatever room is le
           assert.equal(apart[i], plain[i], `B${i} at ${blockItems}, ${named}`);
     }
   }
+});
+
+test("handleText takes a group's text as a handle past white space at its ends, and nothing else", () => {
+  assert.equal(handleText(" 024f\r\t\v\f\n"), "24F");
+  assert.equal(handleText("\u00a024F\u00a0"), "24F");
+  assert.equal(handleText("0"), "0");
+  assert.equal(handleText("123456789ABCDEF0"), "123456789ABCDEF0");
+
+  for (const text of ["\u200324F", "24F\u0085", "24 F", "", " ", "1".repeat(17), "-1", "0x24F"])
+    assert.equal(handleText(text), undefined, JSON.stringify(text));
+  assert.equal(handleText("FFFFFFFFFFFFFFFF"), "FFFFFFFFFFFFFFFF");
+  assert.equal(handleText("FFFFFFFFFFFFFFFF", 2n ** 54n), undefined);
+  assert.equal(handleText("3FFFFFFFFFFFFF", 2n ** 54n), "3FFFFFFFFFFFFF");
+});
+
+test("handleText reads a value's ends and at most 16 characters between them", () => {
+  /** A string that counts the characters read of it: each one alone, or all for a copy of it. */
+  class Counted extends String {
+    reads = 0;
+    readonly #text: string;
+    constructor(text: string) {
+      super(text);
+      this.#text = text;
+    }
+    override charCodeAt(k: number): number {
+      this.reads++;
+
+      return this.#text.charCodeAt(k);
+    }
+    override toString(): string {
+      this.reads += this.#text.length;
+
+      return this.#text;
+    }
+  }
+
+  /** handleText given a String object, whose length and characters it reads as a string's. */
+  interface Reader {
+    read(value: String): string | undefined;
+  }
+
+  const reader: Reader = { read: handleText };
+  const n = 1 << 20;
+
+  for (const [text, handle, most] of [
+    [`24F${" ".repeat(n)}x`, undefined, 2],
+    [`${" ".repeat(n)}24F${" ".repeat(n)}`, "24F", 2 * n + 2 + 3],
+    [`${"\u00a0".repeat(n)}1${"2".repeat(n)}`, undefined, n + 2],
+  ] as const) {
+    const value = new Counted(text);
+    assert.equal(reader.read(value), handle);
+    assert.ok(value.reads <= most, `${value.reads} reads of ${text.length}`);
+  }
+});
+
+test("readDXF keeps the handle an old leader's group 340 names, as its note or, where group 73 says it has none, as its annotation", async () => {
+  const leader = (handle: string, kind: number) =>
+    [
+      [0, "LEADER"],
+      [5, handle],
+      [8, "0"],
+      [3, "Standard"],
+      [71, 1],
+      [73, kind],
+      [76, 2],
+      [10, 0],
+      [20, 0],
+      [10, 5],
+      [20, 5],
+      [340, "30"],
+    ] as const;
+
+  const read = await readDXF(
+    dxf([...section("ENTITIES", leader("20", 0), leader("21", 3)), [0, "EOF"]]),
+    { geometry: true },
+  );
+
+  const [noted, named] = read.model.entities ?? [];
+
+  assert.equal(noted?.kind === "leader" ? noted.note : undefined, "30");
+  assert.deepEqual(named?.kind === "leader" ? [named.note, named.annotation] : undefined, [
+    undefined,
+    "30",
+  ]);
 });

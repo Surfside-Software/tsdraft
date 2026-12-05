@@ -2,14 +2,25 @@
 // tell, beside those `handleProblem` gives every statement that names a handle.
 import { isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
+import { parseParagraphIn } from "../paragraph-codes.ts";
 import { layoutMtext } from "../read/mtext.ts";
 import type { DrawingRead, ReadEntity, ReadMtext, ReadViewport } from "../read/model.ts";
 import { changedEntity, changedViewport, layerNamed, linetypeNamed } from "./changed.ts";
+import { fileFonts, namedIn } from "./file-fonts.ts";
 import type { EditRule } from "./lint.ts";
-import { canonicalHandle, type EditStatement } from "./model.ts";
+import { canonicalHandle, type EditStatement, type EntityChanges } from "./model.ts";
 import { notePlacement } from "./note-change.ts";
 import type { ReadIndex } from "./reach.ts";
-import { breaksColumn, styleOf } from "./text-change.ts";
+import {
+  breaksColumn,
+  heldProperties,
+  MOST_STORED_TEXT,
+  storedLength,
+  storedStartProblem,
+  styleOf,
+  type LineText,
+} from "./text-change.ts";
+import { PARAGRAPH_COLUMNS_MOST } from "../rules.ts";
 
 export interface ChangeProblem {
   readonly rule: EditRule;
@@ -26,13 +37,15 @@ const error = (rule: EditRule, message: string, handle?: string): ChangeProblem 
 });
 
 /**
- * Why paragraph text of columns cannot be changed so, or undefined when it can: `after` is the
- * text after the change. Two or more columns take no width; one dynamic column of a height of its
- * own takes no change that would flow its text into a second.
+ * Why paragraph text of columns cannot be changed so, or undefined when it can: `before` is the
+ * text before the change and `after` after it. Two or more columns take no width. One dynamic column of a height of its own takes no change that would flow its
+ * text into a second, and none whose text holds a column break, `\N`, but a replacement of its
+ * text alone in columns the file gives one height.
  */
 function columnsProblem(
+  before: ReadMtext,
   after: ReadMtext,
-  widthGiven: boolean,
+  given: Pick<EntityChanges, "text" | "width" | "height">,
   read: DrawingRead,
 ): string | undefined {
   const e = after;
@@ -42,27 +55,48 @@ function columnsProblem(
   if (c === undefined) return undefined;
 
   if ((c.count ?? 1) > 1 || (c.heights?.length ?? 0) > 1)
-    return widthGiven
+    return given.width !== undefined
       ? "it is paragraph text of two or more columns, which hold their own widths, so it takes no width"
       : undefined;
 
   // A dynamic column of a height of its own, given once or as its one height.
   const tall = c.height ?? c.heights?.[0];
 
-  if (c.count === undefined && tall !== undefined && tall > 0) {
-    if (breaksColumn(after.value))
+  if (c.count !== undefined || tall === undefined || !(tall > 0)) return undefined;
+  const style = styleOf(read.textStyles, e.style);
+
+  if (breaksColumn(after.value)) {
+    const replaced =
+      given.text !== undefined &&
+      !isString(given.text) &&
+      given.width === undefined &&
+      given.height === undefined;
+
+    if (!replaced || c.height === undefined)
       return "its text after the change holds a column break, \\N, which starts a second column";
 
-    // A dynamic column of a height of its own flows into a second when the text grows past it.
-    const { columns: _, ...one } = e;
-    const layout = layoutMtext({ ...one, width }, styleOf(read.textStyles, e.style));
-    const [, bottom, , top] = layout.frame;
+    // The file holds how many columns the text takes, and the copy keeps that count as stored, so a
+    // replacement may not flow the text into more columns than it took before. One that takes
+    // fewer leaves the stored count above the columns the text fills.
+    const was = layoutMtext(before, style).columns.length;
+    const now = layoutMtext(after, style).columns.length;
 
-    if (top - bottom > tall * (1 + 1e-9))
-      return `its text after the change runs past its column's height, ${tall}, into a second column`;
+    if (was >= PARAGRAPH_COLUMNS_MOST || now >= PARAGRAPH_COLUMNS_MOST)
+      return `its text takes ${PARAGRAPH_COLUMNS_MOST} columns, the most the layout lays out, so its columns cannot be judged`;
+
+    return now > was
+      ? `its text after the change takes ${now} columns, each ${tall} high, where it took ${was}`
+      : undefined;
   }
 
-  return undefined;
+  // A dynamic column of a height of its own flows into a second when the text grows past it.
+  const { columns: _, ...one } = e;
+  const layout = layoutMtext({ ...one, width }, style);
+  const [, bottom, , top] = layout.frame;
+
+  return top - bottom > tall * (1 + 1e-9)
+    ? `its text after the change runs past its column's height, ${tall}, into a second column`
+    : undefined;
 }
 
 /** The handles of the texts the read's fields show, made once for each read. */
@@ -83,11 +117,15 @@ function fieldTexts(read: DrawingRead): ReadonlySet<string> {
 
 const fieldTextsOf = new WeakMap<DrawingRead, ReadonlySet<string>>();
 
-/** The problems of a change of the entity `e`, which `handleProblem` found nothing wrong with. */
+/**
+ * The problems of a change of the entity `e`, which `handleProblem` found nothing wrong with, in a
+ * file of `format`.
+ */
 export function entityChangeProblems(
   read: DrawingRead,
   e: ReadEntity,
   statement: Extract<EditStatement, { kind: "change" }>,
+  format?: "dxf" | "dwg",
 ): ChangeProblem[] {
   const out: ChangeProblem[] = [];
   const c = statement.changes;
@@ -170,13 +208,97 @@ export function entityChangeProblems(
     made.kind === "mtext" &&
     (c.width !== undefined || c.text !== undefined || c.height !== undefined)
   ) {
-    const why = columnsProblem(made, c.width !== undefined, read);
+    const why = e.kind === "mtext" ? columnsProblem(e, made, c, read) : undefined;
 
     if (why !== undefined) out.push(error("edit-change", `${h} cannot be changed so: ${why}`, h));
   }
 
+  // A DWG stores what a DXF leaves to the program that reads it.
+  if (format === "dwg" && !("problem" in made) && out.every((p) => p.severity !== "error"))
+    out.push(...dwgProblems(e, made, c, h, read));
+
+  if (!("problem" in made)) {
+    const warning = fontWarning(e, c, read);
+
+    if (warning !== undefined)
+      out.push({ rule: "edit-font", severity: "warning", message: `${h}: ${warning}`, handle: h });
+    const kept = propertiesWarning(e, c);
+
+    if (kept !== undefined)
+      out.push({
+        rule: "edit-paragraph-code",
+        severity: "warning",
+        message: `${h}: ${kept}`,
+        handle: h,
+      });
+  }
+
   return out;
 }
+
+/**
+ * The refusals of a change of an entity of a DWG that a DXF takes, from `made`, the entity after
+ * it: a single-line text, or an insert's attribute, whose value or height changes and whose start
+ * or size the copy would store where tsdraft does not work it out, as `storedStartProblem` says;
+ * and a value the copy stores that a DWG holds no room for, past `MOST_STORED_TEXT` characters as
+ * it stores them: a changed single-line value or note, and every paragraph value the edit gives,
+ * changed or not, which the copy stores again.
+ */
+function dwgProblems(
+  e: ReadEntity,
+  made: ReadEntity,
+  c: EntityChanges,
+  h: string,
+  read: DrawingRead,
+): ChangeProblem[] {
+  const out: ChangeProblem[] = [];
+
+  const long = (what: string, value: string): void => {
+    const length = storedLength(value);
+
+    if (length > MOST_STORED_TEXT)
+      out.push(
+        error(
+          "edit-change",
+          `${what}: its new text takes ${length} characters in a DWG, which holds at most ${MOST_STORED_TEXT}`,
+          h,
+        ),
+      );
+  };
+
+  const line = (what: string, attribute: boolean, before: LineText, after: LineText): void => {
+    if (after.value !== before.value) long(what, after.value);
+
+    if (after.value === before.value && after.height === before.height) return;
+    const why = storedStartProblem(what, attribute, before, after, read.textStyles);
+
+    if (why !== undefined) out.push(error("edit-change", why, h));
+  };
+
+  if (e.kind === "text" && made.kind === "text") line(h, false, e, made);
+  else if (e.kind === "mtext" && made.kind === "mtext" && c.text !== undefined) long(h, made.value);
+  else if (e.kind === "multileader" && made.kind === "multileader" && made.text !== e.text)
+    long(h, made.text);
+  else if (e.kind === "insert" && made.kind === "insert") {
+    const given = new Set(Object.keys(c.attributes ?? {}).map((tag) => tag.toUpperCase()));
+
+    (e.attributes ?? []).forEach((before, k) => {
+      const after = made.attributes?.[k];
+      const what = attributeNamed(before.tag, h);
+
+      if (after === undefined) return;
+
+      if (before.paragraph === undefined) line(what, true, before, after);
+      else if (given.has(before.tag.toUpperCase())) long(what, after.value);
+    });
+  }
+
+  return out;
+}
+
+/** How a message names an insert's attribute, by its tag and the insert's handle. */
+export const attributeNamed = (tag: string, handle: string): string =>
+  `The attribute ${JSON.stringify(tag)} of ${handle}`;
 
 /** The problems of a layer's change. */
 export function layerChangeProblems(
@@ -335,4 +457,83 @@ export function viewportChangeProblems(
   }
 
   return out;
+}
+
+/** The whole values of paragraph text a change gives, each with the value it replaces. */
+function wholeValues(
+  e: ReadEntity,
+  c: EntityChanges,
+): { readonly stored: string; readonly value: string }[] {
+  if (isString(c.text) && e.kind === "mtext") return [{ stored: e.value, value: c.text }];
+
+  if (isString(c.text) && e.kind === "multileader") return [{ stored: e.text, value: c.text }];
+
+  if (e.kind !== "insert") return [];
+
+  return Object.entries(c.attributes ?? {}).flatMap(([tag, t]) => {
+    const a = e.attributes?.find(
+      (b) => b.paragraph !== undefined && b.tag.toUpperCase() === tag.toUpperCase(),
+    );
+
+    return isString(t) && a !== undefined ? [{ stored: a.value, value: t }] : [];
+  });
+}
+
+/** The most `\p` codes an `edit-paragraph-code` warning names; it counts the rest. */
+const CODES_NAMED = 4;
+
+/**
+ * What the `edit-paragraph-code` warning of a change says: the `\p` codes its whole values keep
+ * as the text holds them, which tsdraft does not lay out. Undefined for a change that keeps none.
+ */
+function propertiesWarning(e: ReadEntity, c: EntityChanges): string | undefined {
+  const codes = new Set<string>();
+
+  for (const { stored, value } of wholeValues(e, c))
+    for (const code of parseParagraphIn(value, undefined, heldProperties(stored)).fileProperties)
+      codes.add(code);
+
+  if (codes.size === 0) return undefined;
+
+  const listed = [...codes]
+    .slice(0, CODES_NAMED)
+    .map((code) => JSON.stringify(`\\p${code.slice(0, 64)};`));
+
+  const more = codes.size - listed.length;
+
+  return `the new value keeps ${listed.join(", ")}${more > 0 ? ` and ${more} more` : ""} as the text holds it, which tsdraft does not lay out in full, so the pictures approximate the paragraph`;
+}
+
+/** The most fonts an `edit-font` warning names; it counts the rest. */
+const FONTS_NAMED = 4;
+
+/**
+ * What the `edit-font` warning of a change says: the fonts its whole values of paragraph text keep,
+ * in codes the file holds, that `FONTS` does not hold, and each font that stands in for one in the
+ * pictures. Undefined for a change whose values keep none.
+ */
+function fontWarning(e: ReadEntity, c: EntityChanges, read: DrawingRead): string | undefined {
+  const values = wholeValues(e, c).map((w) => w.value);
+
+  if (values.length === 0) return undefined;
+  const fonts = namedIn(fileFonts(read));
+  // Each font and the font of `FONTS` that stands in for it, once; a name is a few hundred
+  // characters at most, as a code the file holds is.
+  const drawn = new Map<string, string>();
+
+  for (const value of values)
+    for (const use of parseParagraphIn(value, fonts).fileFonts) {
+      const font = use.drawn ?? "the text's own font when that is an SHX font, else simplex.shx";
+      drawn.set(
+        `${use.letter}${use.name}\u0000${font}`,
+        `${JSON.stringify(use.name)} (\\${use.letter}) in ${font}`,
+      );
+    }
+
+  if (drawn.size === 0) return undefined;
+  const listed = [...drawn.values()].slice(0, FONTS_NAMED);
+
+  const more = drawn.size - listed.length;
+
+  return `the new value keeps font codes the file holds whose fonts FONTS does not hold, so the copy keeps them as written and the pictures draw and measure ${listed.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 }

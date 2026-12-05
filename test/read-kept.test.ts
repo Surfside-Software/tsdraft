@@ -3,12 +3,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  changesPicture,
   createDrawing,
   editedPicture,
   readDXF,
   readPicture,
   toDXF,
   type DrawingRead,
+  type PictureRun,
   type ReadEntity,
 } from "../src/index.ts";
 import { ofKind } from "./values.ts";
@@ -137,4 +139,65 @@ test("an edit of an xref placed twice in a space draws each place", async () => 
   const drawn = readPicture(host, { xrefs: { MODEL: only } });
   const joined = editedPicture(kept, { xref: "MODEL", erased, changed, drawn });
   assert.equal(joined, readPicture(host, { xrefs: { MODEL: after } }).svg);
+});
+
+const runOf = (fragments: PictureRun["fragments"], xref?: string): PictureRun => ({
+  kind: "fragments",
+  space: "model",
+  ...(xref !== undefined && { xref }),
+  open: "<g>",
+  between: "",
+  close: "</g>",
+  empty: "<e/>",
+  fragments,
+});
+
+test("kept fragments answer handles in any spelling", () => {
+  const kept = {
+    pieces: [runOf([{ index: 0, handle: "00a", svg: "<path data-old/>", defs: [] }])],
+    defs: {},
+  };
+
+  assert.equal(editedPicture(kept, { erased: new Set(["A"]) }), "<e/>");
+
+  const drawn = {
+    pieces: [runOf([{ index: 0, handle: "0A", svg: "<path data-new/>", defs: [] }])],
+    defs: {},
+  };
+
+  assert.equal(editedPicture(kept, { changed: new Set(["A"]), drawn }), "<g><path data-new/></g>");
+
+  const hostile = {
+    pieces: [
+      runOf([
+        { index: 0, handle: "", svg: "<path data-empty/>", defs: [] },
+        { index: 1, handle: "not hex", svg: "<path data-nonhex/>", defs: [] },
+        { index: 2, handle: "1".repeat(17), svg: "<path data-long/>", defs: [] },
+      ]),
+    ],
+    defs: {},
+  };
+
+  assert.equal(
+    editedPicture(hostile, { changed: new Set(["", "NOT HEX", "1".repeat(17)]) }),
+    "<g><path data-empty/><path data-nonhex/><path data-long/></g>",
+  );
+});
+
+test("an xref run is found however the insert and entity handles are spelled", () => {
+  const inner = (handle: string, svg: string) =>
+    runOf([{ index: 0, handle, svg, defs: [] }], "BASE");
+
+  const outer = (handle: string, run: PictureRun) => runOf([{ index: 0, handle, run, defs: [] }]);
+  const kept = { pieces: [outer("00a", inner("00b", "<path data-old/>"))], defs: {} };
+  const drawn = { pieces: [outer("A", inner("0B", "<path data-new/>"))], defs: {} };
+
+  assert.equal(
+    editedPicture(kept, { xref: "BASE", changed: new Set(["B"]), drawn }),
+    "<g><g><path data-new/></g></g>",
+  );
+  assert.match(
+    changesPicture(kept, { xref: "BASE", moved: new Set(["B"]), drawn }),
+    /data-change="moved"/,
+  );
 });

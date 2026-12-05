@@ -13,6 +13,7 @@ import {
   paragraphFormat,
   paragraphInStyle,
   parseParagraph,
+  pictureDrawing,
   plain,
   readDXF,
   stack,
@@ -32,6 +33,7 @@ import {
   type Point,
 } from "../src/index.ts";
 import { isNumber } from "../src/guards.ts";
+import { extents } from "../src/extents.ts";
 import { paragraphMeasurer } from "../src/paragraphs.ts";
 import { readProblems } from "./read-agreement.ts";
 import { within } from "./time-limit.ts";
@@ -694,6 +696,58 @@ test("lint refuses a paragraph built as data that the leading CAD app would not 
   const shadowed = holding({ value: "A\\NB", width: 2, columns: { heights: odd } });
   assert.deepEqual(errors(shadowed), []);
   assert.doesNotThrow(() => toSVG(shadowed));
+});
+
+test("a line feed a file holds in a paragraph ends its line, as \\P does", async () => {
+  assert.deepEqual(drawn("ONE\nTWO"), drawn("ONE\\PTWO"));
+  // A carriage return draws nothing, so one before a line feed ends one line.
+  assert.deepEqual(drawn("ONE\r\nTWO\n\nTHREE"), ["ONE", "|", "TWO", "|", "|", "THREE"]);
+  // A stack's parts are one line each, as `\P` in one is a P; a line feed in a code is the code's.
+  assert.deepEqual(drawn("\\S1\n/2;"), [["1", "/", "2"]]);
+  assert.deepEqual(drawn("A\\H2\n;B"), ["AB"]);
+  // tsdraft still writes a line's end as \P alone.
+  assert.ok(parseParagraph("ONE\nTWO").problem);
+
+  const d = createDrawing({ units: "in" });
+  d.textStyle({ name: "NOTES", font: "Arial" });
+  d.layout("SHEET", { paper: "ARCH D" }, () => {
+    d.paragraph("ALPHA\nBETA\nGAMMA", { at: [1, 20], height: 0.1, width: 3, style: "NOTES" });
+    // A text over the third line, which inspectText finds only where that line is.
+    d.text([1, 19.56], "DELTA", { height: 0.1, style: "NOTES" });
+  });
+  const dxf = toDXF(d.build());
+  assert.ok(dxf.includes("ALPHA\\PBETA\\PGAMMA"));
+  const broken = await readDXF(dxf, { geometry: true });
+
+  const fed = await readDXF(dxf.replace("ALPHA\\PBETA\\PGAMMA", "ALPHA^JBETA^M^JGAMMA"), {
+    geometry: true,
+  });
+
+  const style = fed.textStyles.find((s) => s.name === "NOTES");
+  const [a, b] = [broken, fed].map((r) => r.layouts[0]!.entities!.find((e) => e.kind === "mtext"));
+  assert.ok(a?.kind === "mtext" && b?.kind === "mtext");
+  assert.equal(b.value, "ALPHA\nBETA\r\nGAMMA");
+  assert.equal(layoutMtext(b, style).lines.length, 3);
+  assert.deepEqual(layoutMtext(b, style).lines, layoutMtext(a, style).lines);
+  assert.deepEqual(measureMtext(b, style).frame, measureMtext(a, style).frame);
+
+  // The picture differs only in the value it names.
+  const picture = (r: typeof fed) =>
+    toSVG(r, { layout: "SHEET" }).replace(/ data-paragraph="[^"]*"/, "");
+
+  assert.equal(picture(fed), picture(broken));
+
+  // The extents, the plot and inspectText take the same three lines from the picture.
+  const [one, other] = [broken, fed].map((r) => pictureDrawing(r).drawing);
+  const box = (drawing: Drawing) => extents(drawing.layouts![0]!.entities, drawing.textStyles);
+  assert.deepEqual(box(other!), box(one!));
+  assert.deepEqual(toPDF(other!), toPDF(one!));
+  const warned = inspectText(other!);
+  assert.ok(warned.length > 0);
+  assert.deepEqual(
+    warned.map((w) => w.bounds),
+    inspectText(one!).map((w) => w.bounds),
+  );
 });
 
 test("readDXF gives back each paragraph as toDXF wrote it, in model space, a block and a layout", async () => {

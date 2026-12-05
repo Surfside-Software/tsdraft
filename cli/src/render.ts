@@ -1,14 +1,32 @@
 // `tsdraft render`, as a function: builds a drawing file once, writes its pictures and gives the
 // BuildState and the exit code. The command prints it, and `tsdraft mcp` serves it.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, extname, join, resolve } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { type Builder, projectRoot, round, toState } from "./build.ts";
+import { CHECK_TIMEOUT, check } from "./check.ts";
 import { faces, pdfFonts, pngFonts } from "./fonts.ts";
 import { isString } from "./guards.ts";
 import { RendererCrashed } from "./png-errors.ts";
 import { pngUnavailable, startRenderer, toPNG } from "./png.ts";
-import type { BuildError, BuildState, ChangesOutput, LayoutOutput, ViewOutput } from "./state.ts";
+import type {
+  BuildError,
+  BuildState,
+  ChangesOutput,
+  LayoutOutput,
+  TypescriptCheck,
+  ViewOutput,
+} from "./state.ts";
 
 export interface RenderOptions {
   /** Builds the file. It must have been made with `view` when `view` is given. */
@@ -22,6 +40,17 @@ export interface RenderOptions {
   readonly pdf: boolean;
   /** Writes the drawing as `toJSON` gives it. The builder must have been made with `drawingJson`. */
   readonly drawingJson?: boolean;
+  /**
+   * Writes the drawing's DXF, as `toDXF` gives it, to this path. The builder must have been made
+   * with `dxf`. For an edit file of a DXF, its edited copy, as `tsdraft write` makes it.
+   */
+  readonly dxf?: string;
+  /** The package that reads and edits a DWG, as `--reader` names it, for an edit's copy. */
+  readonly reader?: string;
+  /** Runs the project's own TypeScript as `tsc --noEmit` in the drawing's project, beside the build. */
+  readonly check?: boolean;
+  /** Stops the check, when it runs, as a cancelled build stops the builder. */
+  readonly signal?: AbortSignal;
   /** The one rectangle to draw, as x0, y0, x1, y1. */
   readonly view?: readonly [number, number, number, number];
   /**
@@ -35,14 +64,69 @@ export interface RenderOptions {
 /** The `pngError` of a picture `pngs` left without its PNG. */
 export const PNG_SKIPPED = "Not drawn: the render asked for fewer PNGs";
 
+/** The `pngError` of a picture a cancel left without its PNG. */
+export const PNG_CANCELLED = "Not drawn: the render was cancelled";
+
+/** The `pdfError` of a sheet, or of the set, a cancel left unplotted. */
+const PDF_CANCELLED = "The render was cancelled, so it is not plotted";
+
 export interface Rendered {
   readonly state: BuildState;
-  /** 0 when it built with no lint errors, 2 when lint reported errors, 1 when it failed. */
+  /**
+   * 0 when it built with no lint errors, 2 when lint or, with `check`, tsc reported errors, 1 when
+   * it failed.
+   */
   readonly code: 0 | 1 | 2;
+}
+
+/**
+ * Why `--dxf` may not write to `dxf` for the input `file`, or `undefined`. The flag owns the path it
+ * names, so it must never name the input itself or a file the command would take for another kind.
+ */
+export function dxfPathProblem(file: string, dxf: string): string | undefined {
+  // Compared by the files they lead to, so that a link to the input is the input.
+  const real = (path: string): string => {
+    const whole = resolve(path);
+
+    if (existsSync(whole)) return realpathSync(whole);
+    const folder = dirname(whole);
+
+    return join(existsSync(folder) ? realpathSync(folder) : folder, basename(whole));
+  };
+
+  if (!/\.dxf$/i.test(dxf)) {
+    return `The DXF goes to a path that ends in .dxf, not ${JSON.stringify(dxf)}`;
+  }
+
+  if (/\.(dxf|dwg)$/i.test(real(file))) {
+    return "A DXF or a DWG is not written again as DXF: change a DXF with an edit file and render that with --dxf, and a DWG with an edit file and tsdraft write";
+  }
+
+  if (real(dxf) === real(file)) return "The DXF cannot be written over the drawing file";
+
+  return undefined;
 }
 
 /** Builds `file`, a real path, once and writes its pictures, as `tsdraft render` does. */
 export async function render(file: string, options: RenderOptions): Promise<Rendered> {
+  // The compiler never outlives the render that started it, whatever ends the render.
+  const stopCheck = new AbortController();
+  const stop = (): void => stopCheck.abort();
+  options.signal?.addEventListener("abort", stop, { once: true });
+
+  try {
+    return await rendered(file, options, stopCheck.signal);
+  } finally {
+    options.signal?.removeEventListener("abort", stop);
+    stopCheck.abort();
+  }
+}
+
+async function rendered(
+  file: string,
+  options: RenderOptions,
+  stopCheck: AbortSignal,
+): Promise<Rendered> {
   const { builder, width, view } = options;
   // The plotter loads only for --pdf, and before anything is built or written, as a static
   // import would: a plotter that fails to load stops the command first.
@@ -52,8 +136,11 @@ export async function render(file: string, options: RenderOptions): Promise<Rend
   // modules load before the build starts, so their load time never counts against --timeout.
   if (options.pngs !== 0) startRenderer();
 
+  // The compiler runs while the drawing is built.
+  const checking = options.check ? typescriptOf(file, stopCheck) : undefined;
+
   let pngMs: number | undefined;
-  const building = builder.build(file, projectRoot(file));
+  const building = builder.build(file, projectRoot(file), width);
   // The machine's fonts are looked for while the drawing is built.
   faces();
   const outcome = await building;
@@ -95,6 +182,9 @@ export async function render(file: string, options: RenderOptions): Promise<Rend
    * reason, and the rest of the run goes on: the SVG is written, and so is every other picture.
    */
   const drawPng = async (svg: string, to: string): Promise<string | null> => {
+    // A cancelled render draws no picture after the one in flight.
+    if (options.signal?.aborted === true) return PNG_CANCELLED;
+
     const t = performance.now();
 
     try {
@@ -141,6 +231,25 @@ export async function render(file: string, options: RenderOptions): Promise<Rend
         : "error" in given
           ? given.error
           : null;
+  }
+
+  // An edit file's DXF is its edited copy, which `tsdraft write`'s own code makes once it built.
+  const edit = options.dxf !== undefined && outcome.ok ? outcome.edit : undefined;
+  const dxfGiven = options.dxf !== undefined && outcome.ok && !edit ? outcome.dxf : undefined;
+
+  if (options.dxf !== undefined) {
+    outputs.dxf = null;
+
+    outputs.dxfError =
+      edit !== undefined
+        ? null
+        : dxfGiven === undefined
+          ? outcome.ok
+            ? "Only a drawing file or an edit file is written as DXF: not a DXF or a DWG"
+            : "The build failed, so no DXF is written, and a file at the path is left as it was"
+          : "error" in dxfGiven
+            ? dxfGiven.error
+            : null;
   }
 
   try {
@@ -275,14 +384,23 @@ export async function render(file: string, options: RenderOptions): Promise<Rend
         const { plot } = pdf;
         const omitted = outcome.drawing?.omitted?.length ?? 0;
 
+        const cancelled = () => options.signal?.aborted === true;
+
         if (omitted > 0) {
           outputs.pdfError =
             "The build left out what lint refused, which drawing.omitted lists, so its sheets are not plotted";
 
           for (const made of layouts) made.pdfError = outputs.pdfError;
         } else {
+          // A cancel plots nothing after the plot in flight.
           for (const [i, sheet] of sheets.entries()) {
             const made = layouts[i]!;
+
+            if (cancelled()) {
+              made.pdfError = PDF_CANCELLED;
+              continue;
+            }
+
             const plotted = await plot([sheet.svg]);
             made.pdfError = plotted.error;
 
@@ -296,7 +414,9 @@ export async function render(file: string, options: RenderOptions): Promise<Rend
 
           const unplotted = layouts.find((made) => made.pdf === null);
 
-          if (unplotted) {
+          if (cancelled()) {
+            outputs.pdfError = PDF_CANCELLED;
+          } else if (unplotted) {
             outputs.pdfError = `The sheet ${JSON.stringify(unplotted.name)} could not be plotted, so the set is not`;
           } else {
             const plotted = await plot(sheets.map((sheet) => sheet.svg));
@@ -342,6 +462,69 @@ export async function render(file: string, options: RenderOptions): Promise<Rend
     }
 
     if (outputs.drawingJson === null) {
+      try {
+        rmSync(to, { force: true });
+      } catch (error) {
+        failed ??= outputError(`Could not remove the old ${to}`, error);
+      }
+    }
+  }
+
+  // With the flag the command owns the path it names: it holds this run's DXF or nothing. A
+  // render cancelled by now leaves it as it was.
+  if (options.dxf !== undefined && options.signal?.aborted === true) {
+    outputs.dxfError = "The render was cancelled, so no DXF is written";
+  } else if (options.dxf !== undefined && edit !== undefined) {
+    // The path may be the firm's file, so a copy not written leaves it as it was.
+    const clean = !outcome.linted && (outcome.drawing?.counts.errors ?? 0) === 0;
+
+    const written = !clean
+      ? {
+          dxf: null,
+          error:
+            "The build reported errors, so the edited copy is not written, and a file at the path is left as it was",
+        }
+      : failed !== null
+        ? {
+            dxf: null,
+            error: `The render's own outputs failed, so the edited copy is not written: ${failed.message}`,
+          }
+        : await writeCopy(
+            file,
+            { source: edit.source, sha256: edit.sha256, sheets: outcome.plan?.sheets ?? [] },
+            resolve(options.dxf),
+            options,
+          );
+
+    outputs.dxf = written.dxf;
+    outputs.dxfError = written.error;
+  } else if (options.dxf !== undefined) {
+    const to = resolve(options.dxf);
+
+    if (dxfGiven !== undefined && "text" in dxfGiven) {
+      const temporary = join(dirname(to), `.${basename(to)}.${randomUUID().slice(0, 8)}`);
+
+      try {
+        mkdirSync(dirname(to), { recursive: true });
+        writeFileSync(temporary, dxfGiven.text);
+        renameSync(temporary, to);
+        outputs.dxf = to;
+      } catch (error) {
+        try {
+          rmSync(temporary, { force: true });
+        } catch {
+          // Where the file could not be written there is none to remove, and the write says why.
+        }
+
+        const written = outputError(`Could not write ${to}`, error);
+        failed ??= written;
+        outputs.dxfError = written.message;
+      }
+    }
+
+    // Only a drawing file that built, with an error that keeps its DXF from being written, clears
+    // the path. A build that failed may have been of an edit file, whose source the path names.
+    if (outputs.dxf === null && dxfGiven !== undefined && "error" in dxfGiven) {
       try {
         rmSync(to, { force: true });
       } catch (error) {
@@ -397,7 +580,9 @@ export async function render(file: string, options: RenderOptions): Promise<Rend
     }
   }
 
-  const state = toState(outcome, randomUUID().slice(0, 8), 1, file, outcome.ok ? 1 : null, outputs);
+  const typescript = await checking;
+  const built = toState(outcome, randomUUID().slice(0, 8), 1, file, outcome.ok ? 1 : null, outputs);
+  const state = typescript ? { ...built, typescript } : built;
   const timings = pngMs === undefined ? state.timings : { ...state.timings, png: round(pngMs) };
 
   const result: BuildState = failed
@@ -405,11 +590,136 @@ export async function render(file: string, options: RenderOptions): Promise<Rend
     : { ...state, timings };
 
   const errors = state.drawing?.counts.errors ?? 0;
+  const code = outcome.linted || (result.ok && errors > 0) ? 2 : result.ok ? 0 : 1;
 
-  return {
-    state: result,
-    code: outcome.linted || (result.ok && errors > 0) ? 2 : result.ok ? 0 : 1,
-  };
+  // An option name the types lack is dropped when the file runs, so only tsc sees it.
+  const typeErrors =
+    typescript !== undefined &&
+    "diagnostics" in typescript &&
+    typescript.diagnostics.some((d) => d.severity === "error");
+
+  // A DXF asked for and not written, from a build with no error, is a failure to write it.
+  const missed = options.dxf !== undefined && outputs.dxf === null;
+
+  return { state: result, code: code === 0 && typeErrors ? 2 : code === 0 && missed ? 1 : code };
+}
+
+/**
+ * Writes the edited copy of an edit file's source to `to` with `tsdraft write`'s own code: the
+ * same checks, refusals and bytes, of the source and the SHA-256 the build previewed. Its pictures
+ * of the changed sheets and their record go to a folder of their own, removed after, or should the
+ * command end first; the render's pictures of changes show the edit. A copy is in its source's
+ * format, so the copy of a DWG is left to `tsdraft write`. Never throws: a failure is the error.
+ */
+async function writeCopy(
+  file: string,
+  edit: { readonly source: string; readonly sha256: string; readonly sheets: readonly string[] },
+  to: string,
+  options: RenderOptions,
+): Promise<{ dxf: string | null; error: string | null }> {
+  const { reader, signal } = options;
+
+  if (!/\.dxf$/i.test(edit.source)) {
+    // Without --out the copy goes to an out folder beside the edit file, never onto the source.
+    const command = ["npx tsdraft write", file]
+      .concat(reader === undefined ? [] : ["--reader", reader])
+      .map((word, i) => (i === 0 ? word : shellWord(word)))
+      .join(" ");
+
+    return {
+      dxf: null,
+      error: `The edit's source, ${edit.source}, is no DXF, and an edited copy is in its source's format, so it is not written as DXF: write it with \`${command}\``,
+    };
+  }
+
+  let out: string | undefined;
+  let done: (() => void) | undefined;
+
+  try {
+    const { findReaders, ReaderRefusal } = await import("./readers.ts");
+    const { onEnd, writeEdits } = await import("./write.ts");
+    let readers;
+
+    try {
+      readers = findReaders({ cwd: process.cwd(), inputs: [file], reader });
+    } catch (error) {
+      if (!(error instanceof ReaderRefusal)) throw error;
+
+      return { dxf: null, error: error.message };
+    }
+
+    const made = mkdtempSync(join(tmpdir(), "tsdraft-render-"));
+    out = made;
+    done = onEnd(() => rmSync(made, { recursive: true, force: true }));
+
+    const job = await writeEdits([file], {
+      readers,
+      reader,
+      cwd: process.cwd(),
+      out,
+      to,
+      expect: edit,
+      signal,
+    });
+
+    const result = job.files[0];
+
+    return result?.written === true
+      ? { dxf: to, error: null }
+      : { dxf: null, error: result?.reason ?? "tsdraft write gave no answer for the edit" };
+  } catch (error) {
+    return {
+      dxf: null,
+      error: `The edited copy could not be written: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  } finally {
+    done?.();
+
+    try {
+      if (out !== undefined) rmSync(out, { recursive: true, force: true });
+    } catch {
+      // The pictures of the check are left in the temporary folder: the copy stands as written.
+    }
+  }
+}
+
+/** A word a POSIX shell reads as it is: quoted when it holds anything but plain characters. */
+const shellWord = (word: string): string =>
+  /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * What the project's own TypeScript reports, run as `tsc --noEmit` in the nearest folder from the
+ * drawing file's up to its project's, the folder of its package.json, that has a tsconfig.json,
+ * with each file by its absolute path, or why it could not run.
+ */
+async function typescriptOf(file: string, signal: AbortSignal): Promise<TypescriptCheck> {
+  const project = projectRoot(file);
+  let root = dirname(file);
+
+  while (!existsSync(join(root, "tsconfig.json")) && root !== project && root !== dirname(root)) {
+    root = dirname(root);
+  }
+
+  if (!existsSync(join(root, "tsconfig.json"))) {
+    return {
+      ok: false,
+      error: `No tsconfig.json from ${dirname(file)} up to ${project}, so tsc has nothing to check`,
+    };
+  }
+
+  try {
+    const checked = await check(root, { signal, timeout: CHECK_TIMEOUT });
+
+    return {
+      ok: checked.ok,
+      diagnostics: checked.diagnostics.map((d) => ({
+        ...d,
+        ...(d.file !== undefined && { file: resolve(root, d.file) }),
+      })),
+    };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 /**

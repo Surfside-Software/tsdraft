@@ -23,7 +23,8 @@ drawn.model.entities?.filter((e) => e.kind === "text").map((t) => [t.at, t.value
 From the R2007 format, `AC1021`, on, a DXF's text is UTF-8. Before it, the text is in the
 code page `$DWGCODEPAGE` names, such as `ANSI_1252`, and the reader decodes it in that code
 page. `encoding` says which it used. A string given to `readDXF` is text already, so it is read
-as it is, whatever its header says, and its `sha256` is that of its UTF-8 bytes.
+as it is, whatever its header says, and its `sha256` is that of its UTF-8 bytes. `fileFormat` is
+`dxf` for a read of a DXF, and `dwg` from a reader of DWG files.
 
 Each string then holds what the leading CAD app holds after reading the same file. A caret and a
 space is a caret, and a caret before a letter is a control character, so `^J` is a line feed. Beyond
@@ -48,7 +49,11 @@ The model is format 1, `READ_FORMAT`, and is not settled. Until it is, a release
 fields and what a reader of another format gives, below.
 
 A `DrawingRead` is not a `Drawing`, and nothing writes it back to a file. It holds what a file
-states and keeps each object's handle, and it keeps going past what it does not understand:
+states and keeps each object's handle, and it keeps going past what it does not understand. A
+handle that points to another object finds it whatever case its letters are in and however many
+leading zeros it has, so `A`, `0a` and `00A` all name one object. Where two records' handles are
+one in this way, the reader goes by the first of them, and counts a later block record, style,
+dictionary, image or PDF definition, field, leader style or table style under `malformed`.
 
 - `sha256` and `bytes` of the file, its `version`, and `header`: `$INSUNITS`, `$MEASUREMENT`,
   `$LTSCALE`, `$PSLTSCALE`, `$MSLTSCALE`, `$DIMSCALE`, `$PDMODE`, `$PDSIZE` and the current
@@ -76,7 +81,8 @@ states and keeps each object's handle, and it keeps going past what it does not 
   comes past that under `past the limit`.
   The pictures the leading CAD app makes for dimensions and tables, the blocks named `*D` or `*T`
   and a number, are kept by a read with `geometry` alone.
-- `xrefs`: each with its name, its path as the file holds it, and whether it is an overlay.
+- `xrefs`: each with its name, its path as the file holds it, and whether it is an overlay. A
+  DXF's `BLOCK` that states more than one path gives the first, and `paths`, how many it states.
 - `images`: each image definition of the file's dictionary of them, with its name, its path as
   the file holds it, the pixels it states, whether it is loaded, and how many images name it. One
   no image uses is kept, as CAD programs keep it through a save and a purge.
@@ -125,12 +131,18 @@ leader:
   a `Polyline` holds them, and `linetypeGeneration` when its pattern runs on past its vertices.
   A 2D polyline's vertex with no width of its own has the polyline's, and `heavy` says the
   file holds it as a 2D polyline with its vertices.
+- `ray`: a ray, from its point `at` on through its `direction`, or with `both` a construction
+  line, an `XLINE`, through it both ways. Its picture draws nothing for it, as the leading CAD app
+  leaves one out of the extents, and counts it in the notes.
+- `mline`: a multiline, as its `elements`, each the line through its vertices at that element's
+  offset, which the file stores beside each vertex; its picture draws each as a polyline.
 - `text`: a text of one line, with its `value`.
 - `insert`: its block, by name and by the handle of its record in `blockHandle`, its point,
   scale and rotation, `tags`, and with `geometry` its `attributes`: each a text with its `tag`
   and its `value` where the file places it, and `invisible` for one that does not show. An
   attribute of paragraph text has its `paragraph` too, below, and its `value` is the paragraph's.
-  An insert with columns and rows is counted under `other`.
+  An insert with columns and rows, a `MINSERT`, has `array`: its `columns` and `rows` and how far
+  apart they are along the insert's own axes, and its picture draws each copy, up to 4,096.
 - `mtext`: a paragraph text with its point, height, width, attachment, rotation, from its
   direction or else from group 50 in degrees, style,
   value, its formatting codes kept, `lineSpacing`, its line spacing factor, 1 where the file
@@ -423,7 +435,17 @@ Each kind the readers keep is drawn by the code that draws a drawing's:
   from its points, with its dimension style's arrow size.
 - A text starts where that app starts it, `at`. A text justified to `fit` or `aligned` is fitted
   between its two points. A text in a font tsdraft does not have is measured and drawn in the
-  nearest font of `FONTS`, as `nearestFont` picks it.
+  nearest font of `FONTS`, as `nearestFont` picks it, and so is the part of paragraph text that a
+  `\f` code sets in one. The part a `\F` code sets in an SHX font tsdraft does not have is drawn
+  in an SHX font: the one around it when that is an SHX font, else `simplex.shx`. That font only
+  stands in for the drawing and the measure; an edit may keep such a code only as a text of the
+  file writes it, never because a text style names the font, as
+  [Editing a firm's drawing](editing.md) says. A bare line feed paragraph text holds as itself,
+  as a file may in place of `\P`, ends its line as `\P` does, and so does one in the paragraph text
+  of a dimension's or a table's picture block, which is what draws their text. It draws nothing in
+  a stack's parts. The other control characters from U+0000
+  to U+001F but a tab, and U+007F, draw nothing in paragraph text and take no room, so a carriage
+  return before a line feed leaves one line's end. A single-line text keeps them in the place the file gives them.
 - An insert draws its block and each attribute that shows, where the file places it. A constant
   attribute draws in every insert of its block.
 - A solid draws as a filled outline, a hatch with the lines of its pattern as the file holds
@@ -446,6 +468,7 @@ Each kind the readers keep is drawn by the code that draws a drawing's:
   its `svg` and the ids of the definitions it uses, such as an image's picture or a gradient.
   Each id a fragment makes starts from its viewport and its entity's handle, and an image's
   comes from its file, so a fragment kept from one picture joins with fragments of another.
+  When fragments are joined again after an edit, a handle in any spelling names the same fragment.
 
 `pictureDrawing(read)` gives the `Drawing` the picture draws, where each of its entities came
 from, the handle of each and the notes. It holds what a `Drawing` cannot, such as a paper tsdraft

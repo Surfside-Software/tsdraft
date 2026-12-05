@@ -4,17 +4,39 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   changedParagraph,
+  checkEditedCopy,
   createDrawing,
+  dxfEditor,
   editDXF,
   editedRead,
   EditError,
   lintEdit,
+  measureParagraph,
+  parseParagraph,
   readDXF,
   toDXF,
   type Edit,
   type EditStatement,
+  type EntityChanges,
+  type FileEditor,
+  type ReadPart,
 } from "../src/index.ts";
-import { placedText } from "../src/edit/text-change.ts";
+import { READ_LIMITS, readDXFWithin } from "../src/read/dxf.ts";
+import { costOf } from "../src/read/entities.ts";
+import {
+  changedLine,
+  changedParagraphIn,
+  LONGEST_KEPT_PROPERTY,
+  paragraphReads,
+  placedText,
+  MOST_STORED_TEXT,
+  placingText,
+  storedLength,
+  storedStartProblem,
+} from "../src/edit/text-change.ts";
+import { fileFonts, MOST_READ } from "../src/edit/file-fonts.ts";
+import { paragraphPlain } from "../src/edit/schedule.ts";
+import type { DrawingRead, ReadTextPlacement } from "../src/read/model.ts";
 import { isString } from "../src/guards.ts";
 import { sha256 } from "../src/sha256.ts";
 import { wrong } from "./values.ts";
@@ -288,6 +310,78 @@ test("a changed text keeps its carets, and one seen from below is not placed aga
 
 test("a replacement that would split a pair of surrogates is refused", () => {
   assert.ok(!isString(changedParagraph("A\u{1F600}B", { replace: ["\ud83d", "X"] })));
+  assert.ok(!isString(changedParagraph("A\u{1F600}B", { replace: ["\ude00B", "X"] })));
+  assert.ok(!isString(changedLine("A\u{1F600}B", { replace: ["\ud83d", "X"] })));
+  // A line's end between the halves is written as \P, which splits them.
+  const split = changedParagraph("AB", { replace: ["B", "\ud83d\n\ude00"] });
+  assert.ok(!isString(split) && /surrogates/.test(split.problem), JSON.stringify(split));
+});
+
+test("a line feed a paragraph holds as itself reads as a line's end, and no replacement takes it", () => {
+  const value = "FIRST NOTE\nSECOND NOTE";
+  assert.equal(paragraphReads(value), "FIRST NOTE\nSECOND NOTE");
+  assert.equal(paragraphPlain(value), "FIRST NOTE\nSECOND NOTE");
+
+  // As \P reads; a carriage return before it reads as nothing.
+  for (const read of [paragraphReads, paragraphPlain]) {
+    assert.equal(read("FIRST NOTE\\PSECOND NOTE"), read(value));
+    assert.equal(read("FIRST NOTE\r\nSECOND NOTE"), read(value));
+  }
+
+  assert.equal(changedParagraph(value, { replace: ["SECOND", "THIRD"] }), "FIRST NOTE\nTHIRD NOTE");
+  assert.equal(changedLine(value, { replace: ["SECOND", "THIRD"] }), "FIRST NOTE\nTHIRD NOTE");
+  // A line's end in the replacement is written as \P, beside the line feed kept.
+  assert.equal(
+    changedParagraph(value, { replace: ["SECOND", "2ND\nLINE"] }),
+    "FIRST NOTE\n2ND\\PLINE NOTE",
+  );
+
+  const takes = (made: string | { problem: string }): void =>
+    assert.ok(
+      !isString(made) && /U\+000A, a line feed, which/.test(made.problem),
+      JSON.stringify(made),
+    );
+
+  takes(changedParagraph(value, { replace: ["NOTE\nSECOND", "NOTE SECOND"] }));
+  takes(changedParagraph(value, { replace: ["NOTE\nSECOND", "NOTE\nSECOND"] }));
+  takes(changedParagraph(value, { replace: ["\n", " "] }));
+  const crlf = changedParagraph("FIRST\r\nSECOND", { replace: ["FIRST\nSECOND", "ONE"] });
+  assert.ok(!isString(crlf) && /U\+000D, a carriage return, which/.test(crlf.problem));
+  takes(changedLine(value, { replace: ["NOTE\nSECOND", "NOTE SECOND"] }));
+  // Any other control character but a tab reads as nothing.
+  assert.equal(paragraphReads("A\u0007B\rC"), "ABC");
+  const joined = changedParagraph(value, { replace: ["NOTESECOND", "NOTE SECOND"] });
+  assert.ok(!isString(joined) && /found nowhere/.test(joined.problem), JSON.stringify(joined));
+  // A \P is a code, which a replacement takes.
+  assert.equal(
+    changedParagraph("FIRST NOTE\\PSECOND NOTE", { replace: ["NOTE\nSECOND", "NOTE SECOND"] }),
+    "FIRST NOTE SECOND NOTE",
+  );
+
+  // A schedule's text reads a stack as the layout and the search do, an escaped one too.
+  for (const stacked of ["A \\S1\n/2; B", "A \\S1\\\n/2; B"]) {
+    assert.equal(paragraphPlain(stacked), "A 1/2 B", JSON.stringify(stacked));
+    assert.equal(paragraphReads(stacked), "A 1/2 B", JSON.stringify(stacked));
+  }
+
+  // A stack ends at its first ; that no backslash escapes, as the layout ends it, and its escapes
+  // are kept.
+  assert.equal(paragraphPlain("A\\S1\\;\n/2;B"), "A1\\;/2B");
+  assert.equal(paragraphReads("A\\S1\\;\n/2;B"), "A1;/2B");
+  assert.equal(paragraphPlain("A \\S1\\;/2; B"), "A 1\\;/2 B");
+
+  // A value with no control character reads as it did before control characters were read.
+  assert.equal(paragraphPlain("A \\S1\\/2#3; B"), "A 1\\/2/3 B");
+  assert.equal(paragraphPlain("\\S+0.01^-0.02;"), "+0.01/-0.02");
+
+  // Nor inside a stack replaced whole.
+  takes(changedParagraph("A \\S1\n/2; B", { replace: ["1/2", "HALF"] }));
+  // A whole value that holds one is refused by its code point.
+  const feed = changedParagraph("X", "{\fArial;NOTE}");
+  assert.ok(
+    !isString(feed) && /U\+000C, a form feed.*\\\\f/.test(feed.problem),
+    JSON.stringify(feed),
+  );
 });
 
 test("a pen set to ByLayer with a linetype added in its place leaves the color out", async () => {
@@ -351,5 +445,545 @@ test("an aligned or fit text whose two points are one takes no size", () => {
 
     assert.equal(placedText(text, "AB", 1, wrong(styles)), undefined);
     assert.ok(placedText({ ...text, alignAt: [4, 0] }, "AB", 1, wrong(styles)) !== undefined);
+  }
+});
+
+test("a justified text's start is worked out only in a font tsdraft measures, and a DWG refuses the rest", async () => {
+  const styles = [
+    { name: "FIRM", font: "GARA.TTF", family: "Garamond" },
+    { name: "NOTES", font: "arial.ttf", family: "Arial" },
+    { name: "SHX", font: "romans.shx" },
+  ];
+
+  const text = {
+    at: [0, 0] as const,
+    startFrom: "file" as const,
+    stored: [0, 0] as const,
+    alignAt: [100, 5] as const,
+    height: 1,
+    rotation: 0,
+    style: "NOTES",
+    value: "OLD",
+    align: "right" as const,
+  };
+
+  const problem = (t: Partial<ReadTextPlacement>, value = "NEW") => {
+    const made = placingText({ ...text, ...t }, value, 1, wrong(styles));
+
+    return "problem" in made ? made.problem : "placed";
+  };
+
+  assert.equal(problem({}), "placed");
+  assert.match(problem({ style: "FIRM" }), /does not measure the font "Garamond"/);
+  assert.match(problem({ align: "middle" }), /Middle in the TrueType font Arial/);
+  assert.match(problem({ backward: true }), /drawn backward/);
+  assert.match(problem({}, "90%%d"), /"%%"/);
+  assert.match(problem({}, "NEW "), /starts or ends with a space/);
+  // Middle in an SHX font is laid out centered, so a space at its end is what it is refused for.
+  assert.match(problem({ style: "SHX", align: "middle" }, " NEW"), /starts or ends with a space/);
+  assert.equal(problem({ style: "SHX", align: "middle" }), "placed");
+  assert.equal(placedText({ ...text, style: "FIRM" }, "NEW", 1, wrong(styles)), undefined);
+
+  // The refusal names the text's style and font, what changed, and what an edit can do instead.
+  const refusal = (
+    t: Partial<ReadTextPlacement & { value: string }>,
+    after = { value: "NEW", height: 1 },
+    attribute = false,
+  ) => storedStartProblem("1A", attribute, { ...text, ...t }, after, wrong(styles));
+
+  assert.equal(refusal({}), undefined);
+  // Nothing changed is nothing to refuse, in any font.
+  assert.equal(refusal({ style: "FIRM", value: "NEW" }, { value: "NEW", height: 1 }), undefined);
+  assert.match(
+    String(refusal({ backward: true })),
+    /^1A, in the style "NOTES", in the font "Arial", is a justified text whose start tsdraft does not work out for its new value: it is drawn backward.* erase it and add a text justified left/,
+  );
+  assert.match(
+    String(refusal({ style: "FIRM" }, { value: "OLD", height: 2 })),
+    /for its new height: /,
+  );
+  assert.match(
+    String(refusal({ style: "FIRM" }, { value: "X", height: 2 })),
+    /new value and height/,
+  );
+  assert.match(
+    String(refusal({ style: "FIRM", align: "aligned" })),
+    /^1A, .* is an aligned text whose height/,
+  );
+  // A change of its height alone says nothing of a new value.
+  const taller = String(refusal({ value: "90%%d" }, { value: "90%%d", height: 2 }));
+  assert.match(taller, /for its new height: its value holds "%%"/);
+  assert.doesNotMatch(taller, /new value/);
+  const attribute = String(refusal({ style: "FIRM" }, undefined, true));
+  assert.match(attribute, /An edit cannot change this attribute so in a DWG/);
+  assert.doesNotMatch(attribute, /erase it/);
+
+  // lintEdit refuses it of a read of a DWG, or where the writer says so, and never by the file's
+  // name: a DXF keeps the start it holds, which a CAD program works out again when it reads it.
+  const d = createDrawing({ units: "ft" });
+  d.textStyle({ name: "FIRM", font: "romans.shx" });
+  d.text([10, 5], "OLD", { height: 1, style: "FIRM", align: "center" });
+  const bytes = new TextEncoder().encode(toDXF(d.build()).replace("romans.shx", "firm.shx"));
+  const read = await readDXF(bytes, { geometry: true });
+  assert.equal(read.fileFormat, "dxf");
+  const handle = read.model.entities!.find((e) => e.kind === "text")!.handle!;
+  const edit = editOf(bytes, [{ kind: "change", handle, changes: { text: "LONGER" } }]);
+  assert.deepEqual(lintEdit({ ...edit, file: "PLAN.DWG" }, read), []);
+
+  const back = await readDXF(editDXF(bytes, { ...edit, file: "PLAN.DWG" }, read), {
+    geometry: true,
+  });
+
+  const written = back.model.entities!.find((e) => e.handle === handle);
+  assert.ok(written?.kind === "text" && written.value === "LONGER");
+  const found = lintEdit(edit, read, { format: "dwg" });
+
+  assert.deepEqual(
+    found.map((f) => `${f.severity} ${f.rule} ${f.statement}`),
+    ["error edit-change 0"],
+  );
+  assert.match(found[0]!.message, /the font "firm\.shx".*does not measure the font "firm\.shx"/);
+
+  // A DWG holds at most 65,534 characters in a text, as it stores them: an escape takes eight.
+  const long = (value: string) =>
+    lintEdit(editOf(bytes, [{ kind: "change", handle, changes: { text: value } }]), read, {
+      format: "dwg",
+    })
+      .filter((f) => /65534/.test(f.message))
+      .map((f) => f.message);
+
+  assert.deepEqual(long("A".repeat(MOST_STORED_TEXT)), []);
+  assert.match(long("A".repeat(MOST_STORED_TEXT + 1))[0]!, /takes 65535 characters in a DWG/);
+  assert.equal(storedLength("\\M+1005C"), 15);
+  assert.equal(long(`\\M+1005C${"A".repeat(MOST_STORED_TEXT - 10)}`).length, 1);
+});
+
+/** A DXF of two paragraphs, the first holding `value`, as a firm's file may, and the second `PLAIN`. */
+async function firmFile(value: string) {
+  const d = createDrawing({ units: "ft" });
+  d.paragraph("{\\fArial;FIRM}", { at: [0, 0], height: 1, width: 20 });
+  d.paragraph("PLAIN", { at: [0, 10], height: 1, width: 20 });
+  // The builder writes only the fonts of FONTS, so the firm's text goes in after it.
+  const bytes = new TextEncoder().encode(toDXF(d.build()).replace("{\\fArial;FIRM}", value));
+  const read = await readDXF(new TextDecoder().decode(bytes), { geometry: true });
+  const plain = read.model.entities!.find((e) => e.kind === "mtext" && e.value === "PLAIN")!;
+
+  return { bytes, read, plain: plain.handle! };
+}
+
+/** What a whole value makes of a paragraph of a read's file: "ok", or the problem. */
+const wholeIn = (read: DrawingRead, value: string): string =>
+  ((made) => (isString(made) ? "ok" : made.problem))(
+    changedParagraphIn("PLAIN", value, fileFonts(read)),
+  );
+
+test("a whole value may keep a font code the file holds, as it is written", async () => {
+  const { bytes, read, plain } = await firmFile("{\\fBaskerville Old Face|b0;FIRM}");
+
+  const named = (code: string) =>
+    editOf(bytes, [{ kind: "change", handle: plain, changes: { text: `{\\f${code};NEW NOTE}` } }]);
+
+  const edit = named("Baskerville Old Face|b0");
+  const found = lintEdit(edit, read);
+  assert.deepEqual(
+    found.map((f) => `${f.severity} ${f.rule}`),
+    ["warning edit-font"],
+  );
+  assert.match(found[0]!.message, /"Baskerville Old Face" \(\\f\) in Arial/);
+  // A full list of warnings refuses nothing.
+  assert.deepEqual(
+    lintEdit(edit, read, { most: 0 }).map((f) => `${f.severity} ${f.rule}`),
+    ["warning edit-limit"],
+  );
+
+  const back = await readDXF(new TextDecoder().decode(editDXF(bytes, edit, read)), {
+    geometry: true,
+  });
+
+  const of = (r: typeof read) => r.model.entities!.find((e) => e.handle === plain);
+  assert.deepEqual(of(back), of(editedRead(read, edit)));
+  const written = of(back);
+  assert.equal(written?.kind === "mtext" && written.value, "{\\fBaskerville Old Face|b0;NEW NOTE}");
+
+  // A font the file names nowhere is refused, and so is any in a new drawing.
+  const other = named("Garamond");
+  assert.ok(
+    lintEdit(other, read).some((f) => f.severity === "error" && /Garamond/.test(f.message)),
+  );
+  assert.throws(() => editDXF(bytes, other, read), EditError);
+  assert.match(
+    String(parseParagraph("{\\fBaskerville Old Face|b0;X}").problem),
+    /not one of FONTS/,
+  );
+
+  // Another case, tail, letter, folder or extension is another code, and the refusal says what the
+  // file holds.
+  assert.match(
+    wholeIn(read, "{\\fBASKERVILLE OLD FACE|b0;X}"),
+    /does not hold \\fBASKERVILLE OLD FACE\|b0; as written\.$/,
+  );
+  assert.match(
+    wholeIn(read, "{\\fBaskerville Old Face;X}"),
+    /as \\fBaskerville Old Face\|b0; with other options/,
+  );
+  assert.match(wholeIn(read, "{\\FBaskerville Old Face|b0;X}"), /under \\f, not \\F/);
+  assert.match(wholeIn(read, "{\\fBaskerville Old Face.ttf|b0;X}"), /not one of FONTS/);
+  assert.match(wholeIn(read, "{\\fBaskerville Old Face |b0;X}"), /not one of FONTS/);
+});
+
+test("a replacement keeps a column break it does not reach, and refuses one that takes it", async () => {
+  // A replacement whose replaced part holds a column break is refused, since it would write a
+  // paragraph break or none.
+  for (const to of ["ONE\nTWO", "ONE TWO", "1\n2"]) {
+    const across = changedParagraph("ONE\\NTWO", { replace: ["ONE\nTWO", to] });
+    assert.ok(!isString(across) && /column break/.test(across.problem), JSON.stringify(across));
+  }
+
+  const d = createDrawing({ units: "ft" });
+  d.paragraph("FIRST\\NSECOND NOTE", { at: [0, 0], height: 1, width: 10, columns: { height: 3 } });
+  d.paragraph("ONE\\PTWO\\NMARK", { at: [0, 20], height: 1, width: 10, columns: { height: 3 } });
+  const bytes = new TextEncoder().encode(toDXF(d.build()));
+  const read = await readDXF(new TextDecoder().decode(bytes), { geometry: true });
+
+  const handleOf = (value: string) =>
+    read.model.entities!.find((e) => e.kind === "mtext" && e.value === value)!.handle!;
+
+  const [handle, marked] = [handleOf("FIRST\\NSECOND NOTE"), handleOf("ONE\\PTWO\\NMARK")];
+
+  const errors = (changes: EntityChanges, h = handle, from = read) =>
+    lintEdit(editOf(bytes, [{ kind: "change", handle: h, changes }]), from)
+      .filter((f) => f.severity === "error")
+      .map((f) => f.message);
+
+  const replaced = editOf(bytes, [
+    { kind: "change", handle, changes: { text: { replace: ["SECOND", "LAST"] } } },
+  ]);
+
+  assert.deepEqual(errors({ text: { replace: ["SECOND", "LAST"] } }), []);
+
+  const back = await readDXF(new TextDecoder().decode(editDXF(bytes, replaced, read)), {
+    geometry: true,
+  });
+
+  const after = back.model.entities!.find((e) => e.handle === handle);
+
+  assert.equal(after?.kind === "mtext" && after.value, "FIRST\\NLAST NOTE");
+
+  // Anything else of a text with a column break is refused, as before.
+  for (const changes of [
+    { text: "FIRST\\NOTHER NOTE" },
+    { width: 9 },
+    { height: 0.5 },
+    { text: { replace: ["SECOND", "LAST"] }, width: 9 },
+  ] as const)
+    assert.match(String(errors(changes)), /holds a column break/, JSON.stringify(changes));
+
+  // A replacement may not flow the text into more columns; the refusal counts them by the layout.
+  assert.match(
+    String(errors({ text: { replace: ["ONE", "ONE\nMORE"] } }, marked)),
+    /takes 3 columns, each 3 high, where it took 2/,
+  );
+
+  // Columns read as a list of one height take no replacement in a text with a column break.
+  const listed = structuredClone(read);
+  const entity = listed.model.entities!.find((e) => e.handle === handle)!;
+
+  if (entity.kind === "mtext") Object.assign(entity, { columns: { heights: [3], gutter: 5 } });
+  assert.match(
+    String(errors({ text: { replace: ["SECOND", "LAST"] } }, handle, listed)),
+    /holds a column break/,
+  );
+
+  // Where either layout reaches the most columns it lays out, the columns cannot be judged.
+  const most = createDrawing({ units: "ft" });
+
+  most.paragraph(["START", ...Array(999).fill("A")].join("\\N"), {
+    at: [0, 0],
+    height: 1,
+    width: 10,
+    columns: { height: 3 },
+  });
+
+  const mostBytes = new TextEncoder().encode(toDXF(most.build()));
+  const mostRead = await readDXF(new TextDecoder().decode(mostBytes), { geometry: true });
+  const mostHandle = mostRead.model.entities!.find((e) => e.kind === "mtext")!.handle!;
+
+  const capped = lintEdit(
+    editOf(mostBytes, [
+      {
+        kind: "change",
+        handle: mostHandle,
+        changes: { text: { replace: ["START", "BEGIN"] } },
+      },
+    ]),
+    mostRead,
+  ).filter((f) => f.severity === "error");
+
+  assert.ok(
+    capped.some((f) => /cannot be judged/.test(f.message)),
+    JSON.stringify(capped),
+  );
+});
+
+/** What a whole value makes of `stored`: "ok", or the problem. */
+const whole = (stored: string, value: string): string =>
+  ((made) => (isString(made) ? "ok" : made.problem))(changedParagraph(stored, value));
+
+test("a whole value may keep a \\p code its text holds in the same place, and the picture approximates it", async () => {
+  const stored = "\\pxi-3,l3,q*;- FIRST\\P- SECOND";
+
+  assert.match(String(parseParagraph(stored).problem), /"q\*"/);
+  assert.equal(whole(stored, "\\pxi-3,l3,q*;- ONE\\P- TWO"), "ok");
+  // In another paragraph, written another way, or in a text that holds none, it is refused.
+  assert.match(whole(stored, "- ONE\\P\\pxi-3,l3,q*;- TWO"), /"q\*".*same paragraph/);
+  assert.match(whole(stored, "\\pxi-3,l4,q*;- ONE"), /"q\*"/);
+  assert.match(whole("PLAIN", "\\pq*;X"), /"q\*"/);
+  // A code is kept up to LONGEST_KEPT_PROPERTY characters, so the codes compare in bounded time.
+  const code = (length: number) => `\\px${",".repeat(length - 3)}q*;`;
+
+  for (const length of [LONGEST_KEPT_PROPERTY, LONGEST_KEPT_PROPERTY + 1]) {
+    const kept = whole(`${code(length)}A`, `${code(length)}B`);
+
+    assert.ok(
+      length <= LONGEST_KEPT_PROPERTY ? kept === "ok" : /none longer than 256/.test(kept),
+      `${length}: ${kept}`,
+    );
+  }
+
+  // A code a new text may hold is taken anywhere.
+  assert.equal(whole(stored, "\\pqc;ONE\\P\\pqr;\\pqj;\\pqd;\\pql;TWO"), "ok");
+
+  const { bytes, read } = await firmFile(stored);
+
+  const handle = read.model.entities!.find(
+    (e) => e.kind === "mtext" && e.value === stored,
+  )!.handle!;
+
+  const value = "\\pxi-3,l3,q*;- ONE\\P- TWO";
+  const edit = editOf(bytes, [{ kind: "change", handle, changes: { text: value } }]);
+  const found = lintEdit(edit, read);
+
+  assert.deepEqual(
+    found.map((f) => `${f.severity} ${f.rule}`),
+    ["warning edit-paragraph-code"],
+  );
+  assert.match(found[0]!.message, /\\pxi-3,l3,q\*;.*approximate/);
+
+  const back = await readDXF(new TextDecoder().decode(editDXF(bytes, edit, read)), {
+    geometry: true,
+  });
+
+  const after = back.model.entities!.find((e) => e.handle === handle);
+
+  assert.equal(after?.kind === "mtext" && after.value, value);
+});
+
+test("the cases reviewers raised: case, a path, an empty name and a stack", async () => {
+  const arial = await firmFile("{\\FArial.ttf;A}");
+  assert.match(wholeIn(arial.read, "{\\FARIAL.TTF|b1;X}"), /not one of FONTS/);
+
+  const path = await firmFile("{\\fC:/Firm/romans.shx|b1;A}");
+  assert.equal(wholeIn(path.read, "{\\fC:/Firm/romans.shx|b1;X}"), "ok");
+
+  const kept = lintEdit(
+    editOf(path.bytes, [
+      { kind: "change", handle: path.plain, changes: { text: "{\\fC:/Firm/romans.shx|b1;X}" } },
+    ]),
+    path.read,
+  );
+
+  assert.deepEqual(
+    kept.map((f) => f.rule),
+    ["edit-font"],
+  );
+
+  const empty = await firmFile("{\\f;A}");
+  assert.match(wholeIn(empty.read, "{\\f;X}"), /no name is never one the file names/);
+
+  const stacked = await firmFile("3\\S1/\\FX;");
+  assert.match(wholeIn(stacked.read, "{\\FX;X}"), /not one of FONTS/);
+});
+
+test("a text style's font authorizes no font code, and the refusal says the style needs none", () => {
+  const read = wrong<DrawingRead>({
+    textStyles: [
+      { name: "FIRM", font: "firmface", family: "Firm Face", glyphFile: false },
+      { name: "PATH", font: "C:/Firm.v1/custom", glyphFile: false },
+      { name: "SHX", font: "CUSTOM.shx", glyphFile: false },
+    ],
+    model: { entities: [{ kind: "mtext", value: "{\\FCUSTOM.shx;A}" }] },
+    layouts: [],
+    blocks: [],
+  });
+
+  // A code a text holds is kept as written, whatever the styles name.
+  assert.equal(wholeIn(read, "{\\FCUSTOM.shx;X}"), "ok");
+
+  for (const [value, style] of [
+    ["{\\Ffirmface;X}", "FIRM"],
+    ["{\\fFirm Face;X}", "FIRM"],
+    ["{\\FC:/Firm.v1/custom;X}", "PATH"],
+    ["{\\fCUSTOM.shx;X}", "SHX"],
+  ] as const) {
+    const problem = wholeIn(read, value);
+    assert.match(problem, /not one of FONTS/, value);
+    assert.match(
+      problem,
+      new RegExp(
+        `The text style ${style} sets this font: a text in that style needs no font code\\.`,
+      ),
+      value,
+    );
+  }
+
+  assert.doesNotMatch(wholeIn(read, "{\\FFIRMFACE;X}"), /text style/);
+});
+
+test("the scan of a file's text says where it stopped, and reads short texts past there", () => {
+  const padding = " ".repeat(300);
+
+  const read = wrong<DrawingRead>({
+    textStyles: [],
+    model: {
+      entities: [
+        { kind: "mtext", value: "A".repeat(MOST_READ - 100) },
+        { kind: "mtext", value: `{\\fLATE;X}${padding}` },
+        { kind: "mtext", value: "{\\fSHORT;X}" },
+      ],
+    },
+    layouts: [],
+    blocks: [],
+  });
+
+  assert.match(wholeIn(read, "{\\fLATE;Y}"), /stopped at its limit of 67108864 characters/);
+  assert.equal(wholeIn(read, "{\\fSHORT;Y}"), "ok");
+});
+
+test("a stand-in font decides how a run is drawn, never whether it is taken", async () => {
+  const { bytes, read, plain } = await firmFile("{\\Fcustom;A}{\\Fgdt;B}");
+  // Drawn in simplex.shx, an SHX font whose diameter sign tsdraft estimates.
+  assert.equal(wholeIn(read, "{\\Fcustom;%%c}"), "ok");
+
+  // An SHX font tsdraft does not have is drawn in an SHX font: the one around it, else simplex.
+  const fonts = (value: string) =>
+    parseParagraph(value).pieces.map((p) =>
+      p.kind === "characters" ? (p.format.font ?? (p.format.standIn ? "own SHX" : "own")) : "",
+    );
+
+  assert.deepEqual(fonts("A{\\Fgdt;n}"), ["own", "own SHX"]);
+  assert.deepEqual(fonts("{\\fArial;A{\\Fgdt;n}}"), ["Arial", "simplex.shx"]);
+  assert.deepEqual(fonts("{\\Fromans.shx;A{\\Fgdt;n}}"), ["romans.shx", "romans.shx"]);
+
+  // The warning names each font that stands in for one.
+  const [warning] = lintEdit(
+    editOf(bytes, [
+      {
+        kind: "change",
+        handle: plain,
+        changes: { text: "{\\Fromans.shx;{\\Fgdt;A}}{\\Fsimplex.shx;{\\Fgdt;B}}" },
+      },
+    ]),
+    read,
+  );
+
+  assert.match(
+    String(warning?.message),
+    /"gdt" \(\\F\) in romans\.shx, "gdt" \(\\F\) in simplex\.shx/,
+  );
+});
+
+test("a control character in a stack draws nothing and takes no room", () => {
+  const frame = (value: string) => measureParagraph({ value, height: 1, font: "Arial" }).frame;
+  assert.deepEqual(frame("A \\S1\n/2; B"), frame("A \\S1/2; B"));
+  assert.deepEqual(frame("A \\S1\\\n/2; B"), frame("A \\S1/2; B"));
+});
+
+test("a file's long font names are left out, in time in proportion to them", () => {
+  const prefix = "F".repeat(19_990);
+
+  const read = wrong<DrawingRead>({
+    textStyles: [],
+    model: {
+      entities: Array.from({ length: 4000 }, (_, i) => ({
+        kind: "mtext",
+        value: `{\\f${prefix}${i};X}`,
+      })),
+    },
+    layouts: [],
+    blocks: [],
+  });
+
+  const started = performance.now();
+  const fonts = fileFonts(read);
+  assert.ok(performance.now() - started < 4000, `${performance.now() - started} ms`);
+  assert.equal(fonts.codes.size, 0);
+  assert.match(wholeIn(read, `{\\f${prefix}1;X}`), /keeps names of 255 characters at most/);
+});
+
+test("a text made shorter in a file that does not read whole fails the check, and passes read with only", async () => {
+  // 64 characters: the read pays 2 items for the paragraph's text, and 1 for its first 40.
+  const words = "A NOTE THAT THE CHANGE MAKES SHORTER OR LONGER THAN IT WAS: 64 C";
+  const d = createDrawing({ units: "ft" });
+  d.paragraph(words, { at: [0, 0], height: 1, width: 40 });
+
+  for (let i = 0; i < 20; i++) d.line([0, i + 2], [10, i + 2]);
+  const bytes = new TextEncoder().encode(toDXF(d.build()));
+  const [paragraph, line] = (await readDXF(bytes, { geometry: true })).model.entities!;
+
+  // The paragraph and ten lines, with less to spare than a line costs: the shorter text lets the
+  // copy's read keep one line more.
+  const limits = { ...READ_LIMITS, geometryItems: costOf(paragraph!) + 10 * costOf(line!) + 2 };
+
+  const editor: FileEditor = {
+    ...dxfEditor,
+    read: (b, only, blocks) =>
+      readDXFWithin(
+        b,
+        { geometry: true, ...(only && { only }), ...(blocks && { blocks }) },
+        limits,
+      ),
+  };
+
+  // The paragraph's area alone, which reads whole.
+  const around: ReadPart = {
+    areas: [
+      [
+        [-1, -5],
+        [41, 1.5],
+      ],
+    ],
+  };
+
+  for (const only of [undefined, around]) {
+    const edit: Edit = {
+      format: 0,
+      file: "plan.dxf",
+      sha256: sha256(bytes),
+      name: "rev-1",
+      ...(only && { only }),
+      statements: [
+        {
+          kind: "change",
+          handle: paragraph!.handle!,
+          changes: { text: { replace: [words, words.slice(0, 40)] } },
+        },
+      ],
+    };
+
+    const read = await editor.read(bytes, only);
+    const checks = await checkEditedCopy(editor, bytes, read, edit, editDXF(bytes, edit, read));
+    const failed = checks.filter((c) => !c.passed).map((c) => [c.check, ...c.problems]);
+
+    if (only !== undefined) assert.deepEqual(failed, []);
+    else {
+      assert.deepEqual(
+        failed.map(([check]) => check),
+        ["before-after"],
+      );
+      assert.match(
+        failed[0]![1]!,
+        /^the written file reads otherwise than the edit says: read\.model\.entities: .*\. The file holds more than one read keeps, .* changes which entities the read of the copy keeps\. .* name in the edit's only the areas .* only does not change that\.$/,
+      );
+    }
   }
 });

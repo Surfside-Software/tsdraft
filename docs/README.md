@@ -40,6 +40,8 @@ These pages ship in the npm package, in `node_modules/tsdraft/docs/`, and are pu
 
 ## Text, dimensions and tables
 
+- [Dimensions](dimensions.md#a-dimension-that-measures-blank-paper) also covers
+  `inspectDimensions`, which warns of a dimension that measures blank paper.
 - [Text](text.md) covers text styles, fonts and justification, how long a
   text plots with `measureText`, the warnings of `inspectText` about text that
   overlaps or leaves its border, what tsdraft escapes in text, and what the leading
@@ -79,4 +81,5 @@ These pages ship in the npm package, in `node_modules/tsdraft/docs/`, and are pu
 - [Reading drawing files](reading.md) covers `readDXF`, the read model it gives of a
   firm's DXF, and the readers a package adds for other formats.
 - [Editing a firm's drawing](editing.md) covers the edit file, the edited copy of a DXF, the
-  checks of every job and `tsdraft write`.
+  checks of every job, `drawCallouts` and `placeCallouts`, which place an edit's notes clear of a
+  crowded sheet, and `tsdraft write`.

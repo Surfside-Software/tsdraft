@@ -5,7 +5,7 @@
 import { writeSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import type { ReadDrawingFile, ReadOptions } from "tsdraft";
-import { isFunction } from "./guards.ts";
+import { isFunction, isObject, isString } from "./guards.ts";
 
 /** What the process answers: the reader's result, or why there is none. */
 export type ReadAnswer =
@@ -30,6 +30,52 @@ const options: ReadOptions = {
 
 const message = (cause: unknown): string =>
   (cause instanceof Error ? cause.message : String(cause)).slice(0, 2_000);
+
+/** How many causes of a failed load's error are followed, after the error itself. */
+const CAUSES = 8;
+
+/**
+ * Node's denial of a file read as the reader loads, in the command's words, from the error or
+ * one of the `CAUSES` causes after it: `ERR_ACCESS_DENIED` for `FileSystemRead`. Any other error,
+ * a denied write, process or worker among them, keeps its own message, and so does one whose
+ * fields throw when they are read.
+ */
+function deniedRead(cause: unknown): string | undefined {
+  try {
+    return denialIn(cause);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The denial in the error or the `CAUSES` causes after it, as `deniedRead` says it. */
+function denialIn(cause: unknown): string | undefined {
+  let at = cause;
+
+  for (let depth = 0; depth <= CAUSES && isObject(at); depth++) {
+    const denial =
+      "code" in at &&
+      at.code === "ERR_ACCESS_DENIED" &&
+      "permission" in at &&
+      at.permission === "FileSystemRead";
+
+    if (denial) {
+      const path = "resource" in at && isString(at.resource) ? at.resource : "";
+      const what = path === "" ? "a file" : path;
+
+      // A link on the way to tsdraft that leads outside the two folders, which a direct one avoids.
+      const advice = /(^|[\\/])node_modules[\\/]tsdraft([\\/]|$)/.test(path)
+        ? ". Link the reader's tsdraft directly to the running tsdraft's folder"
+        : "";
+
+      return `it was denied reading ${what}, which is outside its own folder and the running tsdraft's${advice}`;
+    }
+
+    at = "cause" in at ? at.cause : undefined;
+  }
+
+  return undefined;
+}
 
 function answer(value: ReadAnswer): never {
   let text: string;
@@ -76,7 +122,7 @@ try {
 
   if (!isFunction(read)) throw new Error(`${module} exports no readDrawingFile`);
 } catch (error) {
-  answer({ error: message(error), loading: true });
+  answer({ error: deniedRead(error) ?? message(error), loading: true });
 }
 
 try {

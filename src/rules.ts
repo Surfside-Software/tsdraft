@@ -211,6 +211,9 @@ const ARC_LOST =
 
 const TEXT_CONTROL = "Text must be a single line with no control characters";
 
+const TEXT_LONE_SURROGATE =
+  "Text cannot contain half of a surrogate pair, a code unit from U+D800 to U+DFFF without its other half: it is no character, and UTF-8, which a DXF is written in, cannot encode it";
+
 const TEXT_PRIVATE_USE =
   "Text cannot contain the private-use characters U+E800 to U+E8FF, because the leading CAD app replaces them when it reads DXF";
 
@@ -3820,23 +3823,37 @@ export function xrefTwinProblem(name: string, other: string, kind: "block" | "xr
 }
 
 /**
+ * The most characters an xref's path may hold: the leading CAD app finds no file by a path that
+ * comes to more than 32,767 characters with the folder of the drawing.
+ */
+export const MOST_XREF_PATH = 32_000;
+
+/**
  * Returns what is wrong with an xref's path, or undefined when it is valid. It takes a value of
  * any type so that `lint` can report a drawing built by hand with a path of the wrong type.
+ *
+ * @param absolute - True to take an absolute path, from `/`, `\` or a drive's letter and colon, as
+ *   a file's own path may be: an edit writes the path a firm gives.
  */
-export function xrefPathProblem(path: unknown): string | undefined {
+export function xrefPathProblem(
+  path: unknown,
+  { absolute = false }: { readonly absolute?: boolean } = {},
+): string | undefined {
   if (!isString(path)) return "An xref's path must be a string";
 
   if (path.length === 0) return XREF_PATH_EMPTY;
 
-  if (/^(?:[/\\]|[A-Za-z]:)/.test(path)) return XREF_PATH_ABSOLUTE;
+  if (!absolute && /^(?:[/\\]|[A-Za-z]:)/.test(path)) return XREF_PATH_ABSOLUTE;
 
-  if (/[*?<>|:"]/.test(path)) return XREF_PATH_CHARS;
+  // A drive's colon at the start of an absolute path is the path's own.
+  if (/[*?<>|:"]/.test(absolute && /^[A-Za-z]:/.test(path) ? path.slice(2) : path))
+    return XREF_PATH_CHARS;
 
   if (/\.dxf$/i.test(path)) return XREF_PATH_DXF;
 
   if (/\.$/.test(path) && !/\.dwg\.$/i.test(path)) return XREF_PATH_DOT;
 
-  if (path.length > 32000) return XREF_PATH_LENGTH;
+  if (path.length > MOST_XREF_PATH) return XREF_PATH_LENGTH;
 
   if (/\\[Mm]\+[1-5][0-9A-Fa-f]{4}/.test(path)) return XREF_PATH_MULTIBYTE;
 
@@ -4387,6 +4404,8 @@ function isSymbol(value: unknown): value is symbol {
 export function textProblem(value: string): string | undefined {
   if (hasControl(value)) return TEXT_CONTROL;
 
+  if (hasLoneSurrogate(value)) return TEXT_LONE_SURROGATE;
+
   if (hasAstral(value)) {
     return "Text cannot contain emoji or other characters above U+FFFF, because the leading CAD app cannot read them from DXF";
   }
@@ -4425,6 +4444,22 @@ function hasControl(value: string): boolean {
     const code = value.charCodeAt(i);
 
     if (code < 0x20 || code === 0x7f) return true;
+  }
+
+  return false;
+}
+
+/** True when the string has half of a surrogate pair without the other half. */
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+
+      if (next >= 0xdc00 && next <= 0xdfff) i++;
+      else return true;
+    } else if (code >= 0xdc00 && code <= 0xdfff) return true;
   }
 
   return false;

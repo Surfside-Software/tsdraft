@@ -4,7 +4,7 @@ Rules for agents who change `lint`, `inspectText`, the extents or any walk of a 
 they do with data of the wrong shape. [AGENTS.md](../../AGENTS.md) has the rules that hold for every
 change.
 
-- `lint`, `inspectText`, the extents and `toSVG` must stay bounded on any data, by construction:
+- `lint`, `inspectText`, `inspectDimensions`, the extents and `toSVG` must stay bounded on any data, by construction:
   each reads a list up to its first empty slot, works out each name's `layerKey` once a call,
   follows blocks with a stack of its own, and pays for what it does again, by its size, before
   it does it. The data is the value as given, and a drawing made in code may share one list,

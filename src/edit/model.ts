@@ -12,11 +12,13 @@ import {
   type Point,
   type Units,
 } from "../drawing.ts";
-import { isFunction, isRecord, isString } from "../guards.ts";
+import { isFunction, isNumber, isRecord, isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
+import { plotRatioProblem } from "../paper.ts";
 import { canonicalHandle, type DrawingRead, type ReadPart } from "../read/model.ts";
 import type { Standard } from "../standard/document.ts";
 import { editedRead } from "./edited.ts";
+import { recordEditSpace } from "./spaces.ts";
 import { fileTables, type FileTables } from "./file-tables.ts";
 import { drawCopy, rowPlan, type ScheduleRow, type ScheduleWhere } from "./schedule.ts";
 import {
@@ -36,6 +38,7 @@ import {
   entityChangesProblem,
   layerChangesProblem,
   viewportChangesProblem,
+  xrefChangesProblem,
 } from "./change-shape.ts";
 
 /** The version of the `Edit` format. Format 0 carries no promise of stability. */
@@ -55,6 +58,8 @@ export interface Edit {
   readonly sheets?: readonly string[];
   /** What the edit's read keeps of the file, as `ReadOptions.only` takes it. */
   readonly only?: ReadPart;
+  /** How many times larger model space is than its plot, which the render holds text clear by. */
+  readonly ratio?: number;
   readonly statements: readonly EditStatement[];
   readonly additions?: EditAdditions;
   /** The revision the edit makes, which `lintEdit` holds its changes to the clouds of. */
@@ -68,6 +73,7 @@ export type EditStatement =
   | { readonly kind: "change"; readonly handle: string; readonly changes: EntityChanges }
   | { readonly kind: "layer"; readonly name: string; readonly changes: LayerChanges }
   | { readonly kind: "viewport"; readonly handle: string; readonly changes: ViewportChanges }
+  | { readonly kind: "xref"; readonly name: string; readonly changes: XrefChanges }
   | {
       readonly kind: "stretch";
       readonly handles: readonly string[];
@@ -154,6 +160,12 @@ export interface LayerChanges {
   readonly lineweight?: number | "Default";
 }
 
+/** An xref's changes: its path, written as given. */
+export interface XrefChanges {
+  /** The path of the xref's file, relative or absolute, with either slash, ending in `.dwg`. */
+  readonly path: string;
+}
+
 export interface ViewportChanges {
   readonly center?: Point;
   /** Paper units to drawing units, as a view's ratio. */
@@ -197,6 +209,12 @@ export interface EditSource {
   readonly sheets?: readonly string[];
   /** What the edit's read keeps of the file, as `ReadOptions.only` takes it. */
   readonly only?: ReadPart;
+  /**
+   * How many times larger model space is than its plot, as `PaperScale.ratio`: 240 for a sheet
+   * at 1" = 20'. With it, the render holds the text and leaders the edit adds or moves 1/32 in on
+   * paper clear of the rest, as `inspectReadText` does with a `scale`.
+   */
+  readonly ratio?: number;
 }
 
 /**
@@ -259,6 +277,12 @@ export interface EditBuilder {
   layer(name: string, changes: LayerChanges): void;
   /** Re-aims a viewport, turns it on or off, and freezes or thaws layers in it alone. */
   viewport(handle: string, changes: ViewportChanges): void;
+  /**
+   * Gives the xref the file holds under the block name `name` a new path, written as given. Its
+   * inserts, the host's overrides of its layers, its clip and whether it is attached or overlaid
+   * stay as they are.
+   */
+  xref(name: string, changes: XrefChanges): void;
   /**
    * Adds a row to the schedule `readSchedule` read, below the row `row.after`: what lies below
    * moves down by that row's height, what spans the row's bottom edge, such as a frame or a
@@ -329,6 +353,17 @@ export function editDrawing(
         throw new EditError(message, statements.length);
       };
 
+      const ratio: unknown = source.ratio;
+
+      const ratioProblem =
+        ratio === undefined
+          ? undefined
+          : isNumber(ratio)
+            ? plotRatioProblem(ratio)
+            : "it is not a number";
+
+      if (ratioProblem !== undefined) fail(`ratio: ${ratioProblem}`);
+
       const handlesOf = (list: readonly string[], what: string): string[] => {
         if (!Array.isArray(list) || list.length > EDIT_LIMITS.handles)
           return fail(`${what} takes a list of at most ${EDIT_LIMITS.handles} handles`);
@@ -374,6 +409,10 @@ export function editDrawing(
         tables ??= fileTables(r);
 
         const d = createDrawingInFile({ units, standard: source.standard }, tables);
+        recordEditSpace(d, {
+          layout,
+          ratio: isNumber(source.ratio) ? source.ratio : undefined,
+        });
 
         spaces.set(key, {
           name:
@@ -494,6 +533,15 @@ export function editDrawing(
           calls.push(holdCall(builder.layer));
           statements.push({ kind: "layer", name, changes: { ...changes } });
         },
+        xref(name, changes) {
+          if (!isString(name) || name === "" || name.length > 255)
+            fail("xref: the xref's name is not 1 to 255 characters");
+          const problem = xrefChangesProblem(changes);
+
+          if (problem !== undefined) fail(`xref: ${problem}`);
+          calls.push(holdCall(builder.xref));
+          statements.push({ kind: "xref", name, changes: { path: changes.path } });
+        },
         row(schedule, row) {
           let plan: ReturnType<typeof rowPlan>;
 
@@ -566,7 +614,15 @@ export function editDrawing(
         statements,
       );
       statementCalls.set(statements, calls);
-      const additions = spaces.size === 0 ? undefined : additionsOf(spaces, tables!);
+
+      const additions =
+        spaces.size === 0
+          ? undefined
+          : additionsOf(
+              [...spaces].map(([key, { name, d }]) => ({ key, name, built: d.build() })),
+              tables!,
+            );
+
       const revision = kit.record();
 
       return {
@@ -577,6 +633,7 @@ export function editDrawing(
         ...(source.units !== undefined && { units: source.units }),
         ...(source.sheets !== undefined && { sheets: [...source.sheets] }),
         ...(source.only !== undefined && { only: source.only }),
+        ...(source.ratio !== undefined && { ratio: source.ratio }),
         statements,
         ...(additions !== undefined && { additions }),
         ...(revision !== undefined && { revision }),
@@ -631,11 +688,12 @@ const DEFINITIONS = [
 ] as const;
 
 /**
- * What the builders of the spaces drew: each space's entities, with the file's own `Standard`
- * styles named as the file names them, and the definitions the file lacks.
+ * What the builders of the spaces drew, each by its key, `""` for model space, its layout's name
+ * and what its builder built: each space's entities, with the file's own `Standard` styles named
+ * as the file names them, and the definitions the file lacks.
  */
-function additionsOf(
-  spaces: ReadonlyMap<string, { readonly name: string; readonly d: EditDrawing }>,
+export function additionsOf(
+  spaces: readonly { readonly key: string; readonly name: string; readonly built: Drawing }[],
   tables: FileTables,
 ): EditAdditions {
   const standIns = new Map<string, string>();
@@ -665,9 +723,7 @@ function additionsOf(
   // Each definition made, as JSON, by its table and name: the spaces share one of a name.
   const defined = new Map<string, string>();
 
-  for (const [key, { name, d }] of spaces) {
-    const built: Drawing = d.build();
-
+  for (const { key, name, built } of spaces) {
     if (key === "") model = built.entities.map(named);
     else layouts[name] = built.entities.map(named);
 
@@ -907,6 +963,7 @@ const KINDS: ReadonlySet<string> = new Set([
   "viewport",
   "stretch",
   "vertices",
+  "xref",
 ]);
 
 /** The kinds of statement this version makes. */
@@ -919,6 +976,7 @@ export const MADE_KINDS: ReadonlySet<string> = new Set([
   "viewport",
   "stretch",
   "vertices",
+  "xref",
 ]);
 
 /** True when each item of a list passes `test`, read by index and never by its methods. */
@@ -971,6 +1029,16 @@ export function checkEdit(value: unknown): string[] {
     else if (!everyOf(sheets, isPath)) problems.push("a sheet is not a path");
   }
 
+  const ratio = value["ratio"];
+
+  const ratioProblem =
+    ratio === undefined
+      ? undefined
+      : isNumber(ratio)
+        ? plotRatioProblem(ratio)
+        : "it is not a number";
+
+  if (ratioProblem !== undefined) problems.push(`ratio: ${ratioProblem}`);
   const only = value["only"];
 
   if (only !== undefined) {
@@ -1035,6 +1103,15 @@ export function checkEdit(value: unknown): string[] {
 
           if (problem !== undefined) problems.push(`statement ${i}: ${problem}`);
         }
+      } else if (kind === "xref") {
+        const xref = s["name"];
+
+        if (!isString(xref) || xref === "" || xref.length > 255)
+          problems.push(`statement ${i} names no xref`);
+        // SAFETY: xrefChangesProblem checks each field at run time, whatever the value given.
+        const p = xrefChangesProblem(s["changes"] as XrefChanges);
+
+        if (p !== undefined) problems.push(`statement ${i}: ${p}`);
       } else if (kind === "layer") {
         const layer = s["name"];
 

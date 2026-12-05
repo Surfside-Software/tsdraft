@@ -7,11 +7,12 @@ import type { AddressInfo } from "node:net";
 import { dirname, join, relative, sep } from "node:path";
 import { Builder, projectRoot, toState, type Outcome } from "./build.ts";
 import { pdfFonts, pngFonts } from "./fonts.ts";
+import { endOnFailedStdout } from "./guards.ts";
 import { plot } from "./pdf.ts";
 import { pngUnavailable, startRenderer, toPNG } from "./png.ts";
 import type { BuildState } from "./state.ts";
 import { fileVersion } from "./version.ts";
-import type { FileVersion } from "./worker.ts";
+import type { CallTable, FileVersion } from "./worker.ts";
 
 const DEFAULT_PORT = 4610;
 
@@ -70,8 +71,17 @@ export async function dev(
     warm: true,
     drawNoPlot: options.drawNoPlot === true,
     changesLater: true,
+    calls: true,
     ...(options.reader !== undefined && { reader: options.reader }),
   });
+
+  const stop = (code: 0 | 1 = 0) => {
+    builder.close();
+    process.exit(code);
+  };
+
+  // The log's reader gone ends the server with 0, as `head` expects; another failed write with 1.
+  endOnFailedStdout(stop);
 
   /** Why this server makes no PNG, when the optional renderer is absent. */
   const noPng = pngUnavailable();
@@ -115,6 +125,8 @@ export async function dev(
         changesLater: number | undefined;
         swatches: Readonly<Record<string, string>>;
         state: BuildState;
+        /** The call that drew each entity, for a drawing file built with a copy that has them. */
+        calls: CallTable | undefined;
       }
     | undefined;
 
@@ -243,8 +255,12 @@ export async function dev(
         layout === undefined ? "" : `&layout=${encodeURIComponent(layout)}`
       }${changes ? "&changes=1" : ""}`;
 
-    // An edit's pictures of changes, one for each of its pictures, drawn when first asked for.
-    const edited = outcome.ok ? outcome.edit !== undefined : shown?.state.edit !== undefined;
+    // An edit's pictures of changes, one for each of its pictures, drawn when first asked for,
+    // where the worker supplies them.
+    const edited = outcome.ok
+      ? outcome.changes !== undefined || outcome.changesLater !== undefined
+      : shown !== undefined && (shown.changes !== undefined || shown.changesLater !== undefined);
+
     // After a failed build the pictures are still those of the build on screen.
     const sheets = outcome.ok ? outcome.layouts : (shown?.layouts ?? []);
     // Pictures that draw the layers a plot leaves out, or that leave out what lint refused, are
@@ -324,6 +340,7 @@ export async function dev(
         changesLater: outcome.changesLater,
         swatches: outcome.swatches,
         state,
+        calls: outcome.calls,
       };
     }
 
@@ -443,6 +460,7 @@ export async function dev(
         return;
       }
 
+      case "/calls.json":
       case "/drawing.svg":
       case "/drawing.png":
       case "/drawing.pdf": {
@@ -469,6 +487,16 @@ export async function dev(
           res
             .writeHead(409, { ...stamp, "content-type": "text/plain" })
             .end(`Build ${asked} is not on screen; build ${shown.build} is. Fetch /state.json.\n`);
+
+          return;
+        }
+
+        if (url.pathname === "/calls.json") {
+          const calls = shown.calls ?? { entities: [], layouts: [] };
+
+          res
+            .writeHead(200, { ...stamp, "content-type": "application/json" })
+            .end(`${JSON.stringify({ session, build: shown.build, ...calls })}\n`);
 
           return;
         }
@@ -536,7 +564,9 @@ export async function dev(
         if (changes && !on.changes && on.changesLater === undefined) {
           res
             .writeHead(404, { ...stamp, "content-type": "text/plain" })
-            .end(`Build ${on.build} is not of an edit file, so it has no picture of changes.\n`);
+            .end(
+              `Build ${on.build} has no picture of changes: it is not of an edit file, or its edit gives an xref a new path, which is not drawn.\n`,
+            );
 
           return;
         }
@@ -638,21 +668,21 @@ export async function dev(
 
   const port = await listen(server, options.port ?? DEFAULT_PORT, options.port === undefined);
   base = `http://${HOST}:${port}`;
-  process.stdout.write(`tsdraft dev  ${base}  ${relative(process.cwd(), file) || file}\n`);
-
-  if (noPng) process.stderr.write(`tsdraft: ${noPng}.\n`);
+  // The warning follows the banner only once the banner is written: on a closed pipe, dev ends
+  // quietly and writes nothing more.
+  process.stdout.write(
+    `tsdraft dev  ${base}  ${relative(process.cwd(), file) || file}\n`,
+    (error) => {
+      if (!error && noPng) process.stderr.write(`tsdraft: ${noPng}.\n`);
+    },
+  );
   // A comment line now and then keeps proxies and idle timers from closing the stream.
   setInterval(() => {
     for (const res of clients) res.write(": keep-alive\n\n");
   }, 15_000).unref();
 
-  const stop = () => {
-    builder.close();
-    process.exit(0);
-  };
-
-  process.on("SIGINT", stop);
-  process.on("SIGTERM", stop);
+  process.on("SIGINT", () => stop());
+  process.on("SIGTERM", () => stop());
   watchFiles();
   await rebuild();
 }

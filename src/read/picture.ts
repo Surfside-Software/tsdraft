@@ -36,6 +36,7 @@ import { paperInfo, PAPERS, PLOT_STYLE_TABLES, type PaperInfo } from "../papers.
 import { pointStyleOf } from "../points.ts";
 import { imageFrame } from "../images.ts";
 import { leaderPicture } from "../leaders.ts";
+import { MISSING_HEIGHT, missingLines } from "../underlays.ts";
 import { LEADER_ATTACHMENTS, SPLINE_DEGREE_MOST } from "../rules.ts";
 import {
   CELL_TEXT,
@@ -43,6 +44,7 @@ import {
   MODEL_DASHES,
   LAYER_TRUE_COLOR,
   OWN_LINETYPE_SCALE,
+  READ_INSERT_CLIP,
   READ_PAPER,
   READ_SOURCES,
   type PicturePiece,
@@ -54,6 +56,7 @@ import type {
   DrawingRead,
   ReadAttribute,
   ReadAttributeParagraph,
+  ReadBlock,
   ReadEntity,
   ReadEntityBase,
   ReadHatch,
@@ -64,6 +67,7 @@ import type {
   ReadTextStyle,
   ReadViewport,
 } from "./model.ts";
+import { handleKey } from "./model.ts";
 import { edgesInPlan, penOf } from "./plan.ts";
 
 /** What the picture of a read file could not draw as the file holds it. */
@@ -102,6 +106,9 @@ export interface PictureDrawing {
   readonly xrefs: XrefDrawings;
 }
 
+/** The most copies a picture draws of an array of a block. */
+const ARRAY_MOST = 4096;
+
 /** What `pictureDrawing` reads beside the read. */
 export interface PictureDrawingOptions {
   /** The size in inches of each page the underlays show, by path and page, as `pdfPageSize` reads it. */
@@ -139,7 +146,7 @@ export interface ReadSvgOptions extends Omit<SvgOptions, "xrefs"> {
   readonly xrefs?: XrefReads;
   /**
    * The size in inches of each page the underlays show, by path and page, as `pdfPageSize` reads
-   * it. An underlay whose page's size is not here draws nothing, and the notes say so.
+   * it. One whose page's size is not here draws as a file not found, which needs no size.
    */
   readonly pageSizes?: UnderlayPageSizes;
 }
@@ -209,7 +216,8 @@ export function readPictureWithin(
   return { svg, notes: made.notes, pieces: parts.pieces ?? [], defs: parts.defs ?? {} };
 }
 
-const UNITS = new Map<number, Units>([
+/** The units of each `$INSUNITS` a picture is drawn in; any other is drawn in inches. */
+export const UNITS: ReadonlyMap<number, Units> = new Map<number, Units>([
   [1, "in"],
   [2, "ft"],
   [4, "mm"],
@@ -221,8 +229,9 @@ const UNITS = new Map<number, Units>([
 const MADE = "\u0001";
 
 /**
- * A handle as the readers make one: 1 to 16 hexadecimal digits. Only such a handle keys a map or
- * scopes an id; another, which a reader of another format may give, is passed over.
+ * A handle as the readers make one: 1 to 16 hexadecimal digits. Only such a handle scopes an id,
+ * and only its `handleKey` keys a map; another, which a reader of another format may give, is
+ * passed over.
  */
 const handleOf = (handle: string | undefined): string | undefined =>
   handle !== undefined && /^[0-9A-Fa-f]{1,16}$/.test(handle) ? handle : undefined;
@@ -351,6 +360,8 @@ function drawingOf(
 
   // The blocks, each by a name of its own: two anonymous records of one name stay apart by handle.
   const blockNames = new Map<string, string>();
+  const blocksByHandle = new Map<string, { readonly drawn: string; readonly key: string }>();
+  const ownBlockNames = new WeakMap<ReadBlock, string>();
   const taken = new Set<string>();
 
   for (const block of read.blocks) {
@@ -359,18 +370,31 @@ function drawingOf(
 
     if (taken.has(nameKey(name))) name = `${drawnName(block.name)}${MADE}${handle ?? taken.size}`;
     taken.add(nameKey(name));
+    ownBlockNames.set(block, name);
+    const key = handleKey(handle);
 
-    if (handle !== undefined) blockNames.set(handle, name);
+    if (key !== undefined && !blocksByHandle.has(key))
+      blocksByHandle.set(key, { drawn: name, key: nameKey(block.name) });
 
     if (!blockNames.has(`${MADE}${nameKey(block.name)}`)) {
       blockNames.set(`${MADE}${nameKey(block.name)}`, name);
     }
   }
 
-  const blockOf = (name: string, handle: string | undefined): string =>
-    (handleOf(handle) !== undefined ? blockNames.get(handle!) : undefined) ??
-    blockNames.get(`${MADE}${nameKey(name)}`) ??
-    drawnName(name);
+  const blockOf = (name: string, handle: string | undefined): string => {
+    const key = handleKey(handle);
+
+    const hit = key === undefined ? undefined : blocksByHandle.get(key);
+
+    return (
+      (hit?.key === nameKey(name) ? hit.drawn : undefined) ??
+      blockNames.get(`${MADE}${nameKey(name)}`) ??
+      drawnName(name)
+    );
+  };
+
+  const ownBlockOf = (block: ReadBlock): string =>
+    ownBlockNames.get(block) ?? drawnName(block.name);
 
   const patterns: HatchPattern[] = [];
   const readLayers = new Map<string, ReadLayer>();
@@ -379,9 +403,13 @@ function drawingOf(
     if (!readLayers.has(nameKey(layer.name))) readLayers.set(nameKey(layer.name), layer);
   }
 
-  const definitions = new Map(
-    read.images.flatMap((d) => (handleOf(d.handle) === undefined ? [] : [[d.handle!, d] as const])),
-  );
+  const definitions = new Map<string, (typeof read.images)[number]>();
+
+  for (const d of read.images) {
+    const key = handleKey(d.handle);
+
+    if (key !== undefined && !definitions.has(key)) definitions.set(key, d);
+  }
 
   /** The blocks the picture makes, beside the file's. */
   const madeBlocks: Block[] = [];
@@ -816,6 +844,15 @@ function drawingOf(
     switch (e.kind) {
       case "line":
         return [own({ kind: "line", ...pen, ...named, from: e.from, to: e.to })];
+      case "ray":
+        // A ray has no end to draw to, and the leading CAD app leaves it out of the extents.
+        count(notDrawn, e.both ? "XLINE" : "RAY");
+
+        return [];
+      case "mline":
+        return e.elements.map((points) =>
+          own({ kind: "polyline", ...pen, ...named, points, closed: e.closed }),
+        );
       case "polyline":
         return [
           own({
@@ -946,9 +983,38 @@ function drawingOf(
           at: e.at,
           scale: e.scale,
           rotation: e.rotation,
+          ...(e.clip !== undefined && { [READ_INSERT_CLIP]: e.clip }),
         };
 
-        return [insert, ...attributesOf(e.attributes, e)];
+        if (e.array === undefined) return [insert, ...attributesOf(e.attributes, e)];
+        const { columns, rows, columnSpacing, rowSpacing } = e.array;
+
+        // An array of more copies than a picture draws is drawn as none, and said.
+        // One with no column or no row places nothing.
+        if (!(columns >= 1 && rows >= 1)) return [];
+
+        if (columns * rows > ARRAY_MOST) {
+          count(notDrawn, `INSERT with more than ${ARRAY_MOST} columns and rows`);
+
+          return [];
+        }
+
+        // Each copy is placed along the insert's own axes, turned with it.
+        const turn = (e.rotation * Math.PI) / 180;
+        const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+        const copies: Entity[] = [];
+
+        for (let row = 0; row < rows; row++) {
+          for (let column = 0; column < columns; column++) {
+            const [x, y] = [column * columnSpacing, row * rowSpacing];
+            copies.push({
+              ...insert,
+              at: [e.at[0] + x * cos - y * sin, e.at[1] + x * sin + y * cos],
+            });
+          }
+        }
+
+        return copies;
       }
 
       case "dimension":
@@ -1085,8 +1151,8 @@ function drawingOf(
         };
 
         // One the file hides, or whose definition is not loaded, shows its frame alone.
-        const definition =
-          handleOf(e.definition) === undefined ? undefined : definitions.get(e.definition!);
+        const definitionKey = handleKey(e.definition);
+        const definition = definitionKey === undefined ? undefined : definitions.get(definitionKey);
 
         const shown: Entity =
           e.hidden || definition?.loaded === false
@@ -1125,18 +1191,66 @@ function drawingOf(
             : undefined
           : undefined;
 
-        if (size === undefined) {
-          count(notDrawn, "an underlay whose page's size is not given");
-
-          return [];
-        }
-
         // A `Drawing`'s underlay has one scale. One the file scales two ways is drawn at its
         // first in a block of its own, placed stretched by the second over the first.
         const [sx, sy] = e.scale;
         const stretched = sx !== sy && sx !== 0 && Number.isFinite(sy / sx);
         const turn = (e.rotation * Math.PI) / 180;
         const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+
+        // A page whose size is not given draws as a missing file, whose lines start at the
+        // insertion point and need no page's corners. Make those lines itself rather than give
+        // the underlay a nominal page size, which downstream would read as the page's own.
+        if (size === undefined) {
+          if (e.hidden) return [];
+
+          if (!stretched) {
+            const u: Point = [sx * cos, sx * sin];
+            const v: Point = [-sx * sin, sx * cos];
+
+            return missingLines(e).map((line) =>
+              own({
+                kind: "text",
+                ...pen,
+                ...named,
+                at: [
+                  e.at[0] + line.at[0] * u[0] + line.at[1] * v[0],
+                  e.at[1] + line.at[0] * u[1] + line.at[1] * v[1],
+                ],
+                height: MISSING_HEIGHT * Math.abs(sx),
+                rotation: e.rotation,
+                value: line.value,
+              }),
+            );
+          }
+
+          const name = `${MADE}stretched ${madeBlocks.length}`;
+          madeBlocks.push({
+            name,
+            entities: missingLines(e).map((line) => ({
+              kind: "text",
+              ...pen,
+              at: [line.at[0] * sx, line.at[1] * sx],
+              height: MISSING_HEIGHT * Math.abs(sx),
+              rotation: 0,
+              value: line.value,
+            })),
+          });
+
+          return [
+            {
+              kind: "insert",
+              layer: e.layer,
+              ...(pen.color !== undefined && { color: pen.color }),
+              ...(pen.transparency !== undefined && { transparency: pen.transparency }),
+              ...named,
+              block: name,
+              at: e.at,
+              scale: [1, sy / sx],
+              ...(e.rotation !== 0 && { rotation: e.rotation }),
+            },
+          ];
+        }
 
         const inBlock = (p: Point): Point => {
           const [x, y] = [p[0] - e.at[0], p[1] - e.at[1]];
@@ -1301,15 +1415,16 @@ function drawingOf(
     if (order !== undefined && order.length > 0) {
       const at = new Map<string, number>();
       list.forEach((e, i) => {
-        const handle = handleOf(e.handle);
+        const key = handleKey(e.handle);
 
-        if (handle !== undefined && !at.has(handle)) at.set(handle, i);
+        if (key !== undefined && !at.has(key)) at.set(key, i);
       });
       const placed = new Set<number>();
       const sorted: number[] = [];
 
       for (const handle of order) {
-        const i = handleOf(handle) === undefined ? undefined : at.get(handle);
+        const key = handleKey(handle);
+        const i = key === undefined ? undefined : at.get(key);
 
         if (i !== undefined && !placed.has(i)) {
           placed.add(i);
@@ -1358,15 +1473,16 @@ function drawingOf(
     if (block.drawOrder !== undefined && block.drawOrder.length > 0) {
       const at = new Map<string, number>();
       block.entities.forEach((e, i) => {
-        const handle = handleOf(e.handle);
+        const key = handleKey(e.handle);
 
-        if (handle !== undefined && !at.has(handle)) at.set(handle, i);
+        if (key !== undefined && !at.has(key)) at.set(key, i);
       });
       const seen = new Set<number>();
       const sorted: number[] = [];
 
       for (const h of block.drawOrder) {
-        const i = handleOf(h) === undefined ? undefined : at.get(h);
+        const key = handleKey(h);
+        const i = key === undefined ? undefined : at.get(key);
 
         if (i !== undefined && !seen.has(i)) {
           seen.add(i);
@@ -1377,7 +1493,7 @@ function drawingOf(
       order = [...sorted, ...order.filter((i) => !seen.has(i))];
     }
 
-    const cells = cellBlocks.has(blockOf(block.name, block.handle));
+    const cells = cellBlocks.has(ownBlockOf(block));
 
     for (const i of order) {
       for (const made of entitiesOf(block.entities[i]!, undefined, false)) {
@@ -1404,7 +1520,7 @@ function drawingOf(
     }
 
     return {
-      name: blockOf(block.name, block.handle),
+      name: ownBlockOf(block),
       base: block.base,
       entities,
     };
@@ -1425,7 +1541,7 @@ function drawingOf(
   });
 
   // A multileader's block keeps its attribute definitions, whose values the leader sets.
-  const readBlocks = new Map(read.blocks.map((b) => [blockOf(b.name, b.handle), b]));
+  const readBlocks = new Map(read.blocks.map((b) => [ownBlockOf(b), b]));
   const builtBlocks = new Map(blocks.map((b) => [nameKey(b.name), b]));
 
   for (const { name, content } of contents.values()) {
