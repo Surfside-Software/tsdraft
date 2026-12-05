@@ -432,6 +432,7 @@ class Builds {
       pdf: input.pdf,
       drawingJson: input.drawingJson,
       ...(input.dxf !== undefined && { dxf: input.dxf }),
+      ...(input.reader !== undefined && { reader: input.reader }),
       check: input.check,
       signal: running.stop.signal,
       ...(input.pngs !== undefined && { pngs: input.pngs }),
@@ -1133,7 +1134,7 @@ Paths are from ${cwd}. Build again after each save.`,
           dxf: {
             type: "string",
             description:
-              "Also writes the drawing's DXF, as toDXF writes it, to this path. A drawing file only, with no error in the build; dxfError says why none is written; after a build that reported an error the file at the path is removed. The path ends in .dxf and may not be the drawing file.",
+              "Also writes the drawing's DXF, as toDXF writes it, to this path, when the build has no error; dxfError says why none is written; after a drawing file's build that reported an error the file at the path is removed. For an edit file of a DXF it writes the edited copy as tsdraft write makes it, with its checks and refusals: it replaces only a copy a write or a render made at the path, and leaves the path alone when it writes none; for one of a DWG, dxfError gives the tsdraft write command. The path ends in .dxf and may not be the drawing file.",
           },
           check: {
             type: "boolean",

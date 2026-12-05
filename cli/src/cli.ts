@@ -151,10 +151,14 @@ write   Makes the edited copy of the file each edit file names, and prints the
            the same bytes, and for a DXF, a DWG or an edit file:
            outputs.drawingJsonError says why.
 --dxf      With render, writes the drawing's DXF, as toDXF writes it, to this
-           path, as outputs.dxf. A drawing file only: when the build reports an
-           error, none is written, the file at the path is removed, and
-           outputs.dxfError says why; a build that fails leaves it alone. A run
-           that would exit 0 and writes no DXF exits 1. The path ends in .dxf.
+           path, as outputs.dxf. When the build reports an error, none is
+           written, the file at the path is removed, and outputs.dxfError says
+           why; a build that fails leaves it alone. For an edit file of a DXF it
+           writes the edited copy, as write makes it, with write's checks and
+           refusals: it replaces only a copy a write or a render made there, and
+           leaves the path alone when it writes none. For one of a DWG,
+           dxfError gives the write command. A run that would exit 0 and writes
+           no DXF exits 1. The path ends in .dxf.
 --brief    With render, prints the brief that mcp's render answers with, in
            place of the whole JSON: ok, code, counts, the diagnostics counted by
            rule and the first of them, and the pictures, with paths from the
@@ -551,6 +555,7 @@ async function main(): Promise<number | undefined> {
       pdf: values.pdf === true,
       drawingJson: values["drawing-json"] === true,
       ...(values.dxf !== undefined && { dxf: values.dxf }),
+      ...(values.reader !== undefined && { reader: values.reader }),
       check: values.check === true,
       ...(values.out !== undefined && { out: values.out }),
       ...(view !== undefined && { view }),

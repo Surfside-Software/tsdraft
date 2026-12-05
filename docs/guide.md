@@ -324,9 +324,11 @@ around it.
   `toDXF` throws a `DrawingError` that lists the errors.
 - **The sheets as PDF:** `pdf: true` (`--pdf`) writes the set as `plan.pdf`, a page for each layout
   in order, and each sheet as `plan.layout-<layout>.pdf`, with its TrueType fonts embedded.
-- **A change to a firm's drawing:** an edit file and `npx tsdraft write rev-1.edit.ts`, which writes
-  an edited copy once its checks pass and never the firm's file; `--in-place` writes into the
-  firm's file and keeps the old one as `<name>.bak`. See [editing.md](editing.md).
+- **A change to a firm's drawing:** an edit file, in the same loop: `dxf` writes the edited copy of
+  a DXF once `tsdraft write`'s checks pass, and replaces only a copy tsdraft made, which
+  `.tsdraft-write.json` in the path's folder lists, never the firm's file.
+  `npx tsdraft write rev-1.edit.ts` writes a DWG's copy, and `--in-place` writes into the firm's
+  file and keeps the old one as `<name>.bak`. See [editing.md](editing.md).
 - **A person watching:** run `npx tsdraft dev plan.ts` in the background and give them the address
   it prints, `http://127.0.0.1:4610` unless the port is taken. The page redraws on each save. A
   line they paste from it is a reference: `plan.ts:42:7 entities[12]` names the call that drew

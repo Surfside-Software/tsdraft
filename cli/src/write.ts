@@ -55,6 +55,27 @@ export interface WriteOptions {
   readonly root?: string | undefined;
   /** Writes each copy into its source's own place, keeping the source as `<name>.bak`. */
   readonly inPlace?: boolean | undefined;
+  /**
+   * For a job of one edit, the path its copy goes to in place of its path under `out`: render's
+   * `--dxf`. The record of its own folder decides whether a file there may be replaced, and lists
+   * the copy, so a write and a render each replace the other's copy. The pictures of the changed
+   * sheets still go to `out`.
+   */
+  readonly to?: string | undefined;
+  /**
+   * The source, by its absolute path, and the SHA-256 the edit must name, as the render that asked
+   * for the write built it. An edit file that names another when it is loaded again is refused.
+   */
+  readonly expect?:
+    | {
+        readonly source: string;
+        readonly sha256: string;
+        /** The sheets the render's build named, which no copy may replace either. */
+        readonly sheets: readonly string[];
+      }
+    | undefined;
+  /** Ends the edits' processes, and renames no copy into place, once it is aborted. */
+  readonly signal?: AbortSignal | undefined;
   limits?: WriteLimits;
 }
 
@@ -609,6 +630,36 @@ function writeRecord(out: string, record: Recorded): void {
   }
 }
 
+const isErrno = (error: unknown): error is NodeJS.ErrnoException =>
+  error instanceof Error && "code" in error;
+
+/**
+ * Why the file at the record's path in `folder` is not a record a write may replace, or undefined
+ * when there is none or it is one: an object of `copies`, and of `pictures` where it has them.
+ */
+function notRecord(folder: string): string | undefined {
+  const path = join(folder, RECORD);
+  let value: Json;
+
+  try {
+    value = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    if (isErrno(error) && error.code === "ENOENT") return undefined;
+
+    return `${path} is there and is no record of a write, which a write never replaces`;
+  }
+
+  const record =
+    isJsonObject(value) &&
+    isJsonObject(value["copies"]) &&
+    (value["pictures"] === undefined || isJsonObject(value["pictures"])) &&
+    Object.keys(value).every((key) => key === "copies" || key === "pictures");
+
+  return record
+    ? undefined
+    : `${path} is there and is no record of a write, which a write never replaces`;
+}
+
 /** Why the file at a copy's path is not the write's to replace, or undefined when it is. */
 function notOurs(
   copy: string,
@@ -620,8 +671,11 @@ function notOurs(
   try {
     if (!statSync(copy).isFile()) return `${copy} is there and is no file`;
     held = readFileSync(copy);
-  } catch {
-    return undefined;
+  } catch (error) {
+    // Only a path with no file is free: a file that cannot be read cannot be told for the write's.
+    if (isErrno(error) && error.code === "ENOENT") return undefined;
+
+    return `${copy} cannot be read to tell whether a write made it: ${error instanceof Error ? error.message : String(error)}`;
   }
 
   const written = record.get(relative(out, copy));
@@ -634,6 +688,62 @@ function notOurs(
 
   return undefined;
 }
+
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+/**
+ * Runs `cleanup` should the command end before `done` is called: on its exit, and on SIGINT,
+ * SIGTERM and SIGHUP, which then take their course unless another listener decides. Gives `done`.
+ */
+export function onEnd(cleanup: () => void): () => void {
+  const onSignal = (signal: NodeJS.Signals): void => {
+    done();
+
+    try {
+      cleanup();
+    } catch {
+      // What is left is left: the signal still takes its course.
+    }
+
+    if (process.listenerCount(signal) === 0) {
+      try {
+        process.kill(process.pid, signal);
+      } catch {
+        // Windows has no SIGHUP to raise again.
+        process.exit();
+      }
+    }
+  };
+
+  const done = (): void => {
+    process.off("exit", onExit);
+
+    for (const signal of SIGNALS) process.off(signal, onSignal);
+  };
+
+  const onExit = (): void => {
+    try {
+      cleanup();
+    } catch {
+      // The command ends all the same.
+    }
+  };
+
+  process.once("exit", onExit);
+
+  for (const signal of SIGNALS) process.on(signal, onSignal);
+
+  return done;
+}
+
+/** The real path of a file, or its path as given where it has none. */
+const realOf = (path: string): string => {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return resolve(path);
+  }
+};
 
 /** How many edit files are loaded at once to find what they name. */
 const LOADING_AT_ONCE = 4;
@@ -663,6 +773,22 @@ export async function writeEdits(
     maxFileBytes: options.limits?.maxFileBytes ?? 1024 * MB,
   };
 
+  if (options.to !== undefined && (edits.length !== 1 || options.inPlace === true))
+    throw new Error("A copy goes to a path of its own only in a job of one edit, not in place");
+
+  if (cancelled(options.signal))
+    return {
+      root: resolve(options.root ?? process.cwd()),
+      out: resolve(options.out ?? join(commonFolder(edits.map((e) => resolve(e))), "out")),
+      files: edits.map((edit) => ({
+        edit,
+        written: false,
+        warnings: [],
+        reason: CANCELLED,
+        ms: 0,
+      })),
+    };
+
   const started = Date.now();
   const results: WriteResult[] = [];
   const live = new Set<EditProcess>();
@@ -690,7 +816,22 @@ export async function writeEdits(
     for (const p of live) p.child.kill("SIGKILL");
   };
 
-  process.once("exit", endAll);
+  // The temporary copies on the disk now, removed whatever ends the command.
+  const temporaries = new Set<string>();
+
+  const done = onEnd(() => {
+    endAll();
+
+    for (const temporary of temporaries) {
+      try {
+        rmSync(temporary, { force: true });
+      } catch {
+        // Left where it is: the end goes on.
+      }
+    }
+  });
+
+  options.signal?.addEventListener("abort", endAll, { once: true });
 
   const run = async <T>(edit: string, use: (p: EditProcess) => Promise<T>): Promise<T> => {
     const p = new EditProcess(edit, limits);
@@ -750,9 +891,17 @@ export async function writeEdits(
 
     const out = resolve(options.out ?? join(commonFolder(edits.map((e) => resolve(e))), "out"));
     const seen = new Map<string, string>();
+
     // Every source and sheet of the job, which no copy may replace.
-    const kept = keptFiles(named.flatMap((n) => [n.source, ...n.sheets]));
+    const kept = keptFiles([
+      ...named.flatMap((n) => [n.source, ...n.sheets]),
+      ...(options.expect === undefined ? [] : [options.expect.source, ...options.expect.sheets]),
+    ]);
+
     const record = readRecord(out);
+    // Where the copies' record is: a copy at a path of its own is listed in its own folder's.
+    const copiesAt = options.to === undefined ? out : dirname(resolve(options.to));
+    const copies = options.to === undefined ? record : readRecord(copiesAt);
     const inPlace = options.inPlace === true;
     // With `--in-place`, each source's file and the name of its `.bak`, so no two edits reach one.
     const claimed = new Map<string, string>();
@@ -773,7 +922,7 @@ export async function writeEdits(
         continue;
       }
 
-      const copy = inPlace ? source : join(out, rest);
+      const copy = inPlace ? source : (options.to ?? join(out, rest));
 
       if (seen.has(source)) {
         refused(`${seen.get(source)} edits the same file: one job makes one edit of a file`, copy);
@@ -781,6 +930,18 @@ export async function writeEdits(
       }
 
       seen.set(source, edit);
+
+      if (
+        options.expect !== undefined &&
+        (realOf(source) !== realOf(options.expect.source) ||
+          sha256 !== options.expect.sha256.toLowerCase())
+      ) {
+        refused(
+          `The edit file names ${source} with the SHA-256 ${sha256} now, not ${options.expect.source} with ${options.expect.sha256} as when it was built: it changed since, so build it again`,
+          copy,
+        );
+        continue;
+      }
 
       if (inPlace) {
         const refusal = notInPlace(source, kept) ?? sameFile(source, claimed, backups);
@@ -815,6 +976,7 @@ export async function writeEdits(
         const same =
           first?.message.kind === "source" &&
           first.message.source === source &&
+          first.message.sha256 === sha256 &&
           first.message.sheets.length === sheets.length &&
           first.message.sheets.every((sheet, i) => sheet === sheets[i]);
 
@@ -822,7 +984,7 @@ export async function writeEdits(
           p.say("stop");
           refused(
             first?.message.kind === "source"
-              ? "The edit file named other files the second time it was loaded than the first"
+              ? "The edit file named other files the second time it was loaded than the first, or another SHA-256"
               : `The edit's process ${p.ended ?? "said nothing"}`,
             copy,
           );
@@ -880,7 +1042,11 @@ export async function writeEdits(
             throw new Error(
               `${copy} is ${reached === source ? "the source itself" : `${reached}, a file of the job`}, which a write never replaces`,
             );
-          const why = notOurs(copy, out, record.copies);
+
+          // A path of its own may share a folder with a project's files, one of them at the record's.
+          const why =
+            (options.to === undefined ? undefined : notRecord(copiesAt)) ??
+            notOurs(copy, copiesAt, copies.copies);
 
           if (why !== undefined) throw new Error(why);
         };
@@ -888,6 +1054,7 @@ export async function writeEdits(
         try {
           mkdirSync(dirname(copy), { recursive: true });
           guard();
+          temporaries.add(temporary);
           writeFileSync(temporary, answer.bytes!);
           const onDisk = createHash("sha256").update(readFileSync(temporary)).digest("hex");
 
@@ -896,6 +1063,7 @@ export async function writeEdits(
           made.push({ edit, source, sha256, sheets, copy, temporary, done: m, guard });
         } catch (error) {
           rmSync(temporary, { force: true });
+          temporaries.delete(temporary);
           result({
             copy,
             written: false,
@@ -1004,21 +1172,34 @@ export async function writeEdits(
 
         try {
           if (!check.passed) throw new Error("The written file failed the check sheets");
+
+          if (cancelled(options.signal)) throw new Error(CANCELLED);
           p.guard();
           renameSync(p.temporary, p.copy);
-          const key = relative(out, p.copy);
-          const before = record.copies.get(key);
-          record.copies.set(key, p.done.sha256);
+          temporaries.delete(p.temporary);
+          const key = relative(copiesAt, p.copy);
+          const before = copies.copies.get(key);
+          copies.copies.set(key, p.done.sha256);
 
           try {
-            writeRecord(out, record);
+            writeRecord(copiesAt, copies);
           } catch (error) {
-            // A copy the record does not hold is one no later write may replace: it goes.
-            rmSync(p.copy, { force: true });
+            if (before === undefined) copies.copies.delete(key);
+            else copies.copies.set(key, before);
 
-            if (before === undefined) record.copies.delete(key);
-            else record.copies.set(key, before);
-            throw error;
+            // A copy at a path of its own may stand where a file was: it stays, and no later write
+            // replaces it. Under the out folder, a copy the record does not hold goes.
+            if (options.to === undefined) {
+              rmSync(p.copy, { force: true });
+              throw error;
+            }
+
+            const why = error instanceof Error ? error.message : String(error);
+
+            throw new Error(
+              `${p.copy} holds the copy, but the record beside it could not be saved, so no later write replaces it: ${why}`,
+              { cause: error },
+            );
           }
 
           results.push({ ...fields, written: true, ms: Date.now() - started });
@@ -1044,7 +1225,8 @@ export async function writeEdits(
     return { root, out, ...(inPlace && { inPlace: true }), files: results };
   } finally {
     endAll();
-    process.off("exit", endAll);
+    done();
+    options.signal?.removeEventListener("abort", endAll);
 
     for (const p of made) rmSync(p.temporary, { force: true });
   }
@@ -1257,6 +1439,12 @@ function placeAll(
     ms: ms(),
   }));
 }
+
+// A function, so that the compiler does not take the signal for one that never changes.
+const cancelled = (signal: AbortSignal | undefined): boolean => signal?.aborted === true;
+
+/** Why a write that was cancelled wrote nothing. */
+const CANCELLED = "The write was cancelled, so no copy is written";
 
 /** The changed sheets' check of a copy that failed an earlier one. */
 const NOT_RUN: EditCheck = {

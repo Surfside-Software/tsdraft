@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- `tsdraft render <edit file> --dxf <path>`, and `dxf` in the MCP `render` tool, write the edited
+  copy of an edit file of a DXF to the path once the build has no error, made by `tsdraft write`'s
+  own code: the same checks, refusals and bytes, of the source and SHA-256 the build drew. It
+  replaces a file at the path only when the `.tsdraft-write.json` in its folder lists it, so a
+  render and `tsdraft write --out` there replace each other's copies, and never another file. A
+  refusal is `outputs.dxfError`, and the run exits 1. The path is left as it was whenever no copy
+  is written. Before, an edit file refused `--dxf` and the run exited 1. An edit of a DWG still
+  writes no DXF, since its copy is a DWG: `outputs.dxfError` gives the `tsdraft write` command that
+  writes it.
+- `tsdraft write` removes its temporary copies, and ends its edits' processes, when SIGINT, SIGTERM
+  or SIGHUP ends it. Before, a temporary copy was left beside the copy's path.
 - An erasure in a DWG is no longer refused for an `XRECORD` whose data does not read to its end,
   such as data with a group code no DXF group code type covers, where all three hold: every other
   reference the record holds reads, the file's data storage holds none of its data, and the data

@@ -4,12 +4,14 @@ import { randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { type Builder, projectRoot, round, toState } from "./build.ts";
 import { CHECK_TIMEOUT, check } from "./check.ts";
@@ -40,9 +42,11 @@ export interface RenderOptions {
   readonly drawingJson?: boolean;
   /**
    * Writes the drawing's DXF, as `toDXF` gives it, to this path. The builder must have been made
-   * with `dxf`.
+   * with `dxf`. For an edit file of a DXF, its edited copy, as `tsdraft write` makes it.
    */
   readonly dxf?: string;
+  /** The package that reads and edits a DWG, as `--reader` names it, for an edit's copy. */
+  readonly reader?: string;
   /** Runs the project's own TypeScript as `tsc --noEmit` in the drawing's project, beside the build. */
   readonly check?: boolean;
   /** Stops the check, when it runs, as a cancelled build stops the builder. */
@@ -95,7 +99,7 @@ export function dxfPathProblem(file: string, dxf: string): string | undefined {
   }
 
   if (/\.(dxf|dwg)$/i.test(real(file))) {
-    return "A DXF or a DWG is not written again as DXF: change it with an edit file and tsdraft write";
+    return "A DXF or a DWG is not written again as DXF: change a DXF with an edit file and render that with --dxf, and a DWG with an edit file and tsdraft write";
   }
 
   if (real(dxf) === real(file)) return "The DXF cannot be written over the drawing file";
@@ -229,19 +233,23 @@ async function rendered(
           : null;
   }
 
-  const dxfGiven = options.dxf !== undefined && outcome.ok ? outcome.dxf : undefined;
+  // An edit file's DXF is its edited copy, which `tsdraft write`'s own code makes once it built.
+  const edit = options.dxf !== undefined && outcome.ok ? outcome.edit : undefined;
+  const dxfGiven = options.dxf !== undefined && outcome.ok && !edit ? outcome.dxf : undefined;
 
   if (options.dxf !== undefined) {
     outputs.dxf = null;
 
     outputs.dxfError =
-      dxfGiven === undefined
-        ? outcome.ok
-          ? "Only a drawing file, whose default export is a Drawing, is written as DXF: not a DXF, a DWG or an edit file"
-          : "The build failed, so no DXF is written, and a file at the path is left as it was"
-        : "error" in dxfGiven
-          ? dxfGiven.error
-          : null;
+      edit !== undefined
+        ? null
+        : dxfGiven === undefined
+          ? outcome.ok
+            ? "Only a drawing file or an edit file is written as DXF: not a DXF or a DWG"
+            : "The build failed, so no DXF is written, and a file at the path is left as it was"
+          : "error" in dxfGiven
+            ? dxfGiven.error
+            : null;
   }
 
   try {
@@ -466,6 +474,30 @@ async function rendered(
   // render cancelled by now leaves it as it was.
   if (options.dxf !== undefined && options.signal?.aborted === true) {
     outputs.dxfError = "The render was cancelled, so no DXF is written";
+  } else if (options.dxf !== undefined && edit !== undefined) {
+    // The path may be the firm's file, so a copy not written leaves it as it was.
+    const clean = !outcome.linted && (outcome.drawing?.counts.errors ?? 0) === 0;
+
+    const written = !clean
+      ? {
+          dxf: null,
+          error:
+            "The build reported errors, so the edited copy is not written, and a file at the path is left as it was",
+        }
+      : failed !== null
+        ? {
+            dxf: null,
+            error: `The render's own outputs failed, so the edited copy is not written: ${failed.message}`,
+          }
+        : await writeCopy(
+            file,
+            { source: edit.source, sha256: edit.sha256, sheets: outcome.plan?.sheets ?? [] },
+            resolve(options.dxf),
+            options,
+          );
+
+    outputs.dxf = written.dxf;
+    outputs.dxfError = written.error;
   } else if (options.dxf !== undefined) {
     const to = resolve(options.dxf);
 
@@ -571,6 +603,89 @@ async function rendered(
 
   return { state: result, code: code === 0 && typeErrors ? 2 : code === 0 && missed ? 1 : code };
 }
+
+/**
+ * Writes the edited copy of an edit file's source to `to` with `tsdraft write`'s own code: the
+ * same checks, refusals and bytes, of the source and the SHA-256 the build previewed. Its pictures
+ * of the changed sheets and their record go to a folder of their own, removed after, or should the
+ * command end first; the render's pictures of changes show the edit. A copy is in its source's
+ * format, so the copy of a DWG is left to `tsdraft write`. Never throws: a failure is the error.
+ */
+async function writeCopy(
+  file: string,
+  edit: { readonly source: string; readonly sha256: string; readonly sheets: readonly string[] },
+  to: string,
+  options: RenderOptions,
+): Promise<{ dxf: string | null; error: string | null }> {
+  const { reader, signal } = options;
+
+  if (!/\.dxf$/i.test(edit.source)) {
+    // Without --out the copy goes to an out folder beside the edit file, never onto the source.
+    const command = ["npx tsdraft write", file]
+      .concat(reader === undefined ? [] : ["--reader", reader])
+      .map((word, i) => (i === 0 ? word : shellWord(word)))
+      .join(" ");
+
+    return {
+      dxf: null,
+      error: `The edit's source, ${edit.source}, is no DXF, and an edited copy is in its source's format, so it is not written as DXF: write it with \`${command}\``,
+    };
+  }
+
+  let out: string | undefined;
+  let done: (() => void) | undefined;
+
+  try {
+    const { findReaders, ReaderRefusal } = await import("./readers.ts");
+    const { onEnd, writeEdits } = await import("./write.ts");
+    let readers;
+
+    try {
+      readers = findReaders({ cwd: process.cwd(), inputs: [file], reader });
+    } catch (error) {
+      if (!(error instanceof ReaderRefusal)) throw error;
+
+      return { dxf: null, error: error.message };
+    }
+
+    const made = mkdtempSync(join(tmpdir(), "tsdraft-render-"));
+    out = made;
+    done = onEnd(() => rmSync(made, { recursive: true, force: true }));
+
+    const job = await writeEdits([file], {
+      readers,
+      reader,
+      cwd: process.cwd(),
+      out,
+      to,
+      expect: edit,
+      signal,
+    });
+
+    const result = job.files[0];
+
+    return result?.written === true
+      ? { dxf: to, error: null }
+      : { dxf: null, error: result?.reason ?? "tsdraft write gave no answer for the edit" };
+  } catch (error) {
+    return {
+      dxf: null,
+      error: `The edited copy could not be written: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  } finally {
+    done?.();
+
+    try {
+      if (out !== undefined) rmSync(out, { recursive: true, force: true });
+    } catch {
+      // The pictures of the check are left in the temporary folder: the copy stands as written.
+    }
+  }
+}
+
+/** A word a POSIX shell reads as it is: quoted when it holds anything but plain characters. */
+const shellWord = (word: string): string =>
+  /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 
 /**
  * What the project's own TypeScript reports, run as `tsc --noEmit` in the nearest folder from the

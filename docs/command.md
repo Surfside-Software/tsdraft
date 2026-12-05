@@ -145,11 +145,30 @@ the older `shape` of a linetype's mark, which a mark now gives as `glyph`.
 
 With `--dxf <path>`, `render` also writes the drawing's DXF to that path, from the working folder,
 as the `toDXF` of the copy of tsdraft the drawing file imports writes it, and gives the path in
-`outputs.dxf`, so a loop needs no script of its own to write it. Only a drawing file's is written,
+`outputs.dxf`, so a loop needs no script of its own to write it. A drawing file's is written
 when the build reported no error and `lint` checked the whole drawing; otherwise `outputs.dxf` is
-`null` and `outputs.dxfError` says why: when the build reported an error, the file at the path is removed, so it never holds an older build's DXF; a build that failed leaves the path alone, as it may have been of an edit file whose source the path names. A run that would exit 0 and writes no DXF exits 1. The path must end in `.dxf`, may not lead to the drawing file, and a DXF or a DWG input is refused. It is
+`null` and `outputs.dxfError` says why: when the build reported an error, the file at the path is removed, so it never holds an older build's DXF; a build that failed leaves the path alone. A run that would exit 0 and writes no DXF exits 1. The path must end in `.dxf`, may not lead to the drawing file, and a DXF or a DWG input is refused. It is
 written as `drawing.json` is, to a temporary name and then renamed, and the exit code is the
 build's, or 1 when the file cannot be written. Without the flag both fields are missing.
+
+For an edit file of a DXF, `--dxf <path>` writes the edited copy to the path, made by
+[`tsdraft write`](#writing-an-edited-copy)'s own code once the build reported no error and the
+render wrote its other outputs: the same checks, the same refusals and the same bytes as the copy
+`tsdraft write <edit file>` writes, of the source and SHA-256 the build drew. Its pictures of the
+changed sheets are drawn for the check and not kept; the picture of changes shows the edit. As
+`tsdraft write` does, it replaces a file at the path only when `.tsdraft-write.json` in the path's
+folder lists it with the bytes it holds, and lists the copy there: so a render replaces its own
+copy and one `tsdraft write --out` made in that folder, and the other way round, but never another
+file, a copy a person changed, a file it cannot read, the source, or a sheet the edit names, and
+never a file at the record's path that is no record. A render that replaces a copy `tsdraft write`
+made leaves write's pictures in that folder as they were. When write refuses, as for those, or an
+edit file that names another source or SHA-256 than the build drew on any of its loads,
+`outputs.dxfError` is its reason and the run exits 1. The path is left as it was whenever no copy
+is written. A copy written whose record cannot be saved is left at the path, and `outputs.dxfError`
+says so: no later write replaces it. A copy
+is in its source's format, so the edit of a DWG writes no DXF: `outputs.dxfError` gives the
+`tsdraft write` command that writes its copy to an out folder beside the edit file. `tsdraft write`
+also writes the copies of many edits as one job, and into the firm's file with `--in-place`.
 
 With `--brief`, `render` prints the brief that [the MCP server](#the-mcp-server)'s `render`
 answers with, in place of the whole JSON, with its paths from the working folder: whether it
@@ -696,7 +715,7 @@ This is the loop from the shell, with `tsdraft dev`. Through MCP, the guide's lo
    drawing reads with `fs` or from `node_modules`. Without `tsdraft dev`, run `tsdraft render`:
    with `--brief` it prints only the brief, where `error.at` and each diagnostic's `at` are the
    line to fix and `pictures` has the PNGs, `--check` runs `tsc --noEmit` beside the build, and
-   `--dxf <path>` writes the DXF in the same run.
+   `--dxf <path>` writes the DXF in the same run, for an edit file of a DXF its edited copy.
 4. If `ok` is false, fix `error.file` at `error.line`. If `diagnostics` is not empty, fix each
    one, starting with the errors. For a `text-` warning, run `tsdraft render` with `--view` on
    its `bounds` to see the text.

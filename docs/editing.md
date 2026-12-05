@@ -932,7 +932,10 @@ defect, `unreadable`.
 ## `tsdraft write`
 
 `tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>]` makes the edited copy of
-each file the edit files name, as one job, and prints the job as JSON. For each edit file:
+each file the edit files name, as one job, and prints the job as JSON. `tsdraft render <edit file>
+--dxf <path>` runs the same job for an edit file of a DXF, once its build has no error, and puts the
+copy at the path, listed in the record of the path's folder: [`--dxf`](command.md#commands) says
+how. For each edit file:
 
 1. It loads the edit file and finds the file it names.
 2. It looks for a lock beside the file: one named as it with `.dwl` or `.dwl2` for its extension,
