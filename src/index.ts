@@ -320,6 +320,19 @@ export {
 } from "./inspect-read-text.ts";
 
 export {
+  drawCallouts,
+  MOST_CALLOUTS,
+  placeCallouts,
+  type Callout,
+  type CalloutPlaced,
+  type CalloutPlacement,
+  type CalloutUnplaced,
+  type CalloutUnplacedCode,
+  type DrawCalloutsOptions,
+  type PlaceCalloutsOptions,
+} from "./place-callouts.ts";
+
+export {
   checkIntent,
   type Intent,
   type IntentOccurrence,

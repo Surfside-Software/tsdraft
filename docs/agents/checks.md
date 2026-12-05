@@ -19,6 +19,15 @@ has the rules that hold for every change.
   scale, `scale`, an insert's box is grown by its own diagonal before it is held against the texts,
   since its symbol, turned with it, may reach past the box of what it draws; the symbol's points
   are paid for once to box them and once more when a large symbol is read by its lines.
+- `placeCallouts` in `src/place-callouts.ts` reads model space through the same checks, by
+  `inspectObstacles` and `readTextFrame`: the texts, leaders and linework they hold a text against,
+  with the distances they measure, over the read `editedRead` gives with what the edit's builder
+  drew added, as the render reads it. It measures each note, and checks what it places with
+  `inspectReadText`, the same way: written as an edit writes the multileaders, under an edit name
+  no edit of the file holds, and read again. It makes each callout's leader by the builder's own
+  `#leader`, through `leaderAsDrawn`, so what `d.leader` refuses it refuses with the same message. It holds a note and a leader to nothing of its own, and runs the
+  checks on what it places before it returns, so a change to a clearance rule changes what it
+  places, and it needs no change of its own. Its search is bounded by a limit of its own.
 - `inspectDimensions` in `src/inspect-dimensions.ts` warns of a point a dimension measures that
   lands on nothing drawn. It is not `lint` either, and shares `visibility` with `toSVG` and
   `inspectText`. What counts as on what is measured, and how far short along its extension line a

@@ -372,6 +372,94 @@ export interface InternalChecks {
     layout: string | undefined,
     leader: TextOccurrence,
   ) => TextOccurrence | undefined;
+  /**
+   * Under a plot scale, takes what model space holds that its checks hold a text or a leader
+   * against: every text and leader, and the linework whose box meets `region`, as `Obstacles`.
+   * With `linework`, whose rules it reads the linework by, and given once the checks end.
+   */
+  readonly collect?: { readonly region: Box; readonly take: (found: Obstacles) => void };
+}
+
+/**
+ * Internal, not part of the library's interface: what model space holds, under a plot scale, as
+ * the checks read it, for `placeCallouts` to hold a note and a leader against by the same rules.
+ */
+export interface Obstacles {
+  /** What a text keeps clear of another's corners, and a leader's slack, in drawing units. */
+  readonly gap: number;
+  readonly slack: number;
+  /** Each text, the lines of one place joined, with the place of the leader whose note it is. */
+  readonly texts: readonly ObstacleText[];
+  /** Each shaft of a leader, from its tip through its landing. */
+  readonly shafts: readonly ObstacleShaft[];
+  /** Each straight piece of a shaft, by the index of its shaft. */
+  readonly pieces: readonly ObstaclePiece[];
+  /** Each piece of linework, with how far it is from a text's corners. */
+  readonly strokes: readonly ObstacleStroke[];
+  /** Whether the checks stopped at their limit, so that what they read is not all there is. */
+  readonly capped: boolean;
+}
+
+export interface ObstacleText {
+  readonly entity: number;
+  readonly corners: readonly Point[];
+  readonly box: Box;
+  /** The place of the leader whose note it is, as `ObstacleShaft.owner` names it. */
+  readonly owner: number | undefined;
+}
+
+export interface ObstacleShaft {
+  readonly entity: number;
+  readonly owner: number;
+  readonly tip: Point;
+  readonly end: Point;
+}
+
+export interface ObstaclePiece {
+  readonly shaft: number;
+  readonly from: Point;
+  readonly to: Point;
+  readonly box: Box;
+}
+
+export interface ObstacleStroke {
+  readonly entity: number;
+  readonly box: Box;
+  /** How far it comes to a text's box, given by its corners: 0 where it meets or enters it. */
+  readonly apart: (corners: readonly Point[]) => number;
+  /** The points it is held by, where it is a straight piece or a symbol's box. */
+  readonly points?: readonly Point[];
+}
+
+/**
+ * Internal, not part of the library's interface: what model space holds under `options.scale`,
+ * as the checks read it, with the linework whose box meets `region`. No warning is made.
+ */
+export function inspectObstacles(
+  drawing: Drawing,
+  options: InspectOptions & { readonly scale: PaperScale },
+  linework: LineworkChecks,
+  region: Box,
+): Obstacles {
+  let found: Obstacles | undefined;
+
+  inspectWithin(drawing, options, MAX_WORK, () => false, {
+    linework,
+    collect: { region, take: (o) => (found = o) },
+  });
+
+  // Model space that is no list holds nothing.
+  return (
+    found ?? {
+      gap: clearanceOf(options.scale, drawing.units).gap,
+      slack: clearanceOf(options.scale, drawing.units).slack,
+      texts: [],
+      shafts: [],
+      pieces: [],
+      strokes: [],
+      capped: false,
+    }
+  );
 }
 
 /** Internal, not part of the library's interface: what `text-over-linework` holds a text against. */
@@ -407,6 +495,8 @@ export function inspectWithin(
     options.scale === undefined ? undefined : clearanceOf(options.scale, drawing.units);
 
   const out: TextWarning[] = [];
+  /** What model space holds, for `judged.collect`. */
+  let collected: Omit<Obstacles, "gap" | "slack" | "capped"> | undefined;
   let work = 0;
   let capped = false;
   /** Where the checks are, put into words only once they stop there: an entity of a space. */
@@ -1048,6 +1138,11 @@ export function inspectWithin(
     // Under a plot scale the lines of one place of an entity, a paragraph's, are one box around
     // them all, as a sheet's note is read.
     if (clear) texts = joinedLines(texts);
+    // What model space holds under a plot scale, for a caller that collects it.
+    const collect = clear && layout === undefined ? judged.collect : undefined;
+    const strokes: ObstacleStroke[] = [];
+
+    if (collect) collected = { texts, shafts, pieces, strokes };
 
     /**
      * Adds a warning. Its message quotes texts, tags and names, `quoted` characters in all, and
@@ -1457,7 +1552,7 @@ export function inspectWithin(
       // A text with a mask behind it hides what it lies over.
       const judgedTexts = texts.flatMap((t, i) => (mine[i] && !t.masked ? [i] : []));
 
-      if (judgedTexts.length === 0) return;
+      if (judgedTexts.length === 0 && !collect) return;
       at.space = where;
       /** How near linework may come: under a plot scale the gap, or else not into the text. */
       const reach = clear?.gap ?? 0;
@@ -1467,7 +1562,18 @@ export function inspectWithin(
         spend,
       );
 
-      const all = grown(boxOf(judgedTexts.flatMap((i) => texts[i]!.corners)), reach);
+      const judgedBox = grown(boxOf(judgedTexts.flatMap((i) => texts[i]!.corners)), reach);
+
+      // Collecting, the linework of the region is read as well.
+      const all: Box = collect
+        ? [
+            Math.min(judgedBox[0], collect.region[0]),
+            Math.min(judgedBox[1], collect.region[1]),
+            Math.max(judgedBox[2], collect.region[2]),
+            Math.max(judgedBox[3], collect.region[3]),
+          ]
+        : judgedBox;
+
       let smallest = Infinity;
 
       for (const i of judgedTexts) smallest = Math.min(smallest, texts[i]!.height);
@@ -1489,12 +1595,22 @@ export function inspectWithin(
        */
       const stroke = (
         box: Box,
-        apart: (text: PlacedText) => number,
+        apart: (text: Pick<PlacedText, "corners" | "inner">) => number,
         by: Placed,
         symbol = false,
+        points?: ObstacleStroke["points"],
       ): void => {
         // Most linework is nowhere near what an edit adds, and is passed over for nothing.
         if (capped || !meets(box, all)) return;
+
+        if (collect && meets(box, grown(collect.region, reach))) {
+          strokes.push({
+            entity: by.entity,
+            box,
+            apart: (corners) => apart({ corners, inner: corners }),
+            ...(points !== undefined && { points }),
+          });
+        }
 
         near(grown(box, reach), (k) => {
           const text = texts[judgedTexts[k]!]!;
@@ -1527,6 +1643,8 @@ export function inspectWithin(
           (text) =>
             clear ? segmentApart(text.corners, a, b) : reachesInto(text.inner, a, b) ? 0 : Infinity,
           by,
+          false,
+          [a, b],
         );
 
       /** The chords of an arc a matrix stretches, close enough for the check that reads them. */
@@ -1726,7 +1844,7 @@ export function inspectWithin(
         const corner = (s: number, t: number): Point => [s * u[0] + t * v[0], s * u[1] + t * v[1]];
 
         const box = [corner(s0, t0), corner(s1, t0), corner(s1, t1), corner(s0, t1)];
-        stroke(boxOf(box), (text) => polygonsApart(text.corners, box), by, true);
+        stroke(boxOf(box), (text) => polygonsApart(text.corners, box), by, true, box);
       };
 
       filled(entities).forEach((entity, index) => {
@@ -1891,6 +2009,8 @@ export function inspectWithin(
     // scale is model space's, and a layout's text is held to no linework under one.
     if (checks && !(clearance && layout !== undefined) && textConcerned?.includes(true) === true) {
       lineworkChecks.push(() => overLinework(textConcerned, checks));
+    } else if (checks && collect) {
+      lineworkChecks.push(() => overLinework(textConcerned ?? [], checks));
     }
   };
 
@@ -1906,6 +2026,10 @@ export function inspectWithin(
   }
 
   for (const check of lineworkChecks) if (!capped) check();
+
+  if (judged.collect && clearance && collected) {
+    judged.collect.take({ ...collected, gap: clearance.gap, slack: clearance.slack, capped });
+  }
 
   if (capped) {
     out.push({
@@ -2230,7 +2354,7 @@ function innerBox(
   };
 }
 
-function boxOf(points: readonly Point[]): Box {
+export function boxOf(points: readonly Point[]): Box {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -2407,7 +2531,7 @@ interface PlacedBox {
 }
 
 /** Whether two boxes meet. */
-function meets(a: Box, b: Box): boolean {
+export function meets(a: Box, b: Box): boolean {
   return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
 }
 
@@ -2434,7 +2558,7 @@ function meeting(a: Point, b: Point, c: Point, d: Point): Point | undefined {
  * within a millionth of a unit of the first's line start to share a stretch, with its length.
  * Undefined when they do not meet.
  */
-function meetingOrAlong(
+export function meetingOrAlong(
   a: Point,
   b: Point,
   c: Point,
@@ -2472,7 +2596,7 @@ function meetingOrAlong(
 }
 
 /** A box larger by `by` on every side. */
-function grown(box: Box, by: number): Box {
+export function grown(box: Box, by: number): Box {
   return by > 0 ? [box[0] - by, box[1] - by, box[2] + by, box[3] + by] : box;
 }
 
@@ -2513,7 +2637,7 @@ function segmentToSegment(a: Point, b: Point, c: Point, d: Point): number {
 }
 
 /** The distance from a point to a text's or a symbol's box, a parallelogram: 0 inside it. */
-function pointApart(p: Point, box: readonly Point[]): number {
+export function pointApart(p: Point, box: readonly Point[]): number {
   if (holds(box, p)) return 0;
   let least = Infinity;
 
@@ -2525,7 +2649,7 @@ function pointApart(p: Point, box: readonly Point[]): number {
 }
 
 /** The distance from the segment from `a` to `b` to a box, a parallelogram: 0 where it meets it. */
-function segmentApart(box: readonly Point[], a: Point, b: Point): number {
+export function segmentApart(box: readonly Point[], a: Point, b: Point): number {
   if (holds(box, a)) return 0;
   let least = Infinity;
 
@@ -2537,7 +2661,7 @@ function segmentApart(box: readonly Point[], a: Point, b: Point): number {
 }
 
 /** The distance between two boxes, parallelograms: 0 where they overlap or touch. */
-function polygonsApart(one: readonly Point[], other: readonly Point[]): number {
+export function polygonsApart(one: readonly Point[], other: readonly Point[]): number {
   if (holds(other, one[0]!) || holds(one, other[0]!)) return 0;
   let least = Infinity;
 
@@ -2983,13 +3107,15 @@ const MAX_CELLS = 64;
 const SPAN = 1024;
 
 /**
- * Files boxes in a grid of cells about their own size, and gives a function that calls `found`
- * with the index of each box below `below` that may touch a given box, once each. It spends
- * one for each box it looks at, and stops when `spend` says there is no room left.
+ * Files boxes in a grid of cells about their own size, or `least` each way where that is larger,
+ * and gives a function that calls `found` with the index of each box below `below` that may touch
+ * a given box, once each. It spends one for each box it looks at, and stops when `spend` says
+ * there is no room left.
  */
 export function grid(
   boxes: readonly Box[],
   spend: (cost: number) => boolean,
+  least = 0,
 ): (box: Box, found: (index: number) => void, below?: number) => void {
   if (boxes.length === 0) return () => {};
 
@@ -3016,8 +3142,8 @@ export function grid(
 
   // A cell is as large as the boxes are on average, and no smaller than the grid allows over
   // the space the boxes span.
-  const cellX = Math.max(width / boxes.length, (maxX - minX) / SPAN) || 1;
-  const cellY = Math.max(height / boxes.length, (maxY - minY) / SPAN) || 1;
+  const cellX = Math.max(width / boxes.length, (maxX - minX) / SPAN, least) || 1;
+  const cellY = Math.max(height / boxes.length, (maxY - minY) / SPAN, least) || 1;
 
   const column = (x: number): number =>
     Math.max(0, Math.min(SPAN - 1, Math.floor((x - minX) / cellX)));

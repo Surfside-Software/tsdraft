@@ -74,6 +74,74 @@ export function inspectReadText(
   read: DrawingRead,
   options: ReadTextOptions = {},
 ): ReadTextWarning[] {
+  const {
+    drawing: scaled,
+    given,
+    linework,
+    noteOf,
+    handleOf,
+    named,
+    root,
+    inserts,
+    owner,
+  } = readTextFrame(read, options);
+
+  /** Whether a handle is an attribute that `handles` names itself, as one an edit changed. */
+  const changedAttribute = (handle: string | undefined): boolean =>
+    handle !== undefined && owner.has(handle) && options.handles?.has(handle) === true;
+
+  // `text-over-linework` is the render's under a plot scale alone.
+  const found =
+    options.handles === undefined
+      ? inspectTextWith(scaled, given, { noteOf })
+      : inspectTextConcerning(scaled, given, (layout, at) => named(handleOf(layout, at)), {
+          ...(options.scale !== undefined && { linework }),
+          noteOf,
+        });
+
+  return found.flatMap((w): ReadTextWarning[] => {
+    const handle = handleOf(w.layout, w);
+    const otherHandle = handleOf(w.layout, w.other);
+
+    // A collision inside one insert, of two of its texts, a text and its leader or a text and its
+    // outline, is laid out by its block. It is the edit's when the edit drew the insert, or named
+    // one of the texts itself, as an attribute it changed; otherwise it is the block's.
+    // Two lines of one paragraph share its handle too, but a paragraph is not an insert.
+    const inside =
+      root(handle) !== undefined &&
+      root(handle) === root(otherHandle) &&
+      inserts.has(root(handle) ?? "");
+
+    // A text over its own insert's linework, as a tag's number over its bubble, is the edit's only
+    // when it drew the insert: changing the number leaves the block's layout as it was.
+    const changed =
+      w.rule !== "text-over-linework" &&
+      (changedAttribute(handle) || changedAttribute(otherHandle));
+
+    if (
+      options.handles !== undefined &&
+      inside &&
+      !options.drawn?.has(root(handle) ?? "") &&
+      !changed
+    ) {
+      return [];
+    }
+
+    return [
+      {
+        ...w,
+        ...(handle !== undefined && { handle }),
+        ...(otherHandle !== undefined && { otherHandle }),
+      },
+    ];
+  });
+}
+
+/**
+ * Internal, not part of the library's interface: the drawing `inspectReadText` judges for a read,
+ * what it gives the checks, and how it names what they find, for `placeCallouts` too.
+ */
+export function readTextFrame(read: DrawingRead, options: ReadTextOptions) {
   const picture = pictureDrawing(read, {
     ...(options.xrefs !== undefined && { xrefs: options.xrefs }),
     ...(options.pageSizes !== undefined && { pageSizes: options.pageSizes }),
@@ -115,10 +183,6 @@ export function inspectReadText(
     (options.handles === undefined ||
       options.handles.has(handle) ||
       options.handles.has(owner.get(handle) ?? ""));
-
-  /** Whether a handle is an attribute that `handles` names itself, as one an edit changed. */
-  const changedAttribute = (handle: string | undefined): boolean =>
-    handle !== undefined && owner.has(handle) && options.handles?.has(handle) === true;
 
   /** The insert a handle's text belongs to, or the handle's own entity. */
   const root = (handle: string | undefined) =>
@@ -217,49 +281,5 @@ export function inspectReadText(
       ? { ...drawing, units: options.scale.units }
       : drawing;
 
-  // `text-over-linework` is the render's under a plot scale alone.
-  const found =
-    options.handles === undefined
-      ? inspectTextWith(scaled, given, { noteOf })
-      : inspectTextConcerning(scaled, given, (layout, at) => named(handleOf(layout, at)), {
-          ...(options.scale !== undefined && { linework }),
-          noteOf,
-        });
-
-  return found.flatMap((w): ReadTextWarning[] => {
-    const handle = handleOf(w.layout, w);
-    const otherHandle = handleOf(w.layout, w.other);
-
-    // A collision inside one insert, of two of its texts, a text and its leader or a text and its
-    // outline, is laid out by its block. It is the edit's when the edit drew the insert, or named
-    // one of the texts itself, as an attribute it changed; otherwise it is the block's.
-    // Two lines of one paragraph share its handle too, but a paragraph is not an insert.
-    const inside =
-      root(handle) !== undefined &&
-      root(handle) === root(otherHandle) &&
-      inserts.has(root(handle) ?? "");
-
-    // A text over its own insert's linework, as a tag's number over its bubble, is the edit's only
-    // when it drew the insert: changing the number leaves the block's layout as it was.
-    const changed =
-      w.rule !== "text-over-linework" &&
-      (changedAttribute(handle) || changedAttribute(otherHandle));
-
-    if (
-      options.handles !== undefined &&
-      inside &&
-      !options.drawn?.has(root(handle) ?? "") &&
-      !changed
-    ) {
-      return [];
-    }
-
-    return [
-      {
-        ...w,
-        ...(handle !== undefined && { handle }),
-        ...(otherHandle !== undefined && { otherHandle }),
-      },
-    ];
-  });
+  return { drawing: scaled, given, linework, noteOf, handleOf, named, root, inserts, owner };
 }

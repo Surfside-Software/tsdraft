@@ -1872,6 +1872,39 @@ const fileDefinitionsOf = new WeakMap<
   { readonly file: FileDefinitions; readonly standard: Standard | undefined }
 >();
 
+/** Set by `DrawingBuilder`'s static block: its own `#leader`. */
+let madeLeader:
+  | ((
+      d: DrawingBuilder<"R2018", number, undefined, string, string>,
+      text: readonly string[],
+      options: LeaderAsDrawnOptions,
+    ) => Leader)
+  | undefined;
+
+/** What `leaderAsDrawn` takes: `leader()`'s options, with a standard's `view` and `role` too. */
+export type LeaderAsDrawnOptions = Omit<LeaderOptions, "view" | "role"> & {
+  readonly view?: View;
+  readonly role?: string;
+};
+
+/**
+ * Internal, not part of the library's interface: the leader `d.leader(text, options)` would draw,
+ * made by its own checks, which throw an `Error` with the message it gives, without drawing it. Under a standard, finding
+ * its style defines the style in `d`, as drawing it would.
+ */
+export function leaderAsDrawn(
+  d: DrawingBuilder<"R2018", number, undefined, string, string>,
+  text: readonly string[],
+  options: LeaderAsDrawnOptions,
+): Leader {
+  try {
+    return madeLeader!(d, text, options);
+  } catch (thrown) {
+    // A refusal is the rule's message, as `leader()` gives it.
+    throw thrown instanceof Problem ? new Error(thrown.message) : thrown;
+  }
+}
+
 /**
  * The builder of an edit's additions, over the definitions of the file it adds to. A standard's
  * names are checked as a drawing file's are, at run time, so its type is the builder's of none.
@@ -7130,6 +7163,11 @@ export class DrawingBuilder<
     return this.#add(DrawingBuilder.prototype.leader, idOf(options), () =>
       this.#leader(text, options),
     );
+  }
+
+  static {
+    // The leader `leader()` would draw, made by the same checks, for `leaderAsDrawn`.
+    madeLeader = (d, text, options) => d.#leader(text, options);
   }
 
   /** Checks what a leader names, its note and its shafts, and returns it. */

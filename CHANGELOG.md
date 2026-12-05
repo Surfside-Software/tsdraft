@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- `drawCallouts(d, read, callouts)`, new, places an edit's notes clear of a crowded sheet at the
+  edit's `ratio` and draws each as a multileader: every note 1/32 in on paper from the file's text,
+  symbols, linework and leaders and from what the edit has drawn, read as the file will hold it,
+  every leader clear of every text but its note, and no two leaders crossing, as the render warns.
+  Each callout names the point its tip touches, `to`, or a path it may touch anywhere along,
+  `along`, its text and its leader style as `d.leader` names it, and may prefer a side, limit the
+  leader's length on paper through its landing, `reachInches`, and let its note break into lines,
+  `maxLines`. A leader is straight or bent once. `placeCallouts(read, callouts, options)` gives the
+  places alone, ready for `d.leader`. A callout with no clear place, or one `d.leader` would refuse,
+  comes back with a `code` and the reason. The cheapest clear straight leader wins; a bent one is
+  taken only where no straight one is clear. Where a style's landing has no room, a short landing,
+  or none, is tried. A curved style of the edit or the standard is refused; one only the file
+  holds is not detected, and is placed as if straight. Under a standard a callout takes `view` and `role`. Each note is measured and
+  each placement checked as the edit writes it and the render reads it again, with the xrefs' reads
+  given as `xrefs`. The search is the same for the same input, and is bounded. Both need the file
+  read with geometry, and a read for each xref model space inserts; an xref attached inside another
+  needs its read given under its host's, `{ CHILD: { read, xrefs: { SUB: read } } }`.
 - `tsdraft render <edit file> --dxf <path>`, and `dxf` in the MCP `render` tool, write the edited
   copy of an edit file of a DXF to the path once the build has no error, made by `tsdraft write`'s
   own code: the same checks, refusals and bytes, of the source and SHA-256 the build drew. It

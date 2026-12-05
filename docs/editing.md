@@ -686,6 +686,95 @@ a justified text in the file's `Standard` when its font is not the one tsdraft m
 the file's, and an image or an underlay, which an edit does not add yet. It warns of an addition on a layer that is off, frozen, set not to plot, `Defpoints`
 or `0`, or that a viewport of the file freezes.
 
+### Callouts placed clear
+
+On a crowded sheet, let tsdraft place an edit's notes. `drawCallouts(d, read, callouts)` finds a
+clear place for each callout in model space, at the edit's `ratio`, and draws it on `d`'s current
+layer as one multileader. `read` is the file read with `geometry`, as the edit's function gets it:
+
+```ts
+export default editDrawing(
+  { file: "../1_Model/FLOOR PLAN.dxf", sha256: "9c1f…", name: "e-2", ratio: 48 },
+  (e, read) =>
+    e.model((d) =>
+      d.layer("E-ANNO", () => {
+        const placed = drawCallouts(d, read, [
+          { id: "gfci", text: "GFCI RECEPTACLE 20A", to: [312, 96], style: "NOTES" },
+          {
+            id: "run",
+            text: '3/4" EMT TO PANEL A',
+            along: [
+              [300, 40],
+              [420, 40],
+            ],
+            style: "NOTES",
+            maxLines: 2,
+          },
+        ]);
+        // Each is { placed: true, text, leader, lengthInches } or { placed: false, code, reason }.
+      }),
+    ),
+);
+```
+
+Clear is what the render warns by under the edit's `ratio`: each note 1/32 in on paper from every
+text, symbol and line of the file and of what `d` has drawn, read as the file will hold it, and
+from every leader; each leader 1/32 in from every text but its note; and no two leaders crossing
+past 1/64 in from their ends. The search reads the sheet through those checks, keeps a margin of a
+quarter of the gap, and holds what it places to the checks before it returns, so a callout it
+places draws none of those warnings.
+
+A callout gives an `id`, its `text`, a line or a list of lines, and a leader `style`, named as
+`d.leader` names it: the file's, the edit's, or a standard's id; and either the point its tip
+touches, `to`, or a path it may touch anywhere along, `along`, as a wall, a pipe or a property
+line, tried from the middle out. It may give the note's `textStyle`, `textHeight` and `width` and
+the leader's `arrowSize`, `landing` and `gap`, in drawing units as `d.leader` takes them; the `side`
+it prefers; `reachInches`, the longest leader on paper, from its tip through a bend to the far end
+of its landing, from 1/16 to 12 in and 4 1/2 in by default; and `maxLines`, how many lines a note of
+one line may be broken into between words, 1 by default and at most 4. Under a standard it may
+give the `view` and the `role` `d.leader` takes, and the placed leader's options keep them, so they
+suit the builder the callout suits. `lengthInches` is a placed leader's length, measured the same
+way.
+
+The landing may start on a lattice 1/8 in apart on paper, finer for a short reach, and 1/4 in apart
+past 1 1/2 in from the tip. A leader is straight, or else bent once, and its note is level, on the
+side away from its tip. The cheapest clear straight leader wins; a bent one is taken only where no
+straight one is clear. Its cost is the leader's length, with 1/4 in more for a bend or for each
+line the note is broken into, and 1/2 in for the side not preferred. Callouts are
+placed greedily, one at a time: those at a point before those along a path, and the most crowded
+first. One that finds no place goes first and all are placed again, up to four times, and then it
+tries to swap with one of the six placed nearest it. One that still finds no room with its style's
+landing, and gave no `landing` of its own, tries a landing of 1/16 in on paper, or half its style's,
+at 1/8 in more, and then none, at 1/4 in more; the placed leader's `landing` says which. Each note
+and landing is measured, and each placement checked, as an edit writes the multileader and the
+render reads it again, in the file's own text styles. A curved leader style of the edit or the
+standard is refused, since the search does not measure the curve; one only the file holds is not
+detected, and is placed as if straight. The same input gives the same places, and
+the work is bounded, with no callout taking more than its share: about 15 callouts over a sheet of
+400 entities take a few tenths of a second.
+
+A callout that is not placed is not drawn, and says why, by `code`:
+
+- `bad-input`: its fields are of the wrong shape, or `d.leader` would refuse them, with its message;
+- `tip-on-text`: its tip, or every point tried along its path, is within 5/128 in on paper of a
+  text: the gap and the margin;
+- `no-room`: no clear place within its reach;
+- `work-limit`: the search, or the checks, reached their limit of work;
+- `warned`: placed, but the checks still warned of it.
+
+`drawCallouts` takes `ratio` from the edit, and throws for another, for no ratio at all, and in
+`e.layout`. A sheet that shows an xref is placed against the xref's read, given as `xrefs`, as
+`inspectReadText` takes them; both throw for an xref model space inserts with no read given, which
+would place against nothing there. An xref attached inside another needs its read given under its
+host's, `{ CHILD: { read, xrefs: { SUB: read } } }`, or the notes are placed against nothing there. `placeCallouts(read, callouts, { ratio, drawing, standard })`
+gives the places alone:
+`drawing` is what the notes keep clear of besides the file and what defines the styles they name,
+as `d.build()` gives it, and `standard` the edit's standard; draw each with
+`d.leader(p.text, p.leader)`. Both throw for a read without geometry, which would place against an
+empty sheet, and for more than 1,000 callouts. What the edit erases, moves or changes is not seen:
+the file is held as it stands. Finding a standard's leader style defines it in `d`, as drawing a
+leader in it would.
+
 ## A row added to a schedule
 
 A schedule a firm draws as text in boxes, lines or a polyline for each cell, reads as a grid:

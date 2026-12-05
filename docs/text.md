@@ -211,7 +211,8 @@ section says, with `otherHandle` naming the earliest linework near the text; wit
 gives none. With `handles`, a text or a leader that none of them names is held only against those
 that one of them names, so a crowded sheet of the firm's costs the check little. That is how the
 render of an edit file hears of the text and leaders it adds or moves landing on the firm's text
-and linework, and never of the firm's own.
+and linework, and never of the firm's own. `placeCallouts` finds places for an edit's notes that
+these checks pass, as [editing.md](editing.md#callouts-placed-clear) says.
 
 ### Clear on paper, under a plot scale
 

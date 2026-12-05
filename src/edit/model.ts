@@ -18,6 +18,7 @@ import { plotRatioProblem } from "../paper.ts";
 import { canonicalHandle, type DrawingRead, type ReadPart } from "../read/model.ts";
 import type { Standard } from "../standard/document.ts";
 import { editedRead } from "./edited.ts";
+import { recordEditSpace } from "./spaces.ts";
 import { fileTables, type FileTables } from "./file-tables.ts";
 import { drawCopy, rowPlan, type ScheduleRow, type ScheduleWhere } from "./schedule.ts";
 import {
@@ -408,6 +409,10 @@ export function editDrawing(
         tables ??= fileTables(r);
 
         const d = createDrawingInFile({ units, standard: source.standard }, tables);
+        recordEditSpace(d, {
+          layout,
+          ratio: isNumber(source.ratio) ? source.ratio : undefined,
+        });
 
         spaces.set(key, {
           name:
@@ -609,7 +614,15 @@ export function editDrawing(
         statements,
       );
       statementCalls.set(statements, calls);
-      const additions = spaces.size === 0 ? undefined : additionsOf(spaces, tables!);
+
+      const additions =
+        spaces.size === 0
+          ? undefined
+          : additionsOf(
+              [...spaces].map(([key, { name, d }]) => ({ key, name, built: d.build() })),
+              tables!,
+            );
+
       const revision = kit.record();
 
       return {
@@ -675,11 +688,12 @@ const DEFINITIONS = [
 ] as const;
 
 /**
- * What the builders of the spaces drew: each space's entities, with the file's own `Standard`
- * styles named as the file names them, and the definitions the file lacks.
+ * What the builders of the spaces drew, each by its key, `""` for model space, its layout's name
+ * and what its builder built: each space's entities, with the file's own `Standard` styles named
+ * as the file names them, and the definitions the file lacks.
  */
-function additionsOf(
-  spaces: ReadonlyMap<string, { readonly name: string; readonly d: EditDrawing }>,
+export function additionsOf(
+  spaces: readonly { readonly key: string; readonly name: string; readonly built: Drawing }[],
   tables: FileTables,
 ): EditAdditions {
   const standIns = new Map<string, string>();
@@ -709,9 +723,7 @@ function additionsOf(
   // Each definition made, as JSON, by its table and name: the spaces share one of a name.
   const defined = new Map<string, string>();
 
-  for (const [key, { name, d }] of spaces) {
-    const built: Drawing = d.build();
-
+  for (const { key, name, built } of spaces) {
     if (key === "") model = built.entities.map(named);
     else layouts[name] = built.entities.map(named);
 
