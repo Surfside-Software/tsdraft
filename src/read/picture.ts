@@ -44,6 +44,7 @@ import {
   MODEL_DASHES,
   LAYER_TRUE_COLOR,
   OWN_LINETYPE_SCALE,
+  READ_INSERT_CLIP,
   READ_PAPER,
   READ_SOURCES,
   type PicturePiece,
@@ -982,6 +983,7 @@ function drawingOf(
           at: e.at,
           scale: e.scale,
           rotation: e.rotation,
+          ...(e.clip !== undefined && { [READ_INSERT_CLIP]: e.clip }),
         };
 
         if (e.array === undefined) return [insert, ...attributesOf(e.attributes, e)];

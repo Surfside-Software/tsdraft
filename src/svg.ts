@@ -12,6 +12,7 @@ import {
   type LayerRef,
   type Matrix,
   type Referenced,
+  type WalkClip,
   type XrefDrawings,
 } from "./blocks.ts";
 import { dimensionPicture, pictureTexts, type Dimension, isDimension } from "./dimensions.ts";
@@ -179,12 +180,14 @@ import {
   MODEL_DASHES,
   LAYER_TRUE_COLOR,
   OWN_LINETYPE_SCALE,
+  READ_INSERT_CLIP,
   READ_PAPER,
   READ_SOURCES,
   type OwnLinetypeScale,
   type PictureFragment,
   type PicturePiece,
   type PictureRun,
+  type ReadInsertClip,
   joinPicture,
   type ReadPaperLayout,
   type ReadSource,
@@ -2049,7 +2052,13 @@ export function svgWithin(
     space: string,
     frozenHere?: (layer: LayerRef) => boolean,
     run?: Run,
-    cull?: { readonly rect: readonly number[]; readonly pen: number; readonly height: number },
+    cull?: {
+      readonly rect: readonly number[];
+      readonly pen: number;
+      readonly width: number;
+      readonly fixed?: number;
+      readonly height: number;
+    },
   ): string[] => {
     // A layer frozen in a viewport is frozen there for the walk of an insert too.
     const isFrozen = frozenHere ? (ref: LayerRef) => frozen(ref) || frozenHere(ref) : frozen;
@@ -2273,6 +2282,61 @@ export function svgWithin(
             held.kind,
           );
 
+          const clipping = at.clips ?? [];
+
+          if (
+            clipping.length > 0 &&
+            cull !== undefined &&
+            held.kind !== "table" &&
+            held.kind !== "leader" &&
+            held.kind !== "underlay" &&
+            !isDimension(held)
+          ) {
+            const own = boxes.entityBox(held, {
+              ...(at.from !== undefined && { inside: at.from }),
+              hidden: hidden(at.layer),
+            });
+
+            if (boxes.capped) refuse(where(), true);
+
+            if (own === undefined) return;
+            const box = clipMapBox(at.matrix, own);
+
+            const lettered = held.kind === "text" || held.kind === "paragraph";
+
+            const point = held.kind === "point" ? (pointReach(pointStyle, cull.height) ?? 0) : 0;
+
+            const stroke = Math.max(cull.fixed ?? heldPen.lineweight, 5) * cull.width;
+
+            const slack =
+              stroke + point + (lettered ? Math.max(box[2] - box[0], box[3] - box[1]) : 0);
+
+            const reached: ClipBox = [
+              box[0] - slack,
+              box[1] - slack,
+              box[2] + slack,
+              box[3] + slack,
+            ];
+
+            for (const clip of clipping) {
+              if (clip.inverted) {
+                if (clipPolygonHoldsBox(clip.outline, reached)) return;
+                continue;
+              }
+
+              if (!clipPolygonMeetsBox(clip.outline, reached)) return;
+              const clipBox = clip.box;
+
+              if (
+                clipBox[0] > cull.rect[2]! ||
+                clipBox[2] < cull.rect[0]! ||
+                clipBox[1] > cull.rect[3]! ||
+                clipBox[3] < cull.rect[1]!
+              )
+                return;
+            }
+          }
+
           const part = faded(
             drawn(held, mark, fadedPen(held, heldPen, alpha), look, at.from, at.matrix),
             groupAlpha(held, alpha),
@@ -2322,6 +2386,7 @@ export function svgWithin(
         top,
         false,
         culling,
+        cull === undefined ? undefined : insertClip,
       );
 
       if (top !== undefined) ({ scope, using, gradients, clips } = outer);
@@ -2704,7 +2769,13 @@ export function svgWithin(
         `model space in ${at}`,
         frozenHere,
         modelRun(index),
-        { rect: shows, pen: widest, height: view.height / view.scale },
+        {
+          rect: shows,
+          pen: widest,
+          width: perHundredth / view.scale,
+          ...(pen !== undefined && { fixed: pen }),
+          height: view.height / view.scale,
+        },
       );
 
       const shownRun = runs.at(-1);
@@ -3019,6 +3090,133 @@ export function visibility(drawing: Drawing, drawNoPlot: boolean | undefined) {
       : undefined;
 
   return { tablesOf, layerOf, hidden, frozen, styleOf, key };
+}
+
+type ClipBox = readonly [minX: number, minY: number, maxX: number, maxY: number];
+
+function clipBoxOfPoints(points: readonly Point[]): ClipBox {
+  let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
+
+  for (const [x, y] of points) {
+    if (x < minX) minX = x;
+
+    if (y < minY) minY = y;
+
+    if (x > maxX) maxX = x;
+
+    if (y > maxY) maxY = y;
+  }
+
+  return [minX, minY, maxX, maxY];
+}
+
+function clipMapBox(m: Matrix | undefined, box: ClipBox): ClipBox {
+  if (m === undefined) return box;
+  const [x0, y0, x1, y1] = box;
+
+  return clipBoxOfPoints([
+    mapPoint(m, [x0, y0]),
+    mapPoint(m, [x1, y0]),
+    mapPoint(m, [x1, y1]),
+    mapPoint(m, [x0, y1]),
+  ]);
+}
+
+/**
+ * The clip the picture of a read gives an insert, in the drawing's coordinates, when it has three
+ * points or more and no more than `room`. One past `room` is not used, which culls less.
+ */
+function insertClip(insert: Entity, matrix: Matrix, room: number): WalkClip | undefined {
+  // SAFETY: only the picture of a read sets `READ_INSERT_CLIP`; no caller can name it.
+  const clip = (insert as ReadInsertClip)[READ_INSERT_CLIP];
+
+  if (clip === undefined || clip.outline.length < 3 || clip.outline.length > room) return undefined;
+  const outline = clip.outline.map((point) => mapPoint(matrix, point));
+
+  return { outline, box: clipBoxOfPoints(outline), inverted: clip.inverted === true };
+}
+
+/** True when a point lies inside a polygon. */
+function clipInside(polygon: readonly Point[], [x, y]: Point): boolean {
+  let within = false;
+
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [xi, yi] = polygon[i]!;
+    const [xj, yj] = polygon[j]!;
+
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) within = !within;
+  }
+
+  return within;
+}
+
+/** True when two segments cross or touch. */
+function clipCross(p: Point, q: Point, r: Point, s: Point): boolean {
+  const side = (a: Point, b: Point, c: Point) =>
+    Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+
+  const [d1, d2, d3, d4] = [side(r, s, p), side(r, s, q), side(p, q, r), side(p, q, s)];
+
+  if (d1 !== d2 && d3 !== d4) return true;
+
+  const on = (a: Point, b: Point, c: Point) =>
+    Math.min(a[0], b[0]) <= c[0] &&
+    c[0] <= Math.max(a[0], b[0]) &&
+    Math.min(a[1], b[1]) <= c[1] &&
+    c[1] <= Math.max(a[1], b[1]);
+
+  return (
+    (d1 === 0 && on(r, s, p)) ||
+    (d2 === 0 && on(r, s, q)) ||
+    (d3 === 0 && on(p, q, r)) ||
+    (d4 === 0 && on(p, q, s))
+  );
+}
+
+const clipBoxesMeet = (a: ClipBox, b: ClipBox): boolean =>
+  a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+
+const clipCorners = ([x0, y0, x1, y1]: ClipBox): Point[] => [
+  [x0, y0],
+  [x1, y0],
+  [x1, y1],
+  [x0, y1],
+];
+
+/** True when a box and a polygon share a point. */
+function clipPolygonMeetsBox(polygon: readonly Point[], box: ClipBox): boolean {
+  if (polygon.length < 3 || !clipBoxesMeet(clipBoxOfPoints(polygon), box)) return false;
+  const [x0, y0, x1, y1] = box;
+
+  if (clipInside(polygon, [x0, y0])) return true;
+
+  for (const [x, y] of polygon) if (x >= x0 && x <= x1 && y >= y0 && y <= y1) return true;
+  const corners = clipCorners(box);
+
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    for (let k = 0; k < 4; k++) {
+      if (clipCross(polygon[j]!, polygon[i]!, corners[k]!, corners[(k + 1) % 4]!)) return true;
+    }
+  }
+
+  return false;
+}
+
+/** True when a box lies wholly inside a polygon, apart from its outline. */
+function clipPolygonHoldsBox(polygon: readonly Point[], box: ClipBox): boolean {
+  if (polygon.length < 3 || !clipCorners(box).every((corner) => clipInside(polygon, corner))) {
+    return false;
+  }
+
+  const corners = clipCorners(box);
+
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    for (let k = 0; k < 4; k++) {
+      if (clipCross(polygon[j]!, polygon[i]!, corners[k]!, corners[(k + 1) % 4]!)) return false;
+    }
+  }
+
+  return true;
 }
 
 /** A view as given, checked: its corners as written, with a width and a height. */

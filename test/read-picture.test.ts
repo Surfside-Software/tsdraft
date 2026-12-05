@@ -145,6 +145,194 @@ test("an xref at the top of a space is a run of its own, a fragment for each of 
   }
 });
 
+test("an insert's clip hides what lies wholly outside it", async () => {
+  const d = createDrawing({ units: "in" });
+  d.line([1, 1], [2, 2]);
+  d.line([100, 100], [101, 101]);
+  d.line([-5, 5], [15, 5]);
+  d.line([11, 1], [12, 1]);
+  const base = await readDXF(toDXF(d.build()), { geometry: true });
+
+  const outline: Point[] = [
+    [0, 0],
+    [10, 0],
+    [10, 10],
+    [0, 10],
+  ];
+
+  const insert: ReadEntity = {
+    kind: "insert",
+    handle: "F00",
+    layer: "0",
+    block: "BASE",
+    at: [0, 0],
+    scale: [1, 1],
+    rotation: 0,
+    tags: {},
+    clip: { outline },
+  };
+
+  const sheet = read.layouts[0]!;
+  const viewport = sheet.viewports[0]!;
+
+  const host: DrawingRead = {
+    ...base,
+    xrefs: [{ name: "BASE", path: "base.dwg", overlay: false }],
+    model: { ...base.model, entities: [insert], drawOrder: [] },
+    layouts: [
+      {
+        ...sheet,
+        name: "SHEET",
+        viewports: [
+          {
+            ...viewport,
+            center: [5, 4],
+            width: 10,
+            height: 8,
+            viewCenter: [5, 4],
+            viewHeight: 8,
+            ratio: 1,
+            twist: 0,
+            on: true,
+            frozenLayers: [],
+          },
+        ],
+        entities: [],
+      },
+    ],
+  };
+
+  const svg = readPicture(host, { layout: "SHEET", xrefs: { BASE: base } }).svg;
+  assert.doesNotMatch(svg, /<clipPath id="tsdraft-insert-clip-/);
+  assert.match(svg, /<line x1="-4" y1="-3" x2="-3" y2="-2"/);
+  assert.doesNotMatch(svg, /<line x1="100"/);
+  assert.match(svg, /<line x1="-10" y1="1" x2="10" y2="1"/);
+
+  const scaled: DrawingRead = {
+    ...host,
+    model: {
+      ...host.model,
+      entities: [{ ...insert, scale: [0.5, 0.5] }],
+    },
+  };
+
+  const scaledSvg = readPicture(scaled, { layout: "SHEET", xrefs: { BASE: base } }).svg;
+
+  assert.match(scaledSvg, /<line x1="-4.5" y1="-3.5" x2="-4" y2="-3"/);
+  assert.doesNotMatch(scaledSvg, /<line x1="0.5" y1="-3.5" x2="1" y2="-3.5"/);
+
+  const sheet0 = host.layouts[0]!;
+  const viewport0 = sheet0.viewports[0]!;
+
+  const inverted: DrawingRead = {
+    ...host,
+    model: {
+      ...host.model,
+      entities: [{ ...insert, clip: { outline, inverted: true } }],
+    },
+    layouts: [
+      {
+        ...sheet0,
+        viewports: [
+          { ...viewport0, center: [10, 4], width: 20, viewCenter: [10, 4], viewHeight: 8 },
+        ],
+      },
+    ],
+  };
+
+  const invertedSvg = readPicture(inverted, { layout: "SHEET", xrefs: { BASE: base } }).svg;
+
+  assert.doesNotMatch(invertedSvg, /<line x1="-9" y1="-3" x2="-8" y2="-2"/);
+  assert.match(invertedSvg, /<line x1="1" y1="-3" x2="2" y2="-3"/);
+});
+
+test("an insert's clip is read once as the walk enters it, not again for each entity inside", () => {
+  // A clipped insert that nests a block 4,000 deep, the last holding 50,000 lines: the cull asks
+  // of the clips above each line, so it must not read the whole chain of inserts for each.
+  const depth = 4_000;
+
+  const lines = Array.from({ length: 50_000 }, (_, i): ReadEntity => ({
+    kind: "line",
+    layer: "0",
+    from: [i % 8, 1],
+    to: [i % 8, 2],
+  }));
+
+  const block = (k: number): ReadBlock => ({
+    name: `B${k}`,
+    base: [0, 0],
+    anonymous: false,
+    attributeDefinitions: [],
+    other: {},
+    entities:
+      k + 1 < depth
+        ? [
+            {
+              kind: "insert",
+              layer: "0",
+              block: `B${k + 1}`,
+              at: [0, 0],
+              scale: [1, 1],
+              rotation: 0,
+              tags: {},
+            },
+          ]
+        : lines,
+  });
+
+  const insert: ReadEntity = {
+    kind: "insert",
+    handle: "F00",
+    layer: "0",
+    block: "B0",
+    at: [0, 0],
+    scale: [1, 1],
+    rotation: 0,
+    tags: {},
+    clip: {
+      outline: [
+        [0, 0],
+        [10, 0],
+        [10, 10],
+        [0, 10],
+      ],
+    },
+  };
+
+  const sheet = read.layouts[0]!;
+  const viewport = sheet.viewports[0]!;
+
+  const host: DrawingRead = {
+    ...read,
+    blocks: Array.from({ length: depth }, (_, k) => block(k)),
+    model: { ...read.model, entities: [insert], drawOrder: [] },
+    layouts: [
+      {
+        ...sheet,
+        name: "SHEET",
+        viewports: [
+          {
+            ...viewport,
+            center: [5, 4],
+            width: 10,
+            height: 8,
+            viewCenter: [5, 4],
+            viewHeight: 8,
+            ratio: 1,
+            twist: 0,
+            on: true,
+            frozenLayers: [],
+          },
+        ],
+        entities: [],
+      },
+    ],
+  };
+
+  const { svg } = within(timeLimit(3000), () => readPicture(host, { layout: "SHEET" }));
+  assert.match(svg, /<line /);
+});
+
 test("the notes count what a read keeps and the picture cannot draw as the file holds it", () => {
   const firm: DrawingRead = {
     ...read,
