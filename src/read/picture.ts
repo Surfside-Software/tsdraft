@@ -36,6 +36,7 @@ import { paperInfo, PAPERS, PLOT_STYLE_TABLES, type PaperInfo } from "../papers.
 import { pointStyleOf } from "../points.ts";
 import { imageFrame } from "../images.ts";
 import { leaderPicture } from "../leaders.ts";
+import { MISSING_HEIGHT, missingLines } from "../underlays.ts";
 import { LEADER_ATTACHMENTS, SPLINE_DEGREE_MOST } from "../rules.ts";
 import {
   CELL_TEXT,
@@ -144,7 +145,7 @@ export interface ReadSvgOptions extends Omit<SvgOptions, "xrefs"> {
   readonly xrefs?: XrefReads;
   /**
    * The size in inches of each page the underlays show, by path and page, as `pdfPageSize` reads
-   * it. An underlay whose page's size is not here draws nothing, and the notes say so.
+   * it. One whose page's size is not here draws as a file not found, which needs no size.
    */
   readonly pageSizes?: UnderlayPageSizes;
 }
@@ -1188,18 +1189,66 @@ function drawingOf(
             : undefined
           : undefined;
 
-        if (size === undefined) {
-          count(notDrawn, "an underlay whose page's size is not given");
-
-          return [];
-        }
-
         // A `Drawing`'s underlay has one scale. One the file scales two ways is drawn at its
         // first in a block of its own, placed stretched by the second over the first.
         const [sx, sy] = e.scale;
         const stretched = sx !== sy && sx !== 0 && Number.isFinite(sy / sx);
         const turn = (e.rotation * Math.PI) / 180;
         const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+
+        // A page whose size is not given draws as a missing file, whose lines start at the
+        // insertion point and need no page's corners. Make those lines itself rather than give
+        // the underlay a nominal page size, which downstream would read as the page's own.
+        if (size === undefined) {
+          if (e.hidden) return [];
+
+          if (!stretched) {
+            const u: Point = [sx * cos, sx * sin];
+            const v: Point = [-sx * sin, sx * cos];
+
+            return missingLines(e).map((line) =>
+              own({
+                kind: "text",
+                ...pen,
+                ...named,
+                at: [
+                  e.at[0] + line.at[0] * u[0] + line.at[1] * v[0],
+                  e.at[1] + line.at[0] * u[1] + line.at[1] * v[1],
+                ],
+                height: MISSING_HEIGHT * Math.abs(sx),
+                rotation: e.rotation,
+                value: line.value,
+              }),
+            );
+          }
+
+          const name = `${MADE}stretched ${madeBlocks.length}`;
+          madeBlocks.push({
+            name,
+            entities: missingLines(e).map((line) => ({
+              kind: "text",
+              ...pen,
+              at: [line.at[0] * sx, line.at[1] * sx],
+              height: MISSING_HEIGHT * Math.abs(sx),
+              rotation: 0,
+              value: line.value,
+            })),
+          });
+
+          return [
+            {
+              kind: "insert",
+              layer: e.layer,
+              ...(pen.color !== undefined && { color: pen.color }),
+              ...(pen.transparency !== undefined && { transparency: pen.transparency }),
+              ...named,
+              block: name,
+              at: e.at,
+              scale: [1, sy / sx],
+              ...(e.rotation !== 0 && { rotation: e.rotation }),
+            },
+          ];
+        }
 
         const inBlock = (p: Point): Point => {
           const [x, y] = [p[0] - e.at[0], p[1] - e.at[1]];

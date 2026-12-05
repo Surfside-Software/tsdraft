@@ -4,6 +4,7 @@ import sheet, { images } from "../examples/site-plan.ts";
 import { isString } from "../src/guards.ts";
 import { timeLimit, within } from "./time-limit.ts";
 import { dataOf, wrong, type Field } from "./values.ts";
+import { storedPng } from "../src/raster.ts";
 import {
   createDrawing,
   joinPicture,
@@ -158,6 +159,59 @@ test("the notes count what a read keeps and the picture cannot draw as the file 
     { style: "Standard", font: "romans2.shx", drawnIn: "romans.shx" },
   ]);
   assert.equal(notes.notDrawn["AEC_WALL"], 2);
+});
+
+test("an underlay whose page size is not given draws as a missing file", () => {
+  const underlay: ReadEntity = {
+    kind: "underlay",
+    layer: "0",
+    path: "missing.pdf",
+    page: "2",
+    at: [10, 20],
+    scale: [2, 2],
+    rotation: 30,
+  };
+
+  const withUnderlay: DrawingRead = {
+    ...read,
+    model: { ...read.model, entities: [underlay] },
+  };
+
+  const { notes, svg } = readPicture(withUnderlay);
+
+  assert.equal(notes.notDrawn["an underlay whose page's size is not given"], undefined);
+  assert.match(svg, />Missing or invalid reference</);
+  assert.match(svg, />File: missing\.pdf</);
+  assert.match(svg, />Sheet: 2</);
+
+  // A picture of the page may be given without the page's size. It is not the missing file's,
+  // so it is neither drawn nor measured against a nominal page.
+  const pixels = new Uint8Array(2 * 1 * 4);
+  pixels[3] = 255;
+  const page = storedPng(2, 1, 4, pixels);
+  const given = readPicture(withUnderlay, { underlays: { "missing.pdf": { "2": page } } });
+
+  assert.match(given.svg, />Missing or invalid reference</);
+  assert.doesNotMatch(given.svg, /data:image\/png/);
+
+  // The lines are placed as a sized underlay places them when its page picture is missing.
+  const sized = readPicture(withUnderlay, { pageSizes: { "missing.pdf": { "2": [11, 8.5] } } });
+
+  for (const at of [
+    "translate(9.333333 21.154701)",
+    "translate(9.666667 20.57735)",
+    "translate(10 20)",
+  ]) {
+    assert.ok(sized.svg.includes(at), at);
+  }
+
+  const hidden = readPicture({
+    ...withUnderlay,
+    model: { ...read.model, entities: [{ ...underlay, hidden: true }] },
+  });
+
+  assert.equal(hidden.notes.notDrawn["an underlay whose page's size is not given"], undefined);
+  assert.doesNotMatch(hidden.svg, />Missing or invalid reference</);
 });
 
 test("a value that is not a read is refused with a RangeError", () => {
