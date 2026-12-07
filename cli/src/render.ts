@@ -648,9 +648,11 @@ async function writeCopy(
       return { dxf: null, error: error.message };
     }
 
-    const made = mkdtempSync(join(tmpdir(), "tsdraft-render-"));
-    out = made;
-    done = onEnd(() => rmSync(made, { recursive: true, force: true }));
+    // A signal before the listeners are in place ends the command at once, so they come first.
+    done = onEnd(() => {
+      if (out !== undefined) rmSync(out, { recursive: true, force: true });
+    });
+    out = mkdtempSync(join(tmpdir(), "tsdraft-render-"));
 
     const job = await writeEdits([file], {
       readers,

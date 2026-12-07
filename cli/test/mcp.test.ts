@@ -1003,7 +1003,15 @@ test("a waiting process that died is not given the next program", async (t) => {
   await inScratch(async (dir) => {
     await withServer(dir, async (server) => {
       assert.equal(textOf(await call(server, "execute", { code: "return 1;" })).value, 1);
-      const spare = programPids(server.child.pid!);
+      // The server starts the spare before it answers, but the spare's command line is set only
+      // once its exec is done, which a busy machine can hold up past the answer.
+      let spare = programPids(server.child.pid!);
+
+      for (let i = 0; i < 100 && spare.length === 0; i++) {
+        await settle(50);
+        spare = programPids(server.child.pid!);
+      }
+
       assert.equal(spare.length, 1);
       process.kill(spare[0]!, "SIGKILL");
 

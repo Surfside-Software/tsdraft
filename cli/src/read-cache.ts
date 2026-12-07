@@ -15,7 +15,8 @@ import {
 } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { checkDrawingRead, READ_FORMAT, type DrawingRead, type ReadOptions } from "tsdraft";
 import { isNumber, isObject, isString, type Json, type JsonObject } from "./guards.ts";
 import { bare, readDrawingFile, type FileRead, type ReadBy, type ReadLimits } from "./read.ts";
@@ -138,26 +139,60 @@ async function hashFile(file: string, most: number): Promise<string | undefined>
  * What tells one build of a reader from another: its name and version, and the count, the size
  * and the newest time of the code files of its folder, WebAssembly and native ones among them,
  * apart from the packages it depends on, since a checkout, a link or a patch in place changes them
- * without a new version. Null when the folder holds too many files to look at, and nothing it reads
- * is kept on disk.
+ * without a new version. Null when the folders hold too many files to look at, and nothing it reads
+ * is kept on disk. A path that is a file counts as that one file.
  */
 const prints = new Map<string, { at: number; print: string | null }>();
 
-function fingerprint(by: ReadBy, folder: string): string | null {
-  const known = prints.get(folder);
+function fingerprint(by: ReadBy, paths: readonly string[]): string | null {
+  const known = prints.get(paths.join("\0"));
 
   if (known && performance.now() - known.at < FINGERPRINT_MS) return known.print;
-  const print = walkPrint(by, folder);
-  prints.set(folder, { at: performance.now(), print });
+  const print = codePrint(by, paths);
+  prints.set(paths.join("\0"), { at: performance.now(), print });
 
   return print;
 }
 
-function walkPrint(by: { name: string; version: string }, folder: string): string | null {
+const CODE_FILE = /\.(?:[cm]?[jt]s|json|wasm|node)$/;
+
+/** The fingerprint of the code files at `paths`, each a folder walked whole or one file. */
+export function codePrint(
+  by: { name: string; version: string },
+  paths: readonly string[],
+): string | null {
   let newest = 0;
   let bytes = 0;
   let files = 0;
-  const stack = [folder];
+
+  const count = (path: string): boolean => {
+    if (++files > FINGERPRINT_FILES) return false;
+
+    try {
+      const found = statSync(path);
+      newest = Math.max(newest, found.mtimeMs, found.ctimeMs);
+      bytes += found.size;
+    } catch {
+      // A file removed while it was looked at changes the count, which is enough.
+    }
+
+    return true;
+  };
+
+  const stack: string[] = [];
+
+  for (const path of paths) {
+    let found;
+
+    try {
+      found = statSync(path);
+    } catch {
+      continue;
+    }
+
+    if (found.isDirectory()) stack.push(path);
+    else if (found.isFile() && !count(path)) return null;
+  }
 
   while (stack.length > 0) {
     const dir = stack.pop()!;
@@ -174,17 +209,7 @@ function walkPrint(by: { name: string; version: string }, folder: string): strin
       const path = join(dir, entry.name);
 
       if (entry.isDirectory()) stack.push(path);
-      else if (entry.isFile() && /\.(?:[cm]?[jt]s|json|wasm|node)$/.test(entry.name)) {
-        if (++files > FINGERPRINT_FILES) return null;
-
-        try {
-          const found = statSync(path);
-          newest = Math.max(newest, found.mtimeMs, found.ctimeMs);
-          bytes += found.size;
-        } catch {
-          // A file removed while it was looked at changes the count, which is enough.
-        }
-      }
+      else if (entry.isFile() && CODE_FILE.test(entry.name) && !count(path)) return null;
     }
   }
 
@@ -200,6 +225,26 @@ const uncached = async (...args: Parameters<typeof readDrawingFile>): Promise<Ca
 
 // SAFETY: the command's own package.json, which gives its name and its version as strings.
 const core = JSON.parse(await readFile(join(OWN_FOLDER, "package.json"), "utf8")) as ReadBy;
+
+const BUILT = join(OWN_FOLDER, "dist");
+
+/** The folder of the library as the command imports it, which a patched manifest may move. */
+const IMPORTED = dirname(fileURLToPath(import.meta.resolve("tsdraft")));
+
+/**
+ * The core's code that reads and keeps a read: the library's build, the folder the command
+ * imports it from where that is not in the build, the command's own folder, the manifest that
+ * says which build `tsdraft` is, and the standard files a reader may import. Nothing else in the
+ * package, such as a project made in it, tells one build from another.
+ */
+const CORE_CODE = [
+  BUILT,
+  ...(IMPORTED === BUILT || IMPORTED.startsWith(BUILT + sep) ? [] : [IMPORTED]),
+  import.meta.dirname,
+  ...["package.json", "standard.json", "standard.schema.json"].map((name) =>
+    join(OWN_FOLDER, name),
+  ),
+];
 
 /**
  * The reads of drawing files, kept. One for the life of a command: `read` gives each file's read
@@ -239,8 +284,8 @@ export class ReadCache {
     if (found.size > (limits.maxFileBytes ?? 1024 * MB)) return undefined;
     const geometry = options.geometry === true;
     // A reader reads with the core's code too, so the core's own build is part of every key.
-    const own = fingerprint(core, OWN_FOLDER);
-    const theirs = reader ? fingerprint(by, reader.folder) : own;
+    const own = fingerprint(core, CORE_CODE);
+    const theirs = reader ? fingerprint(by, [reader.folder]) : own;
     const print = own === null || theirs === null ? null : `${own} ${theirs}`;
     let stamp = this.#stamps.get(path) ?? (await this.#stampOnDisk(path));
 

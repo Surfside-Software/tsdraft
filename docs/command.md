@@ -927,8 +927,11 @@ The read is kept in memory for as long as the command runs, and on disk in the p
 `node_modules/.cache/tsdraft/reads`, or the user's cache folder where there is no project, so a
 second command reads none of it again. A file is watched by its size, its time and its inode,
 and hashed again only when one of them changes, or when it was saved within two seconds of being
-read, which a clock's tick may hide. A reader, or tsdraft, outside a `node_modules` folder, as in
-a checkout, is told apart by its files' sizes and times as well as its version. A kept read is checked as a
+read, which a clock's tick may hide. A reader, or tsdraft, is told apart by its code files' sizes
+and times as well as its version, so a checkout, a link or a patch in place reads again: a
+reader's by the files of its folder, apart from the packages it depends on, and tsdraft's by
+those of its built library and its command, its `package.json` and its standard files. A kept
+read is checked as a
 reader's answer is, `checkDrawingRead` and the file's size and hash, and one that fails is
 removed and the file read again. The folder keeps the 64 reads used last, within 2 GB.
 
