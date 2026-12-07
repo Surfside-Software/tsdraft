@@ -3,22 +3,30 @@
 // under a plot scale, read from the same checks.
 import {
   createDrawingInFile,
+  drawNoteAsParagraph,
   leaderAsDrawn,
+  type Block,
   type Drawing,
   type DrawingBuilder,
   type Entity,
   type Leader,
   type LeaderSide,
+  type Paragraph,
   type Point,
+  type TableCellStyle,
+  type TableStyle,
   type Units,
   type View,
 } from "./drawing.ts";
+import { isDimension } from "./dimensions.ts";
 import { fileTables, type FileTables } from "./edit/file-tables.ts";
 import { additionsOf, EDIT_FORMAT, type Edit } from "./edit/model.ts";
 import { editedRead } from "./edit/edited.ts";
 import { placeId } from "./edit/replaced.ts";
 import { editSpaceOf } from "./edit/spaces.ts";
-import { isNumber, isRecord, isString } from "./guards.ts";
+import { STANDARD_FONT, STANDARD_TEXT_STYLE } from "./fonts.ts";
+import { written } from "./format.ts";
+import { isBoolean, isNumber, isRecord, isString } from "./guards.ts";
 import {
   boxOf,
   grid,
@@ -31,16 +39,17 @@ import {
   segmentApart,
   type Box,
 } from "./inspect.ts";
-import { inspectReadText, readTextFrame, type ReadTextOptions } from "./inspect-read-text.ts";
-import { layerKey } from "./layers.ts";
+import { inspectReadTextWith, readTextFrame, type ReadTextOptions } from "./inspect-read-text.ts";
+import { layerAuditKey, layerKey } from "./layers.ts";
 import { fromPaper, plotRatioProblem, type PaperScale } from "./paper.ts";
-import type { DrawingRead } from "./read/model.ts";
+import type { DrawingRead, ReadMultileader } from "./read/model.ts";
 import { UNITS } from "./read/picture.ts";
 import { LEADER_SIDES } from "./rules.ts";
 import type { Standard } from "./standard/document.ts";
 
 /** What a callout names and how its note is drawn: every length but `reachInches` is in drawing units. */
 interface CalloutFields {
+  readonly kind?: never;
   /** What names it in the result, unique among the callouts. */
   readonly id: string;
   /** The note: one line, or a list of lines from the top. */
@@ -77,6 +86,12 @@ export type Callout = CalloutFields &
     | {
         /** The point the leader's tip touches. */
         readonly to: Point;
+        /**
+         * How far from `to` the tip may land, in drawing units, as a drafter nudges a tip off a
+         * text: `to` is tried first, then points around it at a cost. From 0, the default, to 1 in
+         * on paper.
+         */
+        readonly within?: number;
         readonly along?: never;
       }
     | {
@@ -86,8 +101,70 @@ export type Callout = CalloutFields &
          */
         readonly along: readonly Point[];
         readonly to?: never;
+        readonly within?: never;
       }
   );
+
+/** A label's own fields: every length is in drawing units. */
+interface LabelFields {
+  readonly kind: "label";
+  /** What names it in the result, unique among the callouts and labels. */
+  readonly id: string;
+  /** Its lines, from the top. */
+  readonly text: string | readonly string[];
+  readonly textHeight: number;
+  /** A text style of the file or the drawing, where not `Standard`. */
+  readonly textStyle?: string;
+  /** How far from `near` its box, or from `along` the middle of its box, may lie: up to 2 in on paper. */
+  readonly within: number;
+  /** The layer `drawCallouts` draws it on, where not the current one. */
+  readonly layer?: string;
+  /**
+   * The most lines a label of one line may be broken into between words, from 1, the default, to
+   * 4: each line more costs 1/4 in on paper.
+   */
+  readonly maxLines?: number;
+}
+
+/**
+ * A text placed with no leader, as a run's label or a station: near a point, its box within
+ * `within` of it, or along a path, the middle of its box within `within` of it. It keeps the
+ * clearances a note keeps, and the leaders of the call keep clear of it.
+ */
+export type Label = LabelFields &
+  (
+    | {
+        readonly near: Point;
+        /** Degrees counterclockwise; 0 by default. */
+        readonly rotation?: number;
+        readonly along?: never;
+        readonly turn?: never;
+        readonly nearest?: never;
+        readonly onPath?: never;
+      }
+    | {
+        /** The path, by its points. */
+        readonly along: readonly Point[];
+        /**
+         * `"along"` turns it along the piece of the path nearest its middle, never upside down;
+         * `"level"` keeps it level; `"either"`, the default, tries both.
+         */
+        readonly turn?: "level" | "along" | "either";
+        /** Its middle nearer its own path than any other label's `along` in the call. */
+        readonly nearest?: boolean;
+        /**
+         * It may sit on its own path, as a run's label on its pipe: the lines along the path may
+         * come nearer than 1/32 in, and pass into its box by 1/128 in on paper in all. Other lines
+         * may not.
+         */
+        readonly onPath?: boolean;
+        readonly near?: never;
+        readonly rotation?: never;
+      }
+  );
+
+/** What one call places: callouts on leaders, and labels with none. */
+export type Placeable = Callout | Label;
 
 export interface PlaceCalloutsOptions {
   /** How many times larger model space is than its plot, as the edit's `ratio`: 240 for 1" = 20'. */
@@ -101,28 +178,87 @@ export interface PlaceCalloutsOptions {
   readonly drawing?: Drawing;
   /** The standard the edit draws to, whose leader style ids a callout may name. */
   readonly standard?: Standard;
+  /**
+   * Layers of `drawing` whose lines and open polylines are leaders, as `inspectText` reads them:
+   * a new leader crosses none of them, and they keep clear of texts but their note's.
+   */
+  readonly leaderLayers?: readonly string[];
+  /**
+   * Whether a callout left with no room, that gave no `reachInches`, is tried again at 6 in and then
+   * 8 in on paper: alone, then all placed again, keeping the result that places more. Off by
+   * default, so such a callout comes back `no-room` and its reach stays the call's to choose.
+   */
+  readonly tryLongerReaches?: boolean;
   /** As `inspectReadText` takes them. */
   readonly xrefs?: ReadTextOptions["xrefs"];
   readonly drawNoPlot?: boolean;
   readonly pageSizes?: ReadTextOptions["pageSizes"];
 }
 
-/** `drawCallouts`'s options: the edit's `ratio` stands where none is given. */
-export interface DrawCalloutsOptions extends Omit<
+/**
+ * `drawCallouts`'s options: the edit's `ratio` stands where none is given. `as: "lines"` draws each
+ * callout as a paragraph text and an open polyline, the polyline on `leaderLayer` if given, which
+ * is then one of `leaderLayers` too, so a later call keeps clear of these leaders.
+ */
+export type DrawCalloutsOptions = Omit<
   PlaceCalloutsOptions,
   "ratio" | "units" | "drawing" | "standard"
-> {
+> & {
   readonly ratio?: number;
+} & (
+    | { readonly as?: "multileader"; readonly leaderLayer?: never }
+    | { readonly as: "lines"; readonly leaderLayer?: string }
+  );
+
+/** A placed note as a paragraph text holds it: the multileader's note, drawn on its own. */
+export interface PlacedNote {
+  /** Its lines, joined by `\P`. */
+  readonly value: string;
+  /** The point of its box `align` names, at the top. */
+  readonly at: Point;
+  readonly align: "left" | "center" | "right";
+  readonly height: number;
+  /** The width it wraps at, where it wraps. */
+  readonly width?: number;
+  /** Its text style, where not `Standard`. */
+  readonly style?: string;
+  /** A label's: `"middle"`, where `at` is the middle of its box. */
+  readonly valign?: "middle";
+  /** A label's turn in degrees counterclockwise, where not 0. */
+  readonly rotation?: number;
+  /** Its box as the checks read it, `[left, bottom, right, top]`, around it as turned. */
+  readonly box: readonly [number, number, number, number];
 }
 
-/** Where a callout's note and leader go, ready for `d.leader(text, leader)`. */
+/** Where a label goes: a paragraph text, its note, centred on `note.at`. */
+export interface LabelPlaced {
+  readonly id: string;
+  readonly kind: "label";
+  readonly placed: true;
+  readonly text: readonly string[];
+  readonly note: PlacedNote;
+  /** Its box's corners as the checks read it. */
+  readonly corners: readonly Point[];
+}
+
+/** Where a callout's note and leader go, ready for `d.leader(text, leader)`, or to draw by hand. */
 export interface CalloutPlaced<C extends Callout = Callout> {
+  readonly kind?: never;
   readonly id: string;
   readonly placed: true;
   readonly text: readonly string[];
   readonly leader: PlacedLeader<C>;
   /** The leader's length on paper in inches: tip, bend, `at`, and on to its landing's far end. */
   readonly lengthInches: number;
+  /** The note as a paragraph text of its own. */
+  readonly note: PlacedNote;
+  /** The leader as plain lines: its tip, its bend if any, `at`, and its landing's far end if any. */
+  readonly path: readonly Point[];
+  /**
+   * The reach it was placed at, where the search lengthened it: it gave none, and the default left
+   * it, or another, no room.
+   */
+  readonly reachInches?: number;
 }
 
 /**
@@ -139,7 +275,9 @@ export interface CalloutUnplaced {
   readonly reason: string;
 }
 
-export type CalloutPlacement<C extends Callout = Callout> = CalloutPlaced<C> | CalloutUnplaced;
+export type CalloutPlacement<C extends Placeable = Callout> =
+  | (C extends Label ? LabelPlaced : C extends Callout ? CalloutPlaced<C> : never)
+  | CalloutUnplaced;
 
 /** The fields of a callout `d.leader` takes as they are. */
 type LeaderField =
@@ -161,7 +299,7 @@ export type PlacedLeader<C extends Callout = Callout> = (C extends unknown
   ? Pick<C, Extract<keyof C, LeaderField>>
   : never) & {
   readonly at: Point;
-  /** The tip, or the tip and the one bend on the way to `at`. */
+  /** The tip, or the tip and the bends, up to 3, on the way to `at`. */
   readonly to: Point | readonly (readonly Point[])[];
   readonly side: LeaderSide;
   /** A short landing, or 0 for none, where the callout's style's had no room and it gave none. */
@@ -199,6 +337,26 @@ const TIP_COST = 1 / 2;
 
 /** The most points a path may hold. */
 const MOST_ALONG = 1000;
+
+/** The most a tip may move from `to`, on paper in inches. */
+const MOST_WITHIN = 1;
+
+/**
+ * The rings of tips tried around `to`, as shares of `within`, and how many on each, evenly turned.
+ * A moved tip costs twice its offset, more than it can shorten a leader to the same landing.
+ */
+const RINGS = [1 / 2, 1];
+
+const RING_TIPS = 12;
+
+const OFFSET_COST = 2;
+
+/** How far, on paper in inches, the nearest point clear of the texts is looked for, and its steps. */
+const CLEAR_SEARCH = 1;
+
+const CLEAR_STEPS = 64;
+
+const CLEAR_TURNS = 16;
 
 /** The shortest leg to a landing, on paper in inches, or half what the reach leaves where less. */
 const NEAREST = 1 / 4;
@@ -245,13 +403,57 @@ const ROUNDS = 4;
 /** How many placed callouts, the nearest, one with no place tries to swap with. */
 const EVICT = 6;
 
+/**
+ * The longer reaches, on paper in inches, a callout that gave none is tried at with
+ * `tryLongerReaches` where the default leaves it no room: alone against those placed, then all
+ * placed again. Longer is not always more:
+ * one greedy leader's long reach can take another's only room.
+ */
+const LONGER_REACHES = [6, 8];
+
+/** The spacing, on paper in inches, of the places a label is tried at, and the most it is tried at. */
+const LABEL_STEP = 1 / 32;
+
+const MOST_LABEL_PLACES = 20_000;
+
+/** The most a label's box may lie from its point or path, on paper in inches. */
+const MOST_LABEL_WITHIN = 2;
+
+/** What a level label along a path costs against one turned along it, on paper in inches. */
+const LEVEL_COST = 1 / 8;
+
+/**
+ * The spacing, on paper in inches, of the lattice a leader is routed on where neither a straight
+ * leader nor one bent once has room, the most places it spans each way from the tip, past which its
+ * spacing grows, and the most bends a routed leader takes.
+ */
+const ROUTE_STEP = 1 / 32;
+
+const ROUTE_CELLS = 96;
+
+const ROUTE_BENDS = 3;
+
+/** The eight ways a leg of a routed leader goes, a quarter turn apart by pairs, counterclockwise. */
+const WAYS: readonly Point[] = [
+  [1, 0],
+  [1, 1],
+  [0, 1],
+  [-1, 1],
+  [-1, 0],
+  [-1, -1],
+  [0, -1],
+  [1, -1],
+];
+
 /** The most callouts one call places. */
 export const MOST_CALLOUTS = 1000;
 
 /**
- * The most work one call does, in what it holds against what: each box the grids give, each place
+ * The most work one search does, in what it holds against what: each box the grids give, each place
  * of the lattice, each text, stroke, piece of a leader, callout laid or candidate looked at, and
- * each candidate sorted. Past it, the callouts not yet placed say so.
+ * each candidate sorted. Past it, the callouts not yet placed say so. A call searches once, again
+ * at each of `LONGER_REACHES` where callouts are still left with no room, and once more as it routes
+ * those still left: four times at most.
  */
 const MAX_WORK = 8_000_000;
 
@@ -278,6 +480,8 @@ interface Candidate {
   readonly score: number;
   readonly tip: Point;
   readonly bend: Point | undefined;
+  /** A routed leader's bends, from the tip, up to `ROUTE_BENDS`, in place of `bend`. */
+  readonly route?: readonly Point[];
   /** The spot of the lattice its landing starts at. */
   readonly spot: Spot;
   readonly at: Point;
@@ -296,10 +500,42 @@ interface Spot {
 /** What a callout laid may block: a spot's note, a bent leader's first leg by its bend, or a candidate. */
 type Blocked = Spot | Point | Candidate;
 
-/** What one callout placed adds to what the rest keep clear of. */
+/** A layout of a label's lines, measured: its box about its middle, level, and what it costs. */
+interface LabelLayout {
+  readonly lines: readonly string[];
+  readonly cost: number;
+  /** Its box's corners as the checks read it, level, with the middle of its box at the origin. */
+  readonly corners: readonly Point[];
+  /** Where its paragraph's point lies from the middle of its box, level. */
+  readonly offset: Point;
+  /** How far its box reaches from its middle. */
+  readonly half: number;
+}
+
+/** A label's place: the middle of its box, its turn, its box's corners and its paragraph's point. */
+interface LabelCandidate {
+  readonly score: number;
+  readonly lines: readonly string[];
+  readonly middle: Point;
+  readonly rotation: number;
+  readonly corners: readonly Point[];
+  readonly at: Point;
+}
+
+/**
+ * A path a label may sit on, the entities of the lines found along it, and whether each stroke, by
+ * its index, lies along it, held once.
+ */
+interface OwnPath {
+  readonly path: readonly Point[];
+  readonly entities: Set<number>;
+  readonly along: Map<number, boolean>;
+}
+
+/** What one callout or label placed adds to what the rest keep clear of. */
 interface Laid {
   /** The candidate placed. */
-  readonly from: Candidate;
+  readonly from: Candidate | LabelCandidate;
   readonly corners: readonly Point[];
   readonly box: Box;
   /** Its path: tip, bend, `at`, the landing's end. */
@@ -330,19 +566,39 @@ type Builder = DrawingBuilder<"R2018", number, undefined, string, string>;
  * the other callouts.
  *
  * Each callout is first made as `d.leader` makes it, by its own checks: what they refuse comes back
- * with their message, `bad-input`. Its leader is straight, or else bent once, and its note level, on
- * the side of its landing away from the tip. The search tries the places a landing may start at
+ * with their message, `bad-input`. Its leader is straight, or else bent once, or routed with up to
+ * three bends where neither has room, and its note level, on the side of its landing away from the
+ * tip. The search tries the places a landing may start at
  * 1/8 in apart on paper, 1/4 in past 1 1/2 in from the tip and for a bent leader, holding the note
  * there against the file once. The cheapest clear straight leader wins; a bent one is taken only
  * where no straight one is clear. Its cost is its length through its landing, with 1/4 in more for
- * a bend or each line a note is broken into, and 1/2 in for the side not preferred. A curved leader
- * style of the edit or the standard is refused; one only the file holds is not detected, and is
- * placed as if straight. The callouts are placed greedily, one at a time, each clear of those before it:
+ * a bend or each line a note is broken into, 1/2 in for the side not preferred, and twice the tip's
+ * offset from `to` for a tip moved `within` it, on two rings of 12 at half and all of `within`. A
+ * curved leader style of the edit or the standard is refused; one only the file holds is not
+ * detected, and is placed as if straight. The callouts are placed greedily, one at a time, each clear of those before it:
  * those of one point before those that may slide along a path, and of each, the fewest clear notes
  * near its tip first. One that finds no place goes first and all are placed again, up to four times;
- * then it tries to take the place of one of the six placed nearest it, which is placed again. The
+ * then it tries to take the place of one of the six placed nearest it, which is placed again. With
+ * `tryLongerReaches`, one still with no room that gave no `reachInches` is tried alone at 6 in and
+ * then 8 in; where some are still left with no room, all are placed again, each that gave no reach at
+ * 6 in and then at 8 in, each time within a limit of work of its own, and the result that places
+ * more, or as many at less cost, stands. A callout given its own `reachInches` keeps it. Then each
+ * still with no room is routed, within a limit of work of its own, at the longest reach it may take:
+ * on a lattice 1/32 in apart on paper, or wider where its reach spans more than 96 places each way,
+ * its legs along eight ways and up to three bends, each bend costing 1/4 in, its landing tried every
+ * 1/8 in or so, against the file and all placed, so the cheapest route clear of both is found. The
  * result is the same for the same input, and the work is bounded: a callout past the limit says so,
  * `work-limit`, and so does one the search found no room for after it stopped at its limit.
+ *
+ * A label, `kind: "label"`, is a text with no leader, placed before the callouts, which keep clear of
+ * it: near a point, its box within `within` of it, or along a path, the middle of its box within
+ * `within` of it, turned along the piece it is beside or level. It holds the clearances a note
+ * holds, and keeps clear of the callouts' points. With `nearest`, its middle is nearer its own path
+ * than any other the call's labels name; with `onPath`, the lines along its own path may come near
+ * it, and pass into its box by 1/128 in on paper in all, and the checks' warning of that line alone
+ * is let pass. Each place is tried in order of its distance from the point or path, a turned one
+ * before a level one, then each line it is broken into; the labels are placed greedily, those near a
+ * point first, and one that finds none goes first and all are placed again, up to four times.
  *
  * Throws on a read without geometry, a ratio outside the plot ratios, a file of no units with none
  * given, more than `MOST_CALLOUTS`, a `drawing` the file cannot hold, and an xref model space
@@ -351,7 +607,7 @@ type Builder = DrawingBuilder<"R2018", number, undefined, string, string>;
  * there. What else the edit does,
  * such as an erase or a move, is not seen: the file is held as it stands, with `options.drawing`.
  */
-export function placeCallouts<const C extends Callout>(
+export function placeCallouts<const C extends Placeable>(
   read: DrawingRead,
   callouts: readonly C[],
   options: PlaceCalloutsOptions,
@@ -379,17 +635,33 @@ export function placeCallouts<const C extends Callout>(
 
 /**
  * Places the callouts as `placeCallouts` does, in model space, clear of what `d` has drawn so far
- * too, and draws each one placed as a leader of `d` on its current layer. `ratio` defaults to the
- * edit's. Returns every placement, the ones that found no place with their reasons. Throws for a
- * builder of a layout, for no ratio or one that is not the edit's, and for a builder in other units
- * than the file's.
+ * too, and draws each one placed on `d`'s current layer: as a multileader, or with `as: "lines"` as
+ * its note, a paragraph text, and its path, an open polyline, on `leaderLayer` if given; each label
+ * as a paragraph text centred on its box, on its `layer` if it gives one. `d` is an
+ * edit's builder, or one of a new drawing drawn over `read`, which it does not include. `ratio`
+ * defaults to the edit's; a new drawing gives it. Returns every placement, the ones that found no
+ * place with their reasons. Throws for a builder of a layout, for no ratio or one that is not the
+ * edit's, and for a builder in other units than the file's.
  */
-export function drawCallouts<const C extends Callout>(
-  d: Builder,
+export function drawCallouts<const C extends Placeable, Z extends Standard | undefined = undefined>(
+  drawing: DrawingBuilder<"R2018", number, Z, string, string>,
   read: DrawingRead,
   callouts: readonly C[],
   options: DrawCalloutsOptions = {},
 ): CalloutPlacement<C>[] {
+  // SAFETY: a standard's names are checked at run time, as in an edit's builder.
+  const d: Builder = drawing as never;
+  const as: unknown = options.as;
+  const leaderLayer: unknown = options.leaderLayer;
+
+  if (as !== undefined && as !== "multileader" && as !== "lines") {
+    throw new TypeError('as: "multileader", the default, or "lines"');
+  }
+
+  if (leaderLayer !== undefined && (as !== "lines" || !isString(leaderLayer))) {
+    throw new TypeError('leaderLayer: a layer name, with as: "lines"');
+  }
+
   const space = editSpaceOf(d);
 
   if (space?.layout !== undefined) {
@@ -414,23 +686,140 @@ export function drawCallouts<const C extends Callout>(
     throw new RangeError(`units: the builder draws in ${d.units}, and the file is in ${file}`);
   }
 
+  const leaderLayers = [
+    ...(options.leaderLayers ?? []),
+    ...(isString(leaderLayer) ? [leaderLayer] : []),
+  ];
+
   const placements = place(
     read,
     callouts,
-    { ...options, ratio, units: d.units },
+    {
+      ...options,
+      ratio,
+      units: d.units,
+      leaderLayers,
+      newDrawing: space === undefined,
+      asLines: as === "lines",
+    },
     d,
     fileTables(read),
     d.build(),
   );
 
-  for (const p of placements) {
+  // Each layer drawn on is defined before anything is drawn, so a name the builder refuses leaves
+  // no note drawn without its leader, and no callout drawn of the rest.
+  const layers = placements.flatMap((p, k) => {
+    if (!p.placed) return [];
+    const given = callouts[k];
+
+    if (p.kind === "label")
+      return given !== undefined && isLabel(given) && given.layer !== undefined
+        ? [given.layer]
+        : [];
+
+    return as === "lines" && isString(leaderLayer) ? [leaderLayer] : [];
+  });
+
+  for (const layer of new Set(layers)) {
+    // SAFETY: a name is checked at run time, as `d.layer` checks every name.
+    d.layer(layer as never);
+  }
+
+  for (const [k, p] of placements.entries()) {
     if (!p.placed) continue;
+
+    if (p.kind === "label") {
+      const given = callouts[k];
+      drawLabel(d, p, given !== undefined && isLabel(given) ? given.layer : undefined);
+      continue;
+    }
+
+    if (as === "lines") {
+      drawAsLines(d, p, options.leaderLayer);
+      continue;
+    }
+
     // SAFETY: these are the options `d`'s own `#leader` took, `view` and `role` among them.
     d.leader(p.text, p.leader as never);
   }
 
   // SAFETY: each placement's leader holds its callout's own fields, as `PlacedLeader` says.
   return placements as CalloutPlacement<C>[];
+}
+
+/** A placed callout drawn as its note, a paragraph text, and its path, an open polyline. */
+function drawAsLines(d: Builder, p: CalloutPlaced, leaderLayer: string | undefined): void {
+  const { note } = p;
+
+  drawNoteAsParagraph(d, {
+    at: note.at,
+    value: note.value,
+    height: note.height,
+    rotation: 0,
+    align: note.align,
+    ...(note.width !== undefined && { width: note.width }),
+    ...(note.style !== undefined && { style: note.style }),
+  });
+
+  const line = () => d.polyline(p.path);
+
+  if (leaderLayer === undefined) line();
+  else d.layer(leaderLayer, line);
+}
+
+/** A placed label drawn as a paragraph text, on its layer if given. */
+function drawLabel(d: Builder, p: LabelPlaced, layer: string | undefined): void {
+  const { note } = p;
+
+  const draw = () =>
+    drawNoteAsParagraph(
+      d,
+      {
+        at: note.at,
+        value: note.value,
+        height: note.height,
+        rotation: note.rotation ?? 0,
+        align: "center",
+        valign: "middle",
+        ...(note.style !== undefined && { style: note.style }),
+      },
+      true,
+    );
+
+  if (layer === undefined) draw();
+  else d.layer(layer, draw);
+}
+
+/** How a note's attachment, its top center or top right, aligns it; else top left. */
+const ALIGNS = new Map<number, PlacedNote["align"]>([
+  [2, "center"],
+  [3, "right"],
+]);
+
+/** The note of a multileader as written and read again, as a paragraph text holds it. */
+function noteOf(
+  e: ReadMultileader,
+  corners: readonly Point[],
+  styleOf: (name: string) => string,
+): PlacedNote {
+  const [left, bottom, right, top] = boxOf(corners);
+  const style = styleOf(e.textStyle);
+
+  return {
+    value: e.text,
+    at: e.textAt,
+    align: ALIGNS.get(e.textAttachment) ?? "left",
+    height: e.textHeight,
+    ...(e.width > 0 && { width: e.width }),
+    ...(layerKey(style) !== layerKey(STANDARD_TEXT_STYLE) && { style }),
+    box: [left, bottom, right, top],
+  };
+}
+
+/** A leader's path without a point repeated, as where it has no landing. */
+function pathOf(path: readonly Point[]): Point[] {
+  return path.filter((p, k) => k === 0 || p[0] !== path[k - 1]![0] || p[1] !== path[k - 1]![1]);
 }
 
 /** The units of model space: the file's, or those given for a file of none. */
@@ -469,19 +858,40 @@ function withTables(tables: FileTables, drawn: Drawing): FileTables {
   };
 }
 
-/** The search itself: each callout made by `builder`, placed over the read with `drawn` added. */
+/**
+ * The search itself: each callout made by `builder`, placed over the read with `drawn` added. With
+ * `newDrawing`, `drawn` is a drawing of its own over the file, not an edit of it, so a text style
+ * both define is measured as the drawing defines it, and a label names one of the drawing's. With
+ * `asLines`, the callouts are drawn as paragraphs and polylines, and checked so too.
+ */
 function place(
   read: DrawingRead,
-  callouts: readonly Callout[],
-  options: Omit<PlaceCalloutsOptions, "drawing" | "standard"> & { readonly units: Units },
+  callouts: readonly Placeable[],
+  options: Omit<PlaceCalloutsOptions, "drawing" | "standard"> & {
+    readonly units: Units;
+    readonly newDrawing?: boolean;
+    readonly asLines?: boolean;
+  },
   builder: Builder,
   tables: FileTables,
   drawn: Drawing | undefined,
-): CalloutPlacement[] {
+): CalloutPlacement<Placeable>[] {
   if (read.model.entities === undefined) {
     throw new TypeError(
       "placeCallouts needs the file read with geometry, readDXF(bytes, { geometry: true }): without it the sheet reads as empty",
     );
+  }
+
+  const leaderLayers: unknown = options.leaderLayers;
+
+  if (leaderLayers !== undefined && !everyString(leaderLayers)) {
+    throw new TypeError("leaderLayers: a list of layer names");
+  }
+
+  const tryLonger: unknown = options.tryLongerReaches;
+
+  if (tryLonger !== undefined && !isBoolean(tryLonger)) {
+    throw new TypeError("tryLongerReaches: true or false");
   }
 
   const ratioProblem = isNumber(options.ratio) ? plotRatioProblem(options.ratio) : "not a number";
@@ -530,6 +940,36 @@ function place(
     return name;
   })();
 
+  // A new drawing's styles as the previews write them, worked out once for each definitions given
+  // to a preview, so a style the builder made on first use is among them.
+  const restyledBy = new Map<Drawing, Restyled>();
+
+  // The drawing's layers the file holds too, under names of their own in every preview.
+  const layerAliases =
+    options.newDrawing === true && drawn !== undefined
+      ? layerAliasesFor(drawn, tables, read)
+      : new Map<string, string>();
+
+  /** Layers of the drawing read as leaders, under the names the previews write them. */
+  const leaderLayersIn = (names: readonly string[]): readonly string[] => [
+    ...names,
+    ...names.flatMap((n) => {
+      const alias = layerAliases.get(layerKey(n));
+
+      return alias === undefined ? [] : [alias];
+    }),
+  ];
+
+  const restyledOf = (d: Drawing): Restyled | undefined => {
+    if (options.newDrawing !== true) return undefined;
+    let found = restyledBy.get(d);
+
+    if (found === undefined)
+      restyledBy.set(d, (found = restyledFor(d, tables, read, layerAliases)));
+
+    return found;
+  };
+
   /**
    * The read of the file with `entities` added as an edit writes them, with what defines them, and
    * the handle each takes, as the render reads the edit; undefined where the writers refuse them.
@@ -539,12 +979,15 @@ function place(
     definitions: Drawing,
   ): { readonly read: DrawingRead; readonly handles: readonly string[] } | undefined => {
     let additions: Edit["additions"];
+    const restyled = restyledOf(definitions);
+
+    const built: Drawing =
+      restyled === undefined
+        ? { ...definitions, entities: [...entities] }
+        : { ...restyled.drawing, entities: entities.map(restyled.restyle) };
 
     try {
-      additions = additionsOf(
-        [{ key: "", name: "", built: { ...definitions, entities: [...entities] } }],
-        tables,
-      );
+      additions = additionsOf([{ key: "", name: "", built }], tables);
     } catch {
       return undefined;
     }
@@ -574,23 +1017,42 @@ function place(
     ...(options.drawNoPlot !== undefined && { drawNoPlot: options.drawNoPlot }),
   };
 
-  // What the drawing adds, read as the file will hold it, as the render reads it.
+  // What the drawing adds, read as the file will hold it, as the render reads it, and the handles
+  // of its lines that may be leaders, those on `leaderLayers`.
   let sheet = read;
+  let lineLeaders: ReadonlySet<string> = new Set();
+  let sheetHandles: readonly string[] = [];
 
   if (drawn !== undefined && drawn.entities.length > 0) {
     const shown = preview(drawn.entities, drawn);
 
     if (shown === undefined) {
       throw new RangeError(
-        "drawing: what it draws is not what an edit of the file can add, so the notes cannot be held clear of it; lintEdit says why",
+        "drawing: what it draws cannot be written over the file as an edit writes it, so the notes cannot be held clear of it: lintEdit says why in an edit, and lint in a new drawing",
       );
     }
 
     sheet = shown.read;
+    sheetHandles = shown.handles;
+    lineLeaders = new Set(shown.handles);
   }
 
+  const lines =
+    leaderLayers === undefined || leaderLayers.length === 0 || lineLeaders.size === 0
+      ? undefined
+      : { leaderLayers: leaderLayersIn(leaderLayers), lineLeader: lineLeaders };
+
   const frame = readTextFrame(sheet, { scale, ...inspected });
-  const results: (CalloutPlacement | undefined)[] = Array.from({ length: callouts.length });
+
+  const results: (CalloutPlacement<Placeable> | undefined)[] = Array.from({
+    length: callouts.length,
+  });
+
+  /** A label checked, by its place in the list. */
+  interface LabelMade {
+    readonly index: number;
+    readonly label: Label;
+  }
 
   const unplaced = (index: number, id: string, failure: Failure) => {
     results[index] = { id, placed: false, ...failure };
@@ -609,6 +1071,7 @@ function place(
   }
 
   const made: Made[] = [];
+  const labels: LabelMade[] = [];
   const ids = new Set<string>();
   // A view given by the edit's builder, made again in a builder the search makes.
   const views = new Map<string, View>();
@@ -631,7 +1094,19 @@ function place(
     }
 
     ids.add(id);
-    const problem = calloutProblem(callout, finest);
+
+    if (isLabel(callout)) {
+      const problem =
+        labelProblem(callout, finest, paper(MOST_LABEL_WITHIN)) ??
+        (options.newDrawing === true ? styleProblem(callout.textStyle, drawn) : undefined);
+
+      if (problem !== undefined) unplaced(index, id, { code: "bad-input", reason: problem });
+      else labels.push({ index, label: callout });
+
+      continue;
+    }
+
+    const problem = calloutProblem(callout, finest, paper(MOST_WITHIN));
 
     if (problem !== undefined) {
       unplaced(index, id, { code: "bad-input", reason: problem });
@@ -694,6 +1169,9 @@ function place(
     layers: [...built.layers, { name: MEASURED, color: 7 }],
     entities: [],
   };
+
+  /** The drawing's name of a text style read from a preview of `definitions`. */
+  const styleOut = restyledOf(definitions)?.styleOut ?? ((name: string) => name);
 
   /** What `measure` gives: each callout's templates, and whether the checks stopped or a leader curved. */
   interface Measured {
@@ -821,13 +1299,119 @@ function place(
     return { templates, capped, curved };
   };
 
+  /** A label measured: for each layout of its lines, its box about its middle, level. */
+  interface LabelReady extends LabelMade {
+    readonly layouts: readonly LabelLayout[];
+    /** How far its box reaches from its middle, at most. */
+    readonly half: number;
+  }
+
+  /**
+   * Each label's box, measured as the file will hold it: written as an edit writes its paragraph
+   * and read again, one preview for all, or one each where the writers refuse one of them.
+   */
+  const measureLabels = (of: readonly LabelMade[]): LabelReady[] => {
+    const found = new Map<LabelMade, LabelLayout[]>();
+    let capped = false;
+
+    const read = (made: readonly LabelMade[]): boolean => {
+      const list = made.flatMap((l) =>
+        layoutsOf(l.label).map((lines, broken) => ({ l, lines, broken })),
+      );
+
+      const shown = preview(
+        list.map(({ l, lines }) => paragraphOf(l.label, lines, [0, 0], 0, MEASURED)),
+        definitions,
+      );
+
+      if (shown === undefined) return false;
+      const picture = readTextFrame(shown.read, { scale });
+
+      const texts = inspectObstacles(
+        picture.drawing,
+        { ...picture.given, scale },
+        picture.linework,
+        [0, 0, 0, 0],
+      );
+
+      capped ||= texts.capped;
+
+      for (const [k, h] of shown.handles.entries()) {
+        const text = texts.texts.find(
+          (t) => picture.handleOf(undefined, { entity: t.entity }) === h,
+        );
+
+        if (text === undefined) continue;
+        const [x0, y0, x1, y1] = boxOf(text.corners);
+        const middle: Point = [(x0 + x1) / 2, (y0 + y1) / 2];
+        const about = text.corners.map((p): Point => [p[0] - middle[0], p[1] - middle[1]]);
+
+        const { l, lines, broken } = list[k]!;
+        const layouts = found.get(l) ?? [];
+        found.set(l, layouts);
+
+        layouts.push({
+          lines,
+          cost: broken * paper(BROKEN),
+          corners: about,
+          offset: [-middle[0], -middle[1]],
+          half: Math.max(...about.map((p) => Math.hypot(p[0], p[1]))),
+        });
+      }
+
+      return true;
+    };
+
+    if (of.length > 0 && !read(of)) for (const l of of) read([l]);
+
+    return of.flatMap((l) => {
+      const measured = found.get(l);
+
+      if (capped || measured === undefined) {
+        unplaced(
+          l.index,
+          l.label.id,
+          capped
+            ? {
+                code: "work-limit",
+                reason: "the text checks stopped at their limit as they measured it",
+              }
+            : {
+                code: "bad-input",
+                reason:
+                  "it draws no text as an edit writes it: it has no character to draw, or the writers refuse its style",
+              },
+        );
+
+        return [];
+      }
+
+      return [{ ...l, layouts: measured, half: Math.max(...measured.map((m) => m.half)) }];
+    });
+  };
+
   const ready: Ready[] = [];
 
-  /** Ready callouts of measured templates, or each one's reason. */
-  const readied = (of: readonly Made[], measured: Measured): Ready[] =>
+  /** The lattice's spacing for a reach: a quarter of the shortest shaft it leaves, down to `finest`. */
+  const stepFor = (templates: readonly Template[], reach: number): number => {
+    let own = step;
+
+    for (const t of templates) {
+      if (reach > t.landing) own = Math.min(own, (reach - t.landing) / 4);
+    }
+
+    return Math.max(finest, own);
+  };
+
+  /** Ready callouts of measured templates at their reach, or each one's reason. */
+  const readied = (
+    of: readonly Made[],
+    measured: Measured,
+    reachOf: (m: Made) => number = (m) => m.callout.reachInches ?? REACH,
+  ): Ready[] =>
     of.flatMap((m): Ready[] => {
       const templates = measured.templates.get(m) ?? [];
-      const reachInches = m.callout.reachInches ?? REACH;
+      const reachInches = reachOf(m);
       const reach = paper(reachInches);
 
       if (measured.capped) {
@@ -859,15 +1443,39 @@ function place(
         return [];
       }
 
-      // A quarter of the shortest shaft its reach leaves, where that is finer, down to `finest`.
-      let own = step;
-
-      for (const t of templates) {
-        if (reach > t.landing) own = Math.min(own, (reach - t.landing) / 4);
-      }
-
-      return [{ ...m, templates, reach, reachInches, step: Math.max(finest, own) }];
+      return [{ ...m, templates, reach, reachInches, step: stepFor(templates, reach) }];
     });
+
+  /**
+   * A callout made ready again at a longer reach, once for each: its candidates its own, its tips
+   * and lattice shared.
+   */
+  const longerOf = new Map<Ready, Map<number, Ready>>();
+
+  const lengthened = (r: Ready, reachInches: number): Ready => {
+    let of = longerOf.get(r);
+
+    if (of === undefined) {
+      of = new Map();
+      longerOf.set(r, of);
+    }
+
+    let found = of.get(reachInches);
+
+    if (found === undefined) {
+      const reach = paper(reachInches);
+      found = { ...r, reach, reachInches, step: stepFor(r.templates, reach) };
+      of.set(reachInches, found);
+    }
+
+    return found;
+  };
+
+  /** Whether the search may lengthen a callout's reach: the call asks, and it gave none. */
+  const stretches = (r: Ready): boolean =>
+    tryLonger === true && r.callout.reachInches === undefined;
+
+  const longer = LONGER_REACHES.filter((inches) => inches > REACH);
 
   ready.push(
     ...readied(
@@ -876,23 +1484,53 @@ function place(
     ),
   );
 
-  if (ready.length === 0) return done();
+  const labelsReady = measureLabels(labels);
 
-  // What the sheet draws near the tips, read once by the checks, with room for a short landing's note.
-  const noteMost = Math.max(...ready.flatMap((r) => r.templates.map((t) => noteReach(t))));
+  if (ready.length === 0 && labelsReady.length === 0) return done();
 
-  const region = grown(
-    boxOf(ready.flatMap((r) => r.tips.map((t) => t.at))),
-    Math.max(...ready.map((r) => r.reach)) + noteMost,
+  // What the sheet draws near the tips and the labels, read once by the checks, with room for a
+  // short landing's note and for the longest reach the search may give.
+  const noteMost = Math.max(
+    0,
+    ...ready.flatMap((r) => r.templates.map((t) => noteReach(t))),
+    ...labelsReady.map((l) => l.half),
   );
 
+  const region = boxOf([
+    ...(ready.length === 0
+      ? []
+      : boxCorners(
+          grown(
+            boxOf(ready.flatMap((r) => r.tips.map((t) => t.at))),
+            Math.max(
+              ...ready.map((r) => (stretches(r) ? paper(Math.max(REACH, ...longer)) : r.reach)),
+            ) + noteMost,
+          ),
+        )),
+    ...labelsReady.flatMap((l) =>
+      boxCorners(
+        grown(boxOf(l.label.near ? [l.label.near] : l.label.along), l.label.within + l.half),
+      ),
+    ),
+  ]);
+
   const base = frame.drawing;
-  const obstacles = inspectObstacles(base, { ...frame.given, scale }, frame.linework, region);
+
+  const obstacles = inspectObstacles(
+    base,
+    { ...frame.given, scale, ...(lines && { leaderLayers: lines.leaderLayers }) },
+    frame.linework,
+    region,
+    lines && ((entity) => lines.lineLeader.has(frame.handleOf(undefined, { entity }) ?? "")),
+  );
 
   // What the checks did not read whole, nothing is placed against.
   if (obstacles.capped) {
-    for (const r of ready) {
-      unplaced(r.index, r.callout.id, {
+    for (const r of [
+      ...ready.map((r) => ({ index: r.index, id: r.callout.id })),
+      ...labelsReady.map((l) => ({ index: l.index, id: l.label.id })),
+    ]) {
+      unplaced(r.index, r.id, {
         code: "work-limit",
         reason: "the text checks stopped at their limit before they read the sheet near it",
       });
@@ -971,7 +1609,7 @@ function place(
    * first held by `levelApart`, and only what comes within the gap there by the checks' own
    * measure, which it equals.
    */
-  const noteClearOfFile = (corners: readonly Point[]): boolean => {
+  const noteClearOfFile = (corners: readonly Point[], own?: OwnPath): boolean => {
     const box = grown(boxOf(corners), gap);
     const level = isLevel(corners) ? boxOf(corners) : undefined;
 
@@ -979,6 +1617,8 @@ function place(
       level !== undefined && levelApart(level, drawn) > gap * (1 + 1e-9);
 
     let clear = true;
+    // How much of the lines along its own path runs inside the box, which `own` allows up to `slack`.
+    let inside = 0;
 
     nearText(box, (i) => {
       const text = obstacles.texts[i]!.corners;
@@ -993,6 +1633,28 @@ function place(
         if (!clear || !spend(1)) return;
 
         if (stroke.points !== undefined && surely(stroke.points)) return;
+
+        const two = stroke.points?.length === 2 ? stroke.points : undefined;
+
+        if (own !== undefined && two !== undefined) {
+          let onOwn = own.along.get(i);
+
+          // Each stroke is read along the whole path once, and paid for by its length.
+          if (onOwn === undefined) {
+            if (!spend(own.path.length)) return;
+            onOwn = alongPath(two, own.path, slack);
+            own.along.set(i, onOwn);
+          }
+
+          if (onOwn) {
+            own.entities.add(stroke.entity);
+            inside += insideLength(corners, two[0]!, two[1]!);
+
+            if (inside > slack) clear = false;
+
+            return;
+          }
+        }
 
         if (stroke.apart(corners) < gap) clear = false;
       });
@@ -1096,6 +1758,42 @@ function place(
     return undefined;
   };
 
+  // Drawn as lines, the ends of the leaders the checks read from the lines the drawing drew on
+  // `leaderLayers` already, as written: a tip at one would join its leader to them, as one laid in
+  // this call would. So are the bends between their pieces: a third end where two lines of one
+  // meet parts it in two.
+  const drawnEnds = new Set<string>();
+
+  if (options.asLines === true) {
+    for (const s of obstacles.shafts) {
+      if (s.either) drawnEnds.add(writtenKey(s.tip)).add(writtenKey(s.end));
+    }
+
+    for (const p of obstacles.pieces) {
+      if (obstacles.shafts[p.shaft]?.either === true) {
+        drawnEnds.add(writtenKey(p.from)).add(writtenKey(p.to));
+      }
+    }
+  }
+
+  /**
+   * Drawn as lines, whether a point is where a leader laid ends, as written: a leader with its tip
+   * there would meet that one end to end, and the checks join two leaders that meet so as one.
+   */
+  const endsAt = (p: Point, laid: readonly Laid[]): boolean =>
+    options.asLines === true &&
+    (drawnEnds.has(writtenKey(p)) ||
+      (spend(laid.length) &&
+        laid.some((o) => {
+          const first = o.path[0];
+          const last = o.path.at(-1);
+
+          return (
+            (first !== undefined && sameWritten(p, first)) ||
+            (last !== undefined && sameWritten(p, last))
+          );
+        })));
+
   /** Whether a tip keeps clear of the file's texts. */
   const tipClearOfFile = (tip: Point): boolean => {
     let clear = true;
@@ -1116,9 +1814,10 @@ function place(
   /**
    * For each callout, the places on the lattice, `STEP` apart, its landing may start at for each
    * template, by column and row, made when first asked, each with whether its note and landing keep
-   * clear of the file, held once it is first asked. Only the places asked for are held.
+   * clear of the file, held once it is first asked. Only the places asked for are held. A callout
+   * made ready again at a longer reach shares them, by its templates and spacing.
    */
-  const latticeOf = new Map<Ready, Map<number, Map<number, Spot[]>>>();
+  const latticeOf = new Map<readonly Template[], Map<number, Map<number, Map<number, Spot[]>>>>();
 
   /**
    * Each spot of a callout's lattice within `radius` of `center`, for each template, and from
@@ -1133,11 +1832,18 @@ function place(
     stride = 1,
     inner = 0,
   ): void => {
-    let columns = latticeOf.get(r);
+    let bySpacing = latticeOf.get(r.templates);
+
+    if (bySpacing === undefined) {
+      bySpacing = new Map();
+      latticeOf.set(r.templates, bySpacing);
+    }
+
+    let columns = bySpacing.get(r.step);
 
     if (columns === undefined) {
       columns = new Map();
-      latticeOf.set(r, columns);
+      bySpacing.set(r.step, columns);
     }
 
     const [cx, cy] = center;
@@ -1328,15 +2034,15 @@ function place(
 
   // Each callout's candidates, and whether each leg to its landing keeps clear of the file, worked
   // out once, when first asked.
-  const tipsClear = new Map<Ready, { readonly at: Point; readonly cost: number }[]>();
+  const tipsClear = new Map<Ready["tips"], { readonly at: Point; readonly cost: number }[]>();
 
   /** A callout's tips clear of the file's texts, found once. */
   const clearTips = (r: Ready) => {
-    let found = tipsClear.get(r);
+    let found = tipsClear.get(r.tips);
 
     if (found === undefined) {
       found = working(r, () => r.tips.filter((t) => tipClearOfFile(t.at)));
-      tipsClear.set(r, found);
+      tipsClear.set(r.tips, found);
     }
 
     return found;
@@ -1378,7 +2084,50 @@ function place(
    * What blocked a spot, a bend or a candidate, by the candidate laid that blocked it: it is
    * blocked whenever that one is laid, in any pass.
    */
-  const blockedBy = new Map<Blocked, Candidate>();
+  const blockedBy = new Map<Blocked, Candidate | LabelCandidate>();
+
+  /**
+   * How far from a callout's `to` the nearest point clear of the texts and the notes laid lies, in
+   * words, as far as `CLEAR_SEARCH` on paper: what `within` would reach it.
+   */
+  const nearestClear = (r: Ready, laid: readonly Laid[]): string => {
+    const [x, y] = r.tips[0]!.at;
+    const each = paper(CLEAR_SEARCH) / CLEAR_STEPS;
+
+    for (let i = 1; i <= CLEAR_STEPS; i++) {
+      for (let k = 0; k < CLEAR_TURNS; k++) {
+        const angle = (k * 2 * Math.PI) / CLEAR_TURNS;
+        const at: Point = [x + Math.cos(angle) * i * each, y + Math.sin(angle) * i * each];
+
+        if (!spend(laid.length)) return "";
+        const clear = tipClearOfFile(at) && laid.every((o) => pointApart(at, o.corners) >= gap);
+
+        if (halted()) return "";
+
+        if (clear) {
+          const away = Math.ceil(i * each * 100) / 100;
+          const inches = Math.ceil((i * 1000) / CLEAR_STEPS) / 1000;
+
+          return `; the nearest point clear of them is about ${away} drawing units away, ${inches} in on paper: \`within\` that or more may place it`;
+        }
+      }
+    }
+
+    return `; no point within ${CLEAR_SEARCH} in on paper of it is clear of them`;
+  };
+
+  /** Why a callout found no clear place at its reach. */
+  const noRoom = (r: Ready): Failure => {
+    const within = r.to && (r.callout.within ?? 0) === 0 ? "`within`, " : "";
+
+    return {
+      code: "no-room",
+      reason:
+        stretches(r) && r.reachInches > REACH
+          ? `no clear place within ${r.reachInches} in on paper of its tip, along the leader through its landing, straight, bent once or routed with up to 3 bends, at a reach the search lengthened by itself: try it again with ${within}\`maxLines\` or its note split`
+          : `no clear place within ${r.reachInches} in on paper of its tip, along the leader through its landing, straight, bent once or routed with up to 3 bends: try it again with a longer \`reachInches\`, ${within}\`maxLines\` or its note split`,
+    };
+  };
 
   /** The cheapest clear candidate of a callout, against what is laid, and why none is. */
   const placeOne = (r: Ready, laid: readonly Laid[]): [Candidate, Laid] | Failure =>
@@ -1392,13 +2141,31 @@ function place(
     if (halted()) return limit();
 
     if (tips.length === 0) {
+      const tried = !r.to
+        ? "every point tried along its path is"
+        : r.tips.length > 1
+          ? "its tip, and every point tried within `within` of it, is"
+          : "its tip is";
+
       return {
         code: "tip-on-text",
-        reason: `${r.to ? "its tip is" : "every point tried along its path is"} within ${GAP_WORDS} on paper of a text`,
+        reason: `${tried} within ${GAP_WORDS} on paper of a text${r.to ? nearestClear(r, laid) : ""}`,
       };
     }
 
-    const usable = new Set(tips.map((t) => t.at));
+    // Drawn as lines, a tip where another leader ends would join the two into one leader.
+    const unshared = tips.filter((t) => !endsAt(t.at, laid));
+
+    if (halted()) return limit();
+
+    if (unshared.length === 0) {
+      return {
+        code: "no-room",
+        reason: `${r.tips.length > 1 ? "its tip, and every point tried for it, is" : "its tip is"} where another leader drawn as lines ends, which would join the two as one leader: give it \`within\`, or draw the callouts as multileaders`,
+      };
+    }
+
+    const usable = new Set(unshared.map((t) => t.at));
     const bands = bandsOf(r);
     const present = new Set(laid.map((l) => l.from));
 
@@ -1471,18 +2238,285 @@ function place(
       }
     }
 
-    return halted()
-      ? limit()
-      : {
-          code: "no-room",
-          reason: `no clear place within ${r.reachInches} in on paper of its tip, along the leader through its landing, straight or bent once`,
-        };
+    if (halted()) return limit();
+
+    return noRoom(r);
   };
 
-  // The most crowded first: the fewest clear notes among its nearest places.
-  const crowd = new Map(
-    ready.map((r) =>
-      working(r, () => {
+  /**
+   * For each tip, and each spacing and span of the lattice, which number its steps, whether each
+   * step keeps clear of the file, held once.
+   */
+  const stepsClear = new Map<Point, Map<string, Map<number, boolean>>>();
+  /** For each template, the spots of routed leaders, by the place of the lattice. */
+  const routeSpots = new Map<Template, Map<string, Spot>>();
+
+  /**
+   * The cheapest leader routed on a lattice from one of a callout's first tips, as a drafter bends
+   * a leader around what is in the way: a route of up to `ROUTE_BENDS` bends, each leg along one of
+   * eight ways, ending at a landing whose note and landing keep clear, held against the file and
+   * against what is laid as a straight leader is. Its cost is its length, a bend's cost for each
+   * bend, and its template's, so it is found in order of cost and the first clear one is the
+   * cheapest. Each place looked at is paid for.
+   */
+  const routeOf = (
+    r: Ready,
+    tips: readonly { readonly at: Point; readonly cost: number }[],
+    laid: readonly Laid[],
+  ): [Candidate, Laid] | undefined => {
+    let best: [Candidate, Laid] | undefined;
+
+    for (const tip of tips.slice(0, BENT_TIPS)) {
+      const found = routeFrom(r, tip, laid);
+
+      if (halted()) return undefined;
+
+      if (found !== undefined && (best === undefined || found[0].score < best[0].score))
+        best = found;
+    }
+
+    return best;
+  };
+
+  const routeFrom = (
+    r: Ready,
+    tip: { readonly at: Point; readonly cost: number },
+    laid: readonly Laid[],
+  ): [Candidate, Laid] | undefined => {
+    const least = Math.min(...r.templates.map((t) => t.landing));
+    const room = r.reach - least;
+
+    if (!(room > 0)) return undefined;
+    // Where no note within its reach keeps clear of the file, on every other place of the lattice
+    // a bent leader's landing is tried at, no route is looked for.
+    let anyFree = false;
+
+    spotsNear(
+      r,
+      tip.at,
+      r.reach,
+      (spot) => {
+        anyFree ||= !halted() && isFree(spot);
+      },
+      2,
+    );
+
+    if (!anyFree) return undefined;
+    const each = Math.max(paper(ROUTE_STEP), room / ROUTE_CELLS);
+    const most = Math.ceil(room / each);
+    const width = 2 * most + 1;
+    const [tx, ty] = tip.at;
+    const pointOf = (i: number, j: number): Point => [tx + i * each, ty + j * each];
+    const bend = paper(BEND);
+    const landEvery = Math.max(1, Math.round(paper(STEP) / each));
+
+    let byTip = stepsClear.get(tip.at);
+
+    if (byTip === undefined) {
+      byTip = new Map();
+      stepsClear.set(tip.at, byTip);
+    }
+
+    const lattice = `${each} ${most}`;
+    let fileSteps = byTip.get(lattice);
+
+    if (fileSteps === undefined) {
+      fileSteps = new Map();
+      byTip.set(lattice, fileSteps);
+    }
+
+    const laidSteps = new Map<number, boolean>();
+
+    /** Whether the step from a place one way keeps clear of the file and of what is laid. */
+    const stepClear = (i: number, j: number, way: number): boolean => {
+      const key = ((i + most) * width + (j + most)) * 8 + way;
+      const a = pointOf(i, j);
+      const b = pointOf(i + WAYS[way]![0], j + WAYS[way]![1]);
+      let file = fileSteps.get(key);
+
+      if (file === undefined) {
+        file = pieceClearOfFile(a, b, [tip.at]);
+
+        if (halted()) return false;
+        fileSteps.set(key, file);
+      }
+
+      if (!file) return false;
+      let clear = laidSteps.get(key);
+
+      if (clear === undefined) {
+        clear = pieceClearOfLaid(a, b, [tip.at], laid) === undefined;
+        laidSteps.set(key, clear);
+      }
+
+      return clear;
+    };
+
+    /** A template's spot at a place of the lattice, made once. */
+    const spotAt = (t: Template, at: Point): Spot => {
+      let spots = routeSpots.get(t);
+
+      if (spots === undefined) {
+        spots = new Map();
+        routeSpots.set(t, spots);
+      }
+
+      const key = `${at[0]},${at[1]}`;
+      let spot = spots.get(key);
+
+      if (spot === undefined) {
+        spot = { template: t, at, free: undefined };
+        spots.set(key, spot);
+      }
+
+      return spot;
+    };
+
+    // A state is a place, the way its last leg went and how many bends it has made; an entry of
+    // the queue is a state to go on from, or with a template a landing to try there.
+    const stateOf = (i: number, j: number, way: number, bends: number): number =>
+      (((i + most) * width + (j + most)) * 8 + way) * (ROUTE_BENDS + 1) + bends;
+
+    const costs = new Map<number, number>();
+    const lengths = new Map<number, number>();
+    const parents = new Map<number, number>();
+    const queue = new Queue<{ readonly state: number; readonly template?: Template }>();
+
+    const go = (
+      from: number | undefined,
+      i: number,
+      j: number,
+      way: number,
+      bends: number,
+      cost: number,
+      length: number,
+    ) => {
+      if (length > room || Math.abs(i) > most || Math.abs(j) > most) return;
+      const state = stateOf(i, j, way, bends);
+
+      for (let b = 0; b <= bends; b++) {
+        const known = costs.get(stateOf(i, j, way, b));
+
+        if (known !== undefined && known <= cost) return;
+      }
+
+      costs.set(state, cost);
+      lengths.set(state, length);
+
+      if (from !== undefined) parents.set(state, from);
+      else parents.delete(state);
+      queue.push(cost, { state });
+    };
+
+    for (let way = 0; way < 8; way++) {
+      const step = Math.hypot(WAYS[way]![0], WAYS[way]![1]) * each;
+
+      if (stepClear(0, 0, way)) go(undefined, WAYS[way]![0], WAYS[way]![1], way, 0, step, step);
+    }
+
+    while (queue.size > 0) {
+      if (!spend(1)) return undefined;
+      const [cost, entry] = queue.pop()!;
+      const { state } = entry;
+
+      if (entry.template === undefined && costs.get(state)! < cost) continue;
+      const bends = state % (ROUTE_BENDS + 1);
+      const way = Math.floor(state / (ROUTE_BENDS + 1)) % 8;
+      const place = Math.floor(state / (ROUTE_BENDS + 1) / 8);
+      const i = Math.floor(place / width) - most;
+      const j = (place % width) - most;
+      const at = pointOf(i, j);
+      const length = lengths.get(state)!;
+
+      if (entry.template !== undefined) {
+        const t = entry.template;
+        const spot = spotAt(t, at);
+
+        if (!isFree(spot)) continue;
+        const { corners, end } = placedAt(t, at);
+        const ends = [tip.at, end];
+
+        if (noteClearOfLaid(corners, laid) !== undefined) continue;
+
+        if (pieceClearOfLaid(at, end, ends, laid) !== undefined) continue;
+        // The places where the way changes are the bends, from the tip.
+        const route: Point[] = [];
+        let later = way;
+
+        for (let s = parents.get(state); s !== undefined; s = parents.get(s)) {
+          const w = Math.floor(s / (ROUTE_BENDS + 1)) % 8;
+          const p = Math.floor(s / (ROUTE_BENDS + 1) / 8);
+
+          if (w !== later) route.unshift(pointOf(Math.floor(p / width) - most, (p % width) - most));
+          later = w;
+        }
+
+        // No leg but the last comes near its own note.
+        const legs = [tip.at, ...route];
+
+        if (legs.slice(1).some((p, k) => segmentApart(corners, legs[k]!, p) < gap)) continue;
+
+        const candidate: Candidate = {
+          score: cost,
+          tip: tip.at,
+          bend: undefined,
+          route,
+          spot,
+          at,
+          template: t,
+          length: length + t.landing,
+        };
+
+        const path = [tip.at, ...route, at, end];
+        const box = grown(boxOf(corners), gap);
+
+        return [
+          candidate,
+          { from: candidate, corners, box, path, reach: grown(boxOf([...corners, ...path]), gap) },
+        ];
+      }
+
+      // A landing at this place, for each template the last leg leads to.
+      const from: Point = pointOf(i - WAYS[way]![0], j - WAYS[way]![1]);
+
+      // Landings are tried every `STEP` or so, as for a straight leader, not at every place.
+      if (bends > 0 && i % landEvery === 0 && j % landEvery === 0) {
+        for (const t of r.templates) {
+          if (length + t.landing > r.reach || !leads(from, at, t, undefined)) continue;
+          queue.push(cost + tip.cost + t.cost + t.landing, { state, template: t });
+        }
+      }
+
+      for (let next = 0; next < 8; next++) {
+        // No leg turns back on the last.
+        if (next === (way + 4) % 8) continue;
+        const turned = next === way ? 0 : 1;
+
+        if (bends + turned > ROUTE_BENDS || !stepClear(i, j, next)) continue;
+        const step = Math.hypot(WAYS[next]![0], WAYS[next]![1]) * each;
+        go(
+          state,
+          i + WAYS[next]![0],
+          j + WAYS[next]![1],
+          next,
+          bends + turned,
+          cost + step + turned * bend,
+          length + step,
+        );
+      }
+    }
+
+    return undefined;
+  };
+
+  // The most crowded first: the fewest clear notes among its nearest places, counted once each.
+  const crowd = new Map<Ready, number>();
+
+  const crowdOf = (r: Ready): number => {
+    let found = crowd.get(r);
+
+    if (found === undefined) {
+      found = working(r, () => {
         const spots = new Set<Spot>();
 
         for (let band = 0; band < bandsOf(r) && spots.size < SAMPLE && !halted(); band++) {
@@ -1492,125 +2526,472 @@ function place(
           }
         }
 
-        return [r, [...spots].filter((spot) => !halted() && isFree(spot)).length] as const;
-      }),
-    ),
-  );
+        return [...spots].filter((spot) => !halted() && isFree(spot)).length;
+      });
 
-  // A callout of one point goes before one that may slide along a path, which has more room.
-  const slides = (r: Ready): number => (r.tips.length > 1 ? 1 : 0);
+      crowd.set(r, found);
+    }
 
-  let order = [...ready].sort((a, b) => slides(a) - slides(b) || crowd.get(a)! - crowd.get(b)!);
-  let best: { placed: Map<Ready, [Candidate, Laid]>; failed: Map<Ready, Failure> } | undefined;
+    return found;
+  };
 
-  for (let round = 0; round <= ROUNDS && !stopped; round++) {
-    const laid: Laid[] = [];
-    const placed = new Map<Ready, [Candidate, Laid]>();
-    const failed = new Map<Ready, Failure>();
+  // A callout at a point, even one nudged `within`, goes before one that may slide along a path.
+  const slides = (r: Ready): number => (!r.to && r.tips.length > 1 ? 1 : 0);
 
-    for (const r of order) {
-      const found = placeOne(r, laid);
+  /** What one search gives: each callout placed, in the order placed, and each that found no place. */
+  interface Found {
+    readonly placed: Map<Ready, [Candidate, Laid]>;
+    readonly failed: Map<Ready, Failure>;
+  }
 
-      if (!Array.isArray(found)) failed.set(r, found);
-      else {
-        placed.set(r, found);
-        laid.push(found[1]);
+  /** The callouts placed greedily, then each with no place tried first, by a swap and a short landing. */
+  const search = (list: readonly Ready[]): Found | undefined => {
+    for (const r of list) crowdOf(r);
+    let order = [...list].sort((a, b) => slides(a) - slides(b) || crowdOf(a) - crowdOf(b));
+    let best: Found | undefined;
+
+    for (let round = 0; round <= ROUNDS && !stopped; round++) {
+      const laid: Laid[] = [...labelsLaid];
+      const placed = new Map<Ready, [Candidate, Laid]>();
+      const failed = new Map<Ready, Failure>();
+
+      for (const r of order) {
+        const found = placeOne(r, laid);
+
+        if (!Array.isArray(found)) failed.set(r, found);
+        else {
+          placed.set(r, found);
+          laid.push(found[1]);
+        }
+      }
+
+      if (best === undefined || failed.size < best.failed.size) best = { placed, failed };
+
+      if (failed.size === 0) break;
+      // What found no place goes first, in the order it had.
+      order = [...order.filter((r) => failed.has(r)), ...order.filter((r) => !failed.has(r))];
+    }
+
+    // Then each callout still with no place tries to make room: it takes the place of one placed
+    // near it, nearest first, which is then placed again, and the swap stands when both are placed.
+    if (best !== undefined) {
+      const { placed, failed } = best;
+
+      const tipOf = (r: Ready): Point => r.tips[0]!.at;
+
+      for (const f of failed.keys()) {
+        if (!spend(placed.size * 8)) break;
+
+        const near = [...placed.keys()]
+          .map((p) => ({ p, d: Math.hypot(tipOf(p)[0] - tipOf(f)[0], tipOf(p)[1] - tipOf(f)[1]) }))
+          .sort((a, b) => a.d - b.d)
+          .slice(0, EVICT);
+
+        for (const { p } of near) {
+          if (stopped) break;
+
+          const without = [
+            ...labelsLaid,
+            ...[...placed].flatMap(([r, [, l]]) => (r === p ? [] : [l])),
+          ];
+
+          const mine = placeOne(f, without);
+
+          if (!Array.isArray(mine)) continue;
+          const theirs = placeOne(p, [...without, mine[1]]);
+
+          if (!Array.isArray(theirs)) continue;
+          // In the order placed, with the one moved after the one that took its place.
+          const kept = [...placed].filter(([r]) => r !== p);
+          placed.clear();
+
+          for (const [r, found] of [...kept, [f, mine], [p, theirs]] as const) placed.set(r, found);
+          failed.delete(f);
+          break;
+        }
       }
     }
 
-    if (best === undefined || failed.size < best.failed.size) best = { placed, failed };
+    // Then each that found no room with its landing tries a short one, and then none, at a cost,
+    // clear of all placed, at its reach: unless it gave its own landing.
+    if (best !== undefined && !stopped) {
+      const { placed, failed } = best;
 
-    if (failed.size === 0) break;
-    // What found no place goes first, in the order it had.
-    order = [...order.filter((r) => failed.has(r)), ...order.filter((r) => !failed.has(r))];
+      const short = [...failed].flatMap(([r, f]) =>
+        f.code === "no-room" && r.callout.landing === undefined && r.templates[0]!.landing > 0
+          ? [r]
+          : [],
+      );
+
+      if (short.length > 0) {
+        // Each one's short landing and none, measured all at once.
+        const again = measure(short, (m) => {
+          const r = short.find((s) => s === m)!;
+
+          const scaleOf =
+            built.leaderStyles?.find((s) => layerKey(s.name) === layerKey(r.leader.style))?.scale ??
+            1;
+
+          // A sixteenth of an inch on paper, or half the style's landing where that is less.
+          const landed = Math.min(paper(SHORT_LANDING), r.templates[0]!.landing / 2) / scaleOf;
+
+          return [
+            { landing: landed, cost: paper(SHORT_COST) },
+            { landing: 0, cost: paper(NO_LANDING_COST) },
+          ];
+        });
+
+        for (const r of short) {
+          const [fallback] = readied([r], again, () => r.reachInches);
+
+          // Where the fallback cannot be measured, its first reason, no room, stands.
+          if (fallback === undefined) {
+            results[r.index] = undefined;
+            continue;
+          }
+
+          const laid = [...labelsLaid, ...[...placed.values()].map(([, l]) => l)];
+          const found = placeOne(fallback, laid);
+
+          if (!Array.isArray(found)) continue;
+          failed.delete(r);
+          placed.set(fallback, found);
+        }
+      }
+    }
+
+    return best;
+  };
+
+  /** Whether one search's result beats another's: more placed, or as many at less cost. */
+  const beats = (a: Found, b: Found): boolean => {
+    if (a.placed.size !== b.placed.size) return a.placed.size > b.placed.size;
+    const cost = (f: Found) => [...f.placed.values()].reduce((sum, [c]) => sum + c.score, 0);
+
+    return cost(a) < cost(b);
+  };
+
+  /** Whether a result leaves a callout with no room that a longer reach may help. */
+  const roomless = (f: Found): boolean =>
+    [...f.failed.values()].some((failure) => failure.code === "no-room");
+
+  /** The points the callouts' tips touch first, which a label keeps clear of. */
+  const calloutTips = ready.flatMap((r) => (r.to ? [r.tips[0]!.at] : []));
+
+  /** Each label's paths: its own, and those the other labels of the call name. */
+  const paths = labelsReady.flatMap((l) => (l.label.along === undefined ? [] : [l.label.along]));
+
+  /** A label's candidates, cheapest first, made once. */
+  const labelCandidates = new Map<LabelReady, LabelCandidate[]>();
+
+  const candidatesOf = (l: LabelReady): LabelCandidate[] => {
+    const known = labelCandidates.get(l);
+
+    if (known !== undefined) return known;
+    const found: LabelCandidate[] = [];
+    const { label } = l;
+    const within = label.within;
+    // The places tried, shared among its layouts.
+    const most = MOST_LABEL_PLACES / l.layouts.length;
+
+    for (const layout of l.layouts) {
+      const turnedBy = new Map<number, Point[]>();
+
+      const turned = (rotation: number): Point[] => {
+        let out = turnedBy.get(rotation);
+
+        if (out === undefined) {
+          out = layout.corners.map((p) => rotate(p, rotation));
+          turnedBy.set(rotation, out);
+        }
+
+        return out;
+      };
+
+      const add = (middle: Point, rotation: number, score: number) => {
+        const at = rotate(layout.offset, rotation);
+
+        found.push({
+          score: score + layout.cost,
+          lines: layout.lines,
+          middle,
+          rotation,
+          corners: turned(rotation).map((p): Point => [p[0] + middle[0], p[1] + middle[1]]),
+          at: [middle[0] + at[0], middle[1] + at[1]],
+        });
+      };
+
+      if (label.near !== undefined) {
+        const [nx, ny] = label.near;
+        const rotation = label.rotation ?? 0;
+        const radius = within + layout.half;
+        const each = Math.max(paper(LABEL_STEP), (2 * radius) / Math.sqrt(most));
+        const count = Math.ceil(radius / each);
+
+        for (let i = -count; i <= count && spend(2 * count + 1); i++) {
+          for (let j = -count; j <= count; j++) {
+            const middle: Point = [nx + i * each, ny + j * each];
+
+            const corners = turned(rotation).map((p): Point => [
+              p[0] + middle[0],
+              p[1] + middle[1],
+            ]);
+
+            const apart = pointApart(label.near, corners);
+
+            if (apart <= within) add(middle, rotation, apart + Math.hypot(i * each, j * each) / 4);
+          }
+        }
+
+        continue;
+      }
+
+      const path = label.along;
+      const others = paths.filter((p) => p !== path);
+      const turn = label.turn ?? "either";
+      const total = pathLength(path);
+      const turns = turn === "either" ? 2 : 1;
+
+      const each = Math.max(
+        paper(LABEL_STEP),
+        Math.sqrt((total * (2 * within + paper(LABEL_STEP)) * turns) / most),
+      );
+
+      const offsets = Math.floor(within / each);
+
+      // What measuring a place's distance to its path, and to the others, reads.
+      const reads =
+        path.length + (label.nearest === true ? others.reduce((n, p) => n + p.length, 0) : 0);
+
+      let before = 0;
+
+      for (let k = 1; k < path.length; k++) {
+        const [a, b] = [path[k - 1]!, path[k]!];
+        const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+
+        if (!(length > 0)) continue;
+        const u: Point = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+        const n: Point = [-u[1], u[0]];
+        const along = readable((Math.atan2(u[1], u[0]) * 180) / Math.PI);
+
+        // A piece shorter than the spacing is tried at its middle.
+        for (
+          let t = Math.min(each, length) / 2;
+          t < length && spend((2 * offsets + 1) * reads);
+          t += each
+        ) {
+          for (let o = -offsets; o <= offsets; o++) {
+            const middle: Point = [
+              a[0] + u[0] * t + n[0] * o * each,
+              a[1] + u[1] * t + n[1] * o * each,
+            ];
+
+            const own = toPath(middle, path);
+
+            if (own > within) continue;
+
+            // Its middle nearer its own path than any other the call names, as a reader finds it.
+            if (label.nearest === true && others.some((p) => toPath(middle, p) <= own + slack)) {
+              continue;
+            }
+
+            const score = own + Math.abs(before + t - total / 2) / 8;
+
+            if (turn !== "level") add(middle, along, score);
+
+            if (turn !== "along")
+              add(middle, 0, score + (turn === "either" ? paper(LEVEL_COST) : 0));
+          }
+        }
+
+        before += length;
+      }
+    }
+
+    spend(found.length);
+    found.sort((a, b) => a.score - b.score);
+    labelCandidates.set(l, found);
+
+    return found;
+  };
+
+  /** Whether a label's place keeps clear of the file, held once, and the lines of its own path. */
+  const labelFileClear = new WeakMap<LabelCandidate, boolean>();
+  const ownPaths = new Map<LabelReady, OwnPath>();
+
+  /** The first clear place of a label against those laid, or why none is. */
+  const placeLabel = (l: LabelReady, laid: readonly Laid[]): [LabelCandidate, Laid] | Failure => {
+    const own =
+      l.label.onPath === true && l.label.along !== undefined
+        ? (ownPaths.get(l) ?? {
+            path: l.label.along,
+            entities: new Set<number>(),
+            along: new Map(),
+          })
+        : undefined;
+
+    if (own !== undefined) ownPaths.set(l, own);
+
+    for (const c of candidatesOf(l)) {
+      if (!spend(1 + calloutTips.length)) return LIMIT;
+
+      if (calloutTips.some((t) => pointApart(t, c.corners) < gap)) continue;
+      let file = labelFileClear.get(c);
+
+      if (file === undefined) {
+        file = noteClearOfFile(c.corners, own);
+
+        if (halted()) return LIMIT;
+        labelFileClear.set(c, file);
+      }
+
+      if (!file || noteClearOfLaid(c.corners, laid) !== undefined) continue;
+      const box = grown(boxOf(c.corners), gap);
+
+      return [c, { from: c, corners: c.corners, box, path: [], reach: box }];
+    }
+
+    if (halted()) return LIMIT;
+
+    return {
+      code: "no-room",
+      reason: `no place with its box within ${Number(l.label.within.toPrecision(6))} drawing units of its ${l.label.near === undefined ? "path" : "point"} keeps clear${l.label.nearest === true ? " and nearest its own path" : ""}: give it a larger \`within\`, or split or shorten its text`,
+    };
+  };
+
+  /**
+   * The labels placed greedily, those near a point before those along a path, each clear of the file
+   * and of those before it; one that found no place goes first and all are placed again, up to
+   * `ROUNDS` times.
+   */
+  const placeLabels = (): {
+    readonly placed: Map<LabelReady, [LabelCandidate, Laid]>;
+    readonly failed: Map<LabelReady, Failure>;
+  } => {
+    let order = [...labelsReady].sort(
+      (a, b) => (a.label.near === undefined ? 1 : 0) - (b.label.near === undefined ? 1 : 0),
+    );
+
+    let best: ReturnType<typeof placeLabels> | undefined;
+
+    for (let round = 0; round <= ROUNDS && !stopped; round++) {
+      const laid: Laid[] = [];
+      const placed = new Map<LabelReady, [LabelCandidate, Laid]>();
+      const failed = new Map<LabelReady, Failure>();
+
+      for (const l of order) {
+        const found = placeLabel(l, laid);
+
+        if (!Array.isArray(found)) failed.set(l, found);
+        else {
+          placed.set(l, found);
+          laid.push(found[1]);
+        }
+      }
+
+      if (best === undefined || failed.size < best.failed.size) best = { placed, failed };
+
+      if (failed.size === 0) break;
+      order = [...order.filter((l) => failed.has(l)), ...order.filter((l) => !failed.has(l))];
+    }
+
+    return best ?? { placed: new Map(), failed: new Map() };
+  };
+
+  // The labels first, which have the least room, and then the callouts, clear of them.
+  const labelled = placeLabels();
+  const labelsLaid = [...labelled.placed.values()].map(([, l]) => l);
+
+  let best = search(ready);
+
+  // Then each with no room that gave no reach of its own is tried at each longer reach, alone,
+  // against all placed, within what is left of the work. Where the work runs out first, its last
+  // reason stands.
+  if (best !== undefined && !stopped && ready.some(stretches)) {
+    const { placed, failed } = best;
+
+    // An entry deleted, or set again, as it is visited leaves the rest of the walk as it was.
+    for (const [r, failure] of failed) {
+      if (failure.code !== "no-room" || !stretches(r)) continue;
+
+      for (const inches of longer) {
+        const far = lengthened(r, inches);
+        const laid = [...labelsLaid, ...[...placed.values()].map(([, l]) => l)];
+        const found = placeOne(far, laid);
+
+        if (Array.isArray(found)) {
+          failed.delete(r);
+          placed.set(far, found);
+          break;
+        }
+
+        if (found.code !== "work-limit") failed.set(r, found);
+      }
+    }
+
+    // Then, where some are still with no room, all are placed again, each that gave no reach at
+    // each longer reach in turn, each time within a limit of work of its own, as large as the
+    // first's. The result that places more, or as many at less cost, stands, and one the work cut
+    // short does not.
+    for (const inches of longer) {
+      if (stopped || !roomless(best)) break;
+      work = 0;
+      spent.clear();
+      const again = search(ready.map((r) => (stretches(r) ? lengthened(r, inches) : r)));
+
+      if (again !== undefined && !stopped && beats(again, best)) best = again;
+    }
   }
 
-  // Then each callout still with no place tries to make room: it takes the place of one placed
-  // near it, nearest first, which is then placed again, and the swap stands when both are placed.
+  // Whether the search, at the default reach or a longer one, stopped at its limit.
+  const searchStopped = stopped;
+
+  // Then each still with no room, or whose share of the work ran out, is routed on the lattice
+  // around what is in the way, against all placed, within a limit of work of its own.
   if (best !== undefined) {
     const { placed, failed } = best;
 
-    const tipOf = (r: Ready): Point => r.tips[0]!.at;
-
-    for (const f of failed.keys()) {
-      if (!spend(placed.size * 8)) break;
-
-      const near = [...placed.keys()]
-        .map((p) => ({ p, d: Math.hypot(tipOf(p)[0] - tipOf(f)[0], tipOf(p)[1] - tipOf(f)[1]) }))
-        .sort((a, b) => a.d - b.d)
-        .slice(0, EVICT);
-
-      for (const { p } of near) {
-        if (stopped) break;
-
-        const without = [...placed].flatMap(([r, [, l]]) => (r === p ? [] : [l]));
-        const mine = placeOne(f, without);
-
-        if (!Array.isArray(mine)) continue;
-        const theirs = placeOne(p, [...without, mine[1]]);
-
-        if (!Array.isArray(theirs)) continue;
-        // In the order placed, with the one moved after the one that took its place.
-        const kept = [...placed].filter(([r]) => r !== p);
-        placed.clear();
-
-        for (const [r, found] of [...kept, [f, mine], [p, theirs]] as const) placed.set(r, found);
-        failed.delete(f);
-        break;
-      }
-    }
-  }
-
-  // Then each that found no room with its landing tries a short one, and then none, at a cost,
-  // clear of all placed: unless it gave its own landing.
-  if (best !== undefined && !stopped) {
-    const { placed, failed } = best;
-
-    const short = [...failed].flatMap(([r, f]) =>
-      f.code === "no-room" && r.callout.landing === undefined && r.templates[0]!.landing > 0
-        ? [r]
-        : [],
+    const routed = [...failed.entries()].flatMap(([r, f]) =>
+      f.code === "no-room" || (f.code === "work-limit" && f !== LIMIT) ? [r] : [],
     );
 
-    if (short.length > 0) {
-      // Each one's short landing and none, measured all at once.
-      const again = measure(short, (m) => {
-        const r = short.find((s) => s === m)!;
+    if (routed.length > 0) {
+      work = 0;
+      stopped = false;
+      spent.clear();
+    }
 
-        const scaleOf =
-          built.leaderStyles?.find((s) => layerKey(s.name) === layerKey(r.leader.style))?.scale ??
-          1;
+    for (const given of routed) {
+      // At the longest reach the search may give it.
+      const r = stretches(given) && longer.length > 0 ? lengthened(given, longer.at(-1)!) : given;
+      const laid = [...labelsLaid, ...[...placed.values()].map(([, l]) => l)];
 
-        // A sixteenth of an inch on paper, or half the style's landing where that is less.
-        const landed = Math.min(paper(SHORT_LANDING), r.templates[0]!.landing / 2) / scaleOf;
+      const tips = working(r, () =>
+        clearTips(r).filter(
+          (t) =>
+            spend(laid.length) &&
+            laid.every((o) => pointApart(t.at, o.corners) >= gap) &&
+            !endsAt(t.at, laid),
+        ),
+      );
 
-        return [
-          { landing: landed, cost: paper(SHORT_COST) },
-          { landing: 0, cost: paper(NO_LANDING_COST) },
-        ];
-      });
+      const found = tips.length === 0 ? undefined : working(r, () => routeOf(r, tips, laid));
 
-      for (const r of short) {
-        const [fallback] = readied([r], again);
-
-        // Where the fallback cannot be measured, its first reason, no room, stands.
-        if (fallback === undefined) {
-          results[r.index] = undefined;
-          continue;
-        }
-
-        const laid = [...placed.values()].map(([, l]) => l);
-        const found = placeOne(fallback, laid);
-
-        if (!Array.isArray(found)) continue;
-        failed.delete(r);
-        placed.set(fallback, found);
+      if (found !== undefined) {
+        failed.delete(given);
+        placed.set(r, found);
+      } else if (stopped || (spent.get(r) ?? 0) > share) {
+        // The routing ran out first, of all the work or of this callout's share.
+        failed.set(given, limit());
+      } else if (r !== given && tips.length > 0 && failed.get(given)?.code === "no-room") {
+        // Routed at a longer reach than the search's reason names, from a tip it could take.
+        failed.set(given, noRoom(r));
       }
     }
   }
 
-  // Where the search stopped at its limit, what it found no room for may have had some.
-  if (best !== undefined && stopped) {
+  // Where the search or the routing stopped at its limit, what it found no room for may have had some.
+  if (best !== undefined && (searchStopped || stopped)) {
     for (const [r, f] of best.failed) {
       if (f.code === "no-room") {
         best.failed.set(r, {
@@ -1629,7 +3010,7 @@ function place(
   const readyAt = [...kept.keys()];
 
   const leaders = [...kept].map(([r, [c]]) => {
-    const shaft = c.bend === undefined ? [c.tip] : [c.tip, c.bend];
+    const shaft = shaftOf(c);
     const leader = measured(r.leader, c.template.lines, c.at, shaft, c.template.side);
 
     return c.template.setLanding === undefined
@@ -1637,36 +3018,91 @@ function place(
       : { ...leader, landing: c.template.setLanding };
   });
 
+  const labelKept = new Map(labelled.placed);
+  const labelFailed = new Map(labelled.failed);
+  const labelAt = [...labelKept.keys()];
+
+  const paragraphs = [...labelKept].map(([l, [c]]) =>
+    paragraphOf(l.label, c.lines, c.at, c.rotation, MEASURED),
+  );
+
   const drawnEntities = drawn?.entities ?? [];
+  // Each multileader placed, as written and read again.
+  const readBack = new Map<Ready, ReadMultileader>();
+  const additions = [...leaders, ...paragraphs];
 
   const shown =
-    leaders.length === 0 ? undefined : preview([...drawnEntities, ...leaders], definitions);
+    additions.length === 0 ? undefined : preview([...drawnEntities, ...additions], definitions);
 
-  if (leaders.length > 0 && shown === undefined) {
+  if (additions.length > 0 && shown === undefined) {
     for (const r of readyAt) {
       kept.delete(r);
       failed.set(r, {
         code: "bad-input",
-        reason: "an edit cannot write the leaders placed in their styles; lintEdit says why",
+        reason:
+          "the leaders placed cannot be written in their styles over the file as an edit writes them: lintEdit says why in an edit, and lint in a new drawing",
+      });
+    }
+
+    for (const l of labelAt) {
+      labelKept.delete(l);
+      labelFailed.set(l, {
+        code: "bad-input",
+        reason:
+          "the labels placed cannot be written in their styles over the file as an edit writes them: lintEdit says why in an edit, and lint in a new drawing",
       });
     }
   }
 
-  if (shown !== undefined) {
-    const handles = shown.handles.slice(drawnEntities.length);
-    const of = new Map(handles.map((h, k) => [h, readyAt[k]!]));
+  /**
+   * Holds the additions of a preview to the checks, `of` and `labelOf` naming the callout or label
+   * each handle draws, and takes away each the checks warn of, as `lineLeader` reads the lines and
+   * with the linework `own` pairs with each note its own.
+   */
+  const judge = (
+    after: NonNullable<typeof shown>,
+    of: ReadonlyMap<string, Ready>,
+    labelOf: ReadonlyMap<string, LabelReady>,
+    lineLeaders:
+      | { readonly leaderLayers: readonly string[]; readonly lineLeader: ReadonlySet<string> }
+      | undefined,
+    own?: ReadonlyMap<string, string>,
+  ): void => {
+    const handles = after.handles.slice(drawnEntities.length);
 
-    const warnings = inspectReadText(shown.read, {
-      handles: new Set(handles),
-      drawn: new Set(handles),
-      scale,
-      ...inspected,
-    });
+    // What the file and the drawing hold has the handle the search read it by, or the drawing's
+    // own, by its place, in this read.
+    const handleNow = new Map(sheetHandles.map((h, k) => [h, after.handles[k]!]));
+
+    /** For each label on its own path, the handles of the lines along it. */
+    const exempt = new Map(
+      [...ownPaths].map(([l, { entities }]) => [
+        l,
+        new Set(
+          [...entities].map((entity) => {
+            const h = frame.handleOf(undefined, { entity }) ?? "";
+
+            return handleNow.get(h) ?? h;
+          }),
+        ),
+      ]),
+    );
+
+    const warnings = inspectReadTextWith(
+      after.read,
+      { handles: new Set(handles), drawn: new Set(handles), scale, ...inspected },
+      lineLeaders,
+      own,
+    );
 
     for (const w of warnings) {
       if (w.rule === "text-check-capped") {
         for (const r of readyAt) {
           if (kept.delete(r)) failed.set(r, { code: "work-limit", reason: w.message });
+        }
+
+        for (const l of labelAt) {
+          if (labelKept.delete(l)) labelFailed.set(l, { code: "work-limit", reason: w.message });
         }
       }
 
@@ -1676,14 +3112,153 @@ function place(
         if (r !== undefined && kept.delete(r)) {
           failed.set(r, { code: "warned", reason: `placed, but ${w.message}` });
         }
+
+        const l = handle === undefined ? undefined : labelOf.get(handle);
+
+        // A label on its own path may come near the lines along it: the search held the rest.
+        if (
+          l === undefined ||
+          (w.rule === "text-over-linework" && exempt.get(l)?.has(w.otherHandle ?? "") === true)
+        ) {
+          continue;
+        }
+
+        if (labelKept.delete(l)) {
+          labelFailed.set(l, { code: "warned", reason: `placed, but ${w.message}` });
+        }
       }
     }
+  };
+
+  if (shown !== undefined) {
+    const handles = shown.handles.slice(drawnEntities.length);
+    const of = new Map(handles.slice(0, leaders.length).map((h, k) => [h, readyAt[k]!]));
+
+    for (const e of shown.read.model.entities ?? []) {
+      const r = e.handle === undefined ? undefined : of.get(e.handle);
+
+      if (r !== undefined && e.kind === "multileader") readBack.set(r, e);
+    }
+
+    judge(
+      shown,
+      of,
+      new Map(handles.slice(leaders.length).map((h, k) => [h, labelAt[k]!])),
+      lines && { ...lines, lineLeader: new Set(shown.handles.slice(0, drawnEntities.length)) },
+    );
+  }
+
+  // Drawn as lines, each note is a paragraph and each leader a polyline, which the checks read as
+  // a leader where exactly two ends meet: they are held to the checks so too, the polylines as
+  // leaders, beside the lines the drawing drew on `leaderLayers`.
+  if (options.asLines === true && shown !== undefined && kept.size + labelKept.size > 0) {
+    const callouts = [...kept.keys()].filter((r) => readBack.has(r));
+    const labels = [...labelKept.keys()];
+
+    const drawnAsLines = callouts.flatMap((r): Entity[] => {
+      const [, laid] = kept.get(r)!;
+      const note = noteOf(readBack.get(r)!, laid.corners, styleOut);
+
+      return [
+        {
+          kind: "paragraph",
+          layer: MEASURED,
+          at: note.at,
+          value: note.value,
+          height: note.height,
+          rotation: 0,
+          align: note.align,
+          ...(note.width !== undefined && { width: note.width }),
+          ...(note.style !== undefined && { style: note.style }),
+        },
+        { kind: "polyline", layer: MEASURED, points: pathOf(laid.path), closed: false },
+      ];
+    });
+
+    const labelled = labels.map((l) => {
+      const [c] = labelKept.get(l)!;
+
+      return paragraphOf(l.label, c.lines, c.at, c.rotation, MEASURED);
+    });
+
+    const after = preview([...drawnEntities, ...drawnAsLines, ...labelled], definitions);
+
+    if (after === undefined) {
+      // Unchecked as drawn, neither the callouts nor the labels are placed.
+      const unwritten: Failure = {
+        code: "bad-input",
+        reason:
+          "the notes, leaders and labels placed cannot be written as lines over the file as an edit writes them: lintEdit says why in an edit, and lint in a new drawing",
+      };
+
+      for (const r of callouts) {
+        kept.delete(r);
+        failed.set(r, unwritten);
+      }
+
+      for (const l of labels) {
+        labelKept.delete(l);
+        labelFailed.set(l, unwritten);
+      }
+    } else {
+      const handles = after.handles.slice(drawnEntities.length);
+      const paths = handles.slice(0, drawnAsLines.length).filter((_, k) => k % 2 === 1);
+      // A note's own leader is no linework to it: its landing ends at the note.
+      const own = new Map(paths.map((path, k) => [handles[2 * k]!, path]));
+
+      judge(
+        after,
+        new Map(handles.slice(0, drawnAsLines.length).map((h, k) => [h, callouts[k >> 1]!])),
+        new Map(handles.slice(drawnAsLines.length).map((h, k) => [h, labels[k]!])),
+        {
+          leaderLayers: [...leaderLayersIn(leaderLayers ?? []), MEASURED],
+          lineLeader: new Set([...after.handles.slice(0, drawnEntities.length), ...paths]),
+        },
+        own,
+      );
+    }
+  }
+
+  for (const [l, [c]] of labelKept) {
+    const [x0, y0, x1, y1] = boxOf(c.corners);
+
+    results[l.index] = {
+      id: l.label.id,
+      kind: "label",
+      placed: true,
+      text: c.lines,
+      note: {
+        value: c.lines.join("\\P"),
+        at: c.at,
+        align: "center",
+        valign: "middle",
+        height: l.label.textHeight,
+        ...(l.label.textStyle !== undefined && { style: l.label.textStyle }),
+        ...(c.rotation !== 0 && { rotation: c.rotation }),
+        box: [x0, y0, x1, y1],
+      },
+      corners: c.corners,
+    };
+  }
+
+  for (const [l, failure] of labelFailed) {
+    if (results[l.index] === undefined) unplaced(l.index, l.label.id, failure);
+  }
+
+  for (const l of labelsReady) {
+    if (results[l.index] === undefined) unplaced(l.index, l.label.id, LIMIT);
   }
 
   // A fallback stands for the callout it was made from.
   for (const [r, placed] of kept) {
     const { callout } = r;
-    const [c] = placed;
+    const [c, laid] = placed;
+    const back = readBack.get(r);
+
+    if (back === undefined) {
+      failed.set(r, { code: "bad-input", reason: "its multileader was not read again as written" });
+      continue;
+    }
 
     results[r.index] = {
       id: callout.id,
@@ -1693,10 +3268,13 @@ function place(
         ...givenOf(callout),
         ...(c.template.setLanding !== undefined && { landing: c.template.setLanding }),
         at: c.at,
-        to: c.bend === undefined ? c.tip : [[c.tip, c.bend]],
+        to: shaftOf(c).length === 1 ? c.tip : [shaftOf(c)],
         side: c.template.side,
       },
       lengthInches: c.length / paper(1),
+      note: noteOf(back, laid.corners, styleOut),
+      path: pathOf(laid.path),
+      ...(r.reachInches !== (callout.reachInches ?? REACH) && { reachInches: r.reachInches }),
     };
   }
 
@@ -1709,8 +3287,563 @@ function place(
   return done();
 }
 
+/**
+ * Why a new drawing cannot draw a label in its text style: one the drawing does not define, which
+ * `toDXF` refuses, though the file drawn over may hold it.
+ */
+function styleProblem(style: string | undefined, drawn: Drawing | undefined): string | undefined {
+  if (style === undefined || !isString(style) || layerKey(style) === layerKey("Standard")) {
+    return undefined;
+  }
+
+  return (drawn?.textStyles ?? []).some((t) => layerKey(t.name) === layerKey(style))
+    ? undefined
+    : `its text style ${JSON.stringify(style)} is not one the drawing defines, and a new drawing draws no text in a style of the file it is drawn over: define it with d.textStyle()`;
+}
+
+/** A new drawing's definitions as the previews write them, with what they do to its names. */
+interface Restyled {
+  /** The definitions, with no entities, each style the file names too under a name of its own. */
+  readonly drawing: Drawing;
+  /** An entity with the styles it names as the previews write them. */
+  readonly restyle: (e: Entity) => Entity;
+  /** The drawing's name of a text style read from a preview. */
+  readonly styleOut: (name: string) => string;
+}
+
+/**
+ * A new drawing's definitions `d` as the previews write them over the file of `tables`: each style
+ * of a name the file holds too is the drawing's own, which an edit of the file would not write, so
+ * the previews write it under a name of its own, which no reader sees. So is its `Standard` text
+ * style, txt.shx at its own width, which the file's `Standard` may not be.
+ */
+function restyledFor(
+  d: Drawing,
+  tables: FileTables,
+  read: DrawingRead,
+  layerAliases: ReadonlyMap<string, string>,
+): Restyled {
+  /**
+   * Each style of `own` that the file names too, and each of `also`, under a name neither holds.
+   * The file's names are those of `file` and of `raw`, its table as read, which holds the styles
+   * `file` leaves out, such as a text style of shapes.
+   */
+  const renamed = <T extends { readonly name: string }>(
+    file: readonly T[],
+    raw: readonly { readonly name: string }[],
+    own: readonly T[] | undefined,
+    base: string,
+    also: readonly T[] = [],
+  ): Map<string, T> => {
+    const into = new Map<string, T>();
+    const names = [...file, ...raw].map((t) => t.name);
+    const held = new Set(names.map(layerKey));
+    // AUDIT's duplicates too: a name it takes for one of these is refused beside it.
+    const taken = new Set([...names, ...(own ?? []).map((t) => t.name)].map(layerAuditKey));
+    let k = 0;
+
+    const name = (): string => {
+      for (; ; k++) {
+        const next = k === 0 ? base : `${base}-${k}`;
+
+        if (!taken.has(layerAuditKey(next))) {
+          k++;
+
+          return next;
+        }
+      }
+    };
+
+    for (const style of also) into.set(layerKey(style.name), { ...style, name: name() });
+
+    for (const style of own ?? []) {
+      if (held.has(layerKey(style.name))) {
+        into.set(layerKey(style.name), { ...style, name: name() });
+      }
+    }
+
+    return into;
+  };
+
+  const restyled = renamed(tables.textStyles, read.textStyles, d.textStyles, "TSDRAFT-STYLE", [
+    { name: STANDARD_TEXT_STYLE, font: STANDARD_FONT },
+  ]);
+
+  const releadered = renamed(
+    tables.leaderStyles,
+    read.leaderStyles ?? [],
+    d.leaderStyles,
+    "TSDRAFT-LEADER",
+  );
+
+  const redimensioned = renamed(
+    tables.dimensionStyles,
+    read.dimensionStyles,
+    d.dimensionStyles,
+    "TSDRAFT-DIMENSION",
+  );
+
+  const retabled = renamed(tables.tableStyles, read.tableStyles, d.tableStyles, "TSDRAFT-TABLE");
+  const reblocked = renamed(tables.blocks, read.blocks, d.blocks, "TSDRAFT-BLOCK");
+
+  /** The name a text style is written under; missing, `Standard`'s. */
+  const styleIn = (name: string | undefined): string => {
+    const named = name ?? STANDARD_TEXT_STYLE;
+
+    return restyled.get(layerKey(named))?.name ?? named;
+  };
+
+  /** A style that names a text style, with that one as written. */
+  const textStyleIn = <S extends { readonly textStyle?: string }>(s: S): S => ({
+    ...s,
+    textStyle: styleIn(s.textStyle),
+  });
+
+  /** A table style with its cells' text styles as written. */
+  const tableStyleIn = (s: TableStyle): TableStyle => {
+    const cell = (c: TableCellStyle): TableCellStyle =>
+      c.textStyle === undefined ? c : textStyleIn(c);
+
+    return {
+      ...textStyleIn(s),
+      ...(s.title !== undefined && { title: cell(s.title) }),
+      ...(s.header !== undefined && { header: cell(s.header) }),
+      ...(s.data !== undefined && { data: cell(s.data) }),
+    };
+  };
+
+  /** The name of a style of `renamed`'s table as written. */
+  const nameIn = (renamed: ReadonlyMap<string, { readonly name: string }>, name: string) =>
+    renamed.get(layerKey(name))?.name ?? name;
+
+  /** An entity with the styles, block and layer it names as written. */
+  const restyle = (e: Entity): Entity => {
+    const named = restyleOnly(e);
+
+    return { ...named, layer: layerIn(named.layer) };
+  };
+
+  /** The name a layer is written under: in a block, layer 0 keeps its name, its insert's layer. */
+  const layerIn = (name: string, inBlock = false): string =>
+    inBlock && layerKey(name) === layerKey("0") ? name : (layerAliases.get(layerKey(name)) ?? name);
+
+  /** An entity of a block, as `restyle` gives one of model space. */
+  const restyleInBlock = (e: Entity): Entity => {
+    const named = restyleOnly(e);
+
+    return { ...named, layer: layerIn(named.layer, true) };
+  };
+
+  const restyleOnly = (e: Entity): Entity => {
+    if (e.kind === "text" || e.kind === "paragraph") return { ...e, style: styleIn(e.style) };
+
+    if (e.kind === "leader") {
+      return {
+        ...e,
+        style: nameIn(releadered, e.style),
+        ...(e.textStyle !== undefined && { textStyle: styleIn(e.textStyle) }),
+        ...(e.block !== undefined && { block: nameIn(reblocked, e.block) }),
+      };
+    }
+
+    if (e.kind === "table") return { ...e, style: nameIn(retabled, e.style) };
+
+    if (e.kind === "insert") return { ...e, block: nameIn(reblocked, e.block) };
+
+    return isDimension(e) ? { ...e, style: nameIn(redimensioned, e.style) } : e;
+  };
+
+  /** A block with the styles its entities and attribute definitions name, as written. */
+  const reblock = (b: Block): Block => ({
+    ...b,
+    name: nameIn(reblocked, b.name),
+    entities: b.entities.map(restyleInBlock),
+    ...(b.attributes !== undefined && {
+      attributes: b.attributes.map((a) => ({
+        ...a,
+        style: styleIn(a.style),
+        layer: layerIn(a.layer, true),
+      })),
+    }),
+  });
+
+  const original = new Map(
+    [...(d.textStyles ?? []), { name: STANDARD_TEXT_STYLE }].flatMap((t) => {
+      const alias = restyled.get(layerKey(t.name));
+
+      return alias === undefined ? [] : [[layerKey(alias.name), t.name] as const];
+    }),
+  );
+
+  return {
+    drawing: {
+      ...d,
+      textStyles: [...(d.textStyles ?? []), ...restyled.values()],
+      leaderStyles: [...(d.leaderStyles ?? []), ...releadered.values()].map((s) => ({
+        ...textStyleIn(s),
+        ...(s.block !== undefined && { block: nameIn(reblocked, s.block) }),
+      })),
+      layers: [
+        ...d.layers,
+        ...d.layers.flatMap((l) => {
+          const alias = layerAliases.get(layerKey(l.name));
+
+          return alias === undefined ? [] : [{ ...l, name: alias }];
+        }),
+      ],
+      dimensionStyles: [...(d.dimensionStyles ?? []), ...redimensioned.values()].map(textStyleIn),
+      tableStyles: [...(d.tableStyles ?? []), ...retabled.values()].map(tableStyleIn),
+      ...(d.blocks !== undefined && { blocks: d.blocks.map(reblock) }),
+      entities: [],
+    },
+    restyle,
+    styleOut: (name) => original.get(layerKey(name)) ?? name,
+  };
+}
+
+/**
+ * The name each layer of a new drawing `d` that the file holds too is written under in the
+ * previews, by its `layerKey`: one neither holds, so the layer keeps the drawing's own state, where
+ * an edit of the file would draw on the file's. `Defpoints` keeps its name, and so does layer 0
+ * inside a block, where it is its insert's layer.
+ */
+function layerAliasesFor(d: Drawing, tables: FileTables, read: DrawingRead): Map<string, string> {
+  const aliases = new Map<string, string>();
+  const names = [...tables.layers, ...read.layers].map((l) => l.name);
+  const held = new Set(names.map(layerKey));
+  const kept = new Set([layerKey("Defpoints")]);
+  const taken = new Set([...names, ...d.layers.map((l) => l.name)].map(layerAuditKey));
+  let k = 0;
+
+  for (const layer of d.layers) {
+    const key = layerKey(layer.name);
+
+    if (!held.has(key) || kept.has(key) || aliases.has(key)) continue;
+
+    for (; ; k++) {
+      const next = k === 0 ? "TSDRAFT-LAYER" : `TSDRAFT-LAYER-${k}`;
+
+      if (!taken.has(layerAuditKey(next))) {
+        aliases.set(key, next);
+        k++;
+        break;
+      }
+    }
+  }
+
+  return aliases;
+}
+
+/** A point as the writers write it, as a key. */
+function writtenKey(p: Point): string {
+  return `${written(p[0])},${written(p[1])}`;
+}
+
+/** Whether two points are one as the writers write them. */
+function sameWritten(a: Point, b: Point): boolean {
+  return written(a[0]) === written(b[0]) && written(a[1]) === written(b[1]);
+}
+
+/** Whether an entry of the list is a label: one with `kind: "label"`. */
+function isLabel(c: Placeable): c is Label {
+  return isRecord(c) && c["kind"] === "label";
+}
+
+/**
+ * What is wrong with a label's fields, or undefined. A point lies within `MOST_STEPS` steps of the
+ * origin, so each step is exact.
+ */
+function labelProblem(l: Label, step: number, mostWithin: number): string | undefined {
+  const text: unknown = l.text;
+  const lines = isString(text) ? [text] : text;
+
+  if (!everyString(lines) || lines.every((line) => line.trim() === "")) {
+    return "its text is a line, or a list of lines, each a string, with a character to draw";
+  }
+
+  if (lines.some((line) => /[\\{}\n]/.test(line))) {
+    return "its text holds no backslash, brace or line feed, which a paragraph text reads as codes: give its lines as a list";
+  }
+
+  const height: unknown = l.textHeight;
+
+  if (!(isNumber(height) && Number.isFinite(height) && height > 0)) {
+    return "`textHeight` is a height in drawing units, more than 0";
+  }
+
+  const style: unknown = l.textStyle;
+
+  if (style !== undefined && !isString(style)) return "`textStyle` is a text style's name";
+  const layer: unknown = l.layer;
+
+  if (layer !== undefined && !isString(layer)) return "`layer` is a layer's name";
+  const within: unknown = l.within;
+
+  if (!(isNumber(within) && within >= 0 && within <= mostWithin)) {
+    return `\`within\` is a distance in drawing units, from 0 to ${Number(mostWithin.toPrecision(6))}, ${MOST_LABEL_WITHIN} in on paper`;
+  }
+
+  const near: unknown = l.near;
+  const along: unknown = l.along;
+
+  if ((near === undefined) === (along === undefined))
+    return "it gives `near` or `along`, one of them";
+
+  const points = near === undefined ? along : [near];
+
+  if (
+    !Array.isArray(points) ||
+    points.length > MOST_ALONG ||
+    (near === undefined && points.length < 2)
+  ) {
+    return `\`along\` is a list of 2 to ${MOST_ALONG} points`;
+  }
+
+  for (const p of points) {
+    if (!isFinitePoint(p)) {
+      return "`near` is a point, and `along` a list of points, each [x, y] of finite numbers";
+    }
+
+    if (Math.abs(p[0]) / step >= MOST_STEPS || Math.abs(p[1]) / step >= MOST_STEPS) {
+      return `a point lies more than ${MOST_STEPS} steps of 1/64 in on paper from the origin, where the search's steps are not exact`;
+    }
+  }
+
+  if (near === undefined && pathLength(points) === 0) {
+    return "`along` has a length";
+  }
+
+  const rotation: unknown = l.rotation;
+
+  if (rotation !== undefined && !(isNumber(rotation) && Number.isFinite(rotation))) {
+    return "`rotation` is in degrees";
+  }
+
+  const turn: unknown = l.turn;
+
+  if (turn !== undefined && turn !== "level" && turn !== "along" && turn !== "either") {
+    return '`turn` is "level", "along" or "either"';
+  }
+
+  for (const [name, flag] of [
+    ["nearest", l.nearest],
+    ["onPath", l.onPath],
+  ] as const) {
+    const value: unknown = flag;
+
+    if (value !== undefined && value !== true && value !== false)
+      return `\`${name}\` is true or false`;
+  }
+
+  if (
+    near !== undefined &&
+    (turn !== undefined || l.nearest !== undefined || l.onPath !== undefined)
+  ) {
+    return "`turn`, `nearest` and `onPath` are given with `along`, not `near`";
+  }
+
+  if (along !== undefined && rotation !== undefined)
+    return "`rotation` is given with `near`, not `along`";
+  const most: unknown = l.maxLines;
+
+  if (most !== undefined && !(isNumber(most) && Number.isInteger(most) && most >= 1 && most <= 4)) {
+    return "`maxLines` is a whole number from 1 to 4";
+  }
+
+  return undefined;
+}
+
+/** A label's paragraph, centred on `at`, on a layer. */
+function paragraphOf(
+  l: Label,
+  lines: readonly string[],
+  at: Point,
+  rotation: number,
+  layer: string,
+): Paragraph {
+  return {
+    kind: "paragraph",
+    layer,
+    at,
+    height: l.textHeight,
+    value: lines.join("\\P"),
+    rotation,
+    align: "center",
+    valign: "middle",
+    ...(l.textStyle !== undefined && { style: l.textStyle }),
+  };
+}
+
+/** A point turned about the origin, by degrees counterclockwise. */
+function rotate(p: Point, degrees: number): Point {
+  if (degrees === 0) return [p[0], p[1]];
+  const a = (degrees * Math.PI) / 180;
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+
+  return [p[0] * c - p[1] * s, p[0] * s + p[1] * c];
+}
+
+/** A turn, in degrees, that reads left to right or upward: from more than -90 to 90. */
+function readable(degrees: number): number {
+  let d = degrees;
+
+  while (d > 90) d -= 180;
+
+  while (d <= -90) d += 180;
+
+  return d === 0 ? 0 : d;
+}
+
+/** A path's length. */
+function pathLength(path: readonly Point[]): number {
+  let total = 0;
+
+  for (let k = 1; k < path.length; k++) {
+    total += Math.hypot(path[k]![0] - path[k - 1]![0], path[k]![1] - path[k - 1]![1]);
+  }
+
+  return total;
+}
+
+/** The distance from a point to a path. */
+function toPath(p: Point, path: readonly Point[]): number {
+  if (path.length === 1) return Math.hypot(p[0] - path[0]![0], p[1] - path[0]![1]);
+  let least = Infinity;
+
+  for (let k = 1; k < path.length; k++)
+    least = Math.min(least, toSegment(p, path[k - 1]!, path[k]!));
+
+  return least;
+}
+
+/** Whether a straight piece lies along a path: its ends and middle within `tolerance` of it. */
+function alongPath(piece: readonly Point[], path: readonly Point[], tolerance: number): boolean {
+  const [a, b] = [piece[0]!, piece[1]!];
+  const middle: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+
+  return [a, b, middle].every((p) => toPath(p, path) <= tolerance);
+}
+
+/** How long a part of the segment from `a` to `b` lies inside a convex polygon. */
+function insideLength(polygon: readonly Point[], a: Point, b: Point): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  let area = 0;
+
+  for (let i = 0; i < polygon.length; i++) {
+    const [p, q] = [polygon[i]!, polygon[(i + 1) % polygon.length]!];
+    area += p[0] * q[1] - q[0] * p[1];
+  }
+
+  const sign = area >= 0 ? 1 : -1;
+  let [t0, t1] = [0, 1];
+
+  for (let i = 0; i < polygon.length; i++) {
+    const [p, q] = [polygon[i]!, polygon[(i + 1) % polygon.length]!];
+    // Inside lies to the left of each side, for a polygon counterclockwise.
+    const nx = -(q[1] - p[1]) * sign;
+    const ny = (q[0] - p[0]) * sign;
+    const at = nx * (a[0] - p[0]) + ny * (a[1] - p[1]);
+    const toward = nx * dx + ny * dy;
+
+    if (toward === 0) {
+      if (at < 0) return 0;
+      continue;
+    }
+
+    const t = -at / toward;
+
+    if (toward > 0) t0 = Math.max(t0, t);
+    else t1 = Math.min(t1, t);
+
+    if (t0 >= t1) return 0;
+  }
+
+  return (t1 - t0) * Math.hypot(dx, dy);
+}
+
+/** A box's four corners. */
+function boxCorners(box: Box): Point[] {
+  return [
+    [box[0], box[1]],
+    [box[2], box[1]],
+    [box[2], box[3]],
+    [box[0], box[3]],
+  ];
+}
+
+/** A queue of entries by cost, the least first; of a tie, the first pushed. */
+class Queue<T> {
+  readonly #costs: number[] = [];
+  readonly #orders: number[] = [];
+  readonly #items: T[] = [];
+  #pushed = 0;
+
+  get size(): number {
+    return this.#items.length;
+  }
+
+  push(cost: number, item: T): void {
+    this.#costs.push(cost);
+    this.#orders.push(this.#pushed++);
+    this.#items.push(item);
+    let k = this.#items.length - 1;
+
+    while (k > 0) {
+      const up = (k - 1) >> 1;
+
+      if (!this.#before(k, up)) break;
+      this.#swap(k, up);
+      k = up;
+    }
+  }
+
+  pop(): [number, T] | undefined {
+    if (this.#items.length === 0) return undefined;
+    const top: [number, T] = [this.#costs[0]!, this.#items[0]!];
+    const last = this.#items.length - 1;
+    this.#swap(0, last);
+    this.#costs.pop();
+    this.#orders.pop();
+    this.#items.pop();
+    let k = 0;
+
+    for (;;) {
+      const [l, r] = [2 * k + 1, 2 * k + 2];
+      let least = k;
+
+      if (l < this.#items.length && this.#before(l, least)) least = l;
+
+      if (r < this.#items.length && this.#before(r, least)) least = r;
+
+      if (least === k) break;
+      this.#swap(k, least);
+      k = least;
+    }
+
+    return top;
+  }
+
+  #before(a: number, b: number): boolean {
+    const [ca, cb] = [this.#costs[a]!, this.#costs[b]!];
+
+    return ca < cb || (ca === cb && this.#orders[a]! < this.#orders[b]!);
+  }
+
+  #swap(a: number, b: number): void {
+    [this.#costs[a], this.#costs[b]] = [this.#costs[b]!, this.#costs[a]!];
+    [this.#orders[a], this.#orders[b]] = [this.#orders[b]!, this.#orders[a]!];
+    [this.#items[a], this.#items[b]] = [this.#items[b]!, this.#items[a]!];
+  }
+}
+
+/** A candidate's shaft: its tip, then each bend. */
+function shaftOf(c: Candidate): Point[] {
+  return [c.tip, ...(c.route ?? (c.bend === undefined ? [] : [c.bend]))];
+}
+
 /** A callout's lines, as given. */
-function linesOf(c: Callout): readonly string[] {
+function linesOf(c: Pick<Callout, "text">): readonly string[] {
   return isString(c.text) ? [c.text] : [...c.text];
 }
 
@@ -1734,7 +3867,7 @@ function givenOf(c: Callout) {
  * `maxLines` lets break, broken between words into two lines and on up to `maxLines`, each line
  * about as long as the rest.
  */
-function layoutsOf(c: Callout): (readonly string[])[] {
+function layoutsOf(c: Pick<Callout, "text" | "maxLines">): (readonly string[])[] {
   const given = linesOf(c);
   const most = c.maxLines ?? 1;
 
@@ -1766,7 +3899,7 @@ function layoutsOf(c: Callout): (readonly string[])[] {
  * What is wrong with the shape of a callout's own fields, or undefined; `d.leader`'s own checks
  * judge the rest. A point lies within `MOST_STEPS` steps of the origin, so each step is exact.
  */
-function calloutProblem(c: Callout, step: number): string | undefined {
+function calloutProblem(c: Callout, step: number, mostWithin: number): string | undefined {
   const text: unknown = c.text;
 
   if (!isString(text) && !everyString(text)) {
@@ -1793,6 +3926,14 @@ function calloutProblem(c: Callout, step: number): string | undefined {
     if (Math.abs(p[0]) / step >= MOST_STEPS || Math.abs(p[1]) / step >= MOST_STEPS) {
       return `a point lies more than ${MOST_STEPS} steps of 1/8 in on paper from the origin, where the search's steps are not exact`;
     }
+  }
+
+  const within: unknown = c.within;
+
+  if (within !== undefined && to === undefined) return "`within` is given with `to`, not `along`";
+
+  if (within !== undefined && !(isNumber(within) && within >= 0 && within <= mostWithin)) {
+    return `\`within\` is a distance in drawing units, from 0 to ${Number(mostWithin.toPrecision(6))}, ${MOST_WITHIN} in on paper`;
   }
 
   const reach: unknown = c.reachInches;
@@ -1846,7 +3987,28 @@ function tipsOf(
   step: number,
   most: number,
 ): { readonly at: Point; readonly cost: number }[] {
-  if (c.to !== undefined) return [{ at: [c.to[0], c.to[1]], cost: 0 }];
+  if (c.to !== undefined) {
+    const [x, y] = c.to;
+    const within = c.within ?? 0;
+    const tips: { at: Point; cost: number }[] = [{ at: [x, y], cost: 0 }];
+
+    if (within > 0) {
+      for (const [ring, share] of RINGS.entries()) {
+        for (let k = 0; k < RING_TIPS; k++) {
+          // Each ring turned half a step from the last, so the tips do not line up.
+          const angle = ((k + ring / 2) * 2 * Math.PI) / RING_TIPS;
+          const r = within * share;
+          tips.push({
+            at: [x + Math.cos(angle) * r, y + Math.sin(angle) * r],
+            cost: OFFSET_COST * r,
+          });
+        }
+      }
+    }
+
+    return tips;
+  }
+
   const points = c.along;
 
   if (points.length === 1) return [{ at: [points[0]![0], points[0]![1]], cost: 0 }];

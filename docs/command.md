@@ -45,7 +45,7 @@ default and at most 2147483647 ms; a build that runs longer fails.
 
 ## Commands
 
-`tsdraft render <file> [--out <dir>] [--width <px>] [--draw-no-plot] [--pdf] [--drawing-json] [--dxf <path>] [--brief] [--check]` builds once, runs `lint`,
+`tsdraft render <file> [--out <dir>] [--width <px>] [--draw-no-plot] [--pdf] [--drawing-json] [--dxf <path>] [--brief] [--check] [--ratio <n>] [--over <file.dxf> [--over-skip <layers>]] [--leader-layers <layers>]` builds once, runs `lint`,
 with the file's export `standard` when it has one,
 `inspectText` and, for a file that exports `intent`, `checkIntent`, writes `<name>.svg` and a `<name>.png` 1600 px wide to `out/` beside the
 file, and prints one JSON object. With `--view`, it writes one rectangle of the drawing and
@@ -620,6 +620,33 @@ than 1/64 in; and it warns of a text the edit adds or moves near linework, `text
 the file's lines, polylines, arcs, circles, splines, ellipses and dimensions' lines, the symbols
 its inserts draw, and what the edit drew itself, a mask hiding nothing. Without `ratio` it gives
 no `text-over-linework`.
+
+A drawing file has no source to give a scale or the file it is drawn over, so `render` takes them
+as flags, which change nothing else and never the exit code:
+
+```sh
+tsdraft render plan.ts --ratio 480 --over inputs/survey.dxf --over-skip TOPO-1FT,TOPO-5FT \
+  --leader-layers C-SSWR-LEAD
+```
+
+`--ratio` is the scale model space plots at, as `fromPaper` takes it, 480 for 1" = 40', in the
+drawing's units: model space's text keeps 1/32 in on paper clear, as `inspectText` holds it with a
+`scale`. `--over` is a DXF the drawing is drawn over and does not include, such as a survey: the
+drawing's texts and leaders warn where they come near its texts and leaders, and with `--ratio`
+its linework and symbols too, `text-over-linework`, as an edit's do near the file it edits, and its
+own never warn of each other. A warning about it has `overHandle`, the handle of its entity, in
+place of `other`, and one of the drawing's leaders near its text is the leader's, the line that
+starts the leader. `--over-skip` names layers of it to leave out whole, comma-separated, such as
+contours a plan lies over. `--leader-layers` names layers of the drawing whose lines and open
+polylines of up to 64 points with no bulge are leaders: each chain of them joined end to end,
+where exactly two ends meet, is one,
+whose note is the text or paragraph nearest one of its ends within that text's height. Such a
+leader warns where it comes near any other text, `text-crossed-by-leader`, or crosses another
+leader. A file `--over` names that cannot be read, or a ratio `inspectText` refuses, gives one
+`text-check-capped` warning that says why, and no text warnings. A drawing that imports a copy of
+tsdraft that does not read `--over` or `--leader-layers` gets one such warning for each. For an
+edit file, a DXF or a DWG
+they do nothing: an edit file gives `ratio` in its source.
 
 Then come the warnings of `inspectDimensions`, about what a dimension measures: a rule of
 `dimension-off-geometry`, `dimension-check-capped` or `dimension-not-judged`, which

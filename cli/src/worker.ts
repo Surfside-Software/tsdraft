@@ -92,6 +92,20 @@ export interface BuildRequest {
   readonly width?: number;
   /** Gives the call that drew each entity and viewport, in `calls`, as `tsdraft dev` asks. */
   readonly calls?: boolean;
+  /** What the text warnings of a drawing file are held to beside the drawing itself. */
+  readonly textCheck?: TextCheck;
+}
+
+/**
+ * For a drawing file, what `render`'s `--ratio`, `--over`, `--over-skip` and `--leader-layers`
+ * give `inspectText`: the scale model space plots at, a DXF it is drawn over, by its absolute
+ * path, that file's layers to leave out, and the drawing's layers whose lines are leaders.
+ */
+export interface TextCheck {
+  readonly ratio?: number;
+  readonly over?: string;
+  readonly overSkip?: readonly string[];
+  readonly leaderLayers?: readonly string[];
 }
 
 /**
@@ -387,6 +401,14 @@ type OlderShxFiles = { [K in typeof OLDER_SHX.option]?: Readonly<Record<string, 
 /** The key of a shape file in a copy of tsdraft from before the SHX names. */
 type OlderShxKey = { readonly [K in typeof OLDER_SHX.key]?: (file: string) => string };
 
+interface TextOptions {
+  drawNoPlot?: boolean;
+  xrefs?: GivenXrefs;
+  scale?: PaperScale;
+  over?: { read: DrawingRead; skipLayers?: readonly string[] };
+  leaderLayers?: readonly string[];
+}
+
 interface LintOptions extends ShxFiles {
   standard?: unknown;
   xrefs?: GivenXrefs;
@@ -429,10 +451,7 @@ interface Library extends OlderShxKey {
   /** A raster file's pixels. A copy of tsdraft from before images has none. */
   readonly rasterSize?: (bytes: Uint8Array) => [number, number] | undefined;
   /** What is wrong with the text as it plots. A copy of tsdraft from before it has none. */
-  readonly inspectText?: (
-    drawing: Drawing,
-    options?: { drawNoPlot?: boolean; xrefs?: GivenXrefs },
-  ) => TextWarning[];
+  readonly inspectText?: (drawing: Drawing, options?: TextOptions) => TextWarning[];
   /** What the dimensions measure. A copy of tsdraft from before it has none. */
   readonly inspectDimensions?: (
     drawing: Drawing,
@@ -1636,7 +1655,7 @@ async function buildRead({
 }
 
 async function buildCode(request: BuildRequest): Promise<WorkerResult> {
-  const { file, root, drawNoPlot, view, drawingJson, dxf, width, calls } = request;
+  const { file, root, drawNoPlot, view, drawingJson, dxf, width, calls, textCheck } = request;
   const timings: Timings = {};
 
   const fail = (error: BuildError, cause?: unknown): WorkerResult => ({
@@ -1737,6 +1756,9 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
     const errorsFirst = (a: Diagnostic, b: Diagnostic) =>
       Number(a.severity === "warning") - Number(b.severity === "warning");
 
+    // The file drawn over is read once, for whichever drawing is reported.
+    const textChecked = await textCheckOptions(drawing, textCheck);
+
     /** The build's answer, with `shown` drawn in place of the drawing when items are left out. */
     const report = (shown: Drawing, omitted: readonly string[]): WorkerResult => {
       const given = givenDrawings(library, shown, exported, previews);
@@ -1752,7 +1774,9 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
       const diagnostics = [
         ...linted,
         ...unchecked,
-        ...textWarnings(library, shown, drawn, drawNoPlot === true),
+        ...("problem" in textChecked
+          ? [textChecked.problem]
+          : textWarnings(library, shown, drawn, drawNoPlot === true, textChecked.options)),
       ];
 
       timings.inspect = now() - t;
@@ -3326,11 +3350,41 @@ function textWarnings(
   drawing: Drawing,
   referenced: GivenXrefs,
   drawNoPlot: boolean,
+  checked: Omit<TextOptions, "drawNoPlot" | "xrefs"> = {},
 ): BuildDiagnostic[] {
   try {
-    const found = library.inspectText?.(drawing, { drawNoPlot, xrefs: referenced }) ?? [];
+    const { over, leaderLayers, ...rest } = checked;
+    const options: TextOptions = { drawNoPlot, xrefs: referenced, ...rest };
+    // A copy of tsdraft from before `over` or `leaderLayers` never reads them: each given is read
+    // through a getter, so one it never asks for is said to be unchecked.
+    const unread = new Map<string, string>();
 
-    return found.map((warning) => {
+    for (const [name, value, flag] of [
+      ["over", over, "--over"],
+      ["leaderLayers", leaderLayers, "--leader-layers"],
+    ] as const) {
+      if (value === undefined) continue;
+      unread.set(name, flag);
+
+      Object.defineProperty(options, name, {
+        enumerable: true,
+        get: () => {
+          unread.delete(name);
+
+          return value;
+        },
+      });
+    }
+
+    const found = library.inspectText?.(drawing, options) ?? [];
+
+    const unchecked = [...unread.values()].map((flag): BuildDiagnostic => ({
+      rule: "text-check-capped",
+      severity: "warning",
+      message: `The copy of tsdraft this drawing imports reads no ${flag}, so the text was not held to it. Update it`,
+    }));
+
+    const warnings = found.map((warning) => {
       const entities =
         warning.layout === undefined
           ? drawing.entities
@@ -3340,8 +3394,67 @@ function textWarnings(
 
       return withPath(kind === undefined ? warning : { ...warning, kind });
     });
-  } catch {
-    return [];
+
+    return [...warnings, ...unchecked];
+  } catch (thrown) {
+    // With checks asked for, a check that could not run says so.
+    if (Object.keys(checked).length === 0) return [];
+    const reason = thrown instanceof Error ? thrown.message : String(thrown);
+
+    return [
+      {
+        rule: "text-check-capped",
+        severity: "warning",
+        message: `inspectText stopped with an error, so the text was not checked: ${reason}`,
+      },
+    ];
+  }
+}
+
+/**
+ * What `--ratio`, `--over`, `--over-skip` and `--leader-layers` give `inspectText`, with the file
+ * drawn over read with geometry by the command's own copy of tsdraft, or the one warning that
+ * says why the text was not held to them: a ratio the library refuses, or a file it cannot read.
+ */
+async function textCheckOptions(
+  drawing: Drawing,
+  check: TextCheck | undefined,
+): Promise<
+  { readonly options: Omit<TextOptions, "drawNoPlot" | "xrefs"> } | { problem: BuildDiagnostic }
+> {
+  if (check === undefined) return { options: {} };
+  // SAFETY: the command's own copy of tsdraft has each function Library names.
+  const library = (await import("tsdraft")) as CoreLibrary;
+
+  try {
+    const scale =
+      check.ratio === undefined ? undefined : { ratio: check.ratio, units: drawing.units };
+
+    const over =
+      check.over === undefined
+        ? undefined
+        : {
+            read: await library.readDXF(readFileSync(check.over), { geometry: true }),
+            ...(check.overSkip !== undefined && { skipLayers: check.overSkip }),
+          };
+
+    return {
+      options: {
+        ...(scale !== undefined && { scale }),
+        ...(over !== undefined && { over }),
+        ...(check.leaderLayers !== undefined && { leaderLayers: check.leaderLayers }),
+      },
+    };
+  } catch (thrown) {
+    const reason = thrown instanceof Error ? thrown.message : String(thrown);
+
+    return {
+      problem: {
+        rule: "text-check-capped",
+        severity: "warning",
+        message: `The text was not checked, since --over could not be read: ${reason}`,
+      },
+    };
   }
 }
 

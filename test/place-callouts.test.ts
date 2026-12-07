@@ -4,17 +4,23 @@ import {
   BUILT_IN_STANDARD,
   createDrawing,
   defineStandard,
+  DrawingError,
   drawCallouts,
   editDrawing,
   editDXF,
+  fromPaper,
   inspectReadText,
+  inspectText,
   placeCallouts,
   readDXF,
   toDXF,
   type Callout,
+  type CalloutPlacement,
   type DrawingRead,
   type Point,
 } from "../src/index.ts";
+import { inspectObstacles } from "../src/inspect.ts";
+import { inspectReadTextWith, readTextFrame } from "../src/inspect-read-text.ts";
 import { timeLimit } from "./time-limit.ts";
 
 /** The plot scale of the sheet: 1" = 20', in feet. */
@@ -155,7 +161,7 @@ test("every callout on a crowded sheet is placed, and the render warns of no cle
   const { bytes, read, boxes } = await crowded();
   assert.ok((read.model.entities ?? []).length > 400);
   const callouts = calloutsOf(boxes);
-  let placements: ReturnType<typeof drawCallouts> = [];
+  let placements: CalloutPlacement[] = [];
 
   // The edit's ratio stands for drawCallouts' own.
   const { after, warnings } = await edited(bytes, read, (e) =>
@@ -249,6 +255,53 @@ test("a callout with no clear place comes back with its code and reason, and the
   assert.equal(found[2]!.placed && found[2]!.leader.side, "left");
 });
 
+test("a tip under a text is placed off it within `within` of its point, and as before with none", async () => {
+  const { read, boxes } = await crowded();
+  // On the building's label, PROPOSED BUILDING, 3 ft high from y = 80.
+  const to: Point = [66, 80.5];
+  const callout = { id: "drain", text: "ROOF DRAIN", to, style: "FIRM" } as const;
+  const [exact] = placeCallouts(read, [callout], { ratio: RATIO });
+
+  assert.equal(exact!.placed || exact!.code, "tip-on-text");
+  // It says how far the nearest clear point is, so a `within` can be chosen.
+  assert.match(!exact!.placed ? exact!.reason : "", /nearest point clear of them is about [\d.]+/);
+
+  const nudged = placeCallouts(read, [{ ...callout, within: 3 }], { ratio: RATIO })[0]!;
+  assert.ok(nudged.placed);
+  const tip = nudged.path[0]!;
+  assert.deepEqual(nudged.leader.to, tip);
+  const moved = Math.hypot(tip[0] - to[0], tip[1] - to[1]);
+  assert.ok(moved > 0 && moved <= 3 + 1e-9, `moved ${moved}`);
+  assert.ok(tip[1] < 80 || tip[1] > 83, `tip ${tip}`);
+
+  // `within: 0` changes nothing, and a tip given room lands within it.
+  const callouts = calloutsOf(boxes, "FIRM");
+  const plain = placeCallouts(read, callouts, { ratio: RATIO });
+
+  assert.deepEqual(
+    placeCallouts(
+      read,
+      callouts.map((c) => (c.to === undefined ? c : { ...c, within: 0 })),
+      { ratio: RATIO },
+    ),
+    plain,
+  );
+
+  const free = placeCallouts(
+    read,
+    callouts.map((c) => (c.to === undefined ? c : { ...c, within: 1 })),
+    { ratio: RATIO },
+  );
+
+  for (const [k, p] of free.entries()) {
+    const c = callouts[k]!;
+
+    if (!p.placed || c.to === undefined) continue;
+    const [x, y] = p.path[0]!;
+    assert.ok(Math.hypot(x - c.to[0], y - c.to[1]) <= 1 + 1e-9);
+  }
+});
+
 test("a callout d.leader would refuse, or of the wrong shape, comes back as bad input", async () => {
   const { read, boxes } = await crowded();
   const at = boxes[2]!;
@@ -273,6 +326,11 @@ test("a callout d.leader would refuse, or of the wrong shape, comes back as bad 
     codes: { id: "codes", ...plain, text: "\\P{\\H5;X}" },
     "reach-tiny": { id: "reach-tiny", ...plain, reachInches: Number.MIN_VALUE },
     "max-lines": { id: "max-lines", ...plain, maxLines: 5 },
+    "within-negative": { id: "within-negative", ...plain, within: -1 },
+    // More than 1 in on paper, 20 ft at 1" = 20'.
+    "within-far": { id: "within-far", ...plain, within: 20.01 },
+    "within-nan": { id: "within-nan", ...plain, within: Number.NaN },
+    "within-along": { id: "within-along", text: "BOX", along: [at], style: "FIRM", within: 1 },
     "far-off": { id: "far-off", ...plain, to: [0, 2 ** 50] },
     huge: {
       id: "huge",
@@ -303,7 +361,7 @@ test("what the edit drew is held as the file will hold it: a dimension's lines a
   const bytes = new TextEncoder().encode(toDXF(d0.build()));
   const read = await readDXF(bytes, { geometry: true });
   const paper = { ratio: 1, units: "in" } as const;
-  let placements: ReturnType<typeof drawCallouts> = [];
+  let placements: CalloutPlacement[] = [];
 
   const { warnings } = await edited(
     bytes,
@@ -409,7 +467,7 @@ test("a leader style named by a standard's id is found as d.leader finds it", as
     },
   });
 
-  let placements: ReturnType<typeof drawCallouts> = [];
+  let placements: CalloutPlacement[] = [];
   const paper = { ratio: 48, units: "in" } as const;
 
   const { warnings } = await edited(
@@ -509,7 +567,7 @@ test("an earlier edit of the preview's name keeps what it drew in the search's v
 
   const bytes = editDXF(first.bytes, earlier, first.read);
   const read = await readDXF(bytes, { geometry: true });
-  let placements: ReturnType<typeof drawCallouts> = [];
+  let placements: CalloutPlacement[] = [];
 
   const { warnings } = await edited(
     bytes,
@@ -541,7 +599,7 @@ test("a note is measured in the style its multileader is written in, the file's 
   const bytes = new TextEncoder().encode(dxf);
   const read = await readDXF(bytes, { geometry: true });
 
-  let placements: ReturnType<typeof drawCallouts> = [];
+  let placements: CalloutPlacement[] = [];
 
   const { warnings } = await edited(
     bytes,
@@ -574,8 +632,27 @@ test("under a standard a callout takes a view and a style's id, and its leader s
   assert.ok(p?.placed);
   s.layer("C-ANNO-TEXT", () => s.leader(p.text, p.leader));
 
+  // A new drawing to the standard draws a note as lines in the height and style its role gives.
+  s.layer("C-ANNO-TEXT", () => {
+    const [q] = drawCallouts(
+      s,
+      read,
+      [{ id: "b", text: "NOTE", to: [0, 0], style: "notes", view: plan }],
+      {
+        ratio: 120,
+        as: "lines",
+      },
+    );
+
+    assert.ok(q?.placed);
+    const note = s.build().entities.at(-2);
+    assert.ok(
+      note?.kind === "paragraph" && note.height === q.note.height && note.style !== undefined,
+    );
+  });
+
   // In an edit drawn to the standard, drawCallouts takes the view `d.view` gives.
-  let placements: ReturnType<typeof drawCallouts> = [];
+  let placements: CalloutPlacement[] = [];
 
   const { warnings } = await edited(
     bytes,
@@ -671,7 +748,7 @@ test("a hole in the list of callouts is bad input in its place", async () => {
 
 test("a curved leader style is refused, since its curve is not measured", async () => {
   const { read } = await inchFile((d) => d.line([40, 40], [41, 40]));
-  let placements: ReturnType<typeof drawCallouts> = [];
+  let placements: CalloutPlacement[] = [];
 
   editDrawing({ file: "f.dxf", sha256: read.sha256, name: "e", ratio: 1 }, (e) =>
     e.model((d) => {
@@ -708,7 +785,7 @@ test("an xref's read is held as the render holds it, and one not given is refuse
 
   assert.throws(() => placeCallouts(read, callouts, { ratio: 1 }), /xref "ARCH"/);
   const xrefs = { ARCH: background };
-  let placements: ReturnType<typeof drawCallouts> = [];
+  let placements: CalloutPlacement[] = [];
 
   const edit = editDrawing({ file: "f.dxf", sha256: read.sha256, name: "e", ratio: 1 }, (e) =>
     e.model((d) => {
@@ -766,7 +843,7 @@ test("where its style's landing has no room, a note takes a short landing, or no
 
 test("an addition with an id of its own is held clear of like any other", async () => {
   const { bytes, read } = await inchFile((d) => d.line([40, 40], [41, 40]));
-  let placements: ReturnType<typeof drawCallouts> = [];
+  let placements: CalloutPlacement[] = [];
 
   const { warnings } = await edited(
     bytes,
@@ -802,6 +879,900 @@ test("two callouts that need a short landing are measured together, and both pla
     assert.ok(p.placed);
     assert.ok(p.leader.landing !== undefined && p.leader.landing <= 1 / 16);
   }
+});
+
+test("a new drawing over a file it does not include places as an edit of the file does", async () => {
+  const { bytes, read, boxes } = await crowded();
+  const callouts = calloutsOf(boxes);
+  let byEdit: CalloutPlacement[] = [];
+
+  await edited(bytes, read, (e) =>
+    e.model((d) => {
+      d.leaderStyle(NOTE);
+      d.layer("E-COND", () => d.polyline(boxes));
+      d.layer("E-ANNO", () => {
+        byEdit = drawCallouts(d, read, callouts);
+      });
+    }),
+  );
+
+  const d = createDrawing({ units: "ft" });
+  d.leaderStyle(NOTE);
+  d.layer("E-COND", () => d.polyline(boxes));
+  assert.throws(() => drawCallouts(d, read, callouts), /give drawCallouts one/);
+  assert.deepEqual(placeCallouts(read, callouts, { ratio: RATIO, drawing: d.build() }), byEdit);
+  let byNew: CalloutPlacement[] = [];
+
+  d.layer("E-ANNO", () => {
+    byNew = drawCallouts(d, read, callouts, { ratio: RATIO });
+  });
+
+  assert.deepEqual(byNew, byEdit);
+  assert.ok(byNew.every((p) => p.placed));
+  assert.equal(d.build().entities.filter((e) => e.kind === "leader").length, callouts.length);
+});
+
+/** The clearance warnings of a new drawing's texts and lines over a file it shows as an xref. */
+async function overFile(d: ReturnType<typeof createDrawing>, file: DrawingRead) {
+  d.xref("SURVEY", "survey.dwg");
+  d.insert("SURVEY", [0, 0]);
+  const read = await readDXF(toDXF(d.build()), { geometry: true });
+
+  const ours = new Set(
+    (read.model.entities ?? []).flatMap((e) =>
+      e.kind !== "insert" && e.handle !== undefined ? [e.handle] : [],
+    ),
+  );
+
+  return inspectReadText(read, { handles: ours, drawn: ours, scale, xrefs: { SURVEY: file } })
+    .filter((w) => CLEARANCE.has(w.rule))
+    .map((w) => w.message);
+}
+
+test('as: "lines" draws each note as a paragraph and its leader as a polyline, as clear', async () => {
+  const { read, boxes } = await crowded();
+  const callouts = calloutsOf(boxes);
+  const d = createDrawing({ units: "ft" });
+  d.leaderStyle(NOTE);
+  d.layer("E-COND", () => d.polyline(boxes));
+  const expected = placeCallouts(read, callouts, { ratio: RATIO, drawing: d.build() });
+  let placements: CalloutPlacement[] = [];
+
+  d.layer("E-ANNO", () => {
+    placements = drawCallouts(d, read, callouts, {
+      ratio: RATIO,
+      as: "lines",
+      leaderLayer: "E-LEAD",
+    });
+  });
+
+  // The places multileaders would take.
+  assert.deepEqual(placements, expected);
+  const entities = d.build().entities;
+  assert.equal(entities.filter((e) => e.kind === "leader").length, 0);
+  const notes = entities.filter((e) => e.kind === "paragraph");
+  const lines = entities.filter((e) => e.kind === "polyline" && e.layer === "E-LEAD");
+
+  for (const [k, p] of placements.entries()) {
+    assert.ok(p.placed);
+    const note = notes[k];
+    assert.ok(note?.kind === "paragraph" && note.layer === "E-ANNO");
+    assert.deepEqual([note.at, note.value, note.align], [p.note.at, p.note.value, p.note.align]);
+    const line = lines[k];
+    assert.ok(line?.kind === "polyline" && !line.closed);
+    assert.deepEqual(line.points, p.path);
+    const tip = Array.isArray(p.leader.to[0]) ? p.leader.to[0][0]! : p.leader.to;
+    assert.deepEqual(p.path[0], tip);
+    assert.ok(p.path.some((q) => q[0] === p.leader.at[0] && q[1] === p.leader.at[1]));
+  }
+
+  // Each note's box, as the checks read the paragraph, is the box the search held clear.
+  const written = await readDXF(toDXF(d.build()), { geometry: true });
+  const frame = readTextFrame(written, { scale });
+
+  const found = inspectObstacles(
+    frame.drawing,
+    { ...frame.given, scale },
+    frame.linework,
+    [0, 0, 0, 0],
+  );
+
+  for (const p of placements) {
+    assert.ok(p.placed);
+    assert.ok(
+      found.texts.some((t) => t.box.every((v, i) => Math.abs(v - p.note.box[i]!) < 1e-5)),
+      `${p.id}: no text has the box ${JSON.stringify(p.note.box)}`,
+    );
+  }
+
+  // Over the file, with the polylines read as leaders, the checks warn of nothing.
+  assert.deepEqual(
+    inspectText(d.build(), { scale, over: { read }, leaderLayers: ["E-LEAD"] }).filter((w) =>
+      CLEARANCE.has(w.rule),
+    ),
+    [],
+  );
+
+  // Over the file, the checks warn of nothing; a text put on a label of the file, they warn of.
+  assert.deepEqual(await overFile(d, read), []);
+  const planted = createDrawing({ units: "ft" });
+  planted.paragraph("ON A LABEL", { at: [1, 0], height: 1.875 });
+  assert.notDeepEqual(await overFile(planted, read), []);
+});
+
+test('in an edit, as: "lines" draws on the current layer and the render warns of nothing', async () => {
+  const { bytes, read, boxes } = await crowded();
+  const callouts = calloutsOf(boxes);
+  let placements: CalloutPlacement[] = [];
+
+  const { after, warnings } = await edited(bytes, read, (e) =>
+    e.model((d) => {
+      d.leaderStyle(NOTE);
+      d.layer("E-ANNO", () => {
+        placements = drawCallouts(d, read, callouts, { as: "lines" });
+      });
+    }),
+  );
+
+  assert.ok(placements.every((p) => p.placed));
+  assert.deepEqual(warnings, []);
+  const added = addedTo(read, after);
+
+  const kinds = (after.model.entities ?? []).flatMap((e) =>
+    added.has(e.handle ?? "") ? [`${e.kind} ${e.layer}`] : [],
+  );
+
+  assert.equal(kinds.filter((k) => k === "mtext E-ANNO").length, callouts.length);
+  assert.equal(kinds.filter((k) => k === "polyline E-ANNO").length, callouts.length);
+  assert.equal(kinds.length, 2 * callouts.length);
+});
+
+test("as and leaderLayer are checked in the type and at run time", async () => {
+  const { read } = await crowded();
+  const d = createDrawing({ units: "ft" });
+
+  assert.throws(
+    // @ts-expect-error: a layer for the leader lines goes with as: "lines".
+    () => drawCallouts(d, read, [], { ratio: RATIO, leaderLayer: "E-LEAD" }),
+    /leaderLayer/,
+  );
+  assert.throws(
+    // @ts-expect-error: "multileader" or "lines".
+    () => drawCallouts(d, read, [], { ratio: RATIO, as: "text" }),
+    /as:/,
+  );
+  assert.deepEqual(drawCallouts(d, read, [], { ratio: RATIO, as: "multileader" }), []);
+});
+
+/** A nearly empty file, and the crossings of leaders the render finds in a drawing over it. */
+async function sparse() {
+  const f = createDrawing({ units: "ft" });
+
+  for (let k = 0; k < 6; k++) f.text([k * 20, 40], `LABEL ${k}`, { height: 1.5 });
+  const read = await readDXF(toDXF(f.build()), { geometry: true });
+
+  const crossings = (d: ReturnType<typeof createDrawing>, layers: readonly string[]) =>
+    inspectText(d.build(), { scale, over: { read }, leaderLayers: layers }).filter(
+      (w) => w.rule === "leader-crosses-leader",
+    );
+
+  return { read, crossings };
+}
+
+/** A callout whose nearest clear note lies across the leader the first one is given. */
+const FIRST: Callout = { id: "first", text: "FIRST NOTE HERE", to: [10, 10], style: "NOTE" };
+const ACROSS: Callout = { id: "across", text: "SECOND", to: [7.5, 8], style: "NOTE" };
+
+test("a leaderLayer the builder refuses draws nothing", async () => {
+  const { read } = await sparse();
+  const d = createDrawing({ units: "ft" });
+  d.leaderStyle(NOTE);
+
+  assert.throws(
+    () => drawCallouts(d, read, [FIRST], { ratio: RATIO, as: "lines", leaderLayer: "BAD/NAME" }),
+    /BAD\/NAME/,
+  );
+  assert.deepEqual(d.build().entities, []);
+});
+
+test('a second drawCallouts with as: "lines" keeps its leaders off the first one\'s', async () => {
+  const { read, crossings } = await sparse();
+  const d = createDrawing({ units: "ft" });
+  d.leaderStyle(NOTE);
+  const lines = { ratio: RATIO, as: "lines", leaderLayer: "LEAD" } as const;
+
+  let placed: CalloutPlacement[] = [];
+
+  d.layer("ANNO", () => (placed = drawCallouts(d, read, [FIRST], lines)));
+  const [first] = placed;
+  assert.ok(first?.placed);
+
+  // Read as linework alone, the first leader is crossed.
+  const [blind] = placeCallouts(read, [ACROSS], { ratio: RATIO, drawing: d.build() });
+  assert.ok(blind?.placed);
+  const crossed = createDrawing({ units: "ft" });
+
+  crossed.layer("LEAD", () => {
+    crossed.polyline(first.path);
+    crossed.polyline(blind.path);
+  });
+
+  assert.equal(crossings(crossed, ["LEAD"]).length, 1);
+
+  d.layer("ANNO", () => {
+    const [second] = drawCallouts(d, read, [ACROSS], lines);
+    assert.ok(second?.placed);
+    assert.notDeepEqual(second.path, blind.path);
+  });
+
+  assert.deepEqual(crossings(d, ["LEAD"]), []);
+});
+
+test("leaderLayers makes the lines a drawing drew there leaders to the search", async () => {
+  const { read, crossings } = await sparse();
+  const d = createDrawing({ units: "ft" });
+  d.leaderStyle(NOTE);
+  d.paragraph("FIRST NOTE HERE", { at: [2.5, 8.4], height: 1.875, align: "right" });
+
+  d.layer("LEAD", () =>
+    d.polyline([
+      [10, 10],
+      [5, 7.5],
+      [2.5, 7.5],
+    ]),
+  );
+
+  const blind = placeCallouts(read, [ACROSS], { ratio: RATIO, drawing: d.build() });
+
+  const held = placeCallouts(read, [ACROSS], {
+    ratio: RATIO,
+    drawing: d.build(),
+    leaderLayers: ["lead"],
+  });
+
+  assert.ok(blind[0]?.placed && held[0]?.placed);
+
+  const across = (path: readonly Point[]) => {
+    const c = createDrawing({ units: "ft" });
+    c.layer("LEAD", () => {
+      c.polyline([
+        [10, 10],
+        [5, 7.5],
+        [2.5, 7.5],
+      ]);
+      c.polyline(path);
+    });
+
+    return crossings(c, ["LEAD"]).length;
+  };
+
+  assert.equal(across(blind[0].path), 1);
+  assert.equal(across(held[0].path), 0);
+
+  // A multileader is held clear of them too, and a later call names them the same way.
+  d.layer("ANNO", () => drawCallouts(d, read, [ACROSS], { ratio: RATIO, leaderLayers: ["LEAD"] }));
+  assert.deepEqual(crossings(d, ["LEAD"]), []);
+
+  assert.throws(
+    // @ts-expect-error: a list of layer names.
+    () => placeCallouts(read, [], { ratio: RATIO, leaderLayers: "LEAD" }),
+    /leaderLayers/,
+  );
+});
+
+test("tryLongerReaches tries a callout with no room at the default reach farther out, unless it gave its own", async () => {
+  const d0 = createDrawing({ units: "in" });
+  d0.leaderStyle({ name: "N", textHeight: 0.1, arrowSize: 0.05, landing: 0.1, gap: 0.05 });
+
+  // A square 10 in across of lines too close for a note between them: a note from its middle
+  // lands past its edge, about 5 in away.
+  for (let y = -5; y <= 5 + 1e-9; y += 0.15) d0.line([-5, y], [5, y]);
+  const read = await readDXF(toDXF(d0.build()), { geometry: true });
+
+  const callouts: Callout[] = [
+    { id: "deep", text: "DEEP", to: [0, 0], style: "N" },
+    { id: "own", text: "OWN", to: [0.5, 0], style: "N", reachInches: 4 },
+    { id: "near", text: "NEAR", to: [8, -8], style: "N" },
+  ];
+
+  // By default, none is tried farther out.
+  const [plain] = placeCallouts(read, callouts, { ratio: 1 });
+  assert.ok(plain !== undefined && !plain.placed && plain.code === "no-room");
+  assert.ok(plain.reason.includes("within 3 in"));
+
+  const found = placeCallouts(read, callouts, { ratio: 1, tryLongerReaches: true });
+  const [deep, own, near] = found;
+
+  assert.ok(deep?.placed && deep.reachInches !== undefined);
+  assert.ok(deep.lengthInches > 4.5 && deep.lengthInches <= deep.reachInches);
+  // One given its own reach keeps it.
+  assert.ok(own !== undefined && !own.placed && own.code === "no-room");
+  assert.ok(own.reason.includes("within 4 in"));
+  assert.ok(near?.placed);
+  assert.deepEqual(placeCallouts(read, callouts, { ratio: 1, tryLongerReaches: true }), found);
+
+  assert.throws(
+    // @ts-expect-error: true or false.
+    () => placeCallouts(read, [], { ratio: 1, tryLongerReaches: "yes" }),
+    /tryLongerReaches/,
+  );
+});
+
+/** A text of a file made for a test, at its point, level or turned. */
+interface FileText {
+  readonly at: Point;
+  readonly value: string;
+  readonly rotation?: number;
+}
+
+/** A file of nothing but the texts given, each 1.5 ft high. */
+async function textsFile(texts: readonly FileText[]) {
+  const d = createDrawing({ units: "ft" });
+
+  for (const t of texts) d.text(t.at, t.value, { height: 1.5, rotation: t.rotation ?? 0 });
+
+  return readDXF(toDXF(d.build()), { geometry: true });
+}
+
+/** A row of texts from x0 to x1 at a baseline, each a run of X. */
+function row(x0: number, x1: number, y: number) {
+  const texts: FileText[] = [];
+
+  for (let x = x0; x < x1; x += 15) texts.push({ at: [x, y], value: "XXXXXXXX" });
+
+  return texts;
+}
+
+test("a label along a path is placed clear, nearest its own path when asked", async () => {
+  // Path A along y = 0, path B along y = 8; texts hug A on both sides, nearer above.
+  const read = await textsFile([...row(-20, 80, 1.2), ...row(-20, 80, -4.6)]);
+  const A: Point[] = [[0, 0], [60, 0]]; // prettier-ignore
+  const B: Point[] = [[0, 8], [60, 8]]; // prettier-ignore
+
+  const label = (nearest: boolean) =>
+    ({
+      kind: "label",
+      id: "a",
+      text: "60 LF 8 IN PVC",
+      textHeight: 1.875,
+      along: A,
+      within: 10,
+      nearest,
+    }) as const;
+
+  const other = {
+    kind: "label",
+    id: "b",
+    text: "B",
+    textHeight: 1.875,
+    along: B,
+    within: 10,
+  } as const;
+
+  const middle = (p: { readonly note: { readonly box: readonly number[] } }) =>
+    (p.note.box[1]! + p.note.box[3]!) / 2;
+
+  const d = createDrawing({ units: "ft" });
+  d.layer("PIPE", () => [A, B].forEach((p) => d.polyline(p)));
+  const options = { ratio: RATIO, drawing: d.build() };
+  const [loose] = placeCallouts(read, [label(false), other], options);
+  const [near] = placeCallouts(read, [label(true), other], options);
+  assert.ok(loose?.placed && near?.placed);
+  assert.equal(loose.kind, "label");
+  // Without `nearest` it takes the nearest room, above A and nearer B; with it, below A.
+  assert.ok(middle(loose) > 4, JSON.stringify(loose.note));
+  assert.ok(middle(near) < 0 && middle(near) > -10, JSON.stringify(near.note));
+
+  // Drawn over the file, the checks warn of nothing.
+  d.layer("ANNO", () => drawCallouts(d, read, [label(true), other], { ratio: RATIO }));
+  assert.equal(d.build().entities.filter((e) => e.kind === "paragraph").length, 2);
+  assert.deepEqual(await overFile(d, read), []);
+});
+
+test("a new drawing's callout and label are placed in a text style it defines and only they name", async () => {
+  const read = await textsFile([{ at: [0, 0], value: "XX" }]);
+
+  for (const font of ["Arial", "romans.shx"]) {
+    const d = createDrawing({ units: "ft" });
+    d.textStyle({ name: "OWN", font, widthFactor: 0.9 });
+    d.leaderStyle(NOTE);
+
+    let styles: (string | undefined)[] = [];
+
+    d.layer("ANNO", () => {
+      styles = drawCallouts(
+        d,
+        read,
+        [
+          { id: "c", text: "MH-1", to: [40, 0], style: NOTE.name, textStyle: "OWN" },
+          { kind: "label", id: "l", text: "8 IN PVC", textHeight: 1.875, near: [-40, 0], within: 10, textStyle: "OWN" }, // prettier-ignore
+        ],
+        { ratio: RATIO, as: "lines" },
+      ).map((p) => (p.placed ? p.note.style : p.reason));
+    });
+
+    assert.deepEqual(styles, ["OWN", "OWN"], font);
+  }
+});
+
+test("a label sits on its own path only with onPath, and keeps clear of other lines", async () => {
+  // A pipe along y = 0 between two rows of texts too near it for a label clear of it.
+  const read = await textsFile([...row(-30, 90, 3.1), ...row(-30, 90, -4.6)]);
+  const pipe: Point[] = [[0, 0], [60, 0]]; // prettier-ignore
+  const d = createDrawing({ units: "ft" });
+  d.polyline(pipe);
+  // A tick across the pipe, which the label keeps clear of all the same.
+  d.line([30, -1], [30, 1]);
+  const options = { ratio: RATIO, drawing: d.build() };
+
+  const label = (onPath: boolean) =>
+    ({ kind: "label", id: "run", text: "60 LF 8 IN", textHeight: 1.875, along: pipe, within: 4, onPath }) as const; // prettier-ignore
+
+  const [off] = placeCallouts(read, [label(false)], options);
+  assert.ok(off && !off.placed && off.code === "no-room", JSON.stringify(off));
+  const [on] = placeCallouts(read, [label(true)], options);
+  assert.ok(on?.placed, JSON.stringify(on));
+  const [left, bottom, right, top] = on.note.box;
+  // On the pipe, above or below it: nearer than the gap, 5/128 in, and not crossed by it.
+  const apart = bottom > 0 ? bottom : -top;
+  assert.ok(apart > 0 && apart < fromPaper(5 / 128, "in", scale), `${bottom} ${top}`);
+  // Clear of the tick.
+  const gap = fromPaper(1 / 32, "in", scale);
+  assert.ok(right < 30 - gap || left > 30 + gap, `${left} ${right}`);
+});
+
+test("a callout whose only way out turns twice takes a leader routed with two bends", async () => {
+  // A tip in a pocket of texts open below, onto a corridor too low for a note between the blocks
+  // either side and a bar below: a leader goes down, along the corridor, and up past a block.
+  const block = (x0: number, x1: number) =>
+    Array.from({ length: 17 }, (_, k) => row(x0, x1, -3 + 2 * k)).flat();
+
+  const wall = (x: number): FileText => ({
+    at: [x, -3],
+    value: "X".repeat(24),
+    rotation: 90,
+  });
+
+  const across = (x0: number, x1: number, y: number) =>
+    Array.from({ length: Math.ceil((x1 - x0) / 3) }, (_, k): FileText => ({
+      at: [x0 + 3 * k, y],
+      value: "XXXX",
+    }));
+
+  const read = await textsFile([
+    ...block(6, 30),
+    ...block(-40, -12),
+    wall(5.5),
+    wall(-4),
+    ...across(-6, 6, 8),
+    ...across(-70, 70, -7.9),
+  ]);
+
+  const d = createDrawing({ units: "ft" });
+  d.leaderStyle({ ...NOTE, textHeight: 2.5 });
+
+  // Its own landing, which it keeps: a leader with none could end level.
+  const callout: Callout = {
+    id: "pocket",
+    text: "SEE DETAIL 3",
+    to: [0, 0],
+    style: "NOTE",
+    landing: 2.5,
+  };
+
+  let placed: CalloutPlacement[] = [];
+  d.layer("ANNO", () => {
+    placed = drawCallouts(d, read, [callout], { ratio: RATIO });
+  });
+
+  const [p] = placed;
+  assert.ok(p?.placed, JSON.stringify(p));
+  const shaft = p.leader.to[0];
+  assert.ok(Array.isArray(shaft));
+  assert.equal(shaft.length, 3, JSON.stringify(p.path));
+  assert.deepEqual(await overFile(d, read), []);
+  // The same again.
+  assert.deepEqual(
+    placeCallouts(read, [callout], { ratio: RATIO, drawing: { ...d.build(), entities: [] } }),
+    placed,
+  );
+});
+
+test("a new drawing's label is measured in the drawing's text style, and one only the file defines is refused", async () => {
+  // The file's SAME is half as wide as the drawing's, and a line stands where the narrow box ends.
+  const f = createDrawing({ units: "ft" });
+  f.textStyle({ name: "SAME", font: "Arial", widthFactor: 0.5 });
+  f.textStyle({ name: "FILE", font: "Arial" });
+  f.line([12, -20], [12, 20]);
+  const read = await readDXF(toDXF(f.build()), { geometry: true });
+
+  const d = createDrawing({ units: "ft" });
+  d.textStyle({ name: "SAME", font: "Arial", widthFactor: 2 });
+
+  const label = (id: string, textStyle: string) =>
+    ({ kind: "label", id, text: "8 IN PVC SEWER", textHeight: 1.875, near: [0, 10], within: 6, textStyle }) as const; // prettier-ignore
+
+  let placed: CalloutPlacement<ReturnType<typeof label>>[] = [];
+  d.layer("ANNO", () => (placed = drawCallouts(d, read, [label("same", "SAME"), label("file", "FILE")], { ratio: RATIO }))); // prettier-ignore
+  const [same, file] = placed;
+
+  assert.ok(same?.placed, JSON.stringify(same));
+  // Its box is the drawing's measure: over 40 ft long, and clear of the file's line.
+  const [left, , right] = same.note.box;
+  assert.ok(right - left > 40 && right < 12, JSON.stringify(same.note.box));
+  assert.deepEqual(inspectText(d.build(), { scale, over: { read } }), []);
+
+  assert.ok(file && !file.placed && file.code === "bad-input", JSON.stringify(file));
+  assert.match(file.reason, /"FILE" is not one the drawing defines/);
+  toDXF(d.build());
+});
+
+test("a new drawing's label keeps clear of the drawing's text on a layer the file turns off, and of its own block of a file's name", async () => {
+  // The file has ANNO off, and a small block MH; the drawing shows ANNO, and its MH is a wide text.
+  const f = createDrawing({ units: "ft" });
+  // Rows of its texts on ANNO cover all within 8 ft of (200, 200).
+  f.layer("ANNO", { off: true }, () => {
+    for (let y = 185; y <= 215; y += 2.5)
+      f.text([180, y], "OFF OFF OFF OFF OFF OFF", { height: 1.5 });
+  });
+  f.layer("0", { off: true });
+  f.block("MH", {}, () => f.line([0, 0], [0.1, 0]));
+  f.insert("MH", [300, 300]);
+  const read = await readDXF(toDXF(f.build()), { geometry: true });
+
+  const d = createDrawing({ units: "ft" });
+  d.layer("ANNO", () => d.text([0, 0], "PLAN TEXT ON ANNO", { height: 1.875 }));
+  d.block("MH", {}, () => d.text([0, 0], "WIDE BLOCK TEXT HERE", { height: 1.875 }));
+  d.insert("MH", [0, 20]);
+  // On layer 0, which the file turns off, and an attribute on ANNO.
+  d.text([0, 40], "PLAN TEXT ON ZERO", { height: 1.875 });
+  d.block("TAGGED", {}, () => d.layer("ANNO", () => d.attribute("TAG", [0, 0], { value: "WIDE ATTRIBUTE TEXT", height: 1.875 }))); // prettier-ignore
+  d.insert("TAGGED", [0, 60]);
+
+  const label = (id: string, near: Point) =>
+    ({ kind: "label", id, text: "8 IN PVC", textHeight: 1.875, near, within: 8 }) as const; // prettier-ignore
+
+  let placed: CalloutPlacement<ReturnType<typeof label>>[] = [];
+  d.layer("LABELS", () => (placed = drawCallouts(d, read, [label("on-anno", [5, 1]), label("on-block", [5, 21]), label("on-zero", [5, 41]), label("on-tag", [5, 61])], { ratio: RATIO }))); // prettier-ignore
+
+  assert.ok(
+    placed.every((p) => p.placed),
+    JSON.stringify(placed),
+  );
+  assert.deepEqual(
+    inspectText(d.build(), { scale, over: { read } }).filter((w) => CLEARANCE.has(w.rule)),
+    [],
+  );
+
+  // The file's text on its ANNO, which it turns off, is no obstacle where the drawing shows ANNO.
+  const over = createDrawing({ units: "ft" });
+  over.layer("ANNO", () => undefined);
+  let onOff: CalloutPlacement<ReturnType<typeof label>>[] = [];
+  over.layer("LABELS", () => (onOff = drawCallouts(over, read, [label("on-off", [200, 200])], { ratio: RATIO }))); // prettier-ignore
+  const [hidden] = onOff;
+
+  assert.ok(hidden?.placed, JSON.stringify(hidden));
+  assert.ok(
+    Math.hypot(hidden.note.at[0] - 200, hidden.note.at[1] - 200) < 8,
+    JSON.stringify(hidden),
+  );
+});
+
+test('as: "lines" gives no two callouts one tip, which the checks would read as one leader', async () => {
+  const read = await textsFile([{ at: [80, 80], value: "X" }]);
+
+  for (const within of [0, 2]) {
+    const d = createDrawing({ units: "ft" });
+    d.leaderStyle(NOTE);
+    let placed: CalloutPlacement[] = [];
+
+    d.layer("ANNO", () => {
+      placed = drawCallouts(
+        d,
+        read,
+        [
+          { id: "a", text: "MH-1 RIM 12.40", to: [10, 10], style: NOTE.name, within },
+          { id: "b", text: "INV 8.10", to: [10, 10], style: NOTE.name, within },
+        ],
+        { ratio: RATIO, as: "lines", leaderLayer: "LEAD" },
+      );
+    });
+
+    const [a, b] = placed;
+    assert.ok(a?.placed, JSON.stringify(a));
+
+    if (within === 0) {
+      assert.ok(b && !b.placed && b.code === "no-room", JSON.stringify(b));
+      assert.match(b.reason, /another leader drawn as lines ends/);
+      continue;
+    }
+
+    assert.ok(b?.placed, JSON.stringify(b));
+    assert.notDeepEqual(a.path[0], b.path[0]);
+
+    const rules = inspectText(d.build(), { scale, over: { read }, leaderLayers: ["LEAD"] });
+    assert.deepEqual(rules, []);
+  }
+});
+
+test("a label along a path shorter than its spacing is tried at its middle", async () => {
+  const read = await textsFile([{ at: [80, 80], value: "X" }]);
+  const along: Point[] = [[0, 0], [0.1, 0]]; // prettier-ignore
+
+  const [label] = placeCallouts(
+    read,
+    [{ kind: "label", id: "l", text: "MH", textHeight: 1.875, along, within: 3 }],
+    { ratio: RATIO },
+  );
+
+  assert.ok(label?.placed, JSON.stringify(label));
+});
+
+test("a label drawn in a block is refused as a paragraph", async () => {
+  const read = await textsFile([{ at: [80, 80], value: "X" }]);
+  const d = createDrawing({ units: "ft" });
+
+  assert.throws(
+    () =>
+      d.block("B", {}, () =>
+        drawCallouts(
+          d,
+          read,
+          [{ kind: "label", id: "l", text: "MH", textHeight: 1.875, near: [0, 0], within: 3 }],
+          { ratio: RATIO },
+        ),
+      ),
+    (e: Error) =>
+      e instanceof DrawingError &&
+      e.diagnostics[0]?.rule === "paragraph" &&
+      /placed in model space/.test(e.message),
+  );
+});
+
+test("a new drawing's block text is measured in its own styles, Standard among them, not the file's of the name", async () => {
+  // The file's SAME, and its Standard, are far narrower than the drawing's.
+  const f = createDrawing({ units: "ft" });
+  f.textStyle({ name: "SAME", font: "Arial", widthFactor: 0.5 });
+  f.line([0, -30], [0.1, -30]);
+
+  const narrow = toDXF(f.build()).replace(
+    "2\r\nStandard\r\n70\r\n0\r\n40\r\n0\r\n41\r\n1\r\n",
+    "2\r\nStandard\r\n70\r\n0\r\n40\r\n0\r\n41\r\n0.3\r\n",
+  );
+
+  assert.ok(narrow.includes("41\r\n0.3\r\n"));
+
+  const read = await readDXF(narrow, { geometry: true });
+
+  for (const style of ["SAME", undefined]) {
+    const d = createDrawing({ units: "ft" });
+    d.textStyle({ name: "SAME", font: "Arial", widthFactor: 2 });
+    d.block("B", {}, () => {
+      d.text([0, 0], "WWWWWWWW", { height: 1.875, ...(style !== undefined && { style }) });
+    });
+    d.insert("B", [0, 0]);
+
+    const given = { kind: "label", id: "l", text: "8 IN PVC", textHeight: 1.875, near: [16, 0.9], within: 4 } as const; // prettier-ignore
+    let placed: CalloutPlacement<typeof given>[] = [];
+    d.layer("ANNO", () => (placed = drawCallouts(d, read, [given], { ratio: RATIO })));
+
+    const [label] = placed;
+    assert.ok(label?.placed, JSON.stringify(label));
+    // The label, in Standard, is measured as the drawing's txt.shx at its full width.
+    const [left, , right] = label.note.box;
+    assert.ok(right - left > 12, JSON.stringify(label.note.box));
+    assert.deepEqual(inspectText(d.build(), { scale, over: { read } }), [], String(style));
+  }
+});
+
+test('a second drawCallouts with as: "lines" gives no tip a point where the first one\'s leader ends', async () => {
+  const read = await textsFile([{ at: [80, 80], value: "X" }]);
+
+  for (const within of [0, 2]) {
+    const d = createDrawing({ units: "ft" });
+    d.leaderStyle(NOTE);
+    const lines = { ratio: RATIO, as: "lines", leaderLayer: "LEAD" } as const;
+    const to: Point = [10, 10];
+    const callout = (id: string, text: string) => ({ id, text, to, style: NOTE.name, within });
+
+    d.layer("ANNO", () => {
+      const [a] = drawCallouts(d, read, [callout("a", "MH-1 RIM 12.40")], lines);
+      assert.ok(a?.placed, JSON.stringify(a));
+      const [b] = drawCallouts(d, read, [callout("b", "INV 8.10")], lines);
+
+      if (within === 0) {
+        assert.ok(b && !b.placed && b.code === "no-room", JSON.stringify(b));
+        assert.match(b.reason, /another leader drawn as lines ends/);
+      } else {
+        assert.ok(b?.placed, JSON.stringify(b));
+        assert.notDeepEqual(a.path[0], b.path[0]);
+      }
+    });
+
+    assert.deepEqual(inspectText(d.build(), { scale, over: { read }, leaderLayers: ["LEAD"] }), []);
+  }
+});
+
+test('as: "lines" gives no fixed tip the bend where two lines of a drawn leader meet', async () => {
+  const read = await textsFile([{ at: [80, 80], value: "X" }]);
+  const d = createDrawing({ units: "ft" });
+  d.leaderStyle(NOTE);
+  const bend: Point = [10, 10];
+
+  // A third end at the bend would part the drawn leader in two.
+  d.layer("LEAD", () => {
+    d.line([0, 0], bend);
+    d.line(bend, [20, 10]);
+  });
+
+  d.layer("ANNO", () => {
+    const [c] = drawCallouts(d, read, [{ id: "c", text: "MH-1", to: bend, style: NOTE.name }], {
+      ratio: RATIO,
+      as: "lines",
+      leaderLayer: "LEAD",
+    });
+
+    assert.ok(c && !c.placed && c.code === "no-room", JSON.stringify(c));
+    assert.match(c.reason, /another leader drawn as lines ends/);
+  });
+});
+
+test('as: "lines" holds no note to its own leader, so a style with no gap places on an empty sheet', async () => {
+  const read = await textsFile([{ at: [200, 200], value: "X" }]);
+  const d = createDrawing({ units: "ft" });
+  d.leaderStyle({ ...NOTE, gap: 0 });
+
+  for (const leaderLayer of [undefined, "LEAD"]) {
+    d.layer("ANNO", () => {
+      const [c] = drawCallouts(
+        d,
+        read,
+        [
+          {
+            id: `c-${leaderLayer}`,
+            text: "MH-1",
+            to: [10, leaderLayer ? 40 : 10],
+            style: NOTE.name,
+          },
+        ],
+        { ratio: RATIO, as: "lines", ...(leaderLayer !== undefined && { leaderLayer }) },
+      );
+
+      assert.ok(c?.placed, JSON.stringify(c));
+    });
+  }
+});
+
+test("a style the builder makes on first use is measured as the drawing's, not the file's of the name", async () => {
+  // The file holds the standard's note styles under their names, three times the height.
+  const f = createDrawing({ units: "ft" });
+  f.textStyle({ name: "NOTE", font: "Arial", widthFactor: 3 });
+  f.leaderStyle({ name: "NOTES-1in-10ft", textStyle: "NOTE", textHeight: 2.8125, arrowSize: 1.25, landing: 1.25, gap: 0.625 }); // prettier-ignore
+  f.line([200, 200], [201, 200]);
+  const read = await readDXF(toDXF(f.build()), { geometry: true });
+
+  for (const as of ["multileader", "lines"] as const) {
+    const s = createDrawing({ standard: BUILT_IN_STANDARD, units: "ft" });
+    const plan = s.view("plan", { scale: "1in-10ft" });
+
+    s.layer("C-ANNO-TEXT", () => {
+      const [p] = drawCallouts(
+        s,
+        read,
+        [{ id: "a", text: "MH-1 RIM 12.40", to: [0, 0], style: "notes", view: plan }],
+        { ratio: 120, as },
+      );
+
+      assert.ok(p?.placed, JSON.stringify(p));
+      assert.equal(p.note.height, 0.9375, as);
+      const [left, , right] = p.note.box;
+      // Arial at its own width: no wider than 14 capitals of 0.9375 ft.
+      assert.ok(right - left < 14 * 0.9375, `${as} ${JSON.stringify(p.note.box)}`);
+    });
+  }
+});
+
+test('as: "lines" lets a fixed tip land at the end of a closed, bulged or hidden line on leaderLayers', async () => {
+  const read = await textsFile([{ at: [200, 200], value: "X" }]);
+  const to: Point = [10, 10];
+  const square: Point[] = [to, [20, 10], [20, 0], [10, 0]];
+
+  const draws = {
+    closed: (d) => d.layer("LEAD", () => d.polyline(square, true)),
+    bulged: (d) => d.layer("LEAD", () => d.polyline([to, [20, 0]], false, { bulges: [0.5] })),
+    hidden: (d) => d.layer("HIDDEN", { off: true }, () => d.line(to, [20, 0])),
+  } satisfies Record<string, (d: ReturnType<typeof createDrawing>) => void>;
+
+  for (const [name, draw] of Object.entries(draws)) {
+    const d = createDrawing({ units: "ft" });
+    d.leaderStyle(NOTE);
+    draw(d);
+
+    d.layer("ANNO", () => {
+      const [c] = drawCallouts(d, read, [{ id: name, text: "MH-1", to, style: NOTE.name }], {
+        ratio: RATIO,
+        as: "lines",
+        leaderLayer: "LEAD",
+        leaderLayers: ["HIDDEN"],
+      });
+
+      assert.ok(c?.placed, `${name} ${JSON.stringify(c)}`);
+    });
+  }
+});
+
+test("a new drawing's text style that AUDIT takes for the previews' own name leaves a label placed", async () => {
+  const read = await textsFile([{ at: [200, 200], value: "X" }]);
+  const d = createDrawing({ units: "ft" });
+  d.textStyle({ name: "TSDRAFT\u00ad-STYLE", font: "Arial" });
+  const label = { kind: "label", text: "8 IN PVC", textHeight: 1.875, within: 4 } as const;
+
+  // One in Standard, which the previews rename, and one in the drawing's style.
+  const placed = drawCallouts(
+    d,
+    read,
+    [
+      { ...label, id: "a", near: [10, 10] },
+      { ...label, id: "b", near: [60, 10], textStyle: "TSDRAFT\u00ad-STYLE" },
+    ],
+    { ratio: RATIO },
+  );
+
+  for (const p of placed) assert.ok(p.placed, JSON.stringify(p));
+});
+
+test("the previews' own name for a style passes over a style of shapes the file holds under it", async () => {
+  // A file whose style of shapes, which an edit's tables leave out, takes the previews' name.
+  const f = createDrawing({ units: "ft" });
+  f.textStyle({ name: "TSDRAFT-STYLE", font: "Arial", widthFactor: 0.25 });
+  f.text([200, 200], "X", { height: 1.5 });
+  const plain = await readDXF(toDXF(f.build()), { geometry: true });
+
+  const read: DrawingRead = {
+    ...plain,
+    textStyles: plain.textStyles.map((s) =>
+      s.name === "TSDRAFT-STYLE" ? { ...s, glyphFile: true } : s,
+    ),
+  };
+
+  const width = (over: DrawingRead) => {
+    const d = createDrawing({ units: "ft" });
+    const label = { kind: "label", text: "8 IN PVC", textHeight: 1.875, within: 4 } as const;
+    const [p] = drawCallouts(d, over, [{ ...label, id: "a", near: [10, 10] }], { ratio: RATIO });
+
+    assert.ok(p?.placed, JSON.stringify(p));
+
+    return p.note.box[2] - p.note.box[0];
+  };
+
+  const alone = width(await textsFile([{ at: [200, 200], value: "X" }]));
+
+  assert.ok(Math.abs(width(read) - alone) < 1e-6, `${width(read)} ${alone}`);
+});
+
+test("a note's own path is skipped before the checks pick the linework it lies over, so a later line is still found", async () => {
+  const d = createDrawing({ units: "ft" });
+  d.layer("M", () => {
+    d.paragraph("MH-1 RIM 12.40", { at: [0, 0], height: 1.875 });
+    d.polyline([[-10, -10], [2, -0.5]]); // prettier-ignore
+    d.line([5, -5], [5, 5]);
+  });
+
+  const read = await readDXF(toDXF(d.build()), { geometry: true });
+  const [note, path, line] = (read.model.entities ?? []).map((e) => e.handle!);
+  const handles = new Set([note!, path!, line!]);
+
+  const warnings = inspectReadTextWith(
+    read,
+    { handles, drawn: handles, scale },
+    { leaderLayers: ["M"], lineLeader: new Set([path!]) },
+    new Map([[note!, path!]]),
+  ).filter((w) => w.rule === "text-over-linework");
+
+  assert.deepEqual(
+    warnings.map((w) => w.otherHandle),
+    [line],
+  );
 });
 
 /**

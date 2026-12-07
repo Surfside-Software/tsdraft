@@ -8,6 +8,7 @@ import { brief } from "./brief.ts";
 import { Builder } from "./build.ts";
 import { readerGone, TIMER_MAX } from "./guards.ts";
 import { dxfPathProblem, render } from "./render.ts";
+import type { TextCheck } from "./worker.ts";
 import type { WriteOptions } from "./write.ts";
 
 // A drawing file is TypeScript, which Node runs by stripping its types: from 22.18, or 23.6.
@@ -25,6 +26,8 @@ const HELP = `Usage:
                         [--drawing-json] [--dxf <path>] [--draw-no-plot]
                         [--view <x0,y0,x1,y1> [--layout <name>]]
                         [--brief] [--check]
+                        [--ratio <n>] [--over <file.dxf> [--over-skip <layers>]]
+                        [--leader-layers <layers>]
   tsdraft dev <file> [--port <n>] [--timeout <ms>] [--draw-no-plot]
   For a DXF, a DWG or an edit file, either takes [--reader <package or folder>]
   tsdraft shows <drawing file> [--sheet <layout> | --layout <layout>]
@@ -170,6 +173,21 @@ write   Makes the edited copy of the file each edit file names, and prints the
            the nearest folder with a tsconfig.json from the drawing's up to its
            package.json's. Without TypeScript or a tsconfig.json there,
            typescript.error says why and the exit code is the build's.
+--ratio    With render of a drawing file, the scale model space plots at, as
+           fromPaper takes it: 480 for 1" = 40'. Its text warnings then hold
+           model space's text to 1/32 in on paper clear of other text and of
+           leaders, as inspectText warns with a scale. Without it, text warns
+           only where it overlaps.
+--over     With render of a drawing file, a DXF the drawing is drawn over and
+           does not include, such as a survey. Its text and leaders warn where
+           they come near the file's text, leaders, linework and symbols, the
+           last two only with --ratio; the file's own against each other never.
+           A warning's overHandle names the file's entity.
+--over-skip  Layers of --over to leave out, comma-separated, such as contours.
+--leader-layers  Layers of the drawing, comma-separated, whose lines and open
+           polylines are leaders: each chain of them is one, whose note is the
+           text nearest one of its ends. It then warns where it comes near any
+           other text, or crosses another leader.
 --draw-no-plot  Draws the layers that do not plot too. The pictures leave them
            out by default, as a plot does.
 --reader   The package that reads a DWG, an edit file's among them, by its name in
@@ -217,6 +235,10 @@ interface Printed {
 /** The exit code for a command used wrongly, as in sysexits.h. */
 const USAGE = 64;
 
+/** The plot ratios the library takes, as `PLOT_RATIOS` gives them. */
+const PLOT_RATIO_LEAST = 0.01;
+const PLOT_RATIO_MOST = 1_000_000;
+
 /** A command used wrongly: it ends with the problem and the help on stderr, and exit code 64. */
 class Misuse extends Error {}
 
@@ -255,6 +277,10 @@ async function main(): Promise<number | undefined> {
         pdf: { type: "boolean" },
         "drawing-json": { type: "boolean" },
         dxf: { type: "string" },
+        ratio: { type: "string" },
+        over: { type: "string" },
+        "over-skip": { type: "string" },
+        "leader-layers": { type: "string" },
         brief: { type: "boolean" },
         check: { type: "boolean" },
         view: { type: "string" },
@@ -385,6 +411,18 @@ async function main(): Promise<number | undefined> {
 
   if (values.check && command !== "render") usage("--check goes with render.");
 
+  for (const flag of ["ratio", "over", "over-skip", "leader-layers"] as const) {
+    if (values[flag] !== undefined && command !== "render") usage(`--${flag} goes with render.`);
+  }
+
+  if (values["over-skip"] !== undefined && values.over === undefined) {
+    usage("--over-skip goes with --over.");
+  }
+
+  if (values.over !== undefined && !/\.dxf$/i.test(values.over)) {
+    usage(`--over takes a DXF, not ${JSON.stringify(values.over)}.`);
+  }
+
   if (command === "mcp") {
     if (positionals.length > 1 || Object.keys(values).length > 0) usage("mcp takes nothing more.");
     const { serve } = await import("./mcp.ts");
@@ -484,7 +522,7 @@ async function main(): Promise<number | undefined> {
   const file = realpath(resolve(target));
 
   if (values.dxf !== undefined) {
-    const problem = dxfPathProblem(file, values.dxf);
+    const problem = dxfPathProblem(file, values.dxf, values.over);
 
     if (problem !== undefined) usage(`${problem}.`);
   }
@@ -523,9 +561,12 @@ async function main(): Promise<number | undefined> {
     const width = number(values.width, "--width") ?? 1600;
     const view = values.view === undefined ? undefined : rectangle(values.view);
 
+    const textCheck = textCheckOf(values);
+
     const builder = new Builder({
       timeout,
       warm: false,
+      ...(textCheck !== undefined && { textCheck }),
       drawNoPlot: values["draw-no-plot"] === true,
       drawingJson: values["drawing-json"] === true,
       dxf: values.dxf !== undefined,
@@ -653,6 +694,40 @@ function point(value: string): [number, number] {
   }
 
   return [parts[0]!, parts[1]!];
+}
+
+/** What `--ratio`, `--over`, `--over-skip` and `--leader-layers` give the text warnings. */
+function textCheckOf(values: {
+  readonly ratio?: string | undefined;
+  readonly over?: string | undefined;
+  readonly "over-skip"?: string | undefined;
+  readonly "leader-layers"?: string | undefined;
+}): TextCheck | undefined {
+  const ratio = values.ratio === undefined ? undefined : Number(values.ratio);
+
+  if (ratio !== undefined && !(ratio >= PLOT_RATIO_LEAST && ratio <= PLOT_RATIO_MOST)) {
+    usage(
+      `--ratio must be a number from ${PLOT_RATIO_LEAST} to ${PLOT_RATIO_MOST}, not ${JSON.stringify(values.ratio)}`,
+    );
+  }
+
+  const layers = (value: string | undefined) =>
+    value
+      ?.split(",")
+      .map((name) => name.trim())
+      .filter((name) => name !== "");
+
+  const overSkip = layers(values["over-skip"]);
+  const leaderLayers = layers(values["leader-layers"]);
+
+  const check: TextCheck = {
+    ...(ratio !== undefined && { ratio }),
+    ...(values.over !== undefined && { over: resolve(values.over) }),
+    ...(overSkip !== undefined && { overSkip }),
+    ...(leaderLayers !== undefined && { leaderLayers }),
+  };
+
+  return Object.keys(check).length === 0 ? undefined : check;
 }
 
 function distance(value: string): number {

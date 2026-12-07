@@ -353,8 +353,11 @@ Say what you made, which checks ran and what they showed, and what no check cove
 - The spacing of characters in a paragraph, `\T`, and an overline, `\O`.
 - A color of a color book.
 - DWG files: tsdraft writes DXF. It reads a DWG only through a reader package installed beside it.
-- A new drawing drawn over a read one: a new drawing takes nothing from a read. To change a firm's
-  DXF, write an edit file.
+- A new drawing drawn over a read one: the drawing takes nothing from the read, and its pictures do
+  not show it. `drawCallouts` places its notes clear of the read
+  ([editing.md](editing.md#notes-over-a-file-you-do-not-deliver)), and
+  `tsdraft render plan.ts --ratio 480 --over survey.dxf` holds its text clear of it, as
+  [command.md](command.md#the-json) says. To change a firm's DXF, write an edit file.
 
 When a drawing needs one of these, say so. Do not imitate it with something that will mislead
 whoever opens the file.

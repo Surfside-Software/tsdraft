@@ -24,7 +24,7 @@ import { deflateSync } from "node:zlib";
 import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { inScratch } from "./scratch.ts";
-import { BUILT_IN_STANDARD, fromJSON, pdfFace, toDXF } from "tsdraft";
+import { BUILT_IN_STANDARD, createDrawing, fromJSON, pdfFace, toDXF } from "tsdraft";
 import { Builder } from "../src/build.ts";
 import { faces } from "../src/fonts.ts";
 import { PNG_CANCELLED, render as renderFile } from "../src/render.ts";
@@ -2104,6 +2104,11 @@ test("render --dxf leaves the path alone when the build fails, and refuses a lin
     assert.equal(linked.status, 64);
     assert.match(linked.stderr, /cannot be written over the drawing file/);
   }
+
+  const over = renderRun(plan, ["--over", kept, "--dxf", kept]);
+  assert.equal(over.status, 64);
+  assert.match(over.stderr, /cannot be written over the file of --over/);
+  assert.equal(readFileSync(kept, "utf8"), "an earlier DXF");
 });
 
 test("a render cancelled while a PNG is drawn plots nothing more, and leaves the --dxf path and the out folder whole", async () => {
@@ -3064,3 +3069,103 @@ test("render keeps its JSON when a warning finds stderr's reader gone", async ()
   assert.match(state.outputs.pngError!, /^No PNG: the renderer @resvg\/resvg-js/);
   assert.ok(state.outputs.pdf !== null);
 });
+
+test("render holds a drawing's text to a file it is drawn over, under --ratio, with lines of --leader-layers as leaders", () => {
+  const dir = realpathSync(tempDir());
+  const library = JSON.stringify(pathToFileURL(join(root, "../src/index.ts")).href);
+  // A survey: a spot elevation, and a contour through the note.
+  const survey = createDrawing({ units: "ft" });
+  survey.layer("V-TOPO", {}, () => survey.text([0, 0], "15.43", { height: 3.75 }));
+  survey.layer("TOPO-1FT", {}, () => survey.line([0, 1], [200, 1]));
+  writeFileSync(join(dir, "survey.dxf"), toDXF(survey.build()));
+  // A note 1 ft past the spot elevation's end, and a leader to another note 1 ft past it.
+  writeFileSync(
+    join(dir, "plan.ts"),
+    `import { createDrawing, measureText } from ${library};
+const d = createDrawing({ units: "ft" });
+const end = measureText({ value: "15.43", height: 3.75, at: [0, 0] }).corners[1][0];
+d.text([end + 1, 0], "MH-1", { height: 3.75 });
+d.text([100, 30], "MH-2", { height: 3.75 });
+// Up 1 ft past MH-1's end, then across to MH-2.
+const past = measureText({ value: "MH-1", height: 3.75, at: [end + 1, 0] }).corners[1][0] + 1;
+d.layer("LEAD", {}, () => d.line([past, -10], [past, 31]).line([past, 31], [99.5, 31]));
+export default d.build();\n`,
+  );
+
+  const flags = ["--ratio", "480", "--over", "survey.dxf", "--over-skip", "TOPO-1FT"];
+  const run = renderRun(join(dir, "plan.ts"), [...flags, "--leader-layers", "LEAD"], dir);
+  const { diagnostics } = stateOf(run.stdout);
+
+  assert.equal(run.status, 0);
+  assert.deepEqual(
+    diagnostics.map((d) => [d.rule, d.entity, d.other?.entity, isString(d.overHandle)]),
+    [
+      ["text-overlaps-text", 0, undefined, true],
+      ["text-crossed-by-leader", 0, 2, false],
+    ],
+  );
+
+  // Without them the drawing alone warns of nothing.
+  assert.deepEqual(stateOf(renderRun(join(dir, "plan.ts"), [], dir).stdout).diagnostics, []);
+
+  // A file that cannot be read says so, and changes no exit code.
+  const missing = renderRun(join(dir, "plan.ts"), ["--over", "gone.dxf"], dir);
+  assert.equal(missing.status, 0);
+  assert.match(stateOf(missing.stdout).diagnostics[0]!.message, /--over could not be read/);
+
+  for (const [args, said] of [
+    [["--over-skip", "TOPO"], "--over-skip goes with --over."],
+    [["--over", "survey.dwg"], "--over takes a DXF"],
+    [["--ratio", "0"], "--ratio must be a number from 0.01"],
+  ] as const) {
+    const misuse = renderRun(join(dir, "plan.ts"), args, dir);
+    assert.equal(misuse.status, 64);
+    assert.match(misuse.stderr, new RegExp(said.replace(/[.]/g, "\\.")));
+  }
+});
+
+test("--over and --leader-layers that the drawing's copy of tsdraft does not read are warned of", () => {
+  const dir = realpathSync(tempDir());
+  writeFileSync(join(dir, "package.json"), '{ "type": "module" }\n');
+  writeFileSync(join(dir, "survey.dxf"), toDXF(createDrawing({ units: "ft" }).build()));
+  const library = join(dir, "node_modules/tsdraft");
+  mkdirSync(library, { recursive: true });
+  writeFileSync(
+    join(library, "package.json"),
+    '{ "name": "tsdraft", "type": "module", "exports": "./index.js" }\n',
+  );
+
+  /** A stand-in for tsdraft from before both, with an `inspectText` or none. */
+  const stub = (inspectText: string) =>
+    writeFileSync(
+      join(library, "index.js"),
+      `export const drawing = { format: 0, units: "ft", dxf: "R2018", layers: [], entities: [] };
+export const createDrawing = () => {};
+export const toDXF = () => "";
+export const lint = () => [];
+export const toSVG = () => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>';
+${inspectText}`,
+    );
+
+  writeFileSync(
+    join(dir, "plan.ts"),
+    'import { drawing } from "tsdraft";\nexport default drawing;\n',
+  );
+  const flags = ["--ratio", "480", "--over", "survey.dxf", "--leader-layers", "LEAD"];
+
+  for (const inspectText of ["export const inspectText = () => [];\n", ""]) {
+    stub(inspectText);
+    const run = renderRun(join(dir, "plan.ts"), flags, dir);
+    assert.equal(run.status, 0);
+
+    assert.deepEqual(
+      stateOf(run.stdout).diagnostics.map((d) => [d.rule, d.message]),
+      ["--over", "--leader-layers"].map((flag) => [
+        "text-check-capped",
+        `The copy of tsdraft this drawing imports reads no ${flag}, so the text was not held to it. Update it`,
+      ]),
+    );
+  }
+});
+
+const isString = (value: unknown): value is string => typeof value === "string";

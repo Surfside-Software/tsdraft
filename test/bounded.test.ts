@@ -9,6 +9,7 @@ import {
   inspectText,
   lint,
   polylineBox,
+  readDXF,
   toDXF,
   toSVG,
   type Block,
@@ -31,7 +32,7 @@ import {
 
 import { boxer, extents } from "../src/extents.ts";
 import { written } from "../src/format.ts";
-import { inspectWithin } from "../src/inspect.ts";
+import { inspectOverWithin, inspectWithin } from "../src/inspect.ts";
 import { inspectDimensionsWithin } from "../src/inspect-dimensions.ts";
 import { lintWithin, type Diagnostic } from "../src/lint.ts";
 import { lintStandard } from "../src/standard/lint.ts";
@@ -2023,6 +2024,76 @@ test("long strings of one length are told apart, and one that takes another's pl
   );
 });
 
+test("lines on leader layers are read through a guard, a long polyline is no leader, and a chain of any length is joined", () => {
+  const scale = { ratio: 240, units: "ft" } as const;
+
+  const lead = (fields: Data): Entity =>
+    wrong({ kind: "polyline", layer: "LEAD", closed: false, ...fields });
+
+  const note: Entity = { ...text("N"), at: [0.2, 0] };
+
+  const drawing = (entities: readonly Entity[]): Drawing => ({
+    format: 0,
+    units: "ft",
+    dxf: "R2018",
+    layers: [{ name: "LEAD", color: 1 }],
+    entities: [note, ...entities],
+  });
+
+  // Points of the wrong shape: the line or polyline is no leader, and nothing throws.
+  const malformed = [
+    wrong<Entity>({ kind: "line", layer: "LEAD", from: undefined, to: [1, 1] }),
+    wrong<Entity>({ kind: "line", layer: "LEAD", from: 3, to: [1, 1] }),
+    lead({ points: [1, 2, 3] }),
+    lead({ points: [[0, 0], null, [1, 1]] }),
+    lead({ points: "LINE" }),
+  ];
+
+  for (const e of malformed) {
+    assert.deepEqual(
+      within(1000, () => inspectWithin(drawing([e]), { scale, leaderLayers: ["LEAD"] }, 200_000)),
+      [],
+      JSON.stringify(e),
+    );
+  }
+
+  // Many polylines that share one long list read none of it as a leader.
+  const long = Array.from({ length: 5000 }, (_, i): Point => [i, 1]);
+  const shared = Array.from({ length: 2000 }, () => lead({ points: long }));
+  within(1000, () => inspectWithin(drawing(shared), { scale, leaderLayers: ["LEAD"] }, 2_000_000));
+
+  // Many lines that share one point with 10,000 keys of its own read only its two slots.
+  const fat: Point = [1, 1];
+
+  for (let i = 0; i < 10_000; i++) Object.defineProperty(fat, `k${i}`, { value: i });
+
+  const fatLines = Array.from({ length: 12_800 }, () =>
+    wrong<Entity>({ kind: "line", layer: "LEAD", from: fat, to: fat }),
+  );
+
+  within(1000, () =>
+    inspectWithin(drawing(fatLines), { scale, leaderLayers: ["LEAD"] }, 2_000_000),
+  );
+
+  // One polyline of more points than a call takes arguments is no leader either.
+  const huge = lead({ points: Array.from({ length: 200_000 }, (_, i): Point => [i, 5]) });
+  within(1000, () => inspectWithin(drawing([huge]), { scale, leaderLayers: ["LEAD"] }, 2_000_000));
+
+  // A chain of 3,000 polylines of 64 points, end to end, more points than a call takes arguments.
+  const chain = Array.from({ length: 3000 }, (_, k) =>
+    lead({ points: Array.from({ length: 64 }, (_, i): Point => [k * 63 + i, 5]) }),
+  );
+
+  const found = within(2000, () =>
+    inspectWithin(drawing(chain), { scale, leaderLayers: ["LEAD"] }, 50_000_000),
+  );
+
+  assert.ok(
+    found.every((w) => w.rule !== "text-check-capped"),
+    JSON.stringify(found[0]),
+  );
+});
+
 test("a text warning pays for the texts and tags it quotes", () => {
   const value = "W".repeat(10_000);
 
@@ -2162,7 +2233,10 @@ test("a layer whose name changes once its shape is checked is refused, and a tra
 
 type Text = Extract<Entity, { kind: "text" }>;
 
-test("lint, inspectText, extents and toSVG stay bounded on any drawing, and lint never throws", () => {
+test("lint, inspectText, extents and toSVG stay bounded on any drawing, and lint never throws", async () => {
+  // inspectText over a file, with every layer's lines read as leaders.
+  const overRead = await readDXF(toDXF(sheet), { geometry: true });
+  const leaderLayers = sheet.layers.map((l) => l.name);
   const random = seeded(11);
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
   const long = "W".repeat(100_000);
@@ -2628,6 +2702,16 @@ test("lint, inspectText, extents and toSVG stay bounded on any drawing, and lint
     const fns: [string, () => Outcome][] = [
       ["lint", () => lintWithin(d, {}, 20_000)],
       ["inspectText", () => inspectWithin(d, {}, 200_000)],
+      [
+        "inspectText over a file, with leader layers",
+        () =>
+          inspectOverWithin(
+            d,
+            { scale: { ratio: 240, units: "ft" }, leaderLayers },
+            { read: overRead },
+            200_000,
+          ),
+      ],
       ["inspectDimensions", () => inspectDimensionsWithin(d, {}, 200_000)],
       [
         "extents",

@@ -741,27 +741,34 @@ reach. A callout with no clear place within it comes back `no-room` rather than 
 sheet: raise `reachInches` for that callout alone, never for the whole call.
 
 The landing may start on a lattice 1/8 in apart on paper, finer for a short reach, and 1/4 in apart
-past 1 1/2 in from the tip. A leader is straight, or else bent once, and its note is level, on the
-side away from its tip. The cheapest clear straight leader wins; a bent one is taken only where no
+past 1 1/2 in from the tip. A leader is straight, or else bent once, or where neither has room,
+routed around what is in the way with up to three bends, and its note is level, on the side away
+from its tip. The cheapest clear straight leader wins; a bent one is taken only where no
 straight one is clear. Its cost is the leader's length, with 1/4 in more for a bend or for each
 line the note is broken into, and 1/2 in for the side not preferred. Callouts are
 placed greedily, one at a time: those at a point before those along a path, and the most crowded
 first. One that finds no place goes first and all are placed again, up to four times, and then it
 tries to swap with one of the six placed nearest it. One that still finds no room with its style's
 landing, and gave no `landing` of its own, tries a landing of 1/16 in on paper, or half its style's,
-at 1/8 in more, and then none, at 1/4 in more; the placed leader's `landing` says which. Each note
+at 1/8 in more, and then none, at 1/4 in more; the placed leader's `landing` says which. With
+`tryLongerReaches: true`, which is off by default, one still with no room that gave no
+`reachInches` is tried alone at 6 in and then 8 in; where some are still left with no room, all are
+placed again, each that gave no reach at 6 in and then at 8 in, and the result that places more, or
+as many at less cost, stands, since a longer reach for all can place fewer. A placement the search
+lengthened says so by `reachInches`. Without it, such a callout comes back `no-room`. Each note
 and landing is measured, and each placement checked, as an edit writes the multileader and the
 render reads it again, in the file's own text styles. A curved leader style of the edit or the
 standard is refused, since the search does not measure the curve; one only the file holds is not
 detected, and is placed as if straight. The same input gives the same places, and
 the work is bounded, with no callout taking more than its share: about 15 callouts over a sheet of
-400 entities take a few tenths of a second.
+400 entities take a few tenths of a second, and up to three times as long where `tryLongerReaches`
+tries the longer reaches.
 
 A callout that is not placed is not drawn, and says why, by `code`:
 
 - `bad-input`: its fields are of the wrong shape, or `d.leader` would refuse them, with its message;
-- `tip-on-text`: its tip, or every point tried along its path, is within 5/128 in on paper of a
-  text: the gap and the margin;
+- `tip-on-text`: its tip, every point tried within `within` of it, or every point tried along its
+  path, is within 5/128 in on paper of a text: the gap and the margin;
 - `no-room`: no clear place within its reach;
 - `work-limit`: the search, or the checks, reached their limit of work, or the search found no room
   for it after it stopped at its limit: give the call fewer callouts, or raise the reach only for
@@ -780,6 +787,124 @@ as `d.build()` gives it, and `standard` the edit's standard; draw each with
 empty sheet, and for more than 1,000 callouts. What the edit erases, moves or changes is not seen:
 the file is held as it stands. Finding a standard's leader style defines it in `d`, as drawing a
 leader in it would.
+
+### Notes over a file you do not deliver
+
+A new drawing drawn over a file it does not include, such as a sewer plan over a surveyor's topo,
+places its notes the same way: give `drawCallouts` the builder from `createDrawing`, the file read
+with `geometry`, and the sheet's `ratio`, since there is no edit to take it from. The notes keep
+clear of the file's texts, symbols and lines and of what `d` has drawn so far. A text or leader
+style that the file and `d` both define is measured as `d` defines it, since `d` draws it, and a
+label's text style must be one of `d`'s.
+
+Where leaders must be plain lines, as for a request that reads a leader as a line and does not
+read a multileader's note, give `as: "lines"`. Each callout is then one paragraph text, in the box
+the multileader's note would have, and one open polyline from the tip through the bend and `at` to
+the landing's far end, with no arrowhead. Both go on `d`'s current layer, or the polyline on
+`leaderLayer`. The places, and the clearance they keep, are the multileaders'. They are checked
+as drawn too, the polylines read as leaders, and no two callouts share a tip: the checks join two
+polylines that meet end to end into one leader. A callout whose only tip is another's comes back
+with `no-room` and says to give it `within`.
+
+```ts
+import { readFileSync, writeFileSync } from "node:fs";
+import { createDrawing, drawCallouts, readDXF, toDXF } from "tsdraft";
+
+const survey = await readDXF(readFileSync("inputs/survey.dxf"), { geometry: true });
+const d = createDrawing({ units: "ft" });
+d.leaderStyle({ name: "LABEL", textHeight: 3.75, arrowSize: 5, landing: 5, gap: 2.5 });
+
+d.layer("C-SSWR-PIPE", () =>
+  d.polyline([
+    [20120, 8100],
+    [20358, 8132],
+  ]),
+);
+
+d.layer("C-SSWR-ANNO", () => {
+  const placed = drawCallouts(
+    d,
+    survey,
+    [{ id: "mh-1", text: ["MH-1", "STA 2+40.14", "RIM 15.42"], to: [20358, 8132], style: "LABEL" }],
+    { ratio: 480, as: "lines", leaderLayer: "C-SSWR-LEAD" },
+  );
+  // Each is { placed: true, text, leader, note, path, lengthInches } or { placed: false, code, reason }.
+});
+
+writeFileSync("plan.dxf", toDXF(d.build()));
+```
+
+Every placement gives `note`, the paragraph text's `value`, `at`, `align`, `height`, and `width`
+and `style` where set, with its `box`, and `path`, the leader's points, to draw either by hand.
+A later call reads the lines on `leaderLayer`, and on each layer `leaderLayers` names, as leaders,
+which its own may not cross, so a second pass for the callouts that found no place is safe:
+
+```ts
+const lines = { ratio: 480, as: "lines", leaderLayer: "C-SSWR-LEAD" } as const;
+const first = drawCallouts(d, survey, callouts, lines);
+const missed = callouts.filter((c, k) => !first[k]!.placed);
+drawCallouts(
+  d,
+  survey,
+  missed.map((c) => ({ ...c, within: 2 })),
+  lines,
+);
+```
+
+A tip that a text of the file covers is `tip-on-text`, and its reason says how far the nearest
+clear point is. Give `within`, in drawing units up to 1 in on paper, to let the tip land that near
+`to`, as a drafter nudges a tip off a label: `to` is tried first, then points around it at twice
+their offset in cost, and the placed `leader.to` and `path` hold the tip used. Where any point
+along a line will do, give it as `along`. Retry a callout the search still leaves unplaced with
+`within`, `maxLines`, its note split or its own `reachInches`, never drop it.
+
+```ts
+const crossing = { id: "wm-x", text: 'EX 8" WM CROSSING', to: [20367.05, 8151.9], style: "LABEL" };
+// tip-on-text: "… the nearest point clear of them is about 0.63 drawing units away, …"
+drawCallouts(d, survey, [{ ...crossing, within: 1.9 }], lines);
+```
+
+Place every text of the plan in one call, so each keeps clear of all the others: a callout for
+each note on a leader, and a label, `kind: "label"`, for each text with none, such as a run's
+length and slope or a station beside its tick. A label gives `near`, a point its box lies within
+`within` of, or `along`, a path the middle of its box lies within `within` of, turned along it or
+level. `nearest` keeps its middle nearer its own path than the other labels' paths; `onPath` lets
+it sit on its own path's line, which may come near it but not cross it, while other lines keep
+1/32 in; `maxLines` lets it break between words; `layer` draws it there. The labels are placed
+first, and the callouts clear of them. A leader with no room straight or bent once is routed around
+the texts with up to three bends.
+
+```ts
+const pipe: Point[] = [[20120, 8100], [20358, 8132], [20398, 8220]]; // prettier-ignore
+d.layer("C-SSWR-PIPE", () => d.polyline(pipe));
+d.layer("C-SSWR-STAN", () => d.line([20380.04, 8187.74], [20385.5, 8185.26]));
+
+const run = { kind: "label", textHeight: 3.75, within: 45, nearest: true, onPath: true, maxLines: 2, layer: "C-SSWR-ANNO" } as const; // prettier-ignore
+
+d.layer("C-SSWR-ANNO", () => {
+  const placed = drawCallouts(
+    d,
+    survey,
+    [
+      { id: "mh-1", text: ["MH-1", "STA 2+40.14", "RIM 15.42"], to: pipe[1]!, within: 2.9, style: "LABEL" }, // prettier-ignore
+      { ...run, id: "run-0", text: '240 LF 8" PVC @ 0.80%', along: [pipe[0]!, pipe[1]!] },
+      { ...run, id: "run-1", text: '97 LF 8" PVC @ 1.00%', along: [pipe[1]!, pipe[2]!] },
+      { kind: "label", id: "sta-3", text: "3+00", textHeight: 3.75, near: [20382.77, 8186.5], within: 13, layer: "C-SSWR-STAN" }, // prettier-ignore
+    ],
+    { ratio: 480, as: "lines", leaderLayer: "C-SSWR-LEAD" },
+  );
+  console.log(placed.map((p) => (p.placed ? p.id : `${p.id}: ${p.code}`)));
+  // [ 'mh-1', 'run-0', 'run-1', 'sta-3' ]
+});
+```
+
+A label placed is `{ kind: "label", placed: true, text, note, corners }`, its `note.at` the middle
+of its box. Retry anything left unplaced, with a larger `within`, `maxLines` or its text split, in
+a second call; never drop it.
+
+The build's own warnings do not see the file drawn over; the places are held to
+the checks against it, and `tsdraft render plan.ts --ratio 480 --over inputs/survey.dxf
+--leader-layers C-SSWR-LEAD` holds the whole drawing to them.
 
 ## A row added to a schedule
 

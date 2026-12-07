@@ -81,5 +81,5 @@ These pages ship in the npm package, in `node_modules/tsdraft/docs/`, and are pu
 - [Reading drawing files](reading.md) covers `readDXF`, the read model it gives of a
   firm's DXF, and the readers a package adds for other formats.
 - [Editing a firm's drawing](editing.md) covers the edit file, the edited copy of a DXF, the
-  checks of every job, `drawCallouts` and `placeCallouts`, which place an edit's notes clear of a
-  crowded sheet, and `tsdraft write`.
+  checks of every job, `drawCallouts` and `placeCallouts`, which place notes clear of a crowded
+  sheet, an edit's or a new drawing's over a file it does not include, and `tsdraft write`.

@@ -83,7 +83,7 @@ export interface Rendered {
  * Why `--dxf` may not write to `dxf` for the input `file`, or `undefined`. The flag owns the path it
  * names, so it must never name the input itself or a file the command would take for another kind.
  */
-export function dxfPathProblem(file: string, dxf: string): string | undefined {
+export function dxfPathProblem(file: string, dxf: string, over?: string): string | undefined {
   // Compared by the files they lead to, so that a link to the input is the input.
   const real = (path: string): string => {
     const whole = resolve(path);
@@ -103,6 +103,10 @@ export function dxfPathProblem(file: string, dxf: string): string | undefined {
   }
 
   if (real(dxf) === real(file)) return "The DXF cannot be written over the drawing file";
+
+  if (over !== undefined && real(dxf) === real(over)) {
+    return "The DXF cannot be written over the file of --over";
+  }
 
   return undefined;
 }

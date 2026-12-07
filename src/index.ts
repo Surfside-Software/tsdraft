@@ -329,7 +329,11 @@ export {
   type CalloutUnplaced,
   type CalloutUnplacedCode,
   type DrawCalloutsOptions,
+  type Label,
+  type LabelPlaced,
+  type Placeable,
   type PlaceCalloutsOptions,
+  type PlacedNote,
 } from "./place-callouts.ts";
 
 export {

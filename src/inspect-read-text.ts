@@ -74,6 +74,22 @@ export function inspectReadText(
   read: DrawingRead,
   options: ReadTextOptions = {},
 ): ReadTextWarning[] {
+  return inspectReadTextWith(read, options);
+}
+
+/**
+ * Internal, not part of the library's interface: `inspectReadText` with the lines and open
+ * polylines model space holds on `leaderLayers` read as leaders, of those whose handle `lineLeader`
+ * holds, as `placeCallouts` checks a note over the leaders a drawing drew as lines. `own` gives, by
+ * a text's handle in model space, the handle of linework that is its own, as a note's path is: the
+ * checks pass over it before they pick what the text lies over.
+ */
+export function inspectReadTextWith(
+  read: DrawingRead,
+  options: ReadTextOptions,
+  lines?: { readonly leaderLayers: readonly string[]; readonly lineLeader: ReadonlySet<string> },
+  own?: ReadonlyMap<string, string>,
+): ReadTextWarning[] {
   const {
     drawing: scaled,
     given,
@@ -91,12 +107,34 @@ export function inspectReadText(
     handle !== undefined && owner.has(handle) && options.handles?.has(handle) === true;
 
   // `text-over-linework` is the render's under a plot scale alone.
+  const leaders = lines && {
+    lineLeader: (entity: number) => lines.lineLeader.has(handleOf(undefined, { entity }) ?? ""),
+  };
+
+  const checked = lines === undefined ? given : { ...given, leaderLayers: lines.leaderLayers };
+
+  const owned =
+    own === undefined
+      ? linework
+      : {
+          ...linework,
+          own: (layout: string | undefined, text: TextOccurrence, by: TextOccurrence) => {
+            const mine = layout === undefined ? own.get(handleOf(layout, text) ?? "") : undefined;
+
+            return (
+              linework.own(layout, text, by) ||
+              (mine !== undefined && mine === handleOf(layout, by))
+            );
+          },
+        };
+
   const found =
     options.handles === undefined
-      ? inspectTextWith(scaled, given, { noteOf })
-      : inspectTextConcerning(scaled, given, (layout, at) => named(handleOf(layout, at)), {
-          ...(options.scale !== undefined && { linework }),
+      ? inspectTextWith(scaled, checked, { noteOf, ...leaders })
+      : inspectTextConcerning(scaled, checked, (layout, at) => named(handleOf(layout, at)), {
+          ...(options.scale !== undefined && { linework: owned }),
           noteOf,
+          ...leaders,
         });
 
   return found.flatMap((w): ReadTextWarning[] => {

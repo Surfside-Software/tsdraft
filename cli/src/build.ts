@@ -17,6 +17,7 @@ import type {
   EditPlan,
   FileVersion,
   PreviewRequest,
+  TextCheck,
   WarmRequest,
   WorkerMessage,
   WorkerResult,
@@ -125,6 +126,7 @@ export class Builder {
   readonly #timeout: number;
   /** Whether the pictures show the layers that do not plot. */
   readonly #drawNoPlot: boolean;
+  readonly #textCheck: TextCheck | undefined;
   readonly #warm: boolean;
   readonly #warmDeadline: number;
   /**
@@ -185,6 +187,8 @@ export class Builder {
     changesLater?: boolean;
     /** Gives the call that drew each entity, with each build of a drawing file. */
     calls?: boolean;
+    /** What the text warnings of a drawing file are held to beside the drawing itself. */
+    textCheck?: TextCheck;
   }) {
     this.#reader = options.reader;
     this.#changesLater = options.changesLater === true;
@@ -193,6 +197,7 @@ export class Builder {
     this.#drawingJson = options.drawingJson === true;
     this.#calls = options.calls === true;
     this.#dxf = options.dxf === true;
+    this.#textCheck = options.textCheck;
     this.#timeout = options.timeout;
     this.#warm = options.warm;
     this.#warmDeadline = options.warmDeadline ?? WARM_DEADLINE;
@@ -233,6 +238,7 @@ export class Builder {
             ...(this.#drawingJson && { drawingJson: true }),
             ...(this.#calls && { calls: true }),
             ...(this.#dxf && { dxf: true }),
+            ...(this.#textCheck !== undefined && { textCheck: this.#textCheck }),
             ...(this.#reader !== undefined && { reader: this.#reader, cwd: process.cwd() }),
           },
           started,

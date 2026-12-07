@@ -325,7 +325,9 @@ export interface PngFont {
  * `layer` are that entity's, and `block` is never set. `bounds` is the box of the text as it
  * plots, turned and justified, and of both texts when two overlap, in the coordinates of its
  * picture: pass it to `render --view`. `other` names the other text of an overlap, or the
- * closed polyline the text runs past, the same way.
+ * closed polyline the text runs past, the same way. With `--over`, a warning about the file drawn
+ * over has `overHandle` in place of `other`, and one of the drawing's leader near the file's text
+ * is the leader's.
  *
  * A warning of `checkIntent` has the rule `footprint-in-setback`, `footprint-off-property` or
  * `intent-unchecked`, and `item`, the path in the export `intent` of what it is about, such as
@@ -379,6 +381,11 @@ export interface BuildDiagnostic extends Omit<Diagnostic, "rule"> {
    * leader through the text, or of the outline it leaves.
    */
   readonly otherHandle?: string;
+  /**
+   * For a text warning of a render with `--over`, the handle of the entity of that file the
+   * drawing's text or leader comes near: its text, linework or symbol.
+   */
+  readonly overHandle?: string;
   readonly kind?: Entity["kind"];
   /** The box around the entity, in drawing units, worked out as `extents` is. */
   readonly bounds?: Box;

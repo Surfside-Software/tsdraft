@@ -8,6 +8,7 @@ import {
   referencedByKey,
   type LayerRef,
   type Matrix,
+  type Placement,
   type Referenced,
   type XrefDrawings,
 } from "./blocks.ts";
@@ -30,6 +31,7 @@ import type {
   LeaderStyle,
   Paragraph,
   Point,
+  Polyline,
   Table,
   TextStyle,
   Units,
@@ -46,8 +48,10 @@ import {
 import { fromPaper, plotRatioProblem, type PaperScale } from "./paper.ts";
 import { paperInfo } from "./papers.ts";
 import { READ_PAPER, type ReadPaperLayout } from "./picture-marks.ts";
+import type { DrawingRead, ReadEntity } from "./read/model.ts";
+import { pictureDrawing, UNITS } from "./read/picture.ts";
 import { shown, tableProblem } from "./rules.ts";
-import { filled, Strings } from "./shape.ts";
+import { filled, isFinitePair, Strings } from "./shape.ts";
 import { visibility } from "./svg.ts";
 import { isNumber, isObjectOrArray, isString } from "./guards.ts";
 
@@ -93,6 +97,11 @@ export interface TextWarning extends Partial<TextOccurrence> {
   readonly other?: TextOccurrence;
   /** The call that drew the entity, when the drawing's builder recorded calls. */
   readonly call?: CallSite;
+  /**
+   * With `over`, the handle of the entity of the file drawn over that the warning is about: the
+   * text the drawing's text or leader comes near, or the linework or symbol it lies over.
+   */
+  readonly overHandle?: string;
 }
 
 /** A text warning as it is made, a field at a time in the order it is given out. */
@@ -128,6 +137,29 @@ export interface InspectOptions {
    * `RangeError`.
    */
   readonly scale?: PaperScale;
+  /**
+   * A file read with `geometry`, as `readDXF(bytes, { geometry: true })` gives it, that model
+   * space is drawn over and does not include, such as a survey under a new plan. Model space's
+   * texts and leaders are held against its texts, leaders, linework and symbols as an edit's are
+   * against the file it edits, and never its own against each other. Under `scale` that adds
+   * `text-over-linework` against it alone. A file whose `$INSUNITS` states units that are not the
+   * drawing's throws a `RangeError`.
+   */
+  readonly over?: OverFile;
+  /**
+   * Layers of the drawing whose lines and open polylines are leaders: each chain of them, joined
+   * end to end where exactly two ends meet, is one leader, whose note is the text nearest one of
+   * its ends within that text's height. Only what model space and each layout hold themselves. An
+   * open polyline of more than 64 points or with a bulge is no leader.
+   */
+  readonly leaderLayers?: readonly string[];
+}
+
+/** The file a drawing is drawn over, for `inspectText`'s `over`. */
+export interface OverFile {
+  readonly read: DrawingRead;
+  /** Its layers to leave out whole, such as a survey's contours, which a plan lies over. */
+  readonly skipLayers?: readonly string[];
 }
 
 /** How far a text may reach into another, or past an outline, as a share of its height. */
@@ -253,6 +285,8 @@ interface Shaft extends Placed {
    * own, meets the text it names. A leader with a note or a block ends beside that.
    */
   readonly endPoints: boolean;
+  /** Whether its note may be at either end, as a leader of lines has: it has no tip of its own. */
+  readonly either: boolean;
 }
 
 /** One straight piece of a leader's shaft. */
@@ -315,7 +349,173 @@ interface Outline extends Placed {
  * throw on a drawing `lint` reports an error for.
  */
 export function inspectText(drawing: Drawing, options: InspectOptions = {}): TextWarning[] {
-  return inspectWithin(drawing, options, MAX_WORK);
+  return options.over === undefined
+    ? inspectWithin(drawing, options, MAX_WORK)
+    : inspectOverWithin(drawing, options, options.over, MAX_WORK);
+}
+
+/** The name the file drawn over is given as an xref: no xref of a drawing can have it. */
+const OVER = "<over>";
+
+/**
+ * Internal, not part of the library's interface: `inspectText` over a read file within a limit of
+ * work. Its picture is an xref the checks walk as part of model space, after model space's own
+ * entities, and the warnings it is in are put on the drawing's entity.
+ */
+export function inspectOverWithin(
+  drawing: Drawing,
+  options: InspectOptions,
+  over: OverFile,
+  limit: number,
+): TextWarning[] {
+  const units = UNITS.get(over.read.header.insunits ?? 0);
+
+  if (units !== undefined && isString(drawing.units) && units !== drawing.units) {
+    throw new RangeError(
+      `over: the file is drawn in ${JSON.stringify(units)}, and the drawing in ${JSON.stringify(drawing.units)}`,
+    );
+  }
+
+  const skip = new Set(filled(over.skipLayers).map((name) => layerKey(name)));
+
+  // An insert on a layer skipped is left out with its attributes, which the picture would draw as
+  // texts beside it, in model space and in the blocks; in a block, one on layer 0 is on the layer of
+  // the insert of its block, which the walk leaves out where that is skipped.
+  const unattributed = (list: readonly ReadEntity[], inBlock: boolean): readonly ReadEntity[] =>
+    list.map((e) =>
+      e.kind === "insert" &&
+      e.attributes !== undefined &&
+      e.attributes.length > 0 &&
+      skip.has(layerKey(e.layer)) &&
+      !(inBlock && layerKey(e.layer) === layerKey("0"))
+        ? { ...e, attributes: [] }
+        : e,
+    );
+
+  const read =
+    skip.size === 0
+      ? over.read
+      : {
+          ...over.read,
+          model: {
+            ...over.read.model,
+            ...(over.read.model.entities !== undefined && {
+              entities: unattributed(over.read.model.entities, false),
+            }),
+          },
+          blocks: over.read.blocks.map((b) => ({ ...b, entities: unattributed(b.entities, true) })),
+        };
+
+  const picture = pictureDrawing(read);
+
+  // What the file draws on its layer 0 is on the layer the walk's insert of it is on, which is
+  // shown as the file's layer 0 is: hidden where it is off, frozen or, in a plot, does not plot.
+  // The insert itself is never frozen, so the rest of the file is drawn, and a top-level insert of
+  // the file on a layer 0 that freezes it, which would draw its block's other layers through the
+  // walk's insert, is left out, as `visibility` draws nothing of it.
+  const zeroKey = layerKey("0");
+  const zero = filled(picture.drawing.layers).find((l) => layerKey(l.name) === zeroKey);
+
+  const zeroFrozen =
+    zero !== undefined &&
+    (zero.frozen === true || (options.drawNoPlot !== true && zero.plot === false));
+
+  const zeroHidden = zeroFrozen || zero?.off === true;
+
+  const entities =
+    skip.size === 0 && !zeroFrozen
+      ? picture.drawing.entities
+      : picture.drawing.entities.filter(
+          (e) =>
+            !skip.has(layerKey(e.layer)) &&
+            !(zeroFrozen && e.kind === "insert" && layerKey(e.layer) === zeroKey),
+        );
+
+  // A layer skipped is frozen in the file, so what its blocks draw on it, and an insert on it inside
+  // a block with all it draws, are left out too.
+  const tabled = new Set(filled(picture.drawing.layers).map((l) => layerKey(l.name)));
+
+  const layers =
+    skip.size === 0
+      ? picture.drawing.layers
+      : [
+          ...filled(picture.drawing.layers).map((l) =>
+            skip.has(layerKey(l.name)) ? { ...l, frozen: true } : l,
+          ),
+          // One its entities name that its table lacks.
+          ...[...new Map(filled(over.skipLayers).map((n) => [layerKey(n), n])).values()].flatMap(
+            (name) => (tabled.has(layerKey(name)) ? [] : [{ name, color: 7, frozen: true }]),
+          ),
+        ];
+
+  const own = filled(drawing.entities);
+  const count = own.length;
+  const isOver = (entity: number | undefined): boolean => entity !== undefined && entity >= count;
+  const handleOf = (entity: number) => picture.handles.get(entities[entity - count] ?? {});
+
+  const found = inspectWithin(
+    {
+      ...drawing,
+      layers: [
+        ...filled(drawing.layers),
+        { name: OVER, color: 7, ...(zeroHidden && { off: true }) },
+      ],
+      xrefs: [...filled(drawing.xrefs), { name: OVER, path: "over" }],
+    },
+    {
+      ...options,
+      xrefs: {
+        ...options.xrefs,
+        [OVER]: {
+          ...picture.drawing,
+          entities,
+          layers,
+        },
+      },
+    },
+    limit,
+    (layout, at) => layout !== undefined || at.entity < count,
+    {
+      over: OVER,
+      // The file's linework is held against the drawing's texts under a plot scale alone.
+      ...(options.scale !== undefined && {
+        linework: { counts: (layout, at) => layout === undefined && isOver(at.entity) },
+      }),
+    },
+  );
+
+  return found.flatMap((w): TextWarning[] => {
+    if (w.layout !== undefined) return [w];
+    const { other, ...rest } = w;
+
+    if (isOver(w.entity)) {
+      // A leader of the drawing through a text of the file: the warning is the leader's.
+      if (other === undefined || isOver(other.entity)) return [];
+      const by = own[other.entity];
+      const handle = handleOf(w.entity!);
+      const call = callOf(own, other.entity);
+
+      return [
+        {
+          rule: w.rule,
+          severity: w.severity,
+          message: w.message,
+          entity: other.entity,
+          ...(other.attribute !== undefined && { attribute: other.attribute }),
+          ...(other.id !== undefined && { id: other.id }),
+          ...(by !== undefined && { layer: by.layer }),
+          ...(w.bounds !== undefined && { bounds: w.bounds }),
+          ...(call !== undefined && { call }),
+          ...(handle !== undefined && { overHandle: handle }),
+        },
+      ];
+    }
+
+    if (other === undefined || !isOver(other.entity)) return [w];
+    const handle = handleOf(other.entity);
+
+    return [{ ...rest, ...(handle !== undefined && { overHandle: handle }) }];
+  });
 }
 
 /**
@@ -378,6 +578,16 @@ export interface InternalChecks {
    * With `linework`, whose rules it reads the linework by, and given once the checks end.
    */
   readonly collect?: { readonly region: Box; readonly take: (found: Obstacles) => void };
+  /**
+   * The name of an xref of the drawing whose model space model space is drawn over: its entities
+   * are walked as model space's, before its own, with indexes after them.
+   */
+  readonly over?: string;
+  /**
+   * Of model space's lines and open polylines on `leaderLayers`, whether the one at an index is a
+   * leader. Missing, each one is.
+   */
+  readonly lineLeader?: (index: number) => boolean;
 }
 
 /**
@@ -413,6 +623,8 @@ export interface ObstacleShaft {
   readonly owner: number;
   readonly tip: Point;
   readonly end: Point;
+  /** Whether it is a leader of lines, a chain of them joined end to end, `tip` and `end` its ends. */
+  readonly either: boolean;
 }
 
 export interface ObstaclePiece {
@@ -433,19 +645,22 @@ export interface ObstacleStroke {
 
 /**
  * Internal, not part of the library's interface: what model space holds under `options.scale`,
- * as the checks read it, with the linework whose box meets `region`. No warning is made.
+ * as the checks read it, with the linework whose box meets `region`, and of the lines on
+ * `options.leaderLayers` the leaders `lineLeader` names. No warning is made.
  */
 export function inspectObstacles(
   drawing: Drawing,
   options: InspectOptions & { readonly scale: PaperScale },
   linework: LineworkChecks,
   region: Box,
+  lineLeader?: InternalChecks["lineLeader"],
 ): Obstacles {
   let found: Obstacles | undefined;
 
   inspectWithin(drawing, options, MAX_WORK, () => false, {
     linework,
     collect: { region, take: (o) => (found = o) },
+    ...(lineLeader !== undefined && { lineLeader }),
   });
 
   // Model space that is no list holds nothing.
@@ -548,6 +763,21 @@ export function inspectWithin(
   const { blocks, xrefs, steps } = looked(allBlocks, referenced, hidden, frozen, (value) =>
     blank(value, "the texts of the blocks"),
   );
+
+  // The file drawn over, an xref of the drawing: its model space whole, for the linework, and cut
+  // to what the checks keep, for the rest, with the index of each of its entities in the whole.
+  const overKey = judged.over === undefined ? undefined : key(judged.over);
+  const overWhole = overKey === undefined ? undefined : referenced.get(overKey);
+  const overCut = overKey === undefined ? undefined : xrefs.get(overKey);
+  const overList: readonly Entity[] = overWhole ? filled(overWhole.drawing.entities) : [];
+  const overIndex = new Map<unknown, number>();
+
+  if (overCut) overList.forEach((e, i) => overIndex.set(e, i));
+
+  const leaderKeys =
+    options.leaderLayers === undefined
+      ? undefined
+      : new Set(filled(options.leaderLayers).map((name) => key(name)));
 
   /**
    * Every block of each xref the walk follows, as `toSVG` finds a leader's block in: the walk's
@@ -846,6 +1076,10 @@ export function inspectWithin(
   const space = (entities: readonly Entity[], layout?: string, paper?: Box): void => {
     // The plot scale is model space's: a layout's text keeps today's rules.
     const clear = layout === undefined ? clearance : undefined;
+    // The entities of the file drawn over come after the space's own.
+    const ownCount = filled(entities).length;
+    const over = layout === undefined ? overList : [];
+    const entityAt = (i: number): Entity => (i < ownCount ? entities[i]! : over[i - ownCount]!);
     let texts: PlacedText[] = [];
     const outlines: Outline[] = [];
     const shafts: Shaft[] = [];
@@ -854,6 +1088,52 @@ export function inspectWithin(
     let leaders = 0;
     /** The places of entities that kept texts so far. */
     let groups = 0;
+
+    /**
+     * Keeps one shaft of the place `owner` of a leader, from its tip, with its pieces. With no
+     * `reach`, a thousandth of the shaft's own length. `either` says that its note may be at
+     * either end, as a leader of lines has.
+     */
+    const keepShaft = (
+      points: readonly Point[],
+      by: Placed,
+      owner: number,
+      reach: number,
+      endPoints: boolean,
+      either = false,
+    ): void => {
+      const tip = points[0];
+      const end = points[points.length - 1];
+
+      if (tip === undefined || end === undefined) return;
+      const shaft = shafts.length;
+      let length = 0;
+
+      for (let i = 1; i < points.length; i++) {
+        length += Math.hypot(points[i]![0] - points[i - 1]![0], points[i]![1] - points[i - 1]![1]);
+      }
+
+      // With neither a height nor an arrowhead, a thousandth of the shaft's own length.
+      const near = reach > 0 ? reach : length / 1000;
+
+      shafts.push({
+        ...by,
+        owner,
+        reach: Number.isFinite(near) ? near : 0,
+        tip,
+        end,
+        endPoints,
+        either,
+      });
+
+      for (let i = 1; i < points.length; i++) {
+        const piece = { shaft, from: points[i - 1]!, to: points[i]! };
+        const box = boxOf([piece.from, piece.to]);
+
+        // A point the picture cannot place, as of a leader the rules refuse, crosses nothing.
+        if (box.every((n) => Number.isFinite(n))) pieces.push({ ...piece, box });
+      }
+    };
 
     /**
      * Keeps what the rules look at: a text with something to draw, a closed polyline, or a
@@ -869,7 +1149,7 @@ export function inspectWithin(
       owner?: number,
       behind?: boolean,
     ): void => {
-      const { id, layer } = entities[index]!;
+      const { id, layer } = entityAt(index);
       const place = (p: Point): Point => (matrix ? mapPoint(matrix, p) : p);
       const group = groups++;
 
@@ -937,43 +1217,13 @@ export function inspectWithin(
 
         // Under a plot scale a leader's line runs on through its landing, as a sheet reads it.
         for (const listed of clear ? note.landed : note.shafts) {
-          const points = matrix ? listed.map(place) : listed;
-          const tip = points[0];
-          const end = points[points.length - 1];
-
-          if (tip === undefined || end === undefined) continue;
-          const shaft = shafts.length;
-          let length = 0;
-
-          for (let i = 1; i < points.length; i++) {
-            length += Math.hypot(
-              points[i]![0] - points[i - 1]![0],
-              points[i]![1] - points[i - 1]![1],
-            );
-          }
-
-          // With neither a height nor an arrowhead, a thousandth of the shaft's own length.
-          const near = reach > 0 ? reach : length / 1000;
-
-          shafts.push({
-            entity: index,
-            attribute,
-            id,
-            layer,
-            owner: placing,
-            reach: Number.isFinite(near) ? near : 0,
-            tip,
-            end,
-            endPoints: !note.noted,
-          });
-
-          for (let i = 1; i < points.length; i++) {
-            const piece = { shaft, from: points[i - 1]!, to: points[i]! };
-            const box = boxOf([piece.from, piece.to]);
-
-            // A point the picture cannot place, as of a leader the rules refuse, crosses nothing.
-            if (box.every((n) => Number.isFinite(n))) pieces.push({ ...piece, box });
-          }
+          keepShaft(
+            matrix ? listed.map(place) : listed,
+            { entity: index, attribute, id, layer },
+            placing,
+            reach,
+            !note.noted,
+          );
         }
 
         return;
@@ -1067,6 +1317,52 @@ export function inspectWithin(
       }
     };
 
+    /**
+     * Keeps the lines and open polylines the space holds itself on the layers `keys` names as
+     * leaders: each chain of them joined end to end, where exactly two ends meet as written, is
+     * one, its note at either end. Each point is paid for before it is read. A polyline of more
+     * than `MOST_LEADER_POINTS` points, one with a bulge, and one with a point that is not two
+     * finite numbers are no leaders.
+     */
+    const keepLineLeaders = (keys: ReadonlySet<string>): void => {
+      const lines: LinePiece[] = [];
+
+      filled(entities).forEach((e, index) => {
+        if (capped || !isObjectOrArray(e) || !isString(e.layer) || !keys.has(key(e.layer))) return;
+
+        if (hidden({ name: e.layer })) return;
+
+        if (layout === undefined && judged.lineLeader?.(index) === false) return;
+
+        if (e.kind === "line") {
+          const from: unknown = e.from;
+          const to: unknown = e.to;
+
+          if (spend(2) && isFinitePair(from) && isFinitePair(to)) {
+            lines.push({ entity: index, points: [from, to] });
+          }
+        } else if (e.kind === "polyline" && e.closed !== true) {
+          const points = leaderPoints(e.points, e.bulges, spend);
+
+          if (points !== undefined) lines.push({ entity: index, points });
+        }
+      });
+
+      if (capped) return;
+
+      for (const chain of chained(lines)) {
+        const { id, layer } = entities[chain.entity]!;
+        keepShaft(
+          chain.points,
+          { entity: chain.entity, attribute: undefined, id, layer },
+          leaders++,
+          0,
+          true,
+          true,
+        );
+      }
+    };
+
     // A text whose value is no string, which `lint` refuses, draws nothing.
     const wanted = (e: Exclude<Entity, Insert>): boolean =>
       e.kind === "text" || e.kind === "paragraph"
@@ -1077,6 +1373,67 @@ export function inspectWithin(
           (e.kind === "polyline" && e.closed && Array.isArray(e.points) && e.points.length > 2);
 
     const where = layout === undefined ? "model space" : `layout ${shown(layout)}`;
+
+    /** Pays for a step of the walk of an insert: its own free steps first, then the pool's. */
+    const stepper = (): ((cost: number) => boolean) => {
+      let free = FREE;
+
+      return (cost) => {
+        if (capped) return false;
+        const own = Math.min(free, cost);
+        free -= own;
+        const pooled = Math.min(pool, cost - own);
+        pool -= pooled;
+
+        return own + pooled === cost || walk(cost - own - pooled);
+      };
+    };
+
+    /** Keeps what an insert draws, as the entity `index()` names, paying for each text first. */
+    const keepDrawn =
+      (index: () => number, step: (cost: number) => boolean) =>
+      (drawn: Exclude<Entity, Insert>, placement: Placement): void => {
+        // A text is read for each place it is drawn, blank or not, so it is paid for first.
+        if (
+          (drawn.kind === "text" || drawn.kind === "paragraph") &&
+          isString(drawn.value) &&
+          !step(Math.floor(drawn.value.length / 32))
+        ) {
+          return;
+        }
+
+        if (!wanted(drawn) || hidden(placement.layer)) return;
+        keep(drawn, index(), placement.matrix, placement.from, placement.attribute, placement.made);
+      };
+
+    // The file drawn over is walked first, so that a warning of the drawing's own text that comes
+    // near the file's is the drawing's.
+    if (over.length > 0 && overCut && overKey !== undefined) {
+      const name = judged.over!;
+      const cut = overCut.drawing.entities;
+      let current = ownCount;
+      const step = stepper();
+      at.insert = false;
+      at.index = 0;
+      at.space = "the file drawn over";
+
+      eachDrawn(
+        { kind: "insert", layer: name, block: name, at: [0, 0] },
+        blocks,
+        frozen,
+        keepDrawn(() => current, step),
+        new Map([[overKey, overCut]]),
+        step,
+        key,
+        undefined,
+        undefined,
+        (i) => {
+          at.index = overIndex.get(cut[i]) ?? 0;
+          current = ownCount + at.index;
+        },
+      );
+    }
+
     filled(entities).forEach((entity, index) => {
       // Once the checks have stopped, no entity is read again.
       if (capped) return;
@@ -1100,40 +1457,19 @@ export function inspectWithin(
       }
 
       if (frozen({ name: entity.layer })) return;
-      let free = FREE;
-
-      const step = (cost: number): boolean => {
-        if (capped) return false;
-        const own = Math.min(free, cost);
-        free -= own;
-        const pooled = Math.min(pool, cost - own);
-        pool -= pooled;
-
-        return own + pooled === cost || walk(cost - own - pooled);
-      };
-
+      const step = stepper();
       eachDrawn(
         entity,
         blocks,
         frozen,
-        (drawn, placement) => {
-          // A text is read for each place it is drawn, blank or not, so it is paid for first.
-          if (
-            (drawn.kind === "text" || drawn.kind === "paragraph") &&
-            isString(drawn.value) &&
-            !step(Math.floor(drawn.value.length / 32))
-          ) {
-            return;
-          }
-
-          if (!wanted(drawn) || hidden(placement.layer)) return;
-          keep(drawn, index, placement.matrix, placement.from, placement.attribute, placement.made);
-        },
+        keepDrawn(() => index, step),
         xrefs,
         step,
         key,
       );
     });
+
+    if (leaderKeys !== undefined && leaderKeys.size > 0) keepLineLeaders(leaderKeys);
 
     // Under a plot scale the lines of one place of an entity, a paragraph's, are one box around
     // them all, as a sheet's note is read.
@@ -1325,20 +1661,28 @@ export function inspectWithin(
           return;
         }
 
-        const [x, y] = shaft.end;
         let best = Infinity;
         let note: number | undefined;
 
-        nearText([x - tallest, y - tallest, x + tallest, y + tallest], (i) => {
-          if (taken.has(i) || textConcerned?.[i] === false || !spend(8)) return;
-          const t = texts[i]!;
-          const apart = pointApart(shaft.end, t.corners);
+        // A leader of lines has no tip of its own: its note is at the end it is nearest.
+        for (const end of shaft.either ? [shaft.end, shaft.tip] : [shaft.end]) {
+          const [x, y] = end;
 
-          if (apart <= t.height && (apart < best || (apart === best && i < note!))) {
-            best = apart;
-            note = i;
-          }
-        });
+          nearText([x - tallest, y - tallest, x + tallest, y + tallest], (i) => {
+            if (taken.has(i) || textConcerned?.[i] === false || !spend(8)) return;
+            const t = texts[i]!;
+
+            // A leader of lines names no note: its note is a text the space holds itself, never
+            // one an insert draws, such as the name in the symbol its tip is on.
+            if (shaft.either && !isNote(entityAt(t.entity))) return;
+            const apart = pointApart(end, t.corners);
+
+            if (apart <= t.height && (apart < best || (apart === best && i < note!))) {
+              best = apart;
+              note = i;
+            }
+          });
+        }
 
         if (note !== undefined) {
           endNotes.set(s, note);
@@ -1916,6 +2260,80 @@ export function inspectWithin(
         else walked((drawn, matrix) => lines(drawn, by, matrix));
       });
 
+      // The linework of the file drawn over, entity by entity, as the space's own: an insert of it
+      // as its symbol under a plot scale, the rest as its lines.
+      if (over.length > 0 && overWhole && overKey !== undefined) {
+        let current = -1;
+        let held: [LineDrawn, Matrix | undefined][] = [];
+
+        const flush = (): void => {
+          const entity = over[current];
+
+          if (entity === undefined || capped) return;
+
+          const by: Placed = {
+            entity: ownCount + current,
+            attribute: undefined,
+            id: entity.id,
+            layer: entity.layer,
+          };
+
+          const pieces = held;
+          held = [];
+
+          if (checks.counts?.(layout, occurrence(by)) === false) return;
+
+          if (
+            entity.kind === "insert" &&
+            clear &&
+            checks.lines?.(layout, occurrence(by)) !== true
+          ) {
+            symbol(entity, by, (draw) => {
+              for (const [drawn, matrix] of pieces) draw(drawn, matrix);
+            });
+          } else for (const [drawn, matrix] of pieces) if (!capped) lines(drawn, by, matrix);
+        };
+
+        let free = FREE;
+
+        const step = (cost: number): boolean => {
+          if (capped) return false;
+          const ownSteps = Math.min(free, cost);
+          free -= ownSteps;
+          const pooled = Math.min(linePool(), cost - ownSteps);
+          linePooled += pooled;
+
+          return ownSteps + pooled === cost || walk(cost - ownSteps - pooled);
+        };
+
+        at.insert = false;
+        at.space = "the file drawn over";
+        const name = judged.over!;
+
+        eachDrawn(
+          { kind: "insert", layer: name, block: name, at: [0, 0] },
+          allBlocks,
+          frozen,
+          (drawn, placement) => {
+            const curves =
+              capped || hidden(placement.layer) ? undefined : linework(drawn, placement.matrix);
+
+            if (curves) held.push([curves, placement.matrix]);
+          },
+          new Map([[overKey, overWhole]]),
+          step,
+          key,
+          undefined,
+          undefined,
+          (i) => {
+            flush();
+            current = i;
+            at.index = i;
+          },
+        );
+        flush();
+      }
+
       judgedTexts.forEach((i, k) => {
         const text = texts[i]!;
 
@@ -1939,7 +2357,7 @@ export function inspectWithin(
     };
 
     texts.forEach((text, index) => {
-      at.insert = entities[text.entity]!.kind === "insert";
+      at.insert = entityAt(text.entity).kind === "insert";
       at.index = text.entity;
       const mine = textConcerned?.[index] ?? true;
       const overs = capped || !(mine || anyText) ? [] : overlapped(text, index, mine);
@@ -2271,6 +2689,118 @@ function looked(
   const out = settle(blocks, undefined, (key) => outXrefs.has(key));
 
   return { blocks: out, xrefs: outXrefs, steps };
+}
+
+/** Whether an entity is a text or a paragraph, which a leader of lines may have as its note. */
+function isNote(e: Entity): boolean {
+  return e.kind === "text" || e.kind === "paragraph";
+}
+
+/** The most points a polyline of a leader layer may have and be read as a leader. */
+const MOST_LEADER_POINTS = 64;
+
+/**
+ * A polyline's points as a leader's, paid for by `spend` before they are read, or undefined for one
+ * of more than `MOST_LEADER_POINTS` points, one with a point that is not two finite numbers, and
+ * one with a bulge, whose arcs a leader of lines never draws.
+ */
+function leaderPoints(
+  given: Polyline["points"],
+  bulgesGiven: Polyline["bulges"],
+  spend: (cost: number) => boolean,
+): Point[] | undefined {
+  const points: unknown = given;
+  const bulges: unknown = bulgesGiven;
+
+  if (!Array.isArray(points) || points.length > MOST_LEADER_POINTS || !spend(points.length)) {
+    return undefined;
+  }
+
+  const out: Point[] = [];
+
+  for (let i = 0; i < points.length; i++) {
+    const p: unknown = points[i];
+    const bulge: unknown = Array.isArray(bulges) ? bulges[i] : undefined;
+
+    if (!isFinitePair(p)) return undefined;
+
+    if (i < points.length - 1 && isNumber(bulge) && bulge !== 0) return undefined;
+    out.push(p);
+  }
+
+  return out;
+}
+
+/** A line or an open polyline of a leader layer, by its index in its space. */
+interface LinePiece {
+  readonly entity: number;
+  readonly points: readonly Point[];
+}
+
+/**
+ * The leaders lines make: pieces joined end to end where exactly two ends meet as written, each
+ * chain from one of its free ends, under the index of the piece it starts with. A piece or a chain
+ * that closes on itself is an arrowhead, and makes none.
+ */
+function chained(lines: readonly LinePiece[]): LinePiece[] {
+  const at = (p: Point): string => `${written(p[0])} ${written(p[1])}`;
+
+  const open = lines.filter(
+    (l) => l.points.length >= 2 && at(l.points[0]!) !== at(l.points[l.points.length - 1]!),
+  );
+
+  // Each end of a piece is a slot: twice its index, and one more for its last point.
+  const slots = new Map<string, number[]>();
+
+  const slotKey = (slot: number): string => {
+    const points = open[slot >> 1]!.points;
+
+    return at(slot & 1 ? points[points.length - 1]! : points[0]!);
+  };
+
+  for (let slot = 0; slot < 2 * open.length; slot++) {
+    const k = slotKey(slot);
+    const list = slots.get(k);
+
+    if (list) list.push(slot);
+    else slots.set(k, [slot]);
+  }
+
+  /** The end of another piece that meets this one, where exactly two ends meet. */
+  const partner = (slot: number): number | undefined => {
+    const list = slots.get(slotKey(slot))!;
+
+    return list.length === 2 ? list.find((s) => s !== slot) : undefined;
+  };
+
+  const used = new Set<number>();
+  const out: LinePiece[] = [];
+
+  /** The chain that starts at the end `slot` names, which meets no other. */
+  const from = (slot: number): void => {
+    const points: Point[] = [];
+
+    for (let at: number | undefined = slot; at !== undefined && !used.has(at >> 1);) {
+      const piece = open[at >> 1]!;
+      used.add(at >> 1);
+      const run = at & 1 ? [...piece.points].reverse() : piece.points;
+
+      // One at a time: a chain may be longer than a call's arguments may be.
+      for (let k = points.length === 0 ? 0 : 1; k < run.length; k++) points.push(run[k]!);
+      at = partner(at ^ 1);
+    }
+
+    out.push({ entity: open[slot >> 1]!.entity, points });
+  };
+
+  for (let i = 0; i < open.length; i++) {
+    if (used.has(i)) continue;
+
+    if (partner(2 * i) === undefined) from(2 * i);
+    else if (partner(2 * i + 1) === undefined) from(2 * i + 1);
+  }
+
+  return out;
 }
 
 /** The steps the walk counts for the lengths of the texts among some entities. */

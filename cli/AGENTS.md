@@ -49,7 +49,10 @@
   drawing loaded has it, and puts its warnings after `lint`'s diagnostics. It must never fail
   a build or change the exit code, so a throw there gives no warnings. Each warning brings
   its own `bounds`, in its picture's coordinates: do not box it again with `aboutEntity`,
-  which would give the box of a whole insert.
+  which would give the box of a whole insert. `--over` and `--leader-layers` reach it through
+  getters, and each one the copy never reads, as a copy from before them does not, gives one
+  `text-check-capped` warning that says so, so a check asked for is never passed over without a
+  word.
 - When the drawing file exports `intent`, the worker runs the library's `checkIntent` after
   `inspectText`, and puts its warnings last, under the same terms: no failed build, no change
   to the exit code, and each warning's own `bounds`. When the copy of tsdraft the drawing

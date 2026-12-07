@@ -214,6 +214,24 @@ render of an edit file hears of the text and leaders it adds or moves landing on
 and linework, and never of the firm's own. `placeCallouts` finds places for an edit's notes that
 these checks pass, as [editing.md](editing.md#callouts-placed-clear) says.
 
+`inspectText(drawing, { over: { read, skipLayers } })` holds a new drawing to a file it is drawn
+over and does not include, read with `geometry`, such as a survey under a plan. Model space's texts
+and leaders are held against the file's texts, leaders, linework and symbols as `inspectReadText`
+with `handles` holds an edit's against the file it edits, and the file's own are never held against
+each other. `skipLayers` leaves layers of the file out whole, such as contours a plan lies over. A
+warning about the file has `overHandle`, the handle of its entity, in place of `other`, and one of a
+leader of the drawing near the file's text is on the leader. A file whose `$INSUNITS` states units
+that are not the drawing's throws a `RangeError`. [`tsdraft render`](command.md#the-json) gives it
+as `--over`.
+
+`leaderLayers` names layers whose lines and open polylines are leaders, of those model space and
+each layout hold themselves: each chain of them, joined end to end where exactly two ends meet as
+written, is one leader, and a chain that closes on itself, as an arrowhead of three lines, is none.
+An open polyline of more than 64 points, one with a bulge, and a line or polyline with a point that
+is not two finite numbers are no leaders.
+They then count for `text-crossed-by-leader` and `leader-crosses-leader`. Without a scale such a
+leader may end in a text at either end, as an old leader may.
+
 ### Clear on paper, under a plot scale
 
 Give `inspectText` or `inspectReadText` the `scale` model space plots at, as `fromPaper` takes
@@ -232,10 +250,13 @@ paper:
   comes within 1/32 in of a text's box, its tip too. Only its own note is exempt: a multileader's,
   or the text an old leader's group 340 names, whatever its group 73 says, or else, of the texts
   that concern the caller and that no other leader has, the one whose box is nearest its end
-  within that text's height.
+  within that text's height. A leader of `leaderLayers` names none and has no tip of its own: its
+  note is the text or paragraph the space holds itself nearest either end, never one an insert
+  draws, such as the name in the symbol it starts on.
 - `leader-crosses-leader`: two leaders that meet more than 1/64 in from all four of their ends,
   or run together along one line for more than 1/64 in in all.
-- `text-over-linework`, with `handles`: linework that comes within 1/32 in of a text's box: lines,
+- `text-over-linework`, with `handles`, or with `over` of the file drawn over alone: linework that
+  comes within 1/32 in of a text's box: lines,
   polylines, arcs, circles, splines, ellipses and a dimension's lines, the file's and the edit's
   own, and an insert's symbol, the box around the linework its block draws, turned with the
   insert, or that linework where a side of the box is longer than 1/2 in on paper. A table's grid,

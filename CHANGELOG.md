@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- `placeCallouts` and `drawCallouts` place labels too: a text with no leader, `kind: "label"`,
+  near a point or along a path, such as a run's length and slope or a station beside its tick,
+  turned along the path or level, never upside down. It keeps the clearances a note keeps, may keep
+  its middle nearer its own path than the other labels' (`nearest`), may sit on its own path's line
+  (`onPath`), and may break into lines (`maxLines`). The labels are placed first and the callouts
+  clear of them, in one call. A leader with no room straight or bent once is now routed around the
+  texts on a lattice, with up to three bends. Before, a run label or a station text was placed by
+  hand, apart from the callouts, and a callout in a crowded spot was left with no room.
+- `placeCallouts` and `drawCallouts` take `tryLongerReaches`, off by default. With it, a callout
+  left with no room that gave no `reachInches` is tried alone at 6 in and then 8 in, and where some
+  are still left with no room, all are placed again at those reaches, keeping the result that
+  places more. A callout given its own `reachInches` keeps it, and a placement the search
+  lengthened says so by `reachInches`. Without it, such a callout comes back `no-room`, as before.
+- A callout of `placeCallouts` and `drawCallouts` may give `within`, a distance in drawing units up
+  to 1 in on paper: its tip may land that near `to`, tried first, where a text covers `to` or a
+  leader from it finds no room. A `tip-on-text` reason now says how far the nearest clear point is.
+- `inspectText` takes `over`, a file read with geometry that a new drawing is drawn over and does
+  not include, such as a survey under a plan, with `skipLayers` to leave its contours out: the
+  drawing's texts and leaders are held against the file's texts, leaders, linework and symbols as
+  an edit's are against the file it edits, and the file's own never against each other. A warning
+  about the file names its entity by `overHandle`. It also takes `leaderLayers`: the lines and open
+  polylines of up to 64 points with no bulge on those layers, joined end to end, are leaders, whose
+  note is the text nearest one of
+  their ends. `tsdraft render` gives a drawing file these as `--ratio`, `--over`, `--over-skip` and
+  `--leader-layers`, so a new drawing's text is held to 1/32 in on paper clear, as an edit's is.
+  Before, a new drawing had no scale to give, and its text warned only where it overlapped.
 - An edit's leader that names its own text style, and a table style whose cells name one, now
   write that style with the edit's additions. Before, the style was left out, the writer refused
   the leader or table, and an edit could not draw a note in a style of its own.
@@ -28,6 +54,19 @@
   given as `xrefs`. The search is the same for the same input, and is bounded. Both need the file
   read with geometry, and a read for each xref model space inserts; an xref attached inside another
   needs its read given under its host's, `{ CHILD: { read, xrefs: { SUB: read } } }`.
+- `drawCallouts` places a new drawing's notes too, over a file it is drawn over and does not
+  include, given a `ratio`. With `as: "lines"` it draws each callout as a paragraph text and an
+  open polyline, on `leaderLayer` if given, at the places and clearance of the multileaders,
+  checked as drawn with the polylines read as leaders, and no two sharing a tip, nor a tip with a
+  line already drawn on `leaderLayers`. A style the drawing and the file both define, `Standard`
+  among the text styles and one a standard's role makes on first use, is measured as the
+  drawing's, in its blocks too, and so is a layer or a block both name: the notes keep clear of the
+  drawing's texts on a layer the file turns off and the drawing shows, and of its own block of a
+  name the file holds too. Each
+  placement gives its `note` and `path`, to draw by hand. `placeCallouts` and `drawCallouts` take
+  `leaderLayers`: the lines the drawing has drawn on them are leaders to the search, read as
+  `inspectText` reads them, which a new leader may not cross. `leaderLayer` is one of them, so a
+  second call keeps its leaders off the first's.
 
 - A sheet's picture shows the sheet's own file name and layout in the fields of a title block,
   as CAD programs plot them. `readPicture` and `toSVG` of a read take `file`, the name of the file
