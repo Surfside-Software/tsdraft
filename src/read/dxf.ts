@@ -815,6 +815,9 @@ interface PolylineOwner {
   widths: [number, number][];
   /** The widths of a vertex that gives none, the polyline's own. */
   readonly widthsAt: readonly [number, number];
+  /** The least and greatest vertex height, for a 3D polyline. */
+  lowZ: number;
+  highZ: number;
   over: boolean;
   broken: boolean;
   readonly face: Facing;
@@ -1788,6 +1791,8 @@ class DxfReader {
           bulges: [],
           widths: [],
           widthsAt: [num(r, 40) ?? 0, num(r, 41) ?? 0],
+          lowZ: Infinity,
+          highZ: -Infinity,
           over: false,
           broken: brokenNumber(r),
           face,
@@ -2176,6 +2181,8 @@ class DxfReader {
       } else {
         owner.points.push(point(r, 10));
         owner.bulges.push(num(r, 42) ?? 0);
+        owner.lowZ = Math.min(owner.lowZ, num(r, 30) ?? 0);
+        owner.highZ = Math.max(owner.highZ, num(r, 30) ?? 0);
         // A vertex with no width of its own has the polyline's.
         owner.widths.push([num(r, 40) ?? owner.widthsAt[0], num(r, 41) ?? owner.widthsAt[1]]);
       }
@@ -2240,8 +2247,12 @@ class DxfReader {
     const flags = num(r, 70) ?? 0;
 
     // 8 is a 3D polyline, 16 a mesh and 64 a face mesh.
+    const three = (flags & 8) !== 0;
+    const rises = owner.lowZ <= owner.highZ && owner.highZ - owner.lowZ > 1e-9;
+
     if (hidden(r)) add(target.other, "invisible");
-    else if ((flags & (8 | 16 | 64)) !== 0 || owner.face === 0) add(target.other, "POLYLINE in 3D");
+    else if ((flags & (16 | 64)) !== 0 || (!three && owner.face === 0) || (three && rises))
+      add(target.other, "POLYLINE in 3D");
     else if (owner.broken) add(this.unread.malformed, "POLYLINE with a number that is not finite");
     else if (owner.over) add(target.other, "past the limit");
     else {
@@ -2249,9 +2260,16 @@ class DxfReader {
       this.#kept(target, {
         ...baseOf(r, name(r, 8) ?? "0", handleAt(r, 5)),
         kind: "polyline",
-        points: owner.face === -1 ? owner.points.map((p) => placed(p, -1)) : owner.points,
+        points: !three && owner.face === -1 ? owner.points.map((p) => placed(p, -1)) : owner.points,
         closed,
-        ...sidesOf(owner.points.length, closed, owner.bulges, owner.widths, 0, owner.face),
+        ...sidesOf(
+          owner.points.length,
+          closed,
+          three ? [] : owner.bulges,
+          three ? [] : owner.widths,
+          0,
+          three ? 1 : owner.face,
+        ),
         ...((flags & 128) !== 0 && { linetypeGeneration: true }),
         heavy: true,
       });

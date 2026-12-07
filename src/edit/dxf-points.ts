@@ -4,7 +4,7 @@
 // light polyline given another number of vertices, whose vertices are written anew.
 import type { Point } from "../drawing.ts";
 import type { ReadArc, ReadHatch, ReadPolyline } from "../read/model.ts";
-import { facingOf, own } from "./dxf-move.ts";
+import { facingOf, own, verticesFacingOf } from "./dxf-move.ts";
 import { numberAs, shortest, type HeldGroup, type Splice } from "./dxf-groups.ts";
 import { sidesOf } from "./stretch.ts";
 
@@ -98,22 +98,25 @@ export function lwpolylinePoints(groups: readonly HeldGroup[], e: ReadPolyline):
   return out;
 }
 
-/** A 2D polyline's vertex records, one for each point, in its coordinates. */
+/** A heavy polyline's vertex records, one for each point, in its coordinates. */
 export function vertexRecordPoints(
   polyline: readonly HeldGroup[],
   records: readonly (readonly HeldGroup[])[],
   e: ReadPolyline,
 ): Splice[][] | string {
-  const face = facingOf(polyline);
+  const face = verticesFacingOf(polyline);
 
   if (face === 0) return "the POLYLINE is not in the plan's plane";
 
   if (records.length !== e.points.length)
-    return "the 2D polyline holds another number of vertex records than it is given points";
+    return "the heavy polyline holds another number of vertex records than it is given points";
   const flags = Number(ownGroups(polyline).find((g) => g.code === 70)?.value ?? 0);
 
-  if ((flags & 6) !== 0) return "the 2D polyline is fitted, by a curve or a spline";
+  if ((flags & 6) !== 0) return "the heavy polyline is fitted, by a curve or a spline";
   const sides = sidesOf(e.points.length, e.closed);
+
+  if ((flags & 8) !== 0 && e.bulges?.slice(0, sides).some((b) => b !== 0) === true)
+    return "a 3D polyline holds no bulges";
 
   return records.map((groups, i) => {
     const held = ownGroups(groups);

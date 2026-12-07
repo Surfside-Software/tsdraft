@@ -3,7 +3,7 @@
 // copied. A record seen from below is mirrored in its own coordinates.
 import type { Point } from "../drawing.ts";
 import { numberAs, shortest, type HeldGroup, type Splice } from "./dxf-groups.ts";
-import { facingOf, own } from "./dxf-move.ts";
+import { facingOf, own, verticesFacingOf } from "./dxf-move.ts";
 import { mirroredAttachment, mirroredText, reverses } from "./mirror.ts";
 import { degrees360 } from "./moved.ts";
 import { seenFromBelow, type Applied } from "./transform.ts";
@@ -135,7 +135,7 @@ export function mirrorRecord(
   owner?: readonly HeldGroup[],
 ): Splice[] | string {
   if (!MIRRORED_KINDS.has(kind)) return `a ${kind} is not mirrored by this version of tsdraft`;
-  const face = facingOf(owner ?? groups);
+  const face = owner === undefined ? facingOf(groups) : verticesFacingOf(owner);
 
   if (face === 0) return `the ${kind} is not in the plan's plane`;
   const t = face === 1 ? world : seenFromBelow(world);

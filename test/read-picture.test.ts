@@ -517,6 +517,32 @@ test("an old leader's arrowhead is closed and filled, whatever its style's DIMBL
   assert.match(svg, /data-part="arrowhead"/);
 });
 
+test("an old leader's arrowhead is suppressed when its first segment is too short", () => {
+  const leader = () =>
+    ({
+      kind: "leader",
+      handle: "F01",
+      layer: "0",
+      style: "Standard",
+      points: [
+        [0, 0],
+        [1, 0],
+        [3, 0],
+      ],
+      shaft: "straight",
+      arrowhead: true,
+    }) as const;
+
+  const withSize = (arrowSize: number): DrawingRead => ({
+    ...read,
+    dimensionStyles: [{ name: "Standard", annotative: false, arrowSize }],
+    model: { ...read.model, entities: [leader()], drawOrder: [] },
+  });
+
+  assert.doesNotMatch(readPicture(withSize(0.6)).svg, /data-part="arrowhead"/);
+  assert.match(readPicture(withSize(0.5)).svg, /data-part="arrowhead"/);
+});
+
 test("a multileader with no root draws its note where the file places it", () => {
   // A schedule's notes, held as a multileader of no leader, as in a firm's floor plan.
   const note = {

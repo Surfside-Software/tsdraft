@@ -161,6 +161,10 @@ d.paragraph(
 With `x`, as the helpers write it, a `\p` code's numbers are in heights of the text; without it,
 in drawing units, as a firm's drawing may hold them.
 
+In a file's code, `i*`, `l*` and `r*` reset those indents to none, `b*` and `a*` the room before
+and after it, `q*` resets the justification the paragraph inherits and `s*` its spacing, and `t`
+alone or `t*` restores the default tab stops.
+
 ## What `lint` refuses
 
 `lint` refuses a value it cannot lay out as the leading CAD app does, and the builder refuses the

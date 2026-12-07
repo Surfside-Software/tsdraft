@@ -107,6 +107,14 @@ export function paragraphShxBold<C extends string, N extends string>(
   return `The paragraph code \\${code} sets bold in "${quoted(name) as N}", an SHX font, which has no bold`;
 }
 
+export function paragraphNoBold<C extends string, N extends string>(
+  code: C,
+  name: N,
+): `The paragraph code \\${C} sets bold in "${N}", which has no bold face, and tsdraft has no widths for the bold the leading CAD app makes of it` {
+  // SAFETY: as in `paragraphShxBold`.
+  return `The paragraph code \\${code} sets bold in "${quoted(name) as N}", which has no bold face, and tsdraft has no widths for the bold the leading CAD app makes of it`;
+}
+
 export function paragraphFontOption<C extends string, O extends string>(
   code: C,
   option: O,
@@ -187,6 +195,8 @@ export interface ParagraphProperties {
   readonly after?: number;
   /** `s`: the spacing of its lines, `m` a factor of the paragraph's own and `e` exactly. */
   readonly spacing?: { readonly style: "m" | "e"; readonly value: number };
+  /** What a `*` resets to the paragraph's default: `q` its justification and `s` its spacing. */
+  readonly reset?: readonly ("justification" | "spacing")[];
   /** True for `x`: the numbers are in heights of the text, and otherwise in drawing units. */
   readonly heights?: boolean;
 }
@@ -787,7 +797,13 @@ export function parseParagraphIn(
       if (option === "b1") {
         bold = true;
 
-        if (known && FONTS[known].file.endsWith(".shx")) fail(paragraphShxBold(letter, name));
+        if (known && !("bold" in FONTS[known])) {
+          fail(
+            FONTS[known].file.endsWith(".shx")
+              ? paragraphShxBold(letter, name)
+              : paragraphNoBold(letter, name),
+          );
+        }
       } else if (option === "i1") fail(paragraphItalic(letter));
       else if (option !== "b0" && option !== "i0" && !isNumbered(option)) {
         fail(paragraphFontOption(letter, option));
@@ -922,12 +938,19 @@ export interface PropertiesRead {
 /**
  * Reads what a `\p` code sets, from the text between `\p` and its `;`: an `x` first, then
  * options one after another, a comma between them or not. Each takes a letter and what follows
- * it: `i`, `l`, `r`, `b` and `a` a number, `q` one of `l`, `c`, `r`, `j` and `d`, `s` one of
- * `m`, `e` and `a` and a number, and `t` `z` or numbers with a comma between each. It reads in
- * one pass and never throws.
+ * it: `i`, `l`, `r`, `b` and `a` a number or `*` for none, `q` one of `l`, `c`, `r`, `j` and
+ * `d` or `*` for the default, `s` one of `m`, `e` and `a` and a number or `*` for the default,
+ * and `t` `z`, nothing, `*` or numbers with a comma between each. It reads in one pass and
+ * never throws.
  */
 export function readProperties(body: string): PropertiesRead {
   const out: { -readonly [K in keyof ParagraphProperties]: ParagraphProperties[K] } = {};
+
+  /** Adds what a star resets, once, so the list holds two at most however many stars are given. */
+  const resets = (what: "justification" | "spacing"): void => {
+    if (!out.reset?.includes(what)) out.reset = [...(out.reset ?? []), what];
+  };
+
   let problem: string | undefined;
   const n = body.length;
   let k = 0;
@@ -961,21 +984,30 @@ export function readProperties(body: string): PropertiesRead {
       case "r":
       case "b":
       case "a": {
+        const field = ({ i: "indent", l: "left", r: "right", b: "before", a: "after" } as const)[
+          letter
+        ];
+
+        if (body[k] === "*") {
+          k++;
+          out[field] = 0;
+          break;
+        }
+
         const read = number();
 
         if (read === undefined) ok = false;
-        else {
-          const field = ({ i: "indent", l: "left", r: "right", b: "before", a: "after" } as const)[
-            letter
-          ];
-
-          out[field] = read;
-        }
-
+        else out[field] = read;
         break;
       }
 
       case "q": {
+        if (body[k] === "*") {
+          k++;
+          resets("justification");
+          break;
+        }
+
         const justification = JUSTIFICATIONS.get(body[k] ?? "");
 
         if (justification === undefined) ok = false;
@@ -989,6 +1021,12 @@ export function readProperties(body: string): PropertiesRead {
 
       case "s": {
         const style = body[k];
+
+        if (style === "*") {
+          k++;
+          resets("spacing");
+          break;
+        }
 
         if (style === "a") {
           problem = PARAGRAPH_SPACING_AT_LEAST;
@@ -1009,6 +1047,12 @@ export function readProperties(body: string): PropertiesRead {
       }
 
       case "t": {
+        if (body[k] === "*" || body[k] === undefined || body[k] === ",") {
+          if (body[k] === "*") k++;
+          out.tabs = [];
+          break;
+        }
+
         if (body[k] === "z") {
           k++;
           out.tabs = [];
@@ -1124,9 +1168,9 @@ export function underline(text: string): string {
   return `{\\L${text}}`;
 }
 
-/** The fonts of `FONTS` that have a bold face: the TrueType fonts. */
+/** The fonts of `FONTS` that have a bold face. */
 export type BoldFont = {
-  [K in Font]: (typeof FONTS)[K] extends { readonly pitchAndFamily: number } ? K : never;
+  [K in Font]: (typeof FONTS)[K] extends { readonly bold: unknown } ? K : never;
 }[Font];
 
 /**

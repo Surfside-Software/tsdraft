@@ -198,7 +198,7 @@ test("every callout on a crowded sheet is placed, and the render warns of no cle
       assert.ok(Math.abs(cross) / Math.hypot(b![0] - a![0], b![1] - a![1]) < 1e-9);
     }
 
-    assert.ok(p.lengthInches > 0 && p.lengthInches <= 4.5);
+    assert.ok(p.lengthInches > 0 && p.lengthInches <= 3);
   }
 });
 
@@ -802,4 +802,68 @@ test("two callouts that need a short landing are measured together, and both pla
     assert.ok(p.placed);
     assert.ok(p.leader.landing !== undefined && p.leader.landing <= 1 / 16);
   }
+});
+
+/**
+ * An inch file whose only room for a note near the origin is past the lines' left end, over 4 in
+ * away: a row of texts over the origin, and lines below and beside it too close for a note.
+ */
+function walled() {
+  return inchFile((d) => {
+    for (let x = -4; x <= 4; x += 0.2) d.text([x, 0.12], "X", { height: 0.45 });
+
+    for (let y = -0.05; y > -4; y -= 0.1) d.line([-4, y], [4, y]);
+  });
+}
+
+test("a callout whose only room is past 3 in comes back unplaced, or reaches it where it gave the reach", async () => {
+  const { read } = await walled();
+  const callout = { id: "a", text: "NOTE", to: [0, 0], style: "N" } as const;
+  const [capped] = placeCallouts(read, [callout], ONE);
+
+  assert.ok(capped !== undefined && !capped.placed);
+  assert.equal(capped.code, "no-room");
+  assert.match(capped.reason, /within 3 in on paper/);
+
+  const [wide] = placeCallouts(read, [{ ...callout, reachInches: 6 }], ONE);
+
+  assert.ok(wide?.placed);
+  assert.ok(wide.lengthInches > 3 && wide.lengthInches <= 6);
+});
+
+test("callouts on an empty sheet with a long reach are placed at once, in one call or many", async () => {
+  const { read } = await inchFile((d) => d.line([100, 100], [101, 100]));
+
+  const callouts = Array.from({ length: 13 }, (_, k) => ({
+    id: `c${k}`,
+    text: "PIPE AND WATER METER TYPE A",
+    style: "N",
+    maxLines: 4,
+    landing: 0.375,
+    reachInches: 8,
+    along: [
+      [3 * k, 0],
+      [3 * k + 1, 0],
+    ] satisfies Point[],
+  }));
+
+  let started = performance.now();
+  const found = placeCallouts(read, callouts, ONE);
+
+  assert.ok(found.every((p) => p.placed && p.lengthInches < 1));
+  assert.ok(performance.now() - started < timeLimit(2000));
+
+  started = performance.now();
+  let placed = 0;
+
+  editDrawing({ file: "f.dxf", sha256: read.sha256, name: "e", ratio: 1 }, (e) =>
+    e.model((d) => {
+      for (const c of callouts) {
+        placed += drawCallouts(d, read, [{ ...c, reachInches: 12 }]).filter((p) => p.placed).length;
+      }
+    }),
+  ).build(read);
+
+  assert.equal(placed, callouts.length);
+  assert.ok(performance.now() - started < timeLimit(3000));
 });

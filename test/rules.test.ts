@@ -1585,6 +1585,7 @@ test("a paragraph's height, width, line spacing and codes are checked twice", ()
   // @ts-expect-error: the spacing of the characters is not laid out yet.
   assert.throws(() => d.paragraph("\\T1.5;NOTE", { at }), /code \\T, which sets the spacing/);
   d.paragraph("\\pxi-3,l3,t3;1.\tNOTE", { at });
+  d.paragraph("\\pxqc,i2,l2,b1;H\\P\\pi*,l*,r*,b*,a*,q*,s*,t;H\tH", { at });
   // @ts-expect-error: a tab stop that aligns by its right is not laid out yet.
   assert.throws(() => d.paragraph("\\pxtr3;1.\tNOTE", { at }), /aligns text by its right/);
   // @ts-expect-error: nor is spacing at least a size.
@@ -1618,6 +1619,9 @@ test("a paragraph's height, width, line spacing and codes are checked twice", ()
   d.paragraph("\\fArial|b0|c01|p34;NOTE", { at });
   // @ts-expect-error: an SHX font has no bold.
   assert.throws(() => d.paragraph("\\ftxt.shx|b1;NOTE", { at }), /SHX font, which has no bold/);
+  // @ts-expect-error: nor has a TrueType font with no bold face, which is no SHX font for a %%c.
+  assert.throws(() => d.paragraph("\\fBaskerville Old Face|b1;NOTE", { at }), /has no bold face/);
+  d.paragraph("{\\fBaskerville Old Face;%%c12}", { at });
   // @ts-expect-error: a stack needs a divider.
   assert.throws(() => d.paragraph("3\\S12;", { at }), /needs a \/, # or \^/);
   // @ts-expect-error: nor is an overline.

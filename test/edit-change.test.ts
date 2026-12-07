@@ -579,18 +579,18 @@ const wholeIn = (read: DrawingRead, value: string): string =>
   );
 
 test("a whole value may keep a font code the file holds, as it is written", async () => {
-  const { bytes, read, plain } = await firmFile("{\\fBaskerville Old Face|b0;FIRM}");
+  const { bytes, read, plain } = await firmFile("{\\fFirm Serif|b0;FIRM}");
 
   const named = (code: string) =>
     editOf(bytes, [{ kind: "change", handle: plain, changes: { text: `{\\f${code};NEW NOTE}` } }]);
 
-  const edit = named("Baskerville Old Face|b0");
+  const edit = named("Firm Serif|b0");
   const found = lintEdit(edit, read);
   assert.deepEqual(
     found.map((f) => `${f.severity} ${f.rule}`),
     ["warning edit-font"],
   );
-  assert.match(found[0]!.message, /"Baskerville Old Face" \(\\f\) in Arial/);
+  assert.match(found[0]!.message, /"Firm Serif" \(\\f\) in Arial/);
   // A full list of warnings refuses nothing.
   assert.deepEqual(
     lintEdit(edit, read, { most: 0 }).map((f) => `${f.severity} ${f.rule}`),
@@ -604,7 +604,7 @@ test("a whole value may keep a font code the file holds, as it is written", asyn
   const of = (r: typeof read) => r.model.entities!.find((e) => e.handle === plain);
   assert.deepEqual(of(back), of(editedRead(read, edit)));
   const written = of(back);
-  assert.equal(written?.kind === "mtext" && written.value, "{\\fBaskerville Old Face|b0;NEW NOTE}");
+  assert.equal(written?.kind === "mtext" && written.value, "{\\fFirm Serif|b0;NEW NOTE}");
 
   // A font the file names nowhere is refused, and so is any in a new drawing.
   const other = named("Garamond");
@@ -612,24 +612,18 @@ test("a whole value may keep a font code the file holds, as it is written", asyn
     lintEdit(other, read).some((f) => f.severity === "error" && /Garamond/.test(f.message)),
   );
   assert.throws(() => editDXF(bytes, other, read), EditError);
-  assert.match(
-    String(parseParagraph("{\\fBaskerville Old Face|b0;X}").problem),
-    /not one of FONTS/,
-  );
+  assert.match(String(parseParagraph("{\\fFirm Serif|b0;X}").problem), /not one of FONTS/);
 
   // Another case, tail, letter, folder or extension is another code, and the refusal says what the
   // file holds.
   assert.match(
-    wholeIn(read, "{\\fBASKERVILLE OLD FACE|b0;X}"),
-    /does not hold \\fBASKERVILLE OLD FACE\|b0; as written\.$/,
+    wholeIn(read, "{\\fFIRM SERIF|b0;X}"),
+    /does not hold \\fFIRM SERIF\|b0; as written\.$/,
   );
-  assert.match(
-    wholeIn(read, "{\\fBaskerville Old Face;X}"),
-    /as \\fBaskerville Old Face\|b0; with other options/,
-  );
-  assert.match(wholeIn(read, "{\\FBaskerville Old Face|b0;X}"), /under \\f, not \\F/);
-  assert.match(wholeIn(read, "{\\fBaskerville Old Face.ttf|b0;X}"), /not one of FONTS/);
-  assert.match(wholeIn(read, "{\\fBaskerville Old Face |b0;X}"), /not one of FONTS/);
+  assert.match(wholeIn(read, "{\\fFirm Serif;X}"), /as \\fFirm Serif\|b0; with other options/);
+  assert.match(wholeIn(read, "{\\FFirm Serif|b0;X}"), /under \\f, not \\F/);
+  assert.match(wholeIn(read, "{\\fFirm Serif.ttf|b0;X}"), /not one of FONTS/);
+  assert.match(wholeIn(read, "{\\fFirm Serif |b0;X}"), /not one of FONTS/);
 });
 
 test("a replacement keeps a column break it does not reach, and refuses one that takes it", async () => {
@@ -731,16 +725,16 @@ const whole = (stored: string, value: string): string =>
   ((made) => (isString(made) ? "ok" : made.problem))(changedParagraph(stored, value));
 
 test("a whole value may keep a \\p code its text holds in the same place, and the picture approximates it", async () => {
-  const stored = "\\pxi-3,l3,q*;- FIRST\\P- SECOND";
+  const stored = "\\pxi-3,l3,tr3;- FIRST\\P- SECOND";
 
-  assert.match(String(parseParagraph(stored).problem), /"q\*"/);
-  assert.equal(whole(stored, "\\pxi-3,l3,q*;- ONE\\P- TWO"), "ok");
+  assert.match(String(parseParagraph(stored).problem), /tab stop/);
+  assert.equal(whole(stored, "\\pxi-3,l3,tr3;- ONE\\P- TWO"), "ok");
   // In another paragraph, written another way, or in a text that holds none, it is refused.
-  assert.match(whole(stored, "- ONE\\P\\pxi-3,l3,q*;- TWO"), /"q\*".*same paragraph/);
-  assert.match(whole(stored, "\\pxi-3,l4,q*;- ONE"), /"q\*"/);
-  assert.match(whole("PLAIN", "\\pq*;X"), /"q\*"/);
+  assert.match(whole(stored, "- ONE\\P\\pxi-3,l3,tr3;- TWO"), /tab stop.*same paragraph/);
+  assert.match(whole(stored, "\\pxi-3,l4,tr3;- ONE"), /tab stop/);
+  assert.match(whole("PLAIN", "\\ptr3;X"), /tab stop/);
   // A code is kept up to LONGEST_KEPT_PROPERTY characters, so the codes compare in bounded time.
-  const code = (length: number) => `\\px${",".repeat(length - 3)}q*;`;
+  const code = (length: number) => `\\px${",".repeat(length - 4)}tr3;`;
 
   for (const length of [LONGEST_KEPT_PROPERTY, LONGEST_KEPT_PROPERTY + 1]) {
     const kept = whole(`${code(length)}A`, `${code(length)}B`);
@@ -760,7 +754,7 @@ test("a whole value may keep a \\p code its text holds in the same place, and th
     (e) => e.kind === "mtext" && e.value === stored,
   )!.handle!;
 
-  const value = "\\pxi-3,l3,q*;- ONE\\P- TWO";
+  const value = "\\pxi-3,l3,tr3;- ONE\\P- TWO";
   const edit = editOf(bytes, [{ kind: "change", handle, changes: { text: value } }]);
   const found = lintEdit(edit, read);
 
@@ -768,7 +762,7 @@ test("a whole value may keep a \\p code its text holds in the same place, and th
     found.map((f) => `${f.severity} ${f.rule}`),
     ["warning edit-paragraph-code"],
   );
-  assert.match(found[0]!.message, /\\pxi-3,l3,q\*;.*approximate/);
+  assert.match(found[0]!.message, /\\pxi-3,l3,tr3;.*approximate/);
 
   const back = await readDXF(new TextDecoder().decode(editDXF(bytes, edit, read)), {
     geometry: true,

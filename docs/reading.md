@@ -126,12 +126,14 @@ The texts of a block's definition are kept, since a title block's labels belong 
 A space and a block hold one type, `ReadEntity`, of the kinds tsdraft's writers write, and the old
 leader:
 
-- `line`, `circle` and `arc`, and `polyline` for a lightweight polyline or a 2D one, open or
-  closed, with `bulges`, one for each side, when a side is an arc, and `width`, one width for
+- `line`, `circle` and `arc`, and `polyline` for a lightweight polyline, a 2D one or a level 3D
+  one, open or closed, with `bulges`, one for each side, when a side is an arc, and `width`, one width for
   every side, or `widths`, each side's width at its start and its end, when a side is wide, as
   a `Polyline` holds them, and `linetypeGeneration` when its pattern runs on past its vertices.
   A 2D polyline's vertex with no width of its own has the polyline's, and `heavy` says the
-  file holds it as a 2D polyline with its vertices.
+  file holds it as a heavy polyline with its vertices. A level 3D polyline reads as its footprint
+  in the same way, with no widths or bulges; one whose vertices move up or down is counted under
+  `other` as `POLYLINE in 3D`.
 - `ray`: a ray, from its point `at` on through its `direction`, or with `both` a construction
   line, an `XLINE`, through it both ways. Its picture draws nothing for it, as the leading CAD app
   leaves one out of the extents, and counts it in the notes.
@@ -461,7 +463,8 @@ Each kind the readers keep is drawn by the code that draws a drawing's:
   app shows and plots. One with no such block draws nothing.
 - A multileader is drawn from its own points, its landing and sizes, with the arrowheads of
   `leaderPicture`; one with no leader, its note alone where the file places it; an old leader
-  from its points, with its dimension style's arrow size.
+  from its points, with its dimension style's arrow size. The leading CAD app suppresses an old
+  leader's arrowhead when the first segment is shorter than twice that size.
 - A text starts where that app starts it, `at`. A text justified to `fit` or `aligned` is fitted
   between its two points. A text in a font tsdraft does not have is measured and drawn in the
   nearest font of `FONTS`, as `nearestFont` picks it, and so is the part of paragraph text that a

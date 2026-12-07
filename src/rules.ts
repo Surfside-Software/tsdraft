@@ -49,7 +49,7 @@ import {
 } from "./arrowheads.ts";
 import { isPaperUnit, isUnits, modelLength } from "./units.ts";
 import { isTooLarge, sixteenDigits, written, writtenAngle } from "./format.ts";
-import { fontInfo, STANDARD_TEXT_STYLE, type Font } from "./fonts.ts";
+import { fontInfo, FONTS, STANDARD_TEXT_STYLE, type Font } from "./fonts.ts";
 import {
   parseParagraph,
   PARAGRAPH_CONTROL,
@@ -75,6 +75,7 @@ import {
   type paragraphNotLaidOut,
   type paragraphCodeArgument,
   type paragraphPropertyUnknown,
+  type paragraphNoBold,
   type paragraphShxBold,
   type paragraphUnknownCode,
   type paragraphUnknownFont,
@@ -1710,23 +1711,35 @@ type ParagraphProperties<
       ? C extends ","
         ? ParagraphProperties<R, "option", [...N, 0]>
         : C extends "i" | "l" | "r" | "b" | "a"
-          ? ParagraphProperties<R, "number", [...N, 0], PropertyOption<S>>
+          ? R extends `*${infer After}`
+            ? ParagraphProperties<After, "option", [...N, 0]>
+            : ParagraphProperties<R, "number", [...N, 0], PropertyOption<S>>
           : C extends "q"
-            ? R extends `${"l" | "c" | "r" | "j" | "d"}${infer After}`
+            ? R extends `*${infer After}`
               ? ParagraphProperties<After, "option", [...N, 0]>
-              : ReturnType<typeof paragraphPropertyUnknown<PropertyOption<S>>>
+              : R extends `${"l" | "c" | "r" | "j" | "d"}${infer After}`
+                ? ParagraphProperties<After, "option", [...N, 0]>
+                : ReturnType<typeof paragraphPropertyUnknown<PropertyOption<S>>>
             : C extends "s"
-              ? R extends `${"m" | "e"}${infer After}`
-                ? ParagraphProperties<After, "number", [...N, 0], PropertyOption<S>>
-                : R extends `a${string}`
-                  ? typeof PARAGRAPH_SPACING_AT_LEAST
-                  : ReturnType<typeof paragraphPropertyUnknown<PropertyOption<S>>>
+              ? R extends `*${infer After}`
+                ? ParagraphProperties<After, "option", [...N, 0]>
+                : R extends `${"m" | "e"}${infer After}`
+                  ? ParagraphProperties<After, "number", [...N, 0], PropertyOption<S>>
+                  : R extends `a${string}`
+                    ? typeof PARAGRAPH_SPACING_AT_LEAST
+                    : ReturnType<typeof paragraphPropertyUnknown<PropertyOption<S>>>
               : C extends "t"
                 ? R extends `z${infer After}`
                   ? ParagraphProperties<After, "option", [...N, 0]>
-                  : R extends `${"r" | "c" | "d"}${string}`
-                    ? typeof PARAGRAPH_TAB_KIND
-                    : ParagraphProperties<R, "number", [...N, 0], PropertyOption<S>, true>
+                  : R extends `*${infer After}`
+                    ? ParagraphProperties<After, "option", [...N, 0]>
+                    : R extends ""
+                      ? true
+                      : R extends `,${infer After}`
+                        ? ParagraphProperties<After, "option", [...N, 0]>
+                        : R extends `${"r" | "c" | "d"}${string}`
+                          ? typeof PARAGRAPH_TAB_KIND
+                          : ParagraphProperties<R, "number", [...N, 0], PropertyOption<S>, true>
                 : ReturnType<typeof paragraphPropertyUnknown<PropertyOption<S>>>
       : true
     : State extends "number" | "signed" | "point"
@@ -1802,10 +1815,15 @@ type ParagraphFont<
     ? ParagraphCodes<T, Next, D, [...N, 0], InFont<F, Body>>
     : ReturnType<typeof paragraphUnknownFont<C, Body>>;
 
-/** `F` in the font `Name`, which is an SHX font when it has no bold face. */
+/** An SHX font of `FONTS`, by its file. */
+type ShxFont = {
+  [K in Font]: (typeof FONTS)[K]["file"] extends `${string}.shx` ? K : never;
+}[Font];
+
+/** `F` in the font `Name`. */
 type InFont<F extends Format, Name extends Font> = {
   lined: F["lined"];
-  shx: Name extends BoldFont ? false : true;
+  shx: Name extends ShxFont ? true : false;
 };
 
 /** The options of a font code, with the letters of those given so far in `Given`. */
@@ -1869,7 +1887,9 @@ type ParagraphFontOption<C extends string, Name extends Font, O extends string> 
     : O extends "b1"
       ? Name extends BoldFont
         ? true
-        : ReturnType<typeof paragraphShxBold<C, Name>>
+        : Name extends ShxFont
+          ? ReturnType<typeof paragraphShxBold<C, Name>>
+          : ReturnType<typeof paragraphNoBold<C, Name>>
       : O extends "i1"
         ? ReturnType<typeof paragraphItalic<C>>
         : ReturnType<typeof paragraphFontOption<C, O>>;

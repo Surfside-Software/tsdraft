@@ -283,7 +283,10 @@ against the firm's text and leaders and its own, and never for the firm's own; g
 source the sheet's `ratio`, as 240 for 1" = 20', and they hold each note and leader 1/32 in on
 paper clear of text, leaders and linework, as [editing.md](editing.md) says. On a crowded sheet,
 let `drawCallouts` place the notes clear by those rules
-([editing.md](editing.md#callouts-placed-clear)). A `footprint-`
+([editing.md](editing.md#callouts-placed-clear)). Keep its default reach of 3 in on paper, and
+raise `reachInches` only for a callout that comes back `no-room`, never for the whole call. A
+callout that comes back `work-limit` needs a call with fewer callouts, or a reach raised only for
+the ones that need it. A `footprint-`
 warning says a building crosses a setback. When the model is small and far from the origin, the
 build warns `picture-far-from-origin`: look at it with `view`, which draws true anywhere.
 

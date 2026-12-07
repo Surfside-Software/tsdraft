@@ -59,7 +59,8 @@ interface CalloutFields {
   readonly side?: LeaderSide;
   /**
    * The longest leader, on paper in inches: from its tip along it, through a bend, to the far end
-   * of its landing. From 1/16 to 12; 4 1/2 by default.
+   * of its landing. From 1/16 to 12; 3 by default, the usual guide for how far a note stands from
+   * what it names. Raise it only for a callout that came back `no-room`, never for the whole call.
    */
   readonly reachInches?: number;
   /** The most lines a note of one line may be broken into between words, from 1, the default, to 4. */
@@ -173,8 +174,11 @@ const MARGIN = 1 / 4;
 /** That gap, 1/32 in with the margin, in words. */
 const GAP_WORDS = "5/128 in (1/32 in and a margin)";
 
-/** The default longest leader, and the least and most one may be given, on paper in inches. */
-const REACH = 4.5;
+/**
+ * The default longest leader, on paper in inches: the usual guide for how far a note may stand from
+ * what it names. Then the least and most one may be given.
+ */
+const REACH = 3;
 
 const LEAST_REACH = 1 / 16;
 
@@ -337,7 +341,8 @@ type Builder = DrawingBuilder<"R2018", number, undefined, string, string>;
  * those of one point before those that may slide along a path, and of each, the fewest clear notes
  * near its tip first. One that finds no place goes first and all are placed again, up to four times;
  * then it tries to take the place of one of the six placed nearest it, which is placed again. The
- * result is the same for the same input, and the work is bounded: a callout past the limit says so.
+ * result is the same for the same input, and the work is bounded: a callout past the limit says so,
+ * `work-limit`, and so does one the search found no room for after it stopped at its limit.
  *
  * Throws on a read without geometry, a ratio outside the plot ratios, a file of no units with none
  * given, more than `MOST_CALLOUTS`, a `drawing` the file cannot hold, and an xref model space
@@ -1600,6 +1605,18 @@ function place(
         if (!Array.isArray(found)) continue;
         failed.delete(r);
         placed.set(fallback, found);
+      }
+    }
+  }
+
+  // Where the search stopped at its limit, what it found no room for may have had some.
+  if (best !== undefined && stopped) {
+    for (const [r, f] of best.failed) {
+      if (f.code === "no-room") {
+        best.failed.set(r, {
+          code: "work-limit",
+          reason: "the search reached its limit of work before it could make room for it",
+        });
       }
     }
   }

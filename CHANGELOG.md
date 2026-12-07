@@ -2,16 +2,25 @@
 
 ## Unreleased
 
+- An edit's leader that names its own text style, and a table style whose cells name one, now
+  write that style with the edit's additions. Before, the style was left out, the writer refused
+  the leader or table, and an edit could not draw a note in a style of its own.
+- A paragraph's `\p` code lays out its reset forms: `i*`, `l*` and `r*` reset those indents,
+  `b*` and `a*` the room before and after the paragraph, `q*` the justification it inherits,
+  `s*` its spacing, and `t` alone or `t*` its tab stops. Before, one made the paragraph
+  approximate and centered or indented text after a heading kept the heading's justification.
 - `drawCallouts(d, read, callouts)`, new, places an edit's notes clear of a crowded sheet at the
   edit's `ratio` and draws each as a multileader: every note 1/32 in on paper from the file's text,
   symbols, linework and leaders and from what the edit has drawn, read as the file will hold it,
   every leader clear of every text but its note, and no two leaders crossing, as the render warns.
   Each callout names the point its tip touches, `to`, or a path it may touch anywhere along,
   `along`, its text and its leader style as `d.leader` names it, and may prefer a side, limit the
-  leader's length on paper through its landing, `reachInches`, and let its note break into lines,
+  leader's length on paper through its landing, `reachInches`, 3 in by default, the usual guide for
+  a note's distance from what it names, and let its note break into lines,
   `maxLines`. A leader is straight or bent once. `placeCallouts(read, callouts, options)` gives the
   places alone, ready for `d.leader`. A callout with no clear place, or one `d.leader` would refuse,
-  comes back with a `code` and the reason. The cheapest clear straight leader wins; a bent one is
+  comes back with a `code` and the reason: `no-room` rather than a leader across the sheet, or
+  `work-limit` where the search stopped at its limit of work first. The cheapest clear straight leader wins; a bent one is
   taken only where no straight one is clear. Where a style's landing has no room, a short landing,
   or none, is tried. A curved style of the edit or the standard is refused; one only the file
   holds is not detected, and is placed as if straight. Under a standard a callout takes `view` and `role`. Each note is measured and
@@ -32,6 +41,10 @@
   options; `readDXF` gives it, and a reader of another format gives it when
   `ReadOptions.fieldText` asks. An edit refuses to copy a text that has it, and drops it with a new
   value.
+- `FONTS` now holds Baskerville Old Face, and text measurement, paragraphs, standards and the
+  writers know it by the file and pitch and family the leading CAD app stores for it. Before, a
+  paragraph code that named it was refused unless an edit's file already held the same code. It
+  has no bold face, so `|b1` in it is refused, and `%%c` in it is a TrueType diameter sign.
 - `tsdraft render <edit file> --dxf <path>`, and `dxf` in the MCP `render` tool, write the edited
   copy of an edit file of a DXF to the path once the build has no error, made by `tsdraft write`'s
   own code: the same checks, refusals and bytes, of the source and SHA-256 the build drew. It

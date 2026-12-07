@@ -632,7 +632,7 @@ are named `Standard`. Under a standard, a text role's and a leader style's `styl
 firm's style: in an edit of a file that holds it, the addition draws in it, and a new drawing that
 draws to a `styleName` of `Standard` is refused. Every addition names its layer.
 
-A style of the file whose font tsdraft does not hold, such as a firm's Baskerville Old Face, takes a
+A style of the file whose font tsdraft does not hold, such as a firm's Firm Serif, takes a
 text justified left and a paragraph of one column, which the leading CAD app lays out itself; a
 justified text or attribute, a paragraph in columns, a multileader, a dimension and a table in it
 are refused, since tsdraft would work out where they go from another font's widths.
@@ -730,11 +730,15 @@ touches, `to`, or a path it may touch anywhere along, `along`, as a wall, a pipe
 line, tried from the middle out. It may give the note's `textStyle`, `textHeight` and `width` and
 the leader's `arrowSize`, `landing` and `gap`, in drawing units as `d.leader` takes them; the `side`
 it prefers; `reachInches`, the longest leader on paper, from its tip through a bend to the far end
-of its landing, from 1/16 to 12 in and 4 1/2 in by default; and `maxLines`, how many lines a note of
+of its landing, from 1/16 to 12 in and 3 in by default; and `maxLines`, how many lines a note of
 one line may be broken into between words, 1 by default and at most 4. Under a standard it may
 give the `view` and the `role` `d.leader` takes, and the placed leader's options keep them, so they
 suit the builder the callout suits. `lengthInches` is a placed leader's length, measured the same
 way.
+
+3 in on paper is the usual guide for how far a note stands from what it names, so keep the default
+reach. A callout with no clear place within it comes back `no-room` rather than reaching across the
+sheet: raise `reachInches` for that callout alone, never for the whole call.
 
 The landing may start on a lattice 1/8 in apart on paper, finer for a short reach, and 1/4 in apart
 past 1 1/2 in from the tip. A leader is straight, or else bent once, and its note is level, on the
@@ -759,7 +763,9 @@ A callout that is not placed is not drawn, and says why, by `code`:
 - `tip-on-text`: its tip, or every point tried along its path, is within 5/128 in on paper of a
   text: the gap and the margin;
 - `no-room`: no clear place within its reach;
-- `work-limit`: the search, or the checks, reached their limit of work;
+- `work-limit`: the search, or the checks, reached their limit of work, or the search found no room
+  for it after it stopped at its limit: give the call fewer callouts, or raise the reach only for
+  the ones that need it;
 - `warned`: placed, but the checks still warned of it.
 
 `drawCallouts` takes `ratio` from the edit, and throws for another, for no ratio at all, and in

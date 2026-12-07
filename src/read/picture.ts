@@ -1105,6 +1105,12 @@ function drawingOf(
 
         const style = dimensionStyles.get(nameKey(e.style));
         const scale = style?.scale !== undefined && style.scale > 0 ? style.scale : 1;
+        const size = e.arrowhead ? (style?.arrowSize ?? 0.18) * scale : 0;
+        const [tip, next] = [e.points[0]!, e.points[1]!];
+        const first = Math.hypot(tip[0] - next[0], tip[1] - next[1]);
+        // The leading CAD app suppresses an old leader's arrowhead when its first segment is
+        // shorter than twice the arrowhead's size.
+        const suppressed = size > 0 && first < 2 * size;
         // A leader's arrowhead is its style's DIMLDRBLK, which the read does not keep: the
         // default, closed and filled.
         const arrowhead = "closed-filled";
@@ -1113,7 +1119,7 @@ function drawingOf(
           name,
           textHeight: 1,
           arrowhead,
-          arrowSize: e.arrowhead ? (style?.arrowSize ?? 0.18) * scale : 0,
+          arrowSize: suppressed ? 0 : size,
           landing: 0,
           gap: 0,
           ...(e.shaft === "curved" && { shaft: "curved" as const }),
