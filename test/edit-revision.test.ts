@@ -22,6 +22,7 @@ import {
   type ReadEntity,
   type RevisionRowWhere,
 } from "../src/index.ts";
+import { timeLimit } from "./time-limit.ts";
 
 interface FirmOptions {
   /** Leaves out the delta block. */
@@ -1329,7 +1330,7 @@ test("a grid row and a delta at a point find the layout by the leading CAD app's
     e.revision(REV).cloud(Array.from({ length: 100_000 }, () => onPaper)),
   ).build(read);
 
-  assert.ok(performance.now() - started < 5000, "100,000 handles took over 5 s");
+  assert.ok(performance.now() - started < timeLimit(5000), "100,000 handles took over 5 s");
 });
 
 /** A sheet `A` with a viewport showing the line from (0, 0) to (2, 0), and layers as given. */
@@ -1575,5 +1576,5 @@ test("a viewport clipped by an outline of thousands of vertices clouds in time",
     e.revision(REV).cloud([read.model.entities![0]!.handle!], { layout: "A" }),
   ).build(read);
 
-  assert.ok(performance.now() - start < 2000, `${performance.now() - start} ms`);
+  assert.ok(performance.now() - start < timeLimit(2000), `${performance.now() - start} ms`);
 });

@@ -12,6 +12,7 @@ import {
   type Drawing,
 } from "../src/index.ts";
 import { dataOf, wrong, type Data, type Field } from "./values.ts";
+import { timeLimit } from "./time-limit.ts";
 
 /** A compiled shape file of the given shapes: number, name and codes, as a compiler writes it. */
 function shxBytes(glyphs: readonly [number, string, readonly number[]][], kind = "shapes 1.0") {
@@ -252,7 +253,7 @@ test("a shape file whose shapes draw a shape many times over is refused, and qui
       ),
     /more than 5000000 codes/,
   );
-  assert.ok(performance.now() - started < 5000);
+  assert.ok(performance.now() - started < timeLimit(5000));
   assert.equal(parseLinetypes("*X\nA,1,-1\n", wrong(null)).length, 1);
 });
 
@@ -339,5 +340,5 @@ test("a file of many shapes given under many names is tabled once", () => {
   assert.equal(lint(drawing, { shx }).filter((x) => x.rule === "linetype-shape").length, 0);
   toSVG(drawing, { shx });
   parseLinetypes(names.map((n) => `*${n}\nA,1,[S1,${n}],-1\n`).join(""), { shx });
-  assert.ok(performance.now() - started < 10000);
+  assert.ok(performance.now() - started < timeLimit(10000));
 });

@@ -18,6 +18,7 @@ import { test } from "node:test";
 import sheet from "../../examples/site-plan.ts";
 import { createDrawing, toDXF } from "../../src/index.ts";
 import { inScratch } from "./scratch.ts";
+import { timeLimit } from "../../test/time-limit.ts";
 
 const root = join(import.meta.dirname, "..");
 
@@ -329,7 +330,7 @@ test("write refuses an edit file that names other sheets when loaded again, and 
     const slow = write(dir, "slow.edit.ts", "--timeout", "1000", "--out", join(dir, "slow"));
     assert.equal(slow.status, 2);
     assert.match(slow.job.files[0].reason, /took longer than 1 s/);
-    assert.ok(Date.now() - started < 6000, `${Date.now() - started} ms`);
+    assert.ok(Date.now() - started < timeLimit(6000), `${Date.now() - started} ms`);
   });
 });
 

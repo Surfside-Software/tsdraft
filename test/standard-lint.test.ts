@@ -19,7 +19,7 @@ import {
 } from "../src/index.ts";
 import { isString } from "../src/guards.ts";
 import { guarded, lintStandard } from "../src/standard/lint.ts";
-import { within } from "./time-limit.ts";
+import { timeLimit, within } from "./time-limit.ts";
 import {
   copies,
   dataOf,
@@ -532,7 +532,7 @@ test("the checks of heights stop at a limit, and say so", () => {
   });
 
   const ms = performance.now() - started;
-  assert.ok(ms < 1000, `${ms} ms`);
+  assert.ok(ms < timeLimit(1000), `${ms} ms`);
   assert.deepEqual(found, ["standard-check-capped"]);
 });
 

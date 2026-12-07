@@ -40,6 +40,7 @@ import type { DrawingRead, ReadTextPlacement } from "../src/read/model.ts";
 import { isString } from "../src/guards.ts";
 import { sha256 } from "../src/sha256.ts";
 import { wrong } from "./values.ts";
+import { timeLimit } from "./time-limit.ts";
 
 test("a replacement in paragraph text takes the format in force where it starts, and keeps the rest", () => {
   const value = "Plain {\\fArial|b1|i0|c0|p34;BOLD WORDS} and {\\H1.5x;BIG} 1\\S1/2; INCH\\PNEXT";
@@ -915,7 +916,7 @@ test("a file's long font names are left out, in time in proportion to them", () 
 
   const started = performance.now();
   const fonts = fileFonts(read);
-  assert.ok(performance.now() - started < 4000, `${performance.now() - started} ms`);
+  assert.ok(performance.now() - started < timeLimit(4000), `${performance.now() - started} ms`);
   assert.equal(fonts.codes.size, 0);
   assert.match(wholeIn(read, `{\\f${prefix}1;X}`), /keeps names of 255 characters at most/);
 });

@@ -21,6 +21,7 @@ import {
   type TextWarning,
 } from "../src/inspect.ts";
 import { hasKey, wrong } from "./values.ts";
+import { timeLimit } from "./time-limit.ts";
 
 /** Each warning as its rule, its text and what it names beside it. */
 const found = (drawing: Drawing, options?: Parameters<typeof inspectText>[1]) =>
@@ -672,7 +673,7 @@ test("the linework under a text is walked through every insert within the limit,
 
   const started = performance.now();
   assert.deepEqual(rules(1_000_000), ["text-check-capped"]);
-  assert.ok(performance.now() - started < 2000);
+  assert.ok(performance.now() - started < timeLimit(2000));
 });
 
 /** The warnings of `text-over-linework` for the texts of the entities given, by index. */
@@ -742,7 +743,7 @@ test("a firm's crowd of leaders and notes costs nothing near each other when onl
     overLinework(built, 16_000_000, 6001).map((w) => [w.rule, w.entity, w.other?.entity]),
     [["text-over-linework", 6001, 6000]],
   );
-  assert.ok(performance.now() - started < 5000);
+  assert.ok(performance.now() - started < timeLimit(5000));
 });
 
 test("a huge block far from the texts judged is not walked, and the linework waits for every space's other checks", () => {
@@ -786,7 +787,7 @@ test("bulged polylines placed many times over a text cost time only for what the
     overLinework(built, 400_000, 300).map((w) => w.rule),
     ["text-check-capped"],
   );
-  assert.ok(performance.now() - started < 1000, `${performance.now() - started} ms`);
+  assert.ok(performance.now() - started < timeLimit(1000), `${performance.now() - started} ms`);
 });
 
 test("a text with a mask behind it hides the linework under it", () => {
@@ -906,7 +907,7 @@ test("texts piled on one spot are checked up to a limit, and it says so once", (
 
   for (let i = 0; i < 20_000; i++) d.text([0, 0], "SAME PLACE", { height: 1 });
   const { rules, ms } = timed(d.build());
-  assert.ok(ms < 1000, `${ms} ms`);
+  assert.ok(ms < timeLimit(1000), `${ms} ms`);
   assert.equal(rules.at(-1), "text-check-capped");
   assert.equal(rules.filter((rule) => rule === "text-check-capped").length, 1);
 });
@@ -927,7 +928,7 @@ test("a contour of a few hundred points with thousands of texts in it is checked
   }
 
   const { rules, ms } = timed(d.build());
-  assert.ok(ms < 1000, `${ms} ms`);
+  assert.ok(ms < timeLimit(1000), `${ms} ms`);
   assert.deepEqual(rules, []);
 });
 
@@ -947,7 +948,7 @@ test("texts in one outline of many points are checked up to a limit, and it says
   }
 
   const { rules, ms } = timed(d.build());
-  assert.ok(ms < 1000, `${ms} ms`);
+  assert.ok(ms < timeLimit(1000), `${ms} ms`);
   assert.deepEqual(rules, ["text-check-capped"]);
 });
 

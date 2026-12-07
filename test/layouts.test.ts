@@ -24,6 +24,7 @@ import { findLayout } from "../src/layouts.ts";
 import { written } from "../src/format.ts";
 import { pairs, records } from "./dxf-groups.ts";
 import { dataOf, wrong, type Data, type Field } from "./values.ts";
+import { timeLimit } from "./time-limit.ts";
 
 /** A plan in feet with one sheet: a border and a note on the paper, and a view at 1" = 10'. */
 function sheet(): Drawing {
@@ -931,7 +932,7 @@ test("a sheet of many entities and many blocks is drawn without a pass over the 
   const start = performance.now();
   toSVG(drawing, { layout: "S" });
   // About 0.1 s. With the blocks looked through again for each entity it was over 4 s.
-  assert.ok(performance.now() - start < 2000);
+  assert.ok(performance.now() - start < timeLimit(2000));
 });
 
 test("a view is drawn only where it can be seen: on the paper and in the picture, as written", () => {

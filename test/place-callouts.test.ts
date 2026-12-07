@@ -15,6 +15,7 @@ import {
   type DrawingRead,
   type Point,
 } from "../src/index.ts";
+import { timeLimit } from "./time-limit.ts";
 
 /** The plot scale of the sheet: 1" = 20', in feet. */
 const RATIO = 240;
@@ -458,7 +459,7 @@ test("callouts far apart, or crowded into one gap, stay within the search's limi
   const found = placeCallouts(read, callouts, { ratio: RATIO });
 
   // Its work is bounded: well inside an edit's 10 seconds on a slow machine.
-  assert.ok(performance.now() - started < 5000);
+  assert.ok(performance.now() - started < timeLimit(5000));
   assert.ok(found.filter((p) => p.placed).length >= callouts.length / 2);
 
   for (const p of found) if (!p.placed) assert.match(p.code, /no-room|work-limit/);
@@ -482,7 +483,7 @@ test("callouts far apart, or crowded into one gap, stay within the search's limi
     { ratio: RATIO },
   );
 
-  assert.ok(far !== undefined && performance.now() - long < 5000);
+  assert.ok(far !== undefined && performance.now() - long < timeLimit(5000));
 });
 
 /** An inch file of one line, with a leader style, read with geometry, and its bytes. */
@@ -627,7 +628,7 @@ test("a tight reach costs its own share of the work, and leaves the rest theirs"
     { ratio: 1 },
   );
 
-  assert.ok(performance.now() - started < 5000);
+  assert.ok(performance.now() - started < timeLimit(5000));
   assert.equal(found.at(-1)!.placed, true);
 });
 
@@ -652,7 +653,7 @@ test("a path whose every tip a text covers says so at once", async () => {
   );
 
   // Placed it is not: its tips lie under the text, too far from the origin besides.
-  assert.ok(performance.now() - started < 4000);
+  assert.ok(performance.now() - started < timeLimit(4000));
   assert.equal(p!.placed, false);
 });
 

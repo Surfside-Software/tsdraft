@@ -31,6 +31,7 @@ import { PNG_CANCELLED, render as renderFile } from "../src/render.ts";
 import type { Brief } from "../src/brief.ts";
 import type { BuildState } from "../src/state.ts";
 import type { CallTable } from "../src/worker.ts";
+import { timeLimit } from "../../test/time-limit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -796,7 +797,7 @@ export default d.build();
       assert.equal(status, 0);
       const state = stateOf(stdout());
       assert.equal(state.drawing?.counts.entities, 1);
-      assert.ok(elapsed < 10_000, `${elapsed} ms`);
+      assert.ok(elapsed < timeLimit(10_000), `${elapsed} ms`);
 
       const helperPid = pidsIn(pids)[1]!;
       assert.equal(alive(helperPid), true, "the helper did not hold the pipes");

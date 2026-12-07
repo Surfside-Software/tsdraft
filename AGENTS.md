@@ -23,7 +23,12 @@ own, and each is as binding as these: before you change a part, read its page. A
   Run `pnpm fmt` to fix formatting.
 - Lint runs the anti-slop rules in `tools/oxlint/anti-slop`, vendored verbatim from the revision
   `provenance.json` names; `.oxlintrc.shared.json` configures them for every package, and
-  `.oxlintrc.json` adds this package's overrides.
+  `.oxlintrc.json` adds this package's overrides. Rules of tsdraft's own go in
+  `tools/oxlint/tsdraft`, never in the vendored folder.
+  - A test that bounds how long something takes gives the limit as `timeLimit(ms)` from
+    `test/time-limit.ts`, which scales it on a loaded machine: `elapsed < timeLimit(2000)`.
+    `tsdraft/time-limit` reports a bare limit. A lower bound and a polling loop's deadline stay
+    bare.
   - Check a value from outside the types with a guard from `src/guards.ts`, or a named guard of
     your own: `typeof` may appear only in a type guard.
   - `unknown` parameters, and records of `unknown`, are allowed only in the files
