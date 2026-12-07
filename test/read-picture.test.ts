@@ -577,6 +577,22 @@ test("a multileader with no root draws its note where the file places it", () =>
   assert.equal(picture.notes.notDrawn["a multileader with no root"], undefined);
 });
 
+test("a plot style table a read names and tsdraft does not have plots as no table", () => {
+  const layout = read.layouts[0]!;
+
+  const withTable = (plotStyleTable: string): DrawingRead => ({
+    ...read,
+    layouts: [{ ...layout, plotStyleTable }, ...read.layouts.slice(1)],
+  });
+
+  const options = { images, layout: layout.name };
+
+  assert.equal(
+    readPicture(withTable("nosuch.ctb"), options).svg,
+    readPicture(withTable("acad.ctb"), options).svg,
+  );
+});
+
 test("a handle the readers do not make keys nothing and scopes no id", () => {
   // Hatches whose handles are long and of one length, which V8 hashes by their length alone, and
   // one whose handle holds markup.

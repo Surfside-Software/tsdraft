@@ -434,8 +434,8 @@ layer, block name or tag is longer than the 2,049 characters a DXF value holds i
 
 `toSVG(read, options)` draws a `DrawingRead` read with `geometry` as the leading CAD app shows the
 file: model space, or with `layout` the sheet as it plots, with its viewports, their scale, twist
-and frozen layers, at the layout's plot style table where tsdraft has it and at `acad.ctb` where
-the layout names none. It takes the options a drawing's picture takes, and two more: `xrefs`, the
+and frozen layers, at the layout's plot style table where tsdraft has it, and at `acad.ctb`, each
+pen in its own color, where the layout names none or one tsdraft does not have. It takes the options a drawing's picture takes, and two more: `xrefs`, the
 read each xref stands for, by its name in any case, drawn with the states of its layers the host
 holds as `XREF|LAYER`; and `pageSizes`, the size in inches of each page the underlays show, by
 path and page, as `pdfPageSize` reads it. A read given for an xref that is not a `DrawingRead`,

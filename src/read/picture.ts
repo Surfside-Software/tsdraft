@@ -1877,7 +1877,7 @@ function layoutOf(
   return {
     name: layout.name,
     paper: paper.name,
-    plotStyle: table ?? "monochrome.ctb",
+    plotStyle: table ?? "acad.ctb",
     viewports,
     entities,
     [READ_PAPER]: paper.info,
