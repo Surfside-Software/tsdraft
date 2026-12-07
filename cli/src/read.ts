@@ -227,6 +227,8 @@ function run(
       geometry: options.geometry === true,
       ...(options.geometry === true && options.only !== undefined && { only: options.only }),
       ...(options.blocks !== undefined && { blocks: options.blocks }),
+      // This command's core takes each MTEXT's `fieldText`, so every reader is asked for it.
+      fieldText: true,
     }),
     ...(module ? [module] : []),
   ];

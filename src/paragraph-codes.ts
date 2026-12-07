@@ -453,7 +453,18 @@ export interface ParsedInFile extends ParsedParagraph {
   readonly fileFonts: readonly FileFontUse[];
   /** What stands between `\p` and the `;` of each `\p` code `fileProperty` let it keep. */
   readonly fileProperties: readonly string[];
+  /**
+   * True when its codes or braces are broken: a brace never closed or never opened, braces past
+   * `PARAGRAPH_NESTING`, a backslash at its end, or a code with no `;` that needs one.
+   */
+  readonly malformed: boolean;
 }
+
+/**
+ * Where a paragraph holds a token of its own, read as nothing: from `at`, the token's length, or 0
+ * where none starts. Asked only where the parser stands in literal text, between codes.
+ */
+export type ParagraphToken = (at: number) => number;
 
 /**
  * `parseParagraph`, with the fonts an edit takes from the file it edits: a code whose font is not
@@ -466,6 +477,7 @@ export function parseParagraphIn(
   value: string,
   fileFont?: FileFont,
   fileProperty?: FileProperty,
+  token?: ParagraphToken,
 ): ParsedInFile {
   const fileFonts: FileFontUse[] = [];
   const fileProperties: string[] = [];
@@ -479,8 +491,16 @@ export function parseParagraphIn(
     paragraph++;
   };
 
+  let malformed = false;
+
   const fail = (message: string): void => {
     problem ??= message;
+  };
+
+  /** A fault of the value's codes or braces themselves. */
+  const broke = (message: string): void => {
+    malformed = true;
+    fail(message);
   };
 
   const saved: RunFormat[] = [];
@@ -513,6 +533,13 @@ export function parseParagraphIn(
   let i = 0;
 
   while (i < n) {
+    const skip = token?.(i) ?? 0;
+
+    if (skip > 0) {
+      i += skip;
+      continue;
+    }
+
     const c = value.charCodeAt(i);
     const character = value[i]!;
 
@@ -525,7 +552,7 @@ export function parseParagraphIn(
       if (saved.length < PARAGRAPH_NESTING) saved.push(format);
       else {
         deeper++;
-        fail(PARAGRAPH_TOO_DEEP);
+        broke(PARAGRAPH_TOO_DEEP);
       }
 
       i++;
@@ -535,7 +562,7 @@ export function parseParagraphIn(
     if (character === "}") {
       if (deeper > 0) deeper--;
       else if (saved.length > 0) set(saved.pop()!);
-      else fail(PARAGRAPH_NEVER_OPENED);
+      else broke(PARAGRAPH_NEVER_OPENED);
       i++;
       continue;
     }
@@ -578,14 +605,14 @@ export function parseParagraphIn(
 
   flush();
 
-  if (saved.length > 0 || deeper > 0) fail(PARAGRAPH_NEVER_CLOSED);
+  if (saved.length > 0 || deeper > 0) broke(PARAGRAPH_NEVER_CLOSED);
 
-  return { pieces, problem, ownDiameter, columnBreak, fileFonts, fileProperties };
+  return { pieces, problem, ownDiameter, columnBreak, fileFonts, fileProperties, malformed };
 
   /** Reads the code after a backslash at `at`, and gives where the value goes on after it. */
   function code(at: number): number {
     if (at >= n) {
-      fail(PARAGRAPH_TRAILING);
+      broke(PARAGRAPH_TRAILING);
 
       return n;
     }
@@ -627,7 +654,7 @@ export function parseParagraphIn(
         const end = value.indexOf(";", at + 1);
 
         if (end < 0) {
-          fail(paragraphNoSemicolon(letter));
+          broke(paragraphNoSemicolon(letter));
 
           return n;
         }
@@ -687,7 +714,7 @@ export function parseParagraphIn(
       const end = value.indexOf(";", at + 1);
 
       if (end < 0) {
-        fail(paragraphNoSemicolon(letter));
+        broke(paragraphNoSemicolon(letter));
 
         return n;
       }
@@ -722,7 +749,7 @@ export function parseParagraphIn(
     const end = value.indexOf(";", at);
 
     if (end < 0) {
-      fail(paragraphNoSemicolon(letter));
+      broke(paragraphNoSemicolon(letter));
 
       return n;
     }
@@ -837,7 +864,7 @@ export function parseParagraphIn(
     }
 
     if (end < 0) {
-      fail(paragraphNoSemicolon("S"));
+      broke(paragraphNoSemicolon("S"));
 
       return n;
     }

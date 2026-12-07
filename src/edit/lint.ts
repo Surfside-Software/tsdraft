@@ -4,7 +4,7 @@
 import type { CallSite } from "../callsite.ts";
 import { nearestFont } from "../fonts.ts";
 import { layerKey } from "../layers.ts";
-import { OUTSIDE_THE_READ, partFilter, type PartFilter } from "../read/part.ts";
+import { fieldReachOf, OUTSIDE_THE_READ, partFilter, type PartFilter } from "../read/part.ts";
 import type { DrawingRead, ReadEntity, ReadTable } from "../read/model.ts";
 import { addedOf, readAdditionsFile, type Added } from "./added.ts";
 import { changedEntity } from "./changed.ts";
@@ -104,7 +104,8 @@ function notCopied(read: DrawingRead, e: ReadEntity): string | undefined {
   const shows = (h: string | undefined): boolean =>
     h !== undefined && texts.has(canonicalHandle(h));
 
-  if (shows(e.handle)) return "a text that shows a field";
+  if (shows(e.handle) || (e.kind === "mtext" && e.fieldText !== undefined))
+    return "a text that shows a field";
 
   return e.kind === "insert" && (e.attributes ?? []).some((a) => shows(a.handle))
     ? "an insert whose attribute shows a field"
@@ -248,7 +249,7 @@ const parts = new WeakMap<DrawingRead, PartFilter>();
 function partOf(read: DrawingRead): PartFilter {
   let f = parts.get(read);
 
-  if (f === undefined) parts.set(read, (f = partFilter(read, read.only!)));
+  if (f === undefined) parts.set(read, (f = partFilter(read, read.only!, fieldReachOf(read))));
 
   return f;
 }

@@ -223,7 +223,8 @@ else {
 let warned: readonly EditDiagnostic[] = [];
 
 try {
-  const read = await editor.read(bytes, file.source.only);
+  // The same marks of fields as the preview's read, which the command reads with `fieldText`.
+  const read = await editor.read(bytes, file.source.only, undefined, true);
   const edit = file.build(read);
   const xref = edit.statements.some((s) => s.kind === "xref");
   holdsXref = xref;

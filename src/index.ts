@@ -841,6 +841,8 @@ export {
   type ReadColorBook,
   type ReadEntityBase,
   type ReadField,
+  type ReadFieldPart,
+  type ReadFieldText,
   type ReadHatch,
   type ReadGradient,
   type ReadHatchLoop,

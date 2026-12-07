@@ -174,7 +174,11 @@ export function entityChangeProblems(
             ),
           );
 
-  if (c.text !== undefined && !isString(c.text) && shows(h))
+  if (
+    c.text !== undefined &&
+    !isString(c.text) &&
+    (shows(h) || (e.kind === "mtext" && e.fieldText !== undefined))
+  )
     out.push(
       error(
         "edit-change",

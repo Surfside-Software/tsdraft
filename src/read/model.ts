@@ -151,8 +151,9 @@ export interface DrawingRead {
   readonly fields: readonly ReadField[];
   /**
    * Field codes that are not kept, counted by kind, such as `\AcVar SaveDate`, with `not on an
-   * MTEXT` for a field of a text or an attribute and `past the limit` for those past
-   * `CENSUS_LIMIT`.
+   * MTEXT` for a field of a text or an attribute, `past the limit` for those past
+   * `CENSUS_LIMIT`, and `field text past the limit` for each `MTEXT` whose `fieldText` is `"not
+   * kept"` because the reader's budget for the text of fields ran out.
    */
   readonly otherFields: Readonly<Record<string, number>>;
   /** What the reader did not understand, counted by kind. */
@@ -192,6 +193,12 @@ export interface ReadOptions {
    * At most `MOST_OWN_BLOCKS`.
    */
   readonly blocks?: readonly string[];
+  /**
+   * Whether the core that checks the read takes `ReadMtext.fieldText`. `readDXF` gives it unless
+   * this is `false`. A reader of another format gives it only when this is `true`, so that an
+   * older core, which refuses a field it does not know, is given none.
+   */
+  readonly fieldText?: boolean;
 }
 
 /** A part of a file a read keeps: layouts by name, and areas of model space. */
@@ -693,6 +700,30 @@ export interface ReadMtext extends ReadEntityBase {
    * drawing's background where `color` and `trueColor` are left out, or in a color of its own.
    */
   readonly mask?: ReadMask;
+  /**
+   * When its text is made of fields: the text with `%<\_FldIdx n>%` where the n-th field shows,
+   * and each field; `"not kept"` when it may show fields the reader did not keep. A reader gives
+   * it only when `ReadOptions.fieldText` asks for it, as `readDXF` does unless it is `false`.
+   */
+  readonly fieldText?: ReadFieldText | "not kept";
+}
+
+/** The text of an `MTEXT` made of fields, as the file saved it. */
+export interface ReadFieldText {
+  /** The text, with `%<\_FldIdx n>%` where the n-th of `parts` shows. */
+  readonly template: string;
+  /** In the order `%<\_FldIdx n>%` numbers them: the root field's children in order. 1 to 64. */
+  readonly parts: readonly ReadFieldPart[];
+}
+
+/** A field of a text made of fields. */
+export interface ReadFieldPart {
+  /** The field's code, such as `\AcVar ctab`. */
+  readonly code: string;
+  /** What it showed when the file was saved: its value string. */
+  readonly value: string;
+  /** Its evaluation options: a DXF's FIELD group 91. */
+  readonly evaluation: number;
 }
 
 /** A text's background mask, as an MTEXT holds it. */

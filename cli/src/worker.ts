@@ -64,6 +64,7 @@ import { LEFT_OUT, without } from "./omit.ts";
 import { fileVersion } from "./version.ts";
 import { isFunction, isNumber, isObject, isString } from "./guards.ts";
 import { formatSteps, librarySteps, stripSteps, type Library as OwnLibrary } from "./warmup.ts";
+import { fieldsMove, SAVED_FIELD } from "./fields-preview.ts";
 import { realPath, XREF_NOT_DRAWN, xrefFile } from "./xref-file.ts";
 
 export interface BuildRequest {
@@ -1201,7 +1202,8 @@ async function readContext(
     level = next;
   }
 
-  const made = library.pictureDrawing(read, { pageSizes, xrefs });
+  // The fields of a title block show the file's name: an xref's fields show its host's.
+  const made = library.pictureDrawing(read, { pageSizes, xrefs, file: basename(file) });
   const shown = made.drawing;
   const rasters = rasterFiles(library, shown, file, budget);
   diagnostics.push(...rasters.diagnostics);
@@ -1213,6 +1215,7 @@ async function readContext(
     drawNoPlot,
     pageSizes,
     xrefs,
+    file: basename(file),
     ...(rasters.images !== undefined && { images: rasters.images }),
     ...(pages.underlays !== undefined && { underlays: pages.underlays }),
     ...shx,
@@ -1251,13 +1254,27 @@ async function readContext(
     });
   }
 
+  let savedFields = 0;
+
   for (const [what, n] of Object.entries(notes.approximate)) {
+    if (what.startsWith(SAVED_FIELD)) {
+      savedFields += n;
+      continue;
+    }
+
     diagnostics.push({
       rule: "read-picture",
       severity: "warning",
       message: `The pictures draw ${n} of ${JSON.stringify(what)} only nearly as the file holds it`,
     });
   }
+
+  if (savedFields > 0)
+    diagnostics.push({
+      rule: "read-picture",
+      severity: "warning",
+      message: `The pictures draw the saved value of ${savedFields} ${savedFields === 1 ? "field" : "fields"}, which CAD programs may work out differently`,
+    });
 
   return {
     options,
@@ -2444,6 +2461,8 @@ async function buildEdit(
 /** What the process that keeps the reads holds of the last source it drew, for the next edit. */
 interface KeptPreview {
   readonly read: DrawingRead;
+  /** The source's name, which its fields show: two files of the same bytes share one read. */
+  readonly file: string;
   readonly drawNoPlot: boolean;
   readonly context: ReadContext;
   /** The picture of model space before the edit, and of each layout, by its name. */
@@ -2539,6 +2558,7 @@ async function preview({
     const current =
       kept !== undefined &&
       kept.read === read &&
+      kept.file === basename(source) &&
       kept.drawNoPlot === drawNoPlot &&
       kept.sheetsKey === sheetPaths.join("\n") &&
       kept.files.every(([path, version]) => fileVersion(path) === version);
@@ -2565,6 +2585,7 @@ async function preview({
       for (const [name, picture] of layouts) fonts.set(name, context.fontsOf(picture.svg));
       kept = keptPreview = {
         read,
+        file: basename(source),
         drawNoPlot,
         context,
         model,
@@ -2634,6 +2655,9 @@ async function preview({
           };
 
     const after = shown.edited;
+    // Past the picture's work on fields, an edit can change which texts it works out: each
+    // picture is then drawn whole, as a render draws it.
+    const whole = shown.whole || (after !== read && fieldsMove(model, read, after));
 
     // The dimensions the edit adds or moves are held against what the file draws after it. The
     // file's own are never judged: a firm's drawing keeps sample dimensions that measure nothing.
@@ -2768,15 +2792,20 @@ async function preview({
       const fontsOfView = sheet === undefined ? fontsOf : sheet.drawn.context.fontsOf;
       viewed = { layout: view.layout ?? null, svg: one, fonts: fontsOfView(one) };
     } else {
+      // Where the fields alone draw the picture after the edit whole, the picture of changes takes
+      // what moved and was added from that whole picture, so the two show the same values.
+      const wholeModel =
+        changed && whole ? library.readPicture(after, { ...options, margin: 0 }) : undefined;
+
       const drawnModel =
         changed && !shown.whole
-          ? library.readPicture(shown.drawn, { ...options, margin: 0 })
+          ? (wholeModel ?? library.readPicture(shown.drawn, { ...options, margin: 0 }))
           : undefined;
 
       const modelSvg = !changed
         ? model.svg
-        : shown.whole
-          ? library.readPicture(after, { ...options, margin: 0 }).svg
+        : wholeModel !== undefined
+          ? wholeModel.svg
           : library.editedPicture(model, { ...change, drawn: drawnModel! });
 
       ({ svg, min, max } = framed(modelSvg));
@@ -2784,17 +2813,23 @@ async function preview({
       toDraw.push({ name: null, before: model, drawn: drawnModel });
 
       for (const [name, before] of layouts) {
-        const again = shown.whole || shown.redrawn.has(name);
+        const redrawn = shown.whole || shown.redrawn.has(name);
 
+        const wholeSheet =
+          changed && (whole || redrawn)
+            ? library.readPicture(after, { ...options, layout: name })
+            : undefined;
+
+        // As for model space: the whole picture where the fields alone make it whole.
         const drawn =
-          changed && !again
-            ? library.readPicture(shown.drawn, { ...options, layout: name })
+          changed && !redrawn
+            ? (wholeSheet ?? library.readPicture(shown.drawn, { ...options, layout: name }))
             : undefined;
 
         const sheet = !changed
           ? before.svg
-          : again
-            ? library.readPicture(after, { ...options, layout: name }).svg
+          : wholeSheet !== undefined
+            ? wholeSheet.svg
             : library.editedPicture(before, { ...change, drawn: drawn! });
 
         sheets.push({ name, svg: sheet, fonts: fonts.get(name) ?? fontsOf(sheet) });

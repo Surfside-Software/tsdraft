@@ -177,7 +177,12 @@ export function changedEntity(
         c.text === undefined ? out.value : changedParagraphIn(out.value, c.text, fileFonts(read));
 
       if (!isString(value)) return value;
-      out = { ...out, value, height: c.height ?? out.height };
+      // A new text takes its fields out, and the text of them with it.
+      const { fieldText: _, ...rest } = out;
+      out =
+        c.text === undefined
+          ? { ...out, height: c.height ?? out.height }
+          : { ...rest, value, height: c.height ?? out.height };
     } else
       return {
         problem: `${c.text !== undefined ? "a text" : "a height"} is changed only of a text, paragraph text or a multileader's note, and this is a ${e.kind}`,

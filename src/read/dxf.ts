@@ -27,10 +27,18 @@ import {
   type Later,
   type PendingStart,
 } from "./entities.ts";
-import { GroupReader, ReadError, textTwice, unescaped } from "./groups.ts";
+import { GroupReader, ReadError, textOnce, textTwice, unescaped } from "./groups.ts";
+import { FIELD_CHARS, FIELD_PARTS, FIELD_STRING, placedParts } from "./fields.ts";
 import { MARK_APP, recordAdditions } from "./mark.ts";
 import { TableGroups, tableStyleOf, type TableStyleHeld } from "./table.ts";
-import { OUTSIDE_THE_READ, ownBlocks, partFilter, type PartFilter } from "./part.ts";
+import {
+  OUTSIDE_THE_READ,
+  ownBlocks,
+  partFilter,
+  workedKind,
+  type FieldReach,
+  type PartFilter,
+} from "./part.ts";
 import {
   add,
   facing,
@@ -69,6 +77,8 @@ import {
   type ReadEntity,
   type ReadEntityBase,
   type ReadField,
+  type ReadFieldPart,
+  type ReadFieldText,
   type ReadHeader,
   type ReadImage,
   type ReadImageDefinition,
@@ -81,6 +91,7 @@ import {
   type ReadLeaderStyle,
   type ReadLinetype,
   type ReadLinetypeMark,
+  type ReadMtext,
   type ReadMultileader,
   type ReadOptions,
   type ReadTable,
@@ -242,7 +253,9 @@ function second(
     })),
   };
 
-  const filter = partFilter(read, options.only!);
+  // A text's fields reach as far as their names only in a read that gives them.
+  const reach = options.fieldText === false ? undefined : first.reader.fieldReach();
+  const filter = partFilter(read, options.only!, reach);
   const papers = new Set<string>();
 
   for (const [name, space] of first.reader.layoutSpaces)
@@ -656,6 +669,59 @@ function stateOf(r: Rec): string | undefined {
   return undefined;
 }
 
+/** A field's string the reader does not hold: longer than `FIELD_STRING`, or past `FIELD_CHARS`. */
+const TOO_LONG = Symbol("too long");
+const SPENT = Symbol("spent");
+
+type FieldValue = string | typeof TOO_LONG | typeof SPENT;
+
+/** A field's string, its groups `picked` joined in order, or `TOO_LONG` past `FIELD_STRING`. */
+function joined(
+  field: Rec,
+  picked: (code: number, at: number) => boolean,
+): string | typeof TOO_LONG {
+  let out = "";
+
+  for (let i = 0; i < field.codes.length; i++) {
+    if (!picked(field.codes[i]!, i)) continue;
+    const piece = field.values[i]!;
+
+    if (out.length + piece.length > FIELD_STRING) return TOO_LONG;
+    out += piece;
+  }
+
+  return out;
+}
+
+/** A FIELD object as the reader holds it. */
+interface FieldObject {
+  readonly handle: string;
+  readonly evaluator: string;
+  readonly code: string | typeof TOO_LONG;
+  /** Its value string, after its value's `ACVALUE_END`, where it has one. */
+  readonly value?: FieldValue;
+  /** Group 91. */
+  readonly evaluation?: number;
+  /** True for a field a picture may work out, as `workedKind` says. */
+  readonly worked: boolean;
+  readonly children: readonly string[];
+}
+
+/** What a reader finds of the text of an `MTEXT`'s fields, and the work it took. */
+interface FieldTextFound {
+  /** None where it shows none, `"not kept"` where the reader cannot keep it. */
+  readonly text: ReadFieldText | "not kept" | undefined;
+  readonly work: number;
+  /** True where `FIELD_CHARS` ran out first. */
+  readonly spent?: boolean;
+}
+
+/** Gives an `MTEXT` the reader made the text of its fields, before the read is given out. */
+function setFieldText(e: ReadMtext, text: ReadFieldText | "not kept"): void {
+  // SAFETY: the reader made the entity, and finishes it here before the read is given out.
+  (e as { fieldText?: ReadFieldText | "not kept" }).fieldText = text;
+}
+
 interface PendingMtext {
   handle: string | undefined;
   dictionary: string;
@@ -774,6 +840,8 @@ class DxfReader {
   #variable = "";
   #rec: Rec | undefined;
   readonly #geometry: boolean;
+  /** Whether a kept `MTEXT` is given its `fieldText`. */
+  readonly #fieldText: boolean;
   readonly #limits: ReadLimits;
   /** With `only`: what model space keeps, and the paper spaces kept, by their blocks in capitals. */
   readonly #part: PartKept | undefined;
@@ -818,10 +886,13 @@ class DxfReader {
   readonly #spatialFilters = new Map<string, Point[]>();
 
   /** Each field, by its `handleKey`. */
-  readonly fieldObjects = new Map<
-    string,
-    { handle: string; evaluator: string; code: string; children: string[] }
-  >();
+  readonly fieldObjects = new Map<string, FieldObject>();
+  /** Each `MTEXT` kept with an extension dictionary, which may show fields. */
+  readonly #fieldMtexts: { readonly entity: ReadMtext; readonly dictionary: string }[] = [];
+  /** The characters of saved values and texts of fields left to hold, of `FIELD_CHARS`. */
+  #fieldChars = FIELD_CHARS;
+  /** True when a dictionary was past the most `dictionaries` holds, so a text's may be missing. */
+  #dictionariesPast = false;
   /**
    * The dictionary of leader styles, which the root dictionary names. This and the other
    * dictionaries and variables named below are held by `handleKey`.
@@ -961,6 +1032,7 @@ class DxfReader {
 
   constructor(options: ReadOptions, limits: ReadLimits, part?: PartKept) {
     this.#geometry = options.geometry === true;
+    this.#fieldText = options.fieldText !== false;
     this.#part = this.#geometry ? part : undefined;
     this.#limits = limits;
     this.#ownBlocks = ownBlocks(options.blocks);
@@ -1542,6 +1614,124 @@ class DxfReader {
     return true;
   }
 
+  /**
+   * A field's saved value as the reader holds it: its groups joined, within `FIELD_STRING` and
+   * the read's `FIELD_CHARS`, past which it is not held, and is `TOO_LONG` or `SPENT`.
+   */
+  #fieldValue(field: Rec, picked: (code: number, at: number) => boolean): FieldValue {
+    // Its length first, so nothing is joined past either limit.
+    let length = 0;
+
+    for (let i = 0; i < field.codes.length; i++)
+      if (picked(field.codes[i]!, i)) length += field.values[i]!.length;
+
+    if (length > FIELD_STRING) return TOO_LONG;
+
+    if (length > this.#fieldChars) {
+      this.#fieldChars = 0;
+
+      return SPENT;
+    }
+
+    this.#fieldChars -= length;
+
+    return joined(field, picked);
+  }
+
+  /**
+   * The text of the fields an `MTEXT` of `value` shows, from its extension dictionary: none where
+   * it shows none, `"not kept"` where they are not what `ReadFieldText` holds or the work left,
+   * `left`, ran out, and the work it took. `spent` is true where `FIELD_CHARS` ran out first.
+   */
+  #fieldTextOf(value: string, dictionary: string, left: number): FieldTextFound {
+    if (left < 2) return { text: "not kept", work: 0 };
+    const entries = byHandle(this.dictionaries, dictionary);
+
+    if (entries === undefined)
+      return { text: this.#dictionariesPast ? "not kept" : undefined, work: 1 };
+    const fields = entries.ACAD_FIELD;
+
+    if (fields === undefined) return { text: undefined, work: 1 };
+    const top = byHandle(this.dictionaries, fields)?.TEXT;
+    const root = top === undefined ? undefined : this.fieldObjects.get(canonicalHandle(top));
+    const count = root?.children.length ?? 0;
+
+    if (root === undefined || root.evaluator !== "_text" || count < 1 || count > FIELD_PARTS)
+      return { text: "not kept", work: 2 };
+
+    if (left < 2 + count) return { text: "not kept", work: left };
+    let spent = false;
+    const parts: ReadFieldPart[] = [];
+
+    for (const handle of root.children) {
+      const child = this.fieldObjects.get(canonicalHandle(handle));
+
+      if (child === undefined) continue;
+      spent ||= child.value === SPENT;
+
+      if (
+        child.children.length === 0 &&
+        isString(child.code) &&
+        isString(child.value) &&
+        child.evaluation !== undefined
+      )
+        parts.push({ code: child.code, value: child.value, evaluation: child.evaluation });
+    }
+
+    const work = 2 + count;
+
+    if (spent) return { text: "not kept", work, spent };
+    const template = root.code;
+
+    if (parts.length !== count || !isString(template)) return { text: "not kept", work };
+    // Each text a field is given to is charged for it, before its template is compared.
+    let cost = template.length;
+
+    for (const p of parts) cost += p.code.length + p.value.length;
+
+    if (cost > this.#fieldChars) {
+      this.#fieldChars = 0;
+
+      return { text: "not kept", work, spent: true };
+    }
+
+    this.#fieldChars -= cost;
+
+    return placedParts(template, parts, value) !== undefined
+      ? { text: { template, parts }, work }
+      : { text: "not kept", work };
+  }
+
+  /**
+   * The `MTEXT`s the census lists whose fields a picture may work out, judged on the fields alone:
+   * a first pass keeps no text of a space. Within `FIELD_WORK` fields looked at.
+   */
+  fieldReach(): FieldReach {
+    const reach = new Map<string, number>();
+    let work = FIELD_WORK;
+
+    for (const { handle, dictionary } of this.mtexts) {
+      const key = handleKey(handle);
+      const fields = byHandle(this.dictionaries, dictionary)?.ACAD_FIELD;
+      const top = byHandle(this.dictionaries, fields)?.TEXT;
+      const root = top === undefined ? undefined : this.fieldObjects.get(canonicalHandle(top));
+
+      if (key === undefined || root === undefined || root.children.length > FIELD_PARTS) continue;
+      work -= 1 + root.children.length;
+
+      if (work < 0) break;
+      let n = 0;
+
+      for (const child of root.children) {
+        if (this.fieldObjects.get(canonicalHandle(child))?.worked === true) n++;
+      }
+
+      if (n > 0) reach.set(key, n);
+    }
+
+    return reach;
+  }
+
   /** An entity of the current space or block. */
   #entity(r: Rec): void {
     if (this.#owner) {
@@ -1750,6 +1940,12 @@ class DxfReader {
     if (kept && reading.entity.kind === "image") this.#images.push(reading.entity);
 
     if (kept && reading.entity.kind === "underlay") this.#underlays.push(reading.entity);
+
+    if (kept && reading.entity.kind === "mtext" && this.#fieldText) {
+      const dictionary = inGroup(r, "{ACAD_XDICTIONARY", 360);
+
+      if (dictionary !== undefined) this.#fieldMtexts.push({ entity: reading.entity, dictionary });
+    }
 
     for (const pending of this.#settle(kept, target)) this.#starts.push(pending);
 
@@ -2144,12 +2340,10 @@ class DxfReader {
           }
         }
 
-        if (
-          entries &&
-          !this.dictionaries.has(handle) &&
-          this.dictionaries.size < 2 * this.#limits.census
-        ) {
-          this.dictionaries.set(handle, entries);
+        if (entries && !this.dictionaries.has(handle)) {
+          if (this.dictionaries.size < 2 * this.#limits.census)
+            this.dictionaries.set(handle, entries);
+          else this.#dictionariesPast = true;
         }
 
         return;
@@ -2325,15 +2519,16 @@ class DxfReader {
 
         if (handle === undefined) return;
         const field = inSubclass(r, "AcDbField");
-        let code = "";
         const children: string[] = [];
+        // The value string, groups 301 and 9, follows the last `ACVALUE_END`, its value's.
+        let valueAt = -1;
 
         for (let i = 0; i < field.codes.length; i++) {
-          if (field.codes[i] === 2 || field.codes[i] === 3) code += field.values[i];
-
           if (field.codes[i] === 360 && /^[0-9A-Fa-f]{1,16}$/.test(field.values[i]!)) {
             children.push(field.values[i]!);
           }
+
+          if (field.codes[i] === 304 && field.values[i] === "ACVALUE_END") valueAt = i;
         }
 
         if (this.fieldObjects.has(canonicalHandle(handle))) {
@@ -2342,14 +2537,39 @@ class DxfReader {
           return;
         }
 
-        if (this.fieldObjects.size >= this.#limits.census) this.#fieldsPast++;
-        else
-          this.fieldObjects.set(canonicalHandle(handle), {
-            handle,
-            evaluator: first(field, 1) ?? "",
-            code,
-            children,
-          });
+        if (this.fieldObjects.size >= this.#limits.census) {
+          this.#fieldsPast++;
+
+          return;
+        }
+
+        // The code is held for the census whatever the budget, as in a read that gives no text of
+        // fields; only a saved value is charged.
+        const code = joined(field, (c) => c === 2 || c === 3);
+
+        const value =
+          valueAt < 0 || !this.#fieldText
+            ? undefined
+            : this.#fieldValue(field, (c, i) => i > valueAt && (c === 301 || c === 9));
+
+        const evaluation = num(field, 91);
+        const evaluator = first(field, 1) ?? "";
+        // A root's code is the text's template, as the leading CAD app holds its text.
+        const held = evaluator === "_text" && isString(code) ? textOnce(code) : code;
+
+        this.fieldObjects.set(canonicalHandle(handle), {
+          handle,
+          evaluator,
+          code: held,
+          // Whether a picture may work it out, decided once for each field.
+          worked: isString(code) && workedKind(code, evaluation ?? -1),
+          ...(value !== undefined && { value: isString(value) ? textOnce(value) : value }),
+          // A count, as `checkDrawingRead` holds it; any other is no evaluation the text keeps.
+          ...(evaluation !== undefined &&
+            Number.isSafeInteger(evaluation) &&
+            evaluation >= 0 && { evaluation }),
+          children,
+        });
 
         return;
       }
@@ -2630,7 +2850,9 @@ class DxfReader {
 
         if (!field) continue;
 
-        if (field.evaluator !== "_text") {
+        if (!isString(field.code)) {
+          if (field.evaluator !== "_text") add(otherFields, "other");
+        } else if (field.evaluator !== "_text") {
           const kind = fieldKind(field.code);
 
           if (kind === undefined) add(otherFields, field.code === "" ? "empty" : "other");
@@ -2675,6 +2897,21 @@ class DxfReader {
         add(otherFields, exhausted ? "past the limit" : "not on an MTEXT");
       }
     }
+
+    // Each MTEXT kept is given the text of its fields, within the budget the census left.
+    let past = 0;
+
+    for (const { entity, dictionary } of this.#fieldMtexts) {
+      const found = this.#fieldTextOf(entity.value, dictionary, work);
+      work -= found.work;
+
+      if (found.text === undefined) continue;
+
+      if (found.spent) past++;
+      setFieldText(entity, found.text);
+    }
+
+    if (past > 0) add(otherFields, "field text past the limit", past);
 
     if (this.#fieldsPast > 0) add(otherFields, "past the limit", this.#fieldsPast);
 

@@ -19,6 +19,19 @@
   given as `xrefs`. The search is the same for the same input, and is bounded. Both need the file
   read with geometry, and a read for each xref model space inserts; an xref attached inside another
   needs its read given under its host's, `{ CHILD: { read, xrefs: { SUB: read } } }`.
+
+- A sheet's picture shows the sheet's own file name and layout in the fields of a title block,
+  as CAD programs plot them. `readPicture` and `toSVG` of a read take `file`, the name of the file
+  without folders, and the layout drawn works out each field of its xrefs' paragraph text, at any
+  depth and through viewports: `\AcVar Filename` under `%fn2` and `%tc1%fn2`, and the layout's name
+  by `\AcVar ctab` and the DIESEL expressions `$(getvar,ctab)` and `$(substr,$(getvar,ctab),1)`.
+  Before, every field drew the value its file saved, which is another sheet's when a title block
+  is shared. Every other field still draws its saved value, and the notes count those that may
+  plot otherwise. `tsdraft render` and the preview pass each file's name. The read model's
+  `mtext` gains `fieldText`, its template and each field's code, saved value and evaluation
+  options; `readDXF` gives it, and a reader of another format gives it when
+  `ReadOptions.fieldText` asks. An edit refuses to copy a text that has it, and drops it with a new
+  value.
 - `tsdraft render <edit file> --dxf <path>`, and `dxf` in the MCP `render` tool, write the edited
   copy of an edit file of a DXF to the path once the build has no error, made by `tsdraft write`'s
   own code: the same checks, refusals and bytes, of the source and SHA-256 the build drew. It

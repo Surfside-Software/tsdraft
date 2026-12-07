@@ -29,8 +29,8 @@ import type {
 } from "../drawing.ts";
 import { matchedIndex } from "../colors.ts";
 import { nearestFont, FONTS } from "../fonts.ts";
-import { isObjectOrArray } from "../guards.ts";
-import { layerKey } from "../layers.ts";
+import { isObjectOrArray, isString } from "../guards.ts";
+import { layerKey, layoutNameKey } from "../layers.ts";
 import { measureText } from "../measure.ts";
 import { paperInfo, PAPERS, PLOT_STYLE_TABLES, type PaperInfo } from "../papers.ts";
 import { pointStyleOf } from "../points.ts";
@@ -68,6 +68,7 @@ import type {
   ReadViewport,
 } from "./model.ts";
 import { handleKey } from "./model.ts";
+import { PictureFields } from "./fields.ts";
 import { edgesInPlan, penOf } from "./plan.ts";
 
 /** What the picture of a read file could not draw as the file holds it. */
@@ -119,6 +120,19 @@ export interface PictureDrawingOptions {
    * `XREF|LAYER`, as the leading CAD app shows it.
    */
   readonly xrefs?: XrefReads;
+  /**
+   * The name of the file the read is of, without folders, such as `C-101.dwg`. A field that reads
+   * the file's name shows it, in the read and in every xref it draws. Without it, or with a name of
+   * more than 255 characters or one that holds `/`, `\` or a control character, such a field draws
+   * its saved value, and the notes count it.
+   */
+  readonly file?: string;
+  /**
+   * The layout drawn, by its name as the read spells it: a field that reads the layout's name
+   * shows it, on the paper, in an xref the paper inserts and in model space seen through a
+   * viewport. Without it every field draws its saved value, as on the model tab.
+   */
+  readonly layout?: string;
 }
 
 /** The reads xrefs stand for, by the xref's name. */
@@ -149,6 +163,11 @@ export interface ReadSvgOptions extends Omit<SvgOptions, "xrefs"> {
    * it. One whose page's size is not here draws as a file not found, which needs no size.
    */
   readonly pageSizes?: UnderlayPageSizes;
+  /**
+   * The name of the file the read is of, without folders, as `PictureDrawingOptions.file` takes
+   * it. The fields of a layout drawn show it and the layout's name, as CAD programs plot them.
+   */
+  readonly file?: string;
 }
 
 /** The picture of a read file, what it could not draw as the file holds it, and its pieces. */
@@ -195,11 +214,24 @@ export function readPictureWithin(
     throw new RangeError(`The read is not a DrawingRead: ${problems.slice(0, 3).join("; ")}`);
   }
 
-  const { xrefs: given, pageSizes, ...rest } = options;
+  const { xrefs: given, pageSizes, file, ...rest } = options;
+  // The layout drawn as the read spells it, which its fields show, whatever case it is asked in.
+  // Folding keeps a name's length, so only a name of the asked one's length is folded; a picture
+  // of model space looks for none.
+  const asked = isString(rest.layout) ? rest.layout : undefined;
+  const key = asked === undefined ? undefined : layoutNameKey(asked);
+
+  const layout =
+    asked === undefined
+      ? undefined
+      : read.layouts.find((l) => l.name.length === asked.length && layoutNameKey(l.name) === key)
+          ?.name;
 
   const made = pictureDrawing(read, {
     ...(given !== undefined && { xrefs: given }),
     ...(pageSizes !== undefined && { pageSizes }),
+    ...(file !== undefined && { file }),
+    ...(layout !== undefined && { layout }),
   });
 
   const parts: PictureParts = {};
@@ -262,12 +294,23 @@ export function pictureDrawing(
   read: DrawingRead,
   options: PictureDrawingOptions = {},
 ): PictureDrawing {
-  return drawingOf(read, options, new WeakMap(), {
+  const fields = new PictureFields(options.file, options.layout);
+
+  const made = drawingOf(read, options, new WeakMap(), {
     made: new WeakMap(),
     open: new Set(),
     count: 0,
     cuts: 0,
+    fields,
   });
+
+  // The fields are counted once for the host and its xrefs together, each text once.
+  const approximate: Record<string, number> = made.notes.approximate;
+
+  for (const [what, n] of Object.entries(fields.notes))
+    approximate[what] = (approximate[what] ?? 0) + n;
+
+  return made;
 }
 
 /** The xrefs a picture has converted, each once whatever shares it, and those being converted. */
@@ -277,6 +320,8 @@ interface XrefWalk {
   count: number;
   /** How many cycles the walk has cut. */
   cuts: number;
+  /** What each text of fields shows, decided once for the host and every xref. */
+  readonly fields: PictureFields;
 }
 
 /** The most xref drawings one picture converts. */
@@ -951,7 +996,7 @@ function drawingOf(
 
       case "mtext":
         return [
-          paragraphOf(e, e, e.value, id, {
+          paragraphOf(e, e, walk.fields.shown(e, !nested), id, {
             ...(e.columns !== undefined && { columns: e.columns }),
             ...(e.mask !== undefined && {
               mask:

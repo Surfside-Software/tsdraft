@@ -28,9 +28,15 @@ import { xrefChangeProblems, xrefOf } from "./xref.ts";
 export interface FileEditor {
   /**
    * The file's read with geometry, of the part `only` names, with the blocks `blocks` names kept
-   * apart, as `ReadOptions` takes both.
+   * apart, and with each `MTEXT`'s `fieldText` where `fieldText` is true, as `ReadOptions` takes
+   * them. An editor that does not know `fieldText` leaves it out.
    */
-  read(bytes: Uint8Array, only?: ReadPart, blocks?: readonly string[]): Promise<DrawingRead>;
+  read(
+    bytes: Uint8Array,
+    only?: ReadPart,
+    blocks?: readonly string[],
+    fieldText?: boolean,
+  ): Promise<DrawingRead>;
   edit(bytes: Uint8Array, edit: Edit, read: DrawingRead): Uint8Array;
   structure(bytes: Uint8Array): StructureReport;
   records(bytes: Uint8Array): ReadonlyMap<string, Uint8Array>;
@@ -170,12 +176,13 @@ function keysOf(document: DxfDocument, bytes: Uint8Array): string[] {
 
 /** The editor of the 2018 format's DXF, in the core. */
 export const dxfEditor: FileEditor = {
-  read: async (bytes, only, blocks) =>
+  read: async (bytes, only, blocks, fieldText) =>
     (
       await readDXFDocument(bytes, {
         geometry: true,
         ...(only !== undefined && { only }),
         ...(blocks !== undefined && { blocks }),
+        ...(fieldText !== undefined && { fieldText }),
       })
     ).read,
   edit: editDXF,
@@ -334,6 +341,9 @@ export function firstDifference(
   return undefined;
 }
 
+/** The field of an `MTEXT` the read-back comparison leaves out. */
+const FIELD_TEXT = "fieldText";
+
 /** True when two numbers agree to about nine digits, as two writers' arithmetic may. */
 const close = (x: number, y: number): boolean =>
   Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(x), Math.abs(y));
@@ -380,8 +390,11 @@ export function firstDifferenceNear(
     if (!isKeyed(x) || !isKeyed(y)) return `${path}: ${String(x)} and ${String(y)}`;
 
     if (Array.isArray(x) !== Array.isArray(y)) return `${path}: a list and not a list`;
-    const xs = Object.keys(x);
-    const ys = Object.keys(y);
+    // The text of a text's fields comes from FIELD objects an edit copies as they are, and an
+    // erasure can change which texts the reader's budget for them reaches.
+    const mtext = !Array.isArray(x) && x.kind === "mtext";
+    const xs = mtext ? Object.keys(x).filter((k) => k !== FIELD_TEXT) : Object.keys(x);
+    const ys = mtext ? Object.keys(y).filter((k) => k !== FIELD_TEXT) : Object.keys(y);
 
     if (xs.length !== ys.length) return `${path}: ${xs.length} and ${ys.length} items`;
 
@@ -607,6 +620,18 @@ const countsAbove = (
   after: Readonly<Record<string, number>>,
 ): string[] => moreOf(before, after).map((p) => `${what} ${p}`);
 
+/** True when a read gives the text of fields: any `MTEXT` of it holds `fieldText`. */
+function holdsFieldText(read: DrawingRead): boolean {
+  for (const list of [
+    read.model.entities,
+    ...read.layouts.map((l) => l.entities),
+    ...read.blocks.map((b) => b.entities),
+  ])
+    for (const e of list ?? []) if (e.kind === "mtext" && e.fieldText !== undefined) return true;
+
+  return false;
+}
+
 /**
  * Runs the checks of every job on a file an edit wrote, against its source and the source's read
  * with geometry: the copy reads back, holds no new structure defect, keeps every record the edit
@@ -642,7 +667,14 @@ export async function checkEditedCopy(
   const apart = addedBlocks(read, edited);
 
   try {
-    back = await editor.read(written, edit.only, apart.length > 0 ? apart : undefined);
+    // Read back as the source was read, with the text of fields or without, so a read of a part
+    // keeps what the source's kept.
+    back = await editor.read(
+      written,
+      edit.only,
+      apart.length > 0 ? apart : undefined,
+      holdsFieldText(read),
+    );
     add(
       "read-back",
       moreOf(read.unread.malformed, back.unread.malformed).map((p) => `malformed ${p}`),
