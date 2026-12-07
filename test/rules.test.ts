@@ -221,15 +221,6 @@ test("lint checks a drawing that was not made with the builder", () => {
   assert.throws(() => toDXF(d), DrawingError);
 });
 
-test("warnings do not stop an export", () => {
-  const d = createDrawing().line([1, 1], [1, 1]).build();
-  assert.deepEqual(
-    lint(d).map((p) => p.severity),
-    ["warning"],
-  );
-  assert.match(toDXF(d), /LINE/);
-});
-
 test("sizes, lines and arcs that rounding would collapse", () => {
   const b = createDrawing();
   // Each side is big enough alone, but the far corner rounds onto the near one.

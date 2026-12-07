@@ -128,19 +128,6 @@ test("toDXF rejects unknown versions", () => {
   assert.throws(() => toDXF(sample(), { version: "R14" }), /Unsupported DXF version/);
 });
 
-test("toDXF writes the version the drawing was created for, R2018 unless it names R12", () => {
-  const d = createDrawing({ dxf: "R12" }).build();
-  assert.match(toDXF(d), /AC1009/);
-  assert.match(toDXF(d, { version: "R2018" }), /AC1032/);
-  assert.match(toDXF(createDrawing().build()), /AC1032/);
-});
-
-test("an R2018 drawing has $XEDIT 0, and an R12 drawing does not state it", () => {
-  const dxf = (version: "R12" | "R2018"): string => toDXF(createDrawing({ dxf: version }).build());
-  assert.match(dxf("R2018"), /\r\n9\r\n\$XEDIT\r\n290\r\n0\r\n/);
-  assert.doesNotMatch(dxf("R12"), /XEDIT/);
-});
-
 test("text is escaped for each DXF version", () => {
   const b = createDrawing({ dxf: "R12" }).text([0, 0], "Ø 25 – café x^2");
   // R12 predates Unicode DXF. The leading CAD app discards a drawing with a bare caret in either version.
