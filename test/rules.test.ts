@@ -1815,10 +1815,13 @@ test("an attribute of paragraph text and each insert's value of it are checked a
   const at: Point = [0, 0];
   d.textStyle({ name: "HAND", font: "romans.shx" });
   d.block("NOTE", {}, () => {
-    d.attribute("NOTE", at, { kind: "paragraph", value: "ONE\nTWO \LTHREE\l", width: 2 });
+    d.attribute("NOTE", at, { kind: "paragraph", value: "ONE\nTWO \\LTHREE\\l", width: 2 });
     d.attribute("HAND", at, { kind: "paragraph", style: "HAND", valign: "bottom" });
-    // @ts-expect-error: a brace is never closed.
-    assert.throws(() => d.attribute("A", at, { kind: "paragraph", value: "{\LA" }), /never closed/);
+    assert.throws(
+      // @ts-expect-error: a brace is never closed.
+      () => d.attribute("A", at, { kind: "paragraph", value: "{\\LA" }),
+      /never closed/,
+    );
     // @ts-expect-error: a width must be greater than 0.
     assert.throws(() => d.attribute("B", at, { kind: "paragraph", width: 0 }), /greater than 0/);
     assert.throws(

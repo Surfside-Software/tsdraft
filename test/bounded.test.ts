@@ -297,7 +297,6 @@ test("lint and toSVG pay for the lines of hatch patterns that many places share"
 });
 
 test("every walk stops at the first empty slot of a list", () => {
-  // oxlint-disable-next-line unicorn/no-new-array
   const slots = () => new Array(2 ** 32 - 1);
   const layout = sheet.layouts![0]!;
   const hole: Insert = { kind: "insert", layer: "0", block: "HOLED", at: [0, 0] };
@@ -2356,19 +2355,15 @@ test("lint, inspectText, extents and toSVG stay bounded on any drawing, and lint
       addToBottom(wrong(curved));
       // Polylines of their own that share its lists, some closed the other way, and one whose
       // bulges are a list as long as a list can be, with nothing in it.
-      entities.push(
-        ...Array.from({ length: 50 }, (_, i) => ({ ...curved, closed: i % 3 === 0 })),
-        // oxlint-disable-next-line unicorn/no-new-array
-        {
-          ...curved,
-          points: [
-            [0, 0],
-            [1, 1],
-          ],
-          bulges: new Array(2 ** 32 - 1),
-          widths: undefined,
-        },
-      );
+      entities.push(...Array.from({ length: 50 }, (_, i) => ({ ...curved, closed: i % 3 === 0 })), {
+        ...curved,
+        points: [
+          [0, 0],
+          [1, 1],
+        ],
+        bulges: new Array(2 ** 32 - 1),
+        widths: undefined,
+      });
     }
 
     // A large block placed once.
@@ -2622,7 +2617,6 @@ test("lint, inspectText, extents and toSVG stay bounded on any drawing, and lint
       const holed = [item, item, item];
       delete holed[1];
       owner[field] = pick([
-        // oxlint-disable-next-line unicorn/no-new-array
         () => new Array(2 ** 32 - 1),
         () => holed,
         () => Array.from({ length: 500 }, () => item),
@@ -3002,7 +2996,7 @@ test("a paragraph of many lines, runs or braces, a long word and numbers past dr
     paragraph({
       value: "X".repeat(256),
       width: 2,
-      columns: { heights: Array.from({ length: 1_000 }, () => 1.2345678901234567e70) },
+      columns: { heights: Array.from({ length: 1_000 }, () => 1.2345678901234568e70) },
     }),
   ];
 
@@ -3335,7 +3329,6 @@ test("ellipses and splines of any size, count or shape are checked, boxed, drawn
     })),
     // Lists that are all slots, numbers that are not finite or past what a file holds, sizes of
     // none, and a degree past any.
-    // oxlint-disable-next-line unicorn/no-new-array
     { kind: "spline", layer: "0", controlPoints: new Array(2 ** 32 - 1), degree: 3, knots },
     {
       kind: "spline",

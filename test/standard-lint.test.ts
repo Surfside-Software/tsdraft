@@ -668,7 +668,6 @@ test("the walk of an insert enters what can draw a text, and pays for each item 
 });
 
 test("lint stops at the first empty slot of a list, as the other rules do", () => {
-  // oxlint-disable-next-line unicorn/no-new-array
   const slots = () => new Array(2 ** 32 - 1);
   const holed: Block = { name: "HOLED", base: [0, 0], entities: [], attributes: slots() };
 
@@ -731,7 +730,6 @@ test("the checks of a standard stay bounded on any data, and never throw", () =>
     const holed = [item, item, item];
     delete holed[1];
 
-    // oxlint-disable-next-line unicorn/no-new-array
     return pick([() => new Array(2 ** 32 - 1), () => holed, () => new Array(500).fill(item)])();
   };
 

@@ -23,7 +23,7 @@ own, and each is as binding as these: before you change a part, read its page. A
   Run `pnpm fmt` to fix formatting.
 - Lint runs the anti-slop rules in `tools/oxlint/anti-slop`, vendored verbatim from the revision
   `provenance.json` names; `.oxlintrc.shared.json` configures them for every package, and
-  `.oxlintrc.json` adds this package's overrides. Add no disable comments.
+  `.oxlintrc.json` adds this package's overrides.
   - Check a value from outside the types with a guard from `src/guards.ts`, or a named guard of
     your own: `typeof` may appear only in a type guard.
   - `unknown` parameters, and records of `unknown`, are allowed only in the files

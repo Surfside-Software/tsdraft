@@ -62,12 +62,18 @@ function sab(): Uint8Array {
       if (t === "#") out.push(0x11);
       else if (t === "{") out.push(0x0f);
       else if (t === "}") out.push(0x10);
-      else if (t.startsWith("$")) (out.push(0x0c), int(Number(t.slice(1))));
-      else if (t.startsWith("@")) word(0x07, rest[++i]!);
+      else if (t.startsWith("$")) {
+        out.push(0x0c);
+        int(Number(t.slice(1)));
+      } else if (t.startsWith("@")) word(0x07, rest[++i]!);
       else if (t === "forward" || t.startsWith("no_") || t === "I") out.push(0x0b);
-      else if (/^-?\d+$/.test(t) && !/^(0|1|2)$/.test(t)) (out.push(0x04), int(Number(t)));
-      else if (Number.isFinite(Number(t))) (out.push(0x06), double(Number(t)));
-      else word(0x0d, t);
+      else if (/^-?\d+$/.test(t) && !/^(0|1|2)$/.test(t)) {
+        out.push(0x04);
+        int(Number(t));
+      } else if (Number.isFinite(Number(t))) {
+        out.push(0x06);
+        double(Number(t));
+      } else word(0x0d, t);
     }
   }
 

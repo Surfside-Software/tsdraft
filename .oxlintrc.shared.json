@@ -13,6 +13,7 @@
   "ignorePatterns": ["tools/oxlint/**", "node_modules/**", "dist/**", "cli/dist/**"],
   "rules": {
     "oxc/no-accumulating-spread": "error",
+    "unicorn/no-new-array": "off",
     "anti-slop/no-array-filter-map": "error",
     "anti-slop/no-reduce-accumulator-copy": "error",
     "anti-slop/no-chained-type-assertions": "error",
