@@ -2140,6 +2140,81 @@ test("A DXF comes back byte for byte from its document", async () => {
   assert.equal(document.names[document.sections[layer]!], "TABLES");
 });
 
+test("readDXF reads hatch ellipse and spline edges as straight sides", async () => {
+  const hatch = (edge: readonly (readonly [number, string | number])[]) => [
+    [0, "HATCH"] as const,
+    [5, "10"] as const,
+    [100, "AcDbEntity"] as const,
+    [8, "0"] as const,
+    [100, "AcDbHatch"] as const,
+    [10, 0] as const,
+    [20, 0] as const,
+    [30, 0] as const,
+    [210, 0] as const,
+    [220, 0] as const,
+    [230, 1] as const,
+    [2, "SOLID"] as const,
+    [70, 1] as const,
+    [71, 0] as const,
+    [91, 1] as const,
+    [92, 1] as const,
+    [93, 1] as const,
+    ...edge,
+    [97, 0] as const,
+    [75, 0] as const,
+    [76, 1] as const,
+    [98, 0] as const,
+  ];
+
+  const ellipse = [
+    [72, 3] as const,
+    [10, 10] as const,
+    [20, 10] as const,
+    [11, 2] as const,
+    [21, 0] as const,
+    [40, 0.5] as const,
+    [50, 0] as const,
+    [51, 360] as const,
+    [73, 1] as const,
+  ];
+
+  const spline = [
+    [72, 4] as const,
+    [94, 3] as const,
+    [73, 0] as const,
+    [74, 0] as const,
+    [95, 8] as const,
+    [96, 4] as const,
+    ...[0, 0, 0, 0, 1, 1, 1, 1].map((k) => [40, k] as const),
+    ...(
+      [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+        [2, 1],
+      ] as const
+    ).flatMap(([x, y]) => [[10, x] as const, [20, y] as const]),
+    [97, 0] as const,
+  ];
+
+  const read = await readDXF(
+    dxf([...section("ENTITIES", hatch(ellipse), hatch(spline)), [0, "EOF"]]),
+    { geometry: true },
+  );
+
+  assert.deepEqual(plain(JSON.stringify(read.model.other)), {});
+  const [ellipseHatch, splineHatch] = read.model.entities ?? [];
+  assert.ok(ellipseHatch?.kind === "hatch" && splineHatch?.kind === "hatch");
+  assert.equal(ellipseHatch.loops[0]?.points.length, 64);
+  assert.deepEqual(ellipseHatch.loops[0]?.points[0], [12, 10]);
+  const quarter = ellipseHatch.loops[0]?.points[16];
+  assert.ok(quarter && Math.abs(quarter[0] - 10) < 1e-9 && Math.abs(quarter[1] - 11) < 1e-9);
+  assert.equal(splineHatch.loops[0]?.points.length, 16);
+  assert.deepEqual(splineHatch.loops[0]?.points[0], [0, 0]);
+  assert.equal(ellipseHatch.loops[0]?.bulges, undefined);
+  assert.equal(splineHatch.loops[0]?.bulges, undefined);
+});
+
 test("a hatch with a group that is not a number is counted, not read as NaN", async () => {
   const d = createDrawing({ units: "in" });
   d.hatch([

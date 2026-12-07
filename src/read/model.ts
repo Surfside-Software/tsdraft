@@ -1188,7 +1188,7 @@ export interface ReadHatch extends ReadEntityBase {
   readonly associative?: true;
   /**
    * Its loops, in the order of the file, each a polyline or a loop of lines and arcs read as one.
-   * A hatch with a loop of an ellipse or a spline is counted instead.
+   * An ellipse or spline edge is read as the straight sides CAD programs plot it as.
    */
   readonly loops: readonly ReadHatchLoop[];
   /** Group 76 of one that is not solid: 0 user-defined lines, 1 a pattern the app ships, 2 a pattern of a file. */

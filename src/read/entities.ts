@@ -6,6 +6,7 @@ import { carets, textOnce, textTwice } from "./groups.ts";
 import { MARK_APP, markOf } from "./mark.ts";
 import { decipherSat, satEdges } from "./modeler.ts";
 import { oleDataOf, type OleData } from "./ole.ts";
+import { ellipsePoint, splinePoint, SPLINE_DEGREE_MOST } from "../curves.ts";
 import { readAlpha } from "../transparency.ts";
 import { wholeImageClip } from "../images.ts";
 import { UNDERLAY_CONTRAST_DEFAULT, UNDERLAY_FADE_DEFAULT } from "../underlays.ts";
@@ -532,10 +533,65 @@ const HATCH_STYLES = ["normal", "outer", "ignore"] as const;
 /** The bulge of an arc that turns through `sweep` degrees, counterclockwise when above 0. */
 const bulgeOf = (sweep: number): number => Math.tan((sweep * Math.PI) / 720);
 
+/** The pieces of a turn a hatch's ellipse edge is drawn as, and of a span of a spline edge. */
+const HATCH_ELLIPSE_STEPS = 64;
+const HATCH_SPLINE_STEPS = 16;
+
+/**
+ * A spline edge of a hatch as the ends of straight sides, all but the edge's own end,
+ * `HATCH_SPLINE_STEPS` to each span of its knots. Undefined for a B-spline the core cannot draw.
+ */
+function hatchSplineEdge(
+  degree: number,
+  knots: readonly number[],
+  controlPoints: readonly Point[],
+  weights: readonly number[] | undefined,
+): Point[] | undefined {
+  if (
+    !Number.isInteger(degree) ||
+    degree < 1 ||
+    degree > SPLINE_DEGREE_MOST ||
+    controlPoints.length <= degree ||
+    knots.length !== controlPoints.length + degree + 1 ||
+    (weights !== undefined && weights.length !== controlPoints.length)
+  )
+    return undefined;
+
+  const spans: number[] = [];
+
+  for (let k = degree; k <= controlPoints.length; k++) {
+    const u = knots[k]!;
+
+    if (!Number.isFinite(u)) return undefined;
+
+    if (spans.length === 0 || u > spans[spans.length - 1]!) spans.push(u);
+  }
+
+  if (spans.length < 2) return undefined;
+  const points: Point[] = [];
+
+  for (let span = 0; span + 1 < spans.length; span++) {
+    const [u0, u1] = [spans[span]!, spans[span + 1]!];
+
+    for (let step = 0; step < HATCH_SPLINE_STEPS; step++)
+      points.push(
+        splinePoint(
+          degree,
+          knots,
+          controlPoints,
+          weights,
+          u0 + ((u1 - u0) * step) / HATCH_SPLINE_STEPS,
+        ),
+      );
+  }
+
+  return points;
+}
+
 /**
  * A hatch: its pattern, its style and its loops, each a polyline, or a loop of lines and arcs
- * read as one, as points and the bulge of each side. One with an ellipse or a spline in a loop,
- * which `ReadHatchLoop` does not hold, is counted.
+ * read as one, as points and the bulge of each side. An ellipse or spline edge is read as the
+ * straight sides CAD programs plot it as.
  */
 function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
   if (face === 0) return { other: "HATCH in 3D" };
@@ -628,8 +684,78 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
             points.push(at(a0));
             bulges.push(sign * bulgeOf(sweep));
           }
-        } else if (type === 3 || type === 4) {
-          return { other: "HATCH bounded by an ellipse or a spline" };
+        } else if (type === 3) {
+          const [cx, cy] = [take(10) ?? 0, take(20) ?? 0];
+          const major: Point = [take(11) ?? 0, take(21) ?? 0];
+          const ratio = take(40) ?? 0;
+          const [start, end] = [take(50) ?? 0, take(51) ?? 0];
+          const ccw = take(73) !== 0;
+          const turn = 360;
+          let sweep = (((end - start) % turn) + turn) % turn;
+
+          if (sweep === 0 && end !== start) sweep = turn;
+          const steps = Math.max(1, Math.ceil((HATCH_ELLIPSE_STEPS * sweep) / turn));
+          const sign = ccw ? 1 : -1;
+          const from = ccw ? start : -start;
+
+          for (let step = 0; step < steps; step++) {
+            const t = ((from + (sign * sweep * step) / steps) * Math.PI) / 180;
+            points.push(mirror(ellipsePoint([cx, cy], major, ratio, t)));
+            bulges.push(0);
+          }
+        } else if (type === 4) {
+          const degree = take(94) ?? 0;
+          const rational = take(73) === 1;
+          take(74);
+          const knotCount = take(95) ?? 0;
+          const controlCount = take(96) ?? 0;
+          const knots: number[] = [];
+
+          for (let k = 0; k < knotCount && codes[i] === 40; k++) knots.push(take(40) ?? 0);
+          const controlPoints: Point[] = [];
+          const weights: number[] = [];
+
+          for (let k = 0; k < controlCount && codes[i] === 10; k++) {
+            const x = value(i++);
+            controlPoints.push([x, take(20) ?? 0]);
+
+            if (rational) weights.push(take(42) ?? 1);
+          }
+
+          const fitCount = take(97) ?? 0;
+
+          for (let k = 0; k < fitCount && codes[i] === 11; k++) {
+            value(i++);
+            take(21);
+          }
+
+          if (codes[i] === 12) {
+            value(i++);
+            take(22);
+          }
+
+          if (codes[i] === 13) {
+            value(i++);
+            take(23);
+          }
+
+          const curve = hatchSplineEdge(
+            degree,
+            knots,
+            controlPoints,
+            rational ? weights : undefined,
+          );
+
+          if (curve === undefined)
+            return {
+              malformed:
+                "HATCH with a spline edge whose knots do not match its degree and control points",
+            };
+
+          for (const point of curve) {
+            points.push(mirror(point));
+            bulges.push(0);
+          }
         } else return { malformed: "HATCH with an edge of no known kind" };
       }
     }
