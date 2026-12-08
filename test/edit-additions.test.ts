@@ -445,6 +445,44 @@ test("two leader styles two spaces add, in a file with no dictionary of them, ar
   );
 });
 
+test("a text style only a leader names is written with the additions", async () => {
+  const { errors, out } = await edited(firmFile(), "rev", (e) =>
+    e.model((m) => {
+      m.textStyle({ name: "ARIAL", font: "Arial", widthFactor: 0.9 });
+      m.leaderStyle({ name: "NOTES", textHeight: 0.1, arrowSize: 0.1, landing: 0.2, gap: 0.05 });
+      m.layer("A-NOTE", () => {
+        m.leader("OWN", { style: "NOTES", textStyle: "ARIAL", at: [10, 10], to: [5, 5] });
+        m.leader("FIRM", { style: "NOTES", textStyle: "ROMANS", at: [30, 10], to: [25, 5] });
+      });
+    }),
+  );
+
+  assert.deepEqual(errors, []);
+  const back = await geometry(out!);
+  assert.ok(back.textStyles.some((s) => s.name === "ARIAL"));
+  const styles = added(back).flatMap((e) => (e.kind === "multileader" ? [e.textStyle] : []));
+  assert.deepEqual(styles.toSorted(), ["ARIAL", "ROMANS"]);
+});
+
+test("a text style only a table's cell style names is defined with the additions", async () => {
+  const read = await geometry(firmFile());
+
+  const edit = editDrawing({ file: "firm.dxf", sha256: read.sha256, name: "rev" }, (e) =>
+    e.model((m) => {
+      m.textStyle({ name: "CELLS", font: "Arial" });
+      m.tableStyle({ name: "SCHED", textHeight: 0.1, data: { textStyle: "CELLS" } });
+      m.layer("A-NOTE", () =>
+        m.table({ style: "SCHED", at: [40, 40], columns: [2], rows: [["A"]] }),
+      );
+    }),
+  ).build(read);
+
+  assert.deepEqual(
+    lintEdit(edit, read).filter((d) => d.severity === "error"),
+    [],
+  );
+});
+
 test("an image is refused among the additions", async () => {
   const { errors } = await edited(sheets(), "rev", (e) =>
     e.model((m) =>
@@ -498,11 +536,11 @@ test("a style of the file in a font tsdraft does not hold takes a paragraph, and
   );
   d.layer("A-NOTE", { color: 2 }, () => d.line([0, 0], [100, 0]));
 
-  // The file names Baskerville Old Face, and romans.shx in capitals, as an older file may.
+  // The file names Firm Serif, and romans.shx in capitals, as an older file may.
   const bytes = new TextEncoder().encode(
     toDXF(d.build())
-      .replace("\r\n3\r\narial.ttf\r\n", "\r\n3\r\nBASKVILL.TTF\r\n")
-      .replace("\r\n1000\r\nArial\r\n", "\r\n1000\r\nBaskerville Old Face\r\n")
+      .replace("\r\n3\r\narial.ttf\r\n", "\r\n3\r\nFIRMSERIF.TTF\r\n")
+      .replace("\r\n1000\r\nArial\r\n", "\r\n1000\r\nFirm Serif\r\n")
       .replace("\r\n3\r\nromans.shx\r\n", "\r\n3\r\nROMANS.SHX\r\n"),
   );
 
@@ -518,7 +556,7 @@ test("a style of the file in a font tsdraft does not hold takes a paragraph, and
   assert.deepEqual(errors, []);
   const back = await geometry(out!);
 
-  assert.equal(back.textStyles.find((s) => s.name === "TB-TITLE")?.family, "Baskerville Old Face");
+  assert.equal(back.textStyles.find((s) => s.name === "TB-TITLE")?.family, "Firm Serif");
   const head = added(back).find((e) => e.mark?.id === "head");
 
   assert.equal(head?.kind === "mtext" && head.style, "TB-TITLE");

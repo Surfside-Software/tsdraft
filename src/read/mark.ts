@@ -1,6 +1,6 @@
 // The mark tsdraft gives what an edit adds, as both readers read it from extended data.
 import { isString } from "../guards.ts";
-import type { ReadMark } from "./model.ts";
+import { canonicalHandle, type ReadMark } from "./model.ts";
 
 /** The application a mark is written under. */
 export const MARK_APP = "TSDRAFT";
@@ -35,8 +35,7 @@ export function recordAdditions(
     else if (g.code === 2 && id !== undefined) {
       const handle = isString(g.value) ? g.value.trim() : "";
 
-      if (/^[0-9A-Fa-f]{1,16}$/.test(handle))
-        out.push({ id, handle: handle.replace(/^0+(?=.)/, "").toUpperCase() });
+      if (/^[0-9A-Fa-f]{1,16}$/.test(handle)) out.push({ id, handle: canonicalHandle(handle) });
       id = undefined;
     }
   }

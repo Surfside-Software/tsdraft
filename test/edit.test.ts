@@ -28,7 +28,7 @@ import {
 import { BINARY } from "../src/read/groups.ts";
 import { sha256 } from "../src/sha256.ts";
 import { within } from "./time-limit.ts";
-import { dataOf, wrong } from "./values.ts";
+import { dataOf, wrong, type Data } from "./values.ts";
 
 const encoder = new TextEncoder();
 const bytesOf = (text: string): Uint8Array => encoder.encode(text);
@@ -126,6 +126,16 @@ test("checkEdit names what is wrong with a value meant as an edit, and an Edit g
   assert.match(checkEdit(wrong({ ...data, sha256: "ABC" })).join(), /sha256/);
   assert.match(checkEdit(wrong({ ...data, name: "a b" })).join(), /name/);
   assert.match(checkEdit(wrong({ ...data, units: "yd" })).join(), /units/);
+  assert.deepEqual(checkEdit({ ...data, ratio: 240 }), []);
+  assert.match(checkEdit(wrong({ ...data, ratio: 0 })).join(), /ratio: 0 is not a plot ratio/);
+  // One so small that 1/64 in on paper rounds to nothing in feet is refused here, not at the render.
+  assert.match(checkEdit(wrong({ ...data, ratio: 0.0001 })).join(), /from 0\.01 to 1000000/);
+  // A value JSON cannot write is named all the same.
+  const circular: Data = {};
+  circular["self"] = circular;
+
+  for (const ratio of [1n, circular, "240"] as const)
+    assert.match(checkEdit(wrong({ ...data, ratio })).join(), /ratio: it is not a number/);
   assert.match(
     checkEdit(wrong({ ...data, statements: [{ kind: "explode" }] })).join(),
     /statement 0/,
@@ -189,6 +199,12 @@ test("editDrawing builds the edit, and reads the file only when its function ask
   reading.build(load);
   reading.build(load);
   assert.equal(loaded, 2);
+
+  // The ratio the render holds its text clear by goes with the edit; one that is no ratio is refused.
+  const scaled = editDrawing({ file: "plan.dxf", sha256: "a".repeat(64), name: "r", ratio: 240 });
+  assert.equal(scaled.build(load).ratio, 240);
+  const zero = editDrawing({ file: "plan.dxf", sha256: "a".repeat(64), name: "r", ratio: 0 });
+  assert.throws(() => zero.build(load), /ratio: 0 is not a plot ratio from 0\.01/);
 });
 
 /** A DXF without the first group of a code in the first record of a kind. */

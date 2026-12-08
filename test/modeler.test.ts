@@ -9,6 +9,7 @@ import {
   type ReadModelerGeometry,
 } from "../src/index.ts";
 import { random } from "./read-fuzz.ts";
+import { timeLimit } from "./time-limit.ts";
 
 /** A small body in the text form: a line, a whole circle and a B-spline, moved 10 along X. */
 const RECORDS = [
@@ -62,12 +63,18 @@ function sab(): Uint8Array {
       if (t === "#") out.push(0x11);
       else if (t === "{") out.push(0x0f);
       else if (t === "}") out.push(0x10);
-      else if (t.startsWith("$")) (out.push(0x0c), int(Number(t.slice(1))));
-      else if (t.startsWith("@")) word(0x07, rest[++i]!);
+      else if (t.startsWith("$")) {
+        out.push(0x0c);
+        int(Number(t.slice(1)));
+      } else if (t.startsWith("@")) word(0x07, rest[++i]!);
       else if (t === "forward" || t.startsWith("no_") || t === "I") out.push(0x0b);
-      else if (/^-?\d+$/.test(t) && !/^(0|1|2)$/.test(t)) (out.push(0x04), int(Number(t)));
-      else if (Number.isFinite(Number(t))) (out.push(0x06), double(Number(t)));
-      else word(0x0d, t);
+      else if (/^-?\d+$/.test(t) && !/^(0|1|2)$/.test(t)) {
+        out.push(0x04);
+        int(Number(t));
+      } else if (Number.isFinite(Number(t))) {
+        out.push(0x06);
+        double(Number(t));
+      } else word(0x0d, t);
     }
   }
 
@@ -141,7 +148,7 @@ test("hostile modeler data reads as edges or as data not read, in bounded time",
   const started = performance.now();
   satEdges(deep);
   assert.ok(satEdges(many).unread > 0);
-  assert.ok(performance.now() - started < 5000);
+  assert.ok(performance.now() - started < timeLimit(5000));
   // Many long distinct splines all read: the budget is in the data's size.
   const k = 1000;
   const spaced = Array.from({ length: k }, (_, i) => `${i} ${i === 0 || i === k - 1 ? 3 : 1}`);

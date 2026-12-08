@@ -22,6 +22,7 @@ import {
 import type { DxfDocument } from "../src/read/document.ts";
 import { READ_LIMITS, readDXFDocument, readDXFWithin } from "../src/read/dxf.ts";
 import { readPictureWithin } from "../src/read/picture.ts";
+import { mtextHandles, withFields } from "./fields-dxf.ts";
 import { timeLimit } from "./time-limit.ts";
 
 /** A random number from 0 up to 1, the same for a seed. */
@@ -206,7 +207,46 @@ export function seedFiles(): Uint8Array[] {
       toDXF(points.build()),
     ].map((t) => encoder.encode(t)),
     leaderFile(),
+    fieldsFile(),
   ];
+}
+
+/** A sheet whose texts show fields of each kind, in model space, on its layout and in a block. */
+function fieldsFile(): Uint8Array {
+  const d = createDrawing({ units: "in" });
+  const values = ["tb", "A Model", "D 1.2.2020", "E Model / tb", "S 1"];
+  values.forEach((v, i) => d.paragraph(v, { at: [0, i], height: 0.2 }));
+  d.block("TBF", {}, () => d.paragraph("F Model", { at: [0, 9], height: 0.2 }));
+  d.layout("First Sheet", { paper: "ARCH D" }, () => {
+    d.insert("TBF", [0, 0]);
+    d.paragraph("L Model", { at: [1, 1], height: 0.2 });
+  });
+  const dxf = toDXF(d.build());
+  const handles = mtextHandles(dxf);
+  const field = (code: string, value: string, evaluation = 63) => ({ code, value, evaluation });
+
+  const one = (before: string, code: string, value: string, evaluation = 63) => ({
+    template: `${before}%<\\_FldIdx 0>%`,
+    parts: [field(code, value, evaluation)],
+  });
+
+  return encoder.encode(
+    withFields(dxf, {
+      [handles.get("tb")!]: one("", '\\AcVar Filename \\f "%fn2"', "tb"),
+      [handles.get("A Model")!]: one("A ", "\\AcVar ctab", "Model"),
+      [handles.get("D 1.2.2020")!]: one("D ", '\\AcVar Date \\f "M.d.yyyy"', "1.2.2020", 32),
+      [handles.get("E Model / tb")!]: {
+        template: "E %<\\_FldIdx 0>% / %<\\_FldIdx 1>%",
+        parts: [
+          field("\\AcDiesel $(getvar,ctab)", "Model"),
+          field('\\AcVar Filename \\f "%tc1%fn2"', "tb"),
+        ],
+      },
+      [handles.get("S 1")!]: one("S ", "\\AcVar SaveDate", "1"),
+      [handles.get("F Model")!]: one("F ", "\\AcDiesel $(substr,$(getvar,ctab),1)", "Model"),
+      [handles.get("L Model")!]: handles.get("A Model")!,
+    }),
+  );
 }
 
 type Pair = readonly [code: number, value: string | number];
@@ -662,7 +702,8 @@ export async function problemOf(
   // Its picture: each space drawn, or refused with a RangeError, within its time.
   if (geometry) {
     for (const layout of [undefined, ...parsed.layouts.slice(0, 4).map((l) => l.name)]) {
-      const options = layout === undefined ? {} : { layout };
+      // The fields of a layout are worked out for the file's name.
+      const options = layout === undefined ? {} : { layout, file: "a-101.dxf" };
 
       try {
         within(timeLimit(4000), () => readPictureWithin(parsed, options, PICTURE_WALK));

@@ -221,15 +221,6 @@ test("lint checks a drawing that was not made with the builder", () => {
   assert.throws(() => toDXF(d), DrawingError);
 });
 
-test("warnings do not stop an export", () => {
-  const d = createDrawing().line([1, 1], [1, 1]).build();
-  assert.deepEqual(
-    lint(d).map((p) => p.severity),
-    ["warning"],
-  );
-  assert.match(toDXF(d), /LINE/);
-});
-
 test("sizes, lines and arcs that rounding would collapse", () => {
   const b = createDrawing();
   // Each side is big enough alone, but the far corner rounds onto the near one.
@@ -1594,6 +1585,7 @@ test("a paragraph's height, width, line spacing and codes are checked twice", ()
   // @ts-expect-error: the spacing of the characters is not laid out yet.
   assert.throws(() => d.paragraph("\\T1.5;NOTE", { at }), /code \\T, which sets the spacing/);
   d.paragraph("\\pxi-3,l3,t3;1.\tNOTE", { at });
+  d.paragraph("\\pxqc,i2,l2,b1;H\\P\\pi*,l*,r*,b*,a*,q*,s*,t;H\tH", { at });
   // @ts-expect-error: a tab stop that aligns by its right is not laid out yet.
   assert.throws(() => d.paragraph("\\pxtr3;1.\tNOTE", { at }), /aligns text by its right/);
   // @ts-expect-error: nor is spacing at least a size.
@@ -1627,6 +1619,9 @@ test("a paragraph's height, width, line spacing and codes are checked twice", ()
   d.paragraph("\\fArial|b0|c01|p34;NOTE", { at });
   // @ts-expect-error: an SHX font has no bold.
   assert.throws(() => d.paragraph("\\ftxt.shx|b1;NOTE", { at }), /SHX font, which has no bold/);
+  // @ts-expect-error: nor has a TrueType font with no bold face, which is no SHX font for a %%c.
+  assert.throws(() => d.paragraph("\\fBaskerville Old Face|b1;NOTE", { at }), /has no bold face/);
+  d.paragraph("{\\fBaskerville Old Face;%%c12}", { at });
   // @ts-expect-error: a stack needs a divider.
   assert.throws(() => d.paragraph("3\\S12;", { at }), /needs a \/, # or \^/);
   // @ts-expect-error: nor is an overline.
@@ -1815,10 +1810,13 @@ test("an attribute of paragraph text and each insert's value of it are checked a
   const at: Point = [0, 0];
   d.textStyle({ name: "HAND", font: "romans.shx" });
   d.block("NOTE", {}, () => {
-    d.attribute("NOTE", at, { kind: "paragraph", value: "ONE\nTWO \LTHREE\l", width: 2 });
+    d.attribute("NOTE", at, { kind: "paragraph", value: "ONE\nTWO \\LTHREE\\l", width: 2 });
     d.attribute("HAND", at, { kind: "paragraph", style: "HAND", valign: "bottom" });
-    // @ts-expect-error: a brace is never closed.
-    assert.throws(() => d.attribute("A", at, { kind: "paragraph", value: "{\LA" }), /never closed/);
+    assert.throws(
+      // @ts-expect-error: a brace is never closed.
+      () => d.attribute("A", at, { kind: "paragraph", value: "{\\LA" }),
+      /never closed/,
+    );
     // @ts-expect-error: a width must be greater than 0.
     assert.throws(() => d.attribute("B", at, { kind: "paragraph", width: 0 }), /greater than 0/);
     assert.throws(

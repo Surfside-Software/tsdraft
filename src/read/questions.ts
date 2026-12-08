@@ -17,7 +17,14 @@ import { boxer, type Boxer } from "../extents.ts";
 import { grid, type Box } from "../inspect.ts";
 import { isNumber, isString } from "../guards.ts";
 import { layerKeys, layoutNameKey } from "../layers.ts";
-import type { DrawingRead, ReadEntity, ReadLayer, ReadViewport } from "./model.ts";
+import {
+  byHandle,
+  handleKey,
+  type DrawingRead,
+  type ReadEntity,
+  type ReadLayer,
+  type ReadViewport,
+} from "./model.ts";
 import { viewportWindow } from "./part.ts";
 import { pictureDrawing, type PictureDrawing, type XrefReads } from "./picture.ts";
 
@@ -785,21 +792,25 @@ function sheet(p: Prepared, layout: string, limits: QuestionLimits | undefined):
   if (capped) return { ...w.done(), capped: true };
   const find = grid(boxes, w.spend);
   const readLayout = p.read.layouts[at]!;
-  const byHandle = new Map<string, ReadEntity | undefined>();
+  const entitiesByHandle = new Map<string, ReadEntity | undefined>();
 
   for (const viewport of readLayout.viewports) {
-    if (viewport.clipBy !== undefined) byHandle.set(viewport.clipBy, undefined);
+    const key = handleKey(viewport.clipBy);
+
+    if (key !== undefined) entitiesByHandle.set(key, undefined);
   }
 
-  if (byHandle.size > 0) {
+  if (entitiesByHandle.size > 0) {
     for (const entity of readLayout.entities ?? []) {
-      if (entity.handle !== undefined && byHandle.has(entity.handle))
-        byHandle.set(entity.handle, entity);
+      const key = handleKey(entity.handle);
+
+      if (key !== undefined && entitiesByHandle.has(key) && entitiesByHandle.get(key) === undefined)
+        entitiesByHandle.set(key, entity);
     }
   }
 
   for (const [i, viewport] of readLayout.viewports.entries()) {
-    const view = viewOf(viewport, i, p.key, (h) => byHandle.get(h));
+    const view = viewOf(viewport, i, p.key, (h) => byHandle(entitiesByHandle, h));
 
     if (!view) continue;
     const found: number[] = [];
@@ -970,10 +981,12 @@ export function xrefAreas(
   if (!found) return [];
   const key = layerKeys();
   const name = key(xref);
-  const byHandle = new Map<string, ReadEntity>();
+  const entitiesByHandle = new Map<string, ReadEntity>();
 
   for (const entity of found.entities ?? []) {
-    if (entity.handle !== undefined) byHandle.set(entity.handle, entity);
+    const at = handleKey(entity.handle);
+
+    if (at !== undefined && !entitiesByHandle.has(at)) entitiesByHandle.set(at, entity);
   }
 
   const inserts = (read.model.entities ?? []).filter(
@@ -982,7 +995,7 @@ export function xrefAreas(
   );
 
   const views = found.viewports.flatMap(
-    (v, i) => viewOf(v, i, key, (h) => byHandle.get(h), true) ?? [],
+    (v, i) => viewOf(v, i, key, (h) => byHandle(entitiesByHandle, h), true) ?? [],
   );
 
   const back = (insert: (typeof inserts)[number], outline: readonly Point[]): Box | undefined => {

@@ -15,6 +15,7 @@ import { dataOf, wrong } from "./values.ts";
 import { readProblems } from "./read-agreement.ts";
 
 import { recordFields } from "./dxf-groups.ts";
+import { timeLimit } from "./time-limit.ts";
 
 const header = (dxf: string, name: string): string | undefined => {
   const lines = dxf.split("\r\n");
@@ -300,5 +301,5 @@ test("hostile points, styles and block chains are no throw and no runaway work",
 
   const start = performance.now();
   toSVG(many, { view: [0, 0, 1, 1] });
-  assert.ok(performance.now() - start < 3_000);
+  assert.ok(performance.now() - start < timeLimit(3_000));
 });

@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   bulgeThrough,
+  checkEditedCopy,
   checkIntent,
   createDrawing,
   DrawingError,
+  dxfEditor,
+  editDXF,
+  EditError,
   lint,
   polylineBox,
   readDXF,
@@ -12,9 +16,12 @@ import {
   toPDF,
   toSVG,
   type Drawing,
+  type Edit,
+  type EditStatement,
   type Point,
   type Polyline,
 } from "../src/index.ts";
+import { sha256 } from "../src/sha256.ts";
 import { wrong, type Data } from "./values.ts";
 import { polylineBands, polylineSides, sideArc } from "../src/polylines.ts";
 import { svgWithin } from "../src/svg.ts";
@@ -95,6 +102,23 @@ test("a radius rounds each corner with an arc tangent to both sides, and refuses
         { radius: 1, bulges: [0, 0] },
       ),
     /takes no bulges or widths/,
+  );
+});
+
+test("polyline refuses options in the place of closed, with the call it meant", () => {
+  const d = createDrawing({ units: "m" });
+
+  assert.throws(
+    () =>
+      d.polyline(
+        [
+          [0, 0],
+          [5, 0],
+        ],
+        // @ts-expect-error The second argument is a boolean.
+        { closed: true },
+      ),
+    /second argument is closed, true or false, and its options go third: d\.polyline\(points, true, /,
   );
 });
 
@@ -668,6 +692,195 @@ test("readDXF gives a 2D polyline's vertex with no widths the polyline's own", a
       [2, 0.25],
     ],
   ]);
+});
+
+test("readDXF reads a level 3D polyline as its footprint and counts one that rises", async () => {
+  const heavy3d = (z0: number, z1: number) =>
+    [
+      ["0", "SECTION"],
+      ["2", "ENTITIES"],
+      ["0", "POLYLINE"],
+      ["8", "0"],
+      ["66", "1"],
+      ["70", "137"],
+      ["0", "VERTEX"],
+      ["8", "0"],
+      ["10", "0"],
+      ["20", "0"],
+      ["30", String(z0)],
+      ["42", "1"],
+      ["0", "VERTEX"],
+      ["8", "0"],
+      ["10", "10"],
+      ["20", "0"],
+      ["30", String(z1)],
+      ["40", "2"],
+      ["0", "SEQEND"],
+      ["0", "ENDSEC"],
+      ["0", "EOF"],
+    ]
+      .flat()
+      .join("\n");
+
+  const flat = await readDXF(heavy3d(12, 12.0000000005), { geometry: true });
+  const [polyline] = flat.model.entities ?? [];
+
+  assert.deepEqual(
+    polyline?.kind === "polyline"
+      ? [
+          polyline.points,
+          polyline.closed,
+          polyline.bulges,
+          polyline.widths,
+          polyline.linetypeGeneration,
+          polyline.heavy,
+        ]
+      : undefined,
+    [
+      [
+        [0, 0],
+        [10, 0],
+      ],
+      true,
+      undefined,
+      undefined,
+      true,
+      true,
+    ],
+  );
+  assert.deepEqual(Object.keys(flat.model.other ?? {}), []);
+
+  const rising = await readDXF(heavy3d(12, 12.000000001), { geometry: true });
+
+  assert.equal(rising.model.entities?.length, 0);
+  assert.deepEqual(
+    [Object.keys(rising.model.other ?? {}), rising.model.other?.["POLYLINE in 3D"]],
+    [["POLYLINE in 3D"], 1],
+  );
+});
+
+test("a DXF edit of a level 3D polyline that faces down keeps its vertices in the world's coordinates, and gives it no bulge", async () => {
+  const d = createDrawing({ units: "in" });
+  d.line([0, 0], [1, 1]);
+  const text = toDXF(d.build());
+
+  const entity = (kind: string, handle: string, owner: string, groups: string[][]) => [
+    ["0", kind],
+    ["5", handle],
+    ["330", owner],
+    ["100", "AcDbEntity"],
+    ["8", "0"],
+    ...groups,
+  ];
+
+  const vertex = (handle: string, x: number, y: number) =>
+    entity("VERTEX", handle, "F00", [
+      ["100", "AcDbVertex"],
+      ["100", "AcDb3dPolylineVertex"],
+      ["10", String(x)],
+      ["20", String(y)],
+      ["30", "12"],
+      ["70", "32"],
+    ]);
+
+  // Model space's block record is 5 in what toDXF writes.
+  const added = [
+    ...entity("POLYLINE", "F00", "5", [
+      ["100", "AcDb3dPolyline"],
+      ["66", "1"],
+      ["10", "0"],
+      ["20", "0"],
+      ["30", "0"],
+      ["70", "8"],
+      ["210", "0"],
+      ["220", "0"],
+      ["230", "-1"],
+    ]),
+    ...vertex("F01", 0, 0),
+    ...vertex("F02", 10, 0),
+    ...vertex("F03", 10, 5),
+    ...entity("SEQEND", "F04", "F00", []),
+  ]
+    .flat()
+    .join("\r\n");
+
+  const end = text.indexOf("\r\n0\r\nENDSEC", text.indexOf("ENTITIES"));
+
+  const bytes = new TextEncoder().encode(
+    `${text.slice(0, end + 2)}${added}\r\n${text.slice(end + 2)}`.replace(
+      /\$HANDSEED\r\n5\r\n[0-9A-F]+/,
+      "$HANDSEED\r\n5\r\nF10",
+    ),
+  );
+
+  const read = await dxfEditor.read(bytes);
+  const polyline = read.model.entities?.find((e) => e.kind === "polyline");
+  assert.equal(polyline?.handle, "F00");
+
+  const statements: EditStatement[][] = [
+    [{ kind: "move", handles: ["F00"], transform: { by: [2, 3] } }],
+    [
+      {
+        kind: "move",
+        handles: ["F00"],
+        transform: {
+          mirror: [
+            [0, 0],
+            [0, 10],
+          ],
+        },
+      },
+    ],
+    [{ kind: "copy", handles: ["F00"], transform: { rotate: 30, about: [1, 1] } }],
+    [
+      {
+        kind: "vertices",
+        handle: "F00",
+        points: [
+          [0, 0],
+          [10, 0],
+          [12, 5],
+        ],
+      },
+    ],
+  ];
+
+  const editOf = (s: EditStatement[]): Edit => ({
+    format: 0,
+    file: "plan.dxf",
+    sha256: sha256(bytes),
+    name: "rev-1",
+    statements: s,
+  });
+
+  for (const s of statements) {
+    const edit = editOf(s);
+    const written = editDXF(bytes, edit, read);
+
+    assert.deepEqual(
+      (await checkEditedCopy(dxfEditor, bytes, read, edit, written)).filter((c) => !c.passed),
+      [],
+      s[0]!.kind,
+    );
+  }
+
+  const bulged = editOf([
+    {
+      kind: "vertices",
+      handle: "F00",
+      points: [
+        [0, 0],
+        [10, 0],
+        [10, 5],
+      ],
+      bulges: [0.5, 0],
+    },
+  ]);
+
+  assert.throws(
+    () => editDXF(bytes, bulged, read),
+    (e: Error) => e instanceof EditError && e.message.includes("a 3D polyline holds no bulges"),
+  );
 });
 
 test("lint stops where toDXF would, on polylines whose boxes pay for a list read again", () => {

@@ -2,19 +2,22 @@
 // it. Both readers read the file once without geometry for its layouts and blocks, build the filter
 // here, and read again keeping what it lets through.
 import type { Point } from "../drawing.ts";
-import { isNumber, isObjectOrArray, isString } from "../guards.ts";
+import { isNumber, isObjectOrArray, isPlainRecord, isString } from "../guards.ts";
+import { FIELD_DRAWN, FIELD_NAME, FIELD_PARTS, FIELD_STRING, partKind } from "./fields.ts";
 import { layerKey, layoutNameKey } from "../layers.ts";
 import { paragraphGutter, type ParagraphColumns } from "../paragraphs.ts";
 import { ReadError } from "./groups.ts";
-import type {
-  DrawingRead,
-  ReadBlock,
-  ReadEntity,
-  ReadLayout,
-  ReadMtext,
-  ReadOptions,
-  ReadPart,
-  ReadViewport,
+import {
+  canonicalHandle,
+  handleKey,
+  type DrawingRead,
+  type ReadBlock,
+  type ReadEntity,
+  type ReadLayout,
+  type ReadMtext,
+  type ReadOptions,
+  type ReadPart,
+  type ReadViewport,
 } from "./model.ts";
 
 /** The key a space's `other` counts what a read with `only` left out of model space under. */
@@ -48,7 +51,7 @@ export function ownBlocks(blocks: ReadOptions["blocks"]): ReadonlySet<string> {
   for (const h of list) {
     if (!isString(h) || !/^[0-9A-Fa-f]{1,16}$/.test(h))
       throw new ReadError("`blocks` names a block by a value that is not a handle");
-    out.add(h.replace(/^0+(?=.)/, "").toUpperCase());
+    out.add(canonicalHandle(h));
   }
 
   return out;
@@ -101,13 +104,14 @@ export interface PartFilter {
 }
 
 /**
- * The filter of a read with `only`, from a read of the same file without geometry.
+ * The filter of a read with `only`, from a read of the same file without geometry, and the
+ * `MTEXT`s whose fields a picture may work out, which reach as far as their names may.
  *
  * @throws ReadError for an `only` that names no layout and no area, a name the file has no layout
  *   of, `Model`, an area with a corner that is not finite, or more than `MOST_WINDOWS` windows and
  *   areas in all.
  */
-export function partFilter(first: DrawingRead, only: ReadPart): PartFilter {
+export function partFilter(first: DrawingRead, only: ReadPart, fields?: FieldReach): PartFilter {
   if (!isObjectOrArray(only) || Array.isArray(only))
     throw new ReadError("`only` is an object of layouts and areas");
   const names: readonly unknown[] = only.layouts ?? [];
@@ -201,7 +205,7 @@ export function partFilter(first: DrawingRead, only: ReadPart): PartFilter {
   const keepsLayout = (name: string): boolean => kept.has(layoutNameKey(name));
 
   if (everything) return { part, keepsLayout, keeps: () => true };
-  const boxes = new BlockBoxes(first);
+  const boxes = new BlockBoxes(first, fields);
 
   return {
     part,
@@ -394,7 +398,12 @@ class BlockBoxes {
   /** The widest and most slanted of the text styles, for a text whose style the read names late. */
   readonly #widest: WidestStyle = { widthFactor: 1, oblique: 0 };
 
-  constructor(read: DrawingRead) {
+  /** The fields each `MTEXT` shows that a picture may work out, by the text's `handleKey`. */
+  readonly #fields: FieldReach | undefined;
+
+  constructor(read: DrawingRead, fields?: FieldReach) {
+    this.#fields = fields;
+
     // Names are compared as the leading CAD app compares a table's, and of two records of one
     // name the wider and the larger is taken.
     for (const t of read.textStyles) {
@@ -419,8 +428,9 @@ class BlockBoxes {
     }
 
     for (const block of read.blocks) {
-      if (block.handle !== undefined && !this.#byHandle.has(block.handle.toUpperCase()))
-        this.#byHandle.set(block.handle.toUpperCase(), block);
+      const at = handleKey(block.handle);
+
+      if (at !== undefined && !this.#byHandle.has(at)) this.#byHandle.set(at, block);
       // A name two blocks hold names neither.
       const key = layerKey(block.name);
       this.#byName.set(key, this.#byName.has(key) ? null : block);
@@ -428,7 +438,13 @@ class BlockBoxes {
   }
 
   #block(name: string | undefined, handle: string | undefined): ReadBlock | undefined {
-    if (handle !== undefined) return this.#byHandle.get(handle.toUpperCase());
+    if (handle !== undefined) {
+      const at = handleKey(handle);
+      const hit = at === undefined ? undefined : this.#byHandle.get(at);
+
+      if (hit !== undefined && (name === undefined || layerKey(hit.name) === layerKey(name)))
+        return hit;
+    }
 
     return name === undefined ? undefined : (this.#byName.get(layerKey(name)) ?? undefined);
   }
@@ -543,14 +559,19 @@ class BlockBoxes {
       }
 
       case "mtext": {
+        // A field a picture works out may show a name of up to `FIELD_NAME` characters.
+        const key = this.#fields === undefined ? undefined : handleKey(e.handle);
+        const shown = key === undefined ? 0 : (this.#fields?.get(key) ?? 0);
+        const length = e.value.length + shown * FIELD_NAME;
+
         // Every line of it laid out at the widest it can wrap to, one under another.
         const reach =
           Math.abs(e.width) +
-          this.#reach({ height: e.height, style: e.style }, e.value.length) *
+          this.#reach({ height: e.height, style: e.style }, length) *
             Math.max(1, Math.abs(e.lineSpacing)) *
             codeGrowth(e.value, e.height);
 
-        b.point(e.at, reach + (e.columns ? columnsReach(e, e.columns) : 0));
+        b.point(e.at, reach + (e.columns ? columnsReach(e, e.columns, length) : 0));
         break;
       }
 
@@ -559,7 +580,24 @@ class BlockBoxes {
         const box = block === undefined ? undefined : this.#ofBlock(block, depth);
 
         if (box === undefined) return undefined;
-        b.points(placed(box, block!.base, e.at, e.scale, e.rotation));
+
+        // An array reaches as far as its corner copies, each placed along the insert's own axes.
+        const turn = (e.rotation * Math.PI) / 180;
+        const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+
+        const [dx, dy] = e.array
+          ? [(e.array.columns - 1) * e.array.columnSpacing, (e.array.rows - 1) * e.array.rowSpacing]
+          : [0, 0];
+
+        for (const [x, y] of [
+          [0, 0],
+          [dx, 0],
+          [0, dy],
+          [dx, dy],
+        ] as const) {
+          const at: Point = [e.at[0] + x * cos - y * sin, e.at[1] + x * sin + y * cos];
+          b.points(placed(box, block!.base, at, e.scale, e.rotation));
+        }
 
         for (const a of e.attributes ?? [])
           b.points([a.at, a.stored], this.#reach(a, a.value.length));
@@ -699,13 +737,82 @@ class BlockBoxes {
  * How far paragraph text's further columns reach from its start: as many columns as it states, or
  * one for each character where it states none, each its width and gutter apart, and its tallest.
  */
-function columnsReach(e: ReadMtext, columns: ParagraphColumns): number {
-  const count = columns.heights?.length ?? columns.count ?? Math.max(1, e.value.length);
+function columnsReach(e: ReadMtext, columns: ParagraphColumns, length: number): number {
+  const count = columns.heights?.length ?? columns.count ?? Math.max(1, length);
   let tallest = columns.heights ? 0 : Math.abs(columns.height);
 
   for (const h of columns.heights ?? []) tallest = Math.max(tallest, Math.abs(h));
 
   return count * (Math.abs(e.width) + Math.abs(paragraphGutter(columns, e.height))) + tallest;
+}
+
+/**
+ * The `MTEXT`s whose fields a picture may work out, by `handleKey`, each with how many of its
+ * fields it may work out: a text in it reaches as far as its value and a name of `FIELD_NAME`
+ * characters for each.
+ */
+export type FieldReach = ReadonlyMap<string, number>;
+
+/**
+ * The `FieldReach` of a finished read, from each `MTEXT`'s `fieldText`, in its spaces and blocks.
+ */
+export function fieldReachOf(read: DrawingRead): FieldReach {
+  const reach = new Map<string, number>();
+  const lists = [read.model.entities, ...read.layouts.map((l) => l.entities)];
+  // A list of fields many texts share is read once, and every code read is charged by its
+  // length: past `FIELD_DRAWN`, a text is taken to show a name in each of its fields.
+  const counted = new WeakMap<object, number>();
+  let left = FIELD_DRAWN;
+
+  const count = (parts: readonly unknown[]): number => {
+    const held = counted.get(parts);
+
+    if (held !== undefined) return held;
+    const most = Math.min(parts.length, FIELD_PARTS);
+    let n = 0;
+
+    for (let k = 0; k < most; k++) {
+      const p = parts[k];
+
+      if (!isPlainRecord(p) || !isString(p.code) || !isNumber(p.evaluation)) continue;
+
+      // A longer code draws as saved, and is not read.
+      if (p.code.length > FIELD_STRING) continue;
+
+      if (p.code.length > left) {
+        left = 0;
+        n = most;
+        break;
+      }
+
+      left -= p.code.length;
+
+      if (workedKind(p.code, p.evaluation)) n++;
+    }
+
+    counted.set(parts, n);
+
+    return n;
+  };
+
+  for (const list of [...lists, ...read.blocks.map((b) => b.entities)]) {
+    for (const e of list ?? []) {
+      if (e.kind !== "mtext" || e.fieldText === undefined || e.fieldText === "not kept") continue;
+      const key = handleKey(e.handle);
+      const n = Array.isArray(e.fieldText.parts) ? count(e.fieldText.parts) : 0;
+
+      if (key !== undefined && n > 0) reach.set(key, n);
+    }
+  }
+
+  return reach;
+}
+
+/** True for a field a picture may work out, which shows a name in place of its saved value. */
+export function workedKind(code: string, evaluation: number): boolean {
+  const kind = partKind(code, evaluation);
+
+  return kind !== undefined && kind !== "date";
 }
 
 /** The corners of a block's box placed by an insert: from its base, scaled, turned, then moved. */

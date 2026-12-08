@@ -26,6 +26,30 @@ export function isFunction(value: unknown): value is (...args: never[]) => void 
   return typeof value === "function";
 }
 
+/** Whether a write failed because the reader closed its end of the pipe. */
+export function readerGone(error: Error): boolean {
+  return "code" in error && error.code === "EPIPE";
+}
+
+/**
+ * Ends a command that serves until it is stopped, `dev` or `mcp`, when a write to stdout fails:
+ * with `end(0)` when its reader has gone, and with the error on stderr and `end(1)` on any other
+ * failure, such as a full disk. A failed write to stderr, which carries only words beside the
+ * output, is let pass.
+ */
+export function endOnFailedStdout(end: (code: 0 | 1) => void): void {
+  let ending = false;
+
+  process.stdout.on("error", (error) => {
+    if (ending) return;
+    ending = true;
+
+    if (readerGone(error)) return end(0);
+    process.stderr.write(`tsdraft: stdout could not be written: ${error.message}\n`, () => end(1));
+  });
+  process.stderr.on("error", () => {});
+}
+
 /** An object JSON can hold. */
 export type JsonObject = { readonly [key: string]: Json };
 
@@ -33,3 +57,6 @@ export type JsonObject = { readonly [key: string]: Json };
 export function isJsonObject(value: Json | undefined): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+/** The longest delay Node's timers keep: a longer one fires at once. */
+export const TIMER_MAX = 2 ** 31 - 1;

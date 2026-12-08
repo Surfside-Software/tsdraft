@@ -2,6 +2,7 @@
 // own, so what it answers is checked before anything reads it.
 import { shown } from "../rules.ts";
 import { isBoolean, isNumber, isPlainRecord, isString } from "../guards.ts";
+import { FIELD_PARTS } from "./fields.ts";
 import { READ_FORMAT } from "./model.ts";
 
 /** A field's type: a name below, an object's fields, a list of one type, or a map of one. */
@@ -19,7 +20,10 @@ type Type =
   | "alpha"
   | "entity"
   | { readonly fields: Fields }
-  | { readonly list: Type }
+  /** A list, of at most `most` items where it gives one, refused from its length alone. */
+  | { readonly list: Type; readonly most?: number }
+  /** The string `literal`, or a value of the type `or`. */
+  | { readonly literal: string; readonly or: Type }
   | { readonly map: Type }
   | { readonly oneOf: readonly (string | boolean)[] }
   /** The fields of one of these, named in a message as `named`. */
@@ -156,6 +160,9 @@ const INSERT: Fields = {
   tags: { map: "boolean" },
   "attributes?": { list: { fields: ATTRIBUTE } },
   "clip?": { fields: { outline: { list: "point" }, "inverted?": "boolean" } },
+  "array?": {
+    fields: { columns: "count", rows: "count", columnSpacing: "number", rowSpacing: "number" },
+  },
 };
 
 /** An edge of a solid, a region or a body. */
@@ -201,6 +208,13 @@ const ENTITY: EntityFields = {
   region: MODELER("region"),
   body: MODELER("body"),
   line: { ...BASE, kind: { oneOf: ["line"] }, from: "point", to: "point" },
+  ray: { ...BASE, kind: { oneOf: ["ray"] }, at: "point", direction: "point", both: "boolean" },
+  mline: {
+    ...BASE,
+    kind: { oneOf: ["mline"] },
+    elements: { list: { list: "point" } },
+    closed: "boolean",
+  },
   polyline: {
     ...BASE,
     kind: { oneOf: ["polyline"] },
@@ -269,6 +283,18 @@ const ENTITY: EntityFields = {
     },
     "mask?": {
       fields: { "color?": "number", "trueColor?": "number", offsetFactor: "number" },
+    },
+    "fieldText?": {
+      literal: "not kept",
+      or: {
+        fields: {
+          template: "string",
+          parts: {
+            list: { fields: { code: "string", value: "string", evaluation: "count" } },
+            most: FIELD_PARTS,
+          },
+        },
+      },
     },
   },
   dimension: {
@@ -406,6 +432,7 @@ const ENTITY: EntityFields = {
     shaft: { oneOf: ["straight", "curved"] },
     arrowhead: "boolean",
     "note?": "string",
+    "annotation?": "string",
   },
   solid: {
     ...BASE,
@@ -548,6 +575,7 @@ const DRAWING_READ: Fields = {
   "version?": "string",
   "codepage?": "string",
   encoding: "string",
+  "fileFormat?": { oneOf: ["dxf", "dwg"] },
   header: {
     fields: {
       "insunits?": "number",
@@ -714,7 +742,15 @@ const DRAWING_READ: Fields = {
     },
   },
   xrefs: {
-    list: { fields: { "handle?": "string", name: "string", path: "string", overlay: "boolean" } },
+    list: {
+      fields: {
+        "handle?": "string",
+        name: "string",
+        path: "string",
+        "paths?": "number",
+        overlay: "boolean",
+      },
+    },
   },
   images: {
     list: {
@@ -945,14 +981,25 @@ export function checkDrawingRead(value: unknown): string[] {
       }
     }
 
-    if ("oneOf" in type) {
+    if ("literal" in type) {
+      if (v !== type.literal) check(v, type.or, at);
+    } else if ("oneOf" in type) {
       const given: unknown = v;
 
       if ((!isString(given) && !isBoolean(given)) || !type.oneOf.includes(given)) {
         say(at, `must be ${type.oneOf.map(shown).join(" or ")}`);
       }
     } else if ("list" in type) {
-      if (!Array.isArray(v) || Object.getPrototypeOf(v) !== Array.prototype || !onlyItems(v)) {
+      const plain = Array.isArray(v) && Object.getPrototypeOf(v) === Array.prototype;
+
+      // A list past its most is refused from its length, before its keys are read.
+      if (plain && type.most !== undefined && v.length > type.most) {
+        say(at, `must hold at most ${type.most} items`);
+
+        return;
+      }
+
+      if (!plain || !onlyItems(v)) {
         say(at, "must be a plain list, with no field but its items");
 
         return;

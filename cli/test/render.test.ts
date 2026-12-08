@@ -1,11 +1,15 @@
 // `tsdraft render` is the interface agents program against, so these run the command itself.
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import {
   chmodSync,
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -14,14 +18,20 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
 import { after, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { inScratch } from "./scratch.ts";
-import { BUILT_IN_STANDARD, fromJSON, pdfFace, toDXF } from "tsdraft";
+import { BUILT_IN_STANDARD, createDrawing, fromJSON, pdfFace, toDXF } from "tsdraft";
+import { Builder } from "../src/build.ts";
 import { faces } from "../src/fonts.ts";
+import { PNG_CANCELLED, render as renderFile } from "../src/render.ts";
+import type { Brief } from "../src/brief.ts";
 import type { BuildState } from "../src/state.ts";
+import type { CallTable } from "../src/worker.ts";
+import { timeLimit } from "../../test/time-limit.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -45,11 +55,18 @@ interface Rendered {
 }
 
 function render(file: string, ...args: string[]): Rendered {
-  const run = spawnSync(process.execPath, [join(root, "src/cli.ts"), "render", file, ...args], {
-    encoding: "utf8",
-  });
+  const run = renderRun(file, args);
 
   return { state: stateOf(run.stdout), status: run.status };
+}
+
+function renderRun(file: string, args: readonly string[], cwd?: string) {
+  return spawnSync(process.execPath, [join(root, "src/cli.ts"), "render", file, ...args], {
+    encoding: "utf8",
+    cwd,
+    timeout: 60_000,
+    killSignal: "SIGKILL",
+  });
 }
 
 const isNumber = (value: unknown): value is number => typeof value === "number";
@@ -576,6 +593,240 @@ test("the pictures draw an attachment inside a drawing the file gives with its x
   assert.doesNotMatch(readFileSync(broken.state.outputs.svg!, "utf8"), /DETAIL\|/);
 });
 
+/** The newline-ended pids in a file, never a partial last line, which may still be being written. */
+function pidsIn(file: string): number[] {
+  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const end = text.endsWith("\n") ? text.length : text.lastIndexOf("\n") + 1;
+
+  return text.slice(0, end).split("\n").filter(Boolean).map(Number).filter(Number.isInteger);
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function kill(pid: number): void {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // Already gone.
+  }
+}
+
+/** Kills every complete pid record, with a moment for one being written to finish or arrive. */
+async function killRecordedPids(file: string, count: number): Promise<void> {
+  const until = Date.now() + 500;
+
+  for (;;) {
+    const pids = pidsIn(file);
+
+    for (const pid of pids) kill(pid);
+
+    if (pids.length >= count || Date.now() >= until) return;
+    await delay(20);
+  }
+}
+
+function grandchild(file: string, hold: string): string {
+  return `require("node:fs").appendFileSync(${JSON.stringify(file)}, process.pid + "\\n");${hold}`;
+}
+
+function loopingDrawing(file: string, helper: string, hold = "for (;;) {}"): string {
+  return `import { spawn } from "node:child_process";
+import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(file)}, process.pid + "\\n");
+spawn(process.execPath, ["-e", ${JSON.stringify(helper)}], { stdio: "inherit" });
+${hold}
+`;
+}
+
+function command(args: readonly string[]) {
+  const child = spawn(process.execPath, [join(root, "src/cli.ts"), ...args], {
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 30_000,
+    killSignal: "SIGKILL",
+  });
+
+  const closing = once(child, "close");
+  let stdout = "";
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (text: string) => (stdout += text));
+  child.stderr.resume();
+
+  return { child, closing, stdout: () => stdout };
+}
+
+async function waitForPids(file: string, count: number): Promise<number[]> {
+  const until = Date.now() + 10_000;
+
+  while (pidsIn(file).length < count && Date.now() < until) await delay(20);
+
+  return pidsIn(file);
+}
+
+async function assertEnded(file: string): Promise<void> {
+  const until = Date.now() + 2_000;
+
+  while (pidsIn(file).some(alive) && Date.now() < until) await delay(20);
+  assert.deepEqual(pidsIn(file).map(alive), [false, false]);
+}
+
+test("a timeout ends a build whose pipes a child of the drawing holds", { timeout: 15_000 }, () =>
+  inScratch(async (dir) => {
+    const pids = join(dir, "pids");
+    const loop = join(dir, "loop.ts");
+    writeFileSync(loop, loopingDrawing(pids, grandchild(pids, "setInterval(() => {}, 1000);")));
+
+    const { child, closing, stdout } = command(["render", loop, "--out", dir, "--timeout", "2000"]);
+    let ended = false;
+
+    try {
+      assert.equal((await waitForPids(pids, 2)).length, 2);
+      const [status] = await closing;
+      assert.equal(status, 1);
+      const state = stateOf(stdout());
+      assert.equal(state.error?.name, "Timeout");
+      assert.match(state.error?.message ?? "", /longer than 2000 ms/);
+      await assertEnded(pids);
+      ended = true;
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+
+      // Once they are seen gone, a pid may belong to someone else.
+      if (!ended) await killRecordedPids(pids, 2);
+    }
+  }),
+);
+
+test("SIGKILL of the command ends a build's helper, busy or idle", { timeout: 20_000 }, () =>
+  inScratch(async (dir) => {
+    for (const [name, hold] of [
+      ["busy", "for (;;) {}"],
+      ["idle", "await new Promise(() => {});"],
+    ]) {
+      const pids = join(dir, `${name}.pids`);
+      const loop = join(dir, `${name}.ts`);
+      writeFileSync(
+        loop,
+        loopingDrawing(pids, grandchild(pids, "setInterval(() => {}, 1000);"), hold),
+      );
+
+      const { child, closing } = command(["render", loop, "--out", dir, "--timeout", "600000"]);
+      let ended = false;
+
+      try {
+        assert.equal((await waitForPids(pids, 2)).length, 2, name);
+        child.kill("SIGKILL");
+        const [, signal] = await closing;
+        assert.equal(signal, "SIGKILL", name);
+        await assertEnded(pids);
+        ended = true;
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+
+        if (!ended) await killRecordedPids(pids, 2);
+      }
+    }
+  }),
+);
+
+test("SIGHUP ends a build's helper in render and dev", { timeout: 20_000 }, () =>
+  inScratch(async (dir) => {
+    for (const commandName of ["render", "dev"] as const) {
+      const pids = join(dir, `${commandName}.pids`);
+      const file = join(dir, `${commandName}.ts`);
+      writeFileSync(file, loopingDrawing(pids, grandchild(pids, "setInterval(() => {}, 1000);")));
+
+      const { child, closing } = command([commandName, file, "--timeout", "10000"]);
+      let ended = false;
+
+      try {
+        assert.equal((await waitForPids(pids, 2)).length, 2, commandName);
+        child.kill("SIGHUP");
+        const [, signal] = await closing;
+        assert.equal(signal, "SIGHUP", commandName);
+        await assertEnded(pids);
+        ended = true;
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+
+        if (!ended) await killRecordedPids(pids, 2);
+      }
+    }
+  }),
+);
+
+test("a successful build does not wait for a child holding its pipes", { timeout: 30_000 }, () =>
+  inScratch(async (dir) => {
+    const pids = join(dir, "pids");
+    const file = join(dir, "plan.ts");
+    const helper = grandchild(pids, "setTimeout(() => {}, 20_000);");
+    writeFileSync(
+      file,
+      `import { spawn } from "node:child_process";
+import { appendFileSync } from "node:fs";
+import { createDrawing } from "tsdraft";
+appendFileSync(${JSON.stringify(pids)}, process.pid + "\\n");
+spawn(process.execPath, ["-e", ${JSON.stringify(helper)}], { stdio: "inherit", detached: true });
+const d = createDrawing({ units: "ft" });
+d.line([0, 0], [10, 0]);
+export default d.build();
+`,
+    );
+
+    const { child, closing, stdout } = command([
+      "render",
+      file,
+      "--out",
+      dir,
+      "--timeout",
+      "10000",
+    ]);
+
+    try {
+      assert.equal((await waitForPids(pids, 2)).length, 2);
+      const started = Date.now();
+      const [status] = await closing;
+      const elapsed = Date.now() - started;
+      assert.equal(status, 0);
+      const state = stateOf(stdout());
+      assert.equal(state.drawing?.counts.entities, 1);
+      assert.ok(elapsed < timeLimit(10_000), `${elapsed} ms`);
+
+      const helperPid = pidsIn(pids)[1]!;
+      assert.equal(alive(helperPid), true, "the helper did not hold the pipes");
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await killRecordedPids(pids, 2);
+    }
+  }),
+);
+
+test("a timeout longer than Node's timers keep is misuse", () => {
+  const withTimeout = (commandName: string, timeout: string) =>
+    spawnSync(
+      process.execPath,
+      [join(root, "src/cli.ts"), commandName, join(root, "examples/lot.ts"), "--timeout", timeout],
+      { encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL" },
+    );
+
+  for (const commandName of ["render", "dev", "write"]) {
+    const run = withTimeout(commandName, "2147483648");
+
+    assert.deepEqual([run.status, run.stdout], [64, ""], commandName);
+    assert.match(run.stderr, /^--timeout /);
+    assert.match(run.stderr, /not "2147483648"/);
+  }
+
+  assert.equal(withTimeout("render", "2147483647").status, 0);
+});
+
 test("a build that answered is drawn, though its process never ends on its own", () =>
   inScratch((dir) => {
     // Once its answer has left, the drawing holds its process in a loop.
@@ -713,9 +964,13 @@ async function withDev(
   file: string,
   use: (base: string) => Promise<void>,
   flags: readonly string[] = [],
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
   const server = spawn(process.execPath, [join(root, "src/cli.ts"), "dev", file, ...flags], {
     stdio: ["ignore", "pipe", "inherit"],
+    env,
+    timeout: 60_000,
+    killSignal: "SIGKILL",
   });
 
   try {
@@ -752,6 +1007,100 @@ test("dev answers /state.json?after=<n> with the first build newer than n", () =
       assert.equal(next.headers.get("x-tsdraft-session"), first.session);
       assert.deepEqual([state.build, state.ok, state.pending], [2, true, null]);
       assert.equal(state.outputs.svg, `${base}/drawing.svg?session=${first.session}&build=2`);
+    });
+  }));
+
+test("dev serves the call that drew each entity of the build on screen, and no other build's", () =>
+  inScratch(async (dir) => {
+    const file = join(dir, "calls.ts");
+    writeFileSync(
+      file,
+      'import { createDrawing } from "tsdraft";\nconst d = createDrawing();\n' +
+        "d.line([0, 0], [1, 0]);\n  d.circle([0, 0], 1);\n" +
+        'd.layout("A-1", { paper: "ANSI A" }, (sheet) => {\n' +
+        "  sheet.viewport([1, 1], 4, 4, { center: [0, 0], ratio: 2 });\n" +
+        "  d.line([1, 1], [5, 5]);\n});\nexport default d.build();\n",
+    );
+    await withDev(file, async (base) => {
+      const { session } = stateOf(await (await fetch(`${base}/state.json?after=0`)).text());
+      const res = await fetch(`${base}/calls.json?session=${session}&build=1`);
+      // Named from the project's folder, the package's here.
+      const named = relative(join(root, ".."), file);
+      assert.deepEqual(await res.json(), {
+        session,
+        build: 1,
+        entities: [`${named}:3:3`, `${named}:4:5`],
+        layouts: [{ name: "A-1", entities: [`${named}:7:5`], viewports: [`${named}:6:9`] }],
+        sheets: [{ name: "A-1", layout: 0 }],
+      });
+      assert.equal((await fetch(`${base}/calls.json?session=${session}&build=2`)).status, 409);
+    });
+  }));
+
+/** The call table `/calls.json` gives for build 1 of `session`. */
+async function callsOf(base: string, session: string): Promise<CallTable> {
+  const res = await fetch(`${base}/calls.json?session=${session}&build=1`);
+
+  // SAFETY: the server writes a CallTable beside the session and the build.
+  return (await res.json()) as CallTable;
+}
+
+test("dev's calls name the place a formatter preloaded through NODE_OPTIONS gives", () =>
+  inScratch(async (dir) => {
+    // A formatter that maps each frame 100 lines down, as one of source maps would map it.
+    const preload = join(dir, "formatter.mjs");
+    writeFileSync(
+      preload,
+      // Under the name of Node's own, and naming its internal formatter, as a wrapper of it may.
+      "Error.prepareStackTrace = { ErrorPrepareStackTrace: (_e, frames) => /* internalPrepareStackTrace */ frames.map((f) => " +
+        "`    at ${f.getScriptNameOrSourceURL()}:${f.getLineNumber() + 100}:${f.getColumnNumber()}`)" +
+        ".join('\\n') }.ErrorPrepareStackTrace;\n",
+    );
+    const file = join(dir, "calls.ts");
+    writeFileSync(
+      file,
+      'import { createDrawing } from "tsdraft";\nconst d = createDrawing();\n' +
+        "d.line([0, 0], [1, 0]);\nexport default d.build();\n",
+    );
+    const env = { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` };
+    await withDev(
+      file,
+      async (base) => {
+        const { session } = stateOf(await (await fetch(`${base}/state.json?after=0`)).text());
+        const calls = await callsOf(base, session);
+        assert.deepEqual(calls.entities, [`${relative(join(root, ".."), file)}:103:3`]);
+      },
+      [],
+      env,
+    );
+  }));
+
+test("dev's calls keep each sheet's layout and viewports when no stack can be read", () =>
+  inScratch(async (dir) => {
+    const file = join(dir, "calls.ts");
+    writeFileSync(
+      file,
+      'import { createDrawing } from "tsdraft";\nconst d = createDrawing();\n' +
+        "d.line([0, 0], [1, 0]);\n" +
+        'd.layout("A-1", { paper: "ANSI A" }, (sheet) => {\n' +
+        "  sheet.viewport([1, 1], 4, 4, { center: [0, 0], ratio: 2 });\n" +
+        "  sheet.viewport([6, 1], 4, 4, { center: [0, 0], ratio: 2 });\n});\n" +
+        "const drawing = d.build();\n" +
+        "// Malformed, so the sheet's picture leaves it out and draws the second as data-viewport 0.\n" +
+        "drawing.layouts[0].viewports[0] = null;\n" +
+        "drawing.layouts.unshift(null);\n" +
+        'Object.defineProperty(Error, "prepareStackTrace", { get() { throw new Error("no"); } });\n' +
+        "export default drawing;\n",
+    );
+    await withDev(file, async (base) => {
+      const { session } = stateOf(await (await fetch(`${base}/state.json?after=0`)).text());
+      const calls = await callsOf(base, session);
+      assert.deepEqual(calls.layouts, [
+        { name: "", entities: [], viewports: [] },
+        { name: "A-1", entities: [], viewports: [null, null], drawnViewports: [1] },
+      ]);
+      assert.deepEqual(calls.sheets, [{ name: "A-1", layout: 1 }]);
+      assert.deepEqual(calls.entities, [null]);
     });
   }));
 
@@ -1647,6 +1996,243 @@ test("render --drawing-json writes no JSON for a build with an error, and remove
   assert.equal(existsSync(join(out, "plan.drawing.json")), false);
 });
 
+test("render --brief prints the brief, and --dxf writes the drawing as toDXF does", async () => {
+  const out = tempDir();
+  const dxf = join(out, "plan.dxf");
+  const file = join(root, "../examples/site-plan.ts");
+  const run = renderRun(file, ["--out", out, "--width", "200", "--brief", "--dxf", dxf]);
+  assert.equal(run.status, 0);
+  // SAFETY: with --brief the command prints a Brief.
+  const made = JSON.parse(run.stdout) as Brief;
+  assert.ok(!("schema" in made));
+  assert.equal(made.code, 0);
+  assert.ok(Array.isArray(made.diagnostics));
+  assert.ok(made.pictures.some((p) => p.shows === "model" && p.svg.endsWith("site-plan.svg")));
+  assert.equal(made.dxf, dxf);
+  const text = readFileSync(dxf, "utf8");
+  assert.match(text, /^0\r?\nSECTION/);
+  const { default: drawing } = await import(pathToFileURL(file).href);
+  assert.equal(text, toDXF(drawing));
+});
+
+test("render --check gives tsc's error for an option name the types lack, and exits 2", () =>
+  inScratch((dir) => {
+    writeFileSync(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { module: "nodenext", strict: true, noEmit: true, types: [] },
+        include: ["*.ts"],
+      }),
+    );
+
+    writeFileSync(
+      join(dir, "plan.ts"),
+      'import { createDrawing } from "tsdraft";\nconst d = createDrawing();\nd.line([0, 0], [10, 0], { colour: 3 });\nexport default d.build();\n',
+    );
+
+    const run = renderRun("plan.ts", ["--width", "200", "--brief", "--check"], dir);
+    assert.equal(run.status, 2);
+    // SAFETY: with --brief the command prints a Brief.
+    const made = JSON.parse(run.stdout) as Brief;
+    assert.equal(made.ok, true);
+    assert.ok(made.typescript && "diagnostics" in made.typescript);
+    assert.equal(made.typescript.ok, false);
+    assert.match(made.typescript.diagnostics[0]?.at ?? "", /^plan\.ts:3:\d+$/);
+    assert.match(made.typescript.diagnostics[0]?.message ?? "", /colour/);
+  }));
+
+test("render --dxf writes no DXF for a build with an error, and removes an earlier one", () => {
+  const out = tempDir();
+  const plan = join(tempDir(), "plan.ts");
+  const dxf = join(out, "plan.dxf");
+
+  const drawing = {
+    format: 0,
+    units: "ft",
+    dxf: "R2018",
+    layers: [{ name: "0", color: 7 }],
+    entities: [{ kind: "line", layer: "NONE", from: [0, 0], to: [10, 4] }],
+  };
+
+  writeFileSync(plan, `export default ${JSON.stringify(drawing)};\n`);
+  writeFileSync(dxf, "stale");
+  const { state, status } = render(plan, "--out", out, "--width", "200", "--dxf", dxf);
+  assert.equal(status, 2);
+  assert.equal(state.outputs.dxf, null);
+  assert.equal(state.outputs.dxfError, "The build reported errors, so no DXF is written");
+  assert.equal(existsSync(dxf), false);
+});
+
+test("render --dxf never names the input or a file that is not a DXF, and leaves it as it was", () => {
+  const dir = tempDir();
+  const plan = join(dir, "plan.ts");
+  const source = join(dir, "site.dxf");
+
+  writeFileSync(
+    plan,
+    'export default { format: 0, units: "ft", dxf: "R2018", layers: [{ name: "0", color: 7 }], entities: [] };\n',
+  );
+  writeFileSync(source, "firm's file");
+
+  for (const [file, to, refused] of [
+    [plan, plan, /ends in \.dxf/],
+    [source, source, /A DXF or a DWG is not written again as DXF/],
+  ] as const) {
+    const run = renderRun(file, ["--dxf", to]);
+    assert.equal(run.status, 64);
+    assert.match(run.stderr, refused);
+  }
+
+  assert.equal(readFileSync(source, "utf8"), "firm's file");
+});
+
+test("render --dxf leaves the path alone when the build fails, and refuses a link to the input", () => {
+  const dir = tempDir();
+  const plan = join(dir, "plan.ts");
+  const kept = join(dir, "kept.dxf");
+
+  writeFileSync(plan, 'throw new Error("mid-edit");\n');
+  writeFileSync(kept, "an earlier DXF");
+  const failed = renderRun(plan, ["--dxf", kept]);
+  assert.equal(failed.status, 1);
+  assert.equal(readFileSync(kept, "utf8"), "an earlier DXF");
+
+  symlinkSync(plan, join(dir, "alias.dxf"));
+
+  for (const to of [join(dir, "alias.dxf"), join(dir, "missing", "..", "alias.dxf")]) {
+    const linked = renderRun(plan, ["--dxf", to]);
+    assert.equal(linked.status, 64);
+    assert.match(linked.stderr, /cannot be written over the drawing file/);
+  }
+
+  const over = renderRun(plan, ["--over", kept, "--dxf", kept]);
+  assert.equal(over.status, 64);
+  assert.match(over.stderr, /cannot be written over the file of --over/);
+  assert.equal(readFileSync(kept, "utf8"), "an earlier DXF");
+});
+
+test("a render cancelled while a PNG is drawn plots nothing more, and leaves the --dxf path and the out folder whole", async () => {
+  const out = tempDir();
+  const kept = tempDir();
+  const dxf = join(kept, "plan.dxf");
+  writeFileSync(dxf, "an earlier DXF");
+  const cancel = new AbortController();
+  let drawing = false;
+
+  // The cancel lands once the build has answered and the first PNG has gone to the renderer,
+  // which nothing before that awaits.
+  class CancelAfterBuild extends Builder {
+    override async build(...args: Parameters<Builder["build"]>) {
+      const outcome = await super.build(...args);
+
+      setImmediate(() => {
+        drawing = existsSync(join(out, "site-plan.svg")) && !existsSync(join(out, "site-plan.png"));
+        cancel.abort();
+      });
+
+      return outcome;
+    }
+  }
+
+  const { state } = await renderFile(realpathSync(join(root, "../examples/site-plan.ts")), {
+    builder: new CancelAfterBuild({ timeout: 30_000, warm: false, dxf: true }),
+    closeBuilder: true,
+    width: 200,
+    pdf: true,
+    out,
+    dxf,
+    signal: cancel.signal,
+  });
+
+  assert.equal(drawing, true);
+  assert.equal(state.outputs.dxf, null);
+  assert.equal(state.outputs.dxfError, "The render was cancelled, so no DXF is written");
+  assert.deepEqual(readdirSync(kept), ["plan.dxf"]);
+  assert.equal(readFileSync(dxf, "utf8"), "an earlier DXF");
+
+  for (const entry of readdirSync(out)) {
+    assert.match(entry, /^site-plan(\.[\w.-]+)?\.(svg|png)$/);
+
+    if (entry.endsWith(".png")) {
+      const png = readFileSync(join(out, entry));
+      assert.equal(png.subarray(0, 4).toString("latin1"), "\x89PNG", entry);
+      assert.equal(png.subarray(-8, -4).toString("latin1"), "IEND", entry);
+    }
+  }
+
+  // Only the PNG in flight is drawn: each picture after it says the cancel left it out.
+  const pictures = [state.outputs, ...state.outputs.layouts];
+  assert.equal(readdirSync(out).filter((entry) => entry.endsWith(".png")).length, 1);
+  assert.ok(pictures.length > 1);
+  assert.equal(pictures.filter((p) => p.pngError === PNG_CANCELLED).length, pictures.length - 1);
+
+  // Nor is any sheet plotted, nor the set.
+  for (const made of pictures) {
+    assert.equal(made.pdfError, "The render was cancelled, so it is not plotted");
+  }
+});
+
+test("render --check without a tsconfig.json says why and keeps the build's exit code", () =>
+  inScratch((dir) => {
+    // A project of its own, so that tsc looks for a tsconfig.json no higher than this folder.
+    writeFileSync(join(dir, "package.json"), '{ "type": "module" }\n');
+    writeFileSync(
+      join(dir, "plan.ts"),
+      'export default { format: 0, units: "ft", dxf: "R2018", layers: [{ name: "0", color: 7 }], entities: [] };\n',
+    );
+    const run = renderRun("plan.ts", ["--width", "200", "--brief", "--check"], dir);
+    assert.equal(run.status, 0);
+    // SAFETY: with --brief the command prints a Brief.
+    const made = JSON.parse(run.stdout) as Brief;
+    assert.ok(made.typescript && "error" in made.typescript);
+    assert.match(made.typescript.error, /No tsconfig\.json/);
+  }));
+
+test(
+  "render --check whose tsc ends on a signal says so, and keeps the build's exit code",
+  {
+    skip:
+      process.platform === "win32"
+        ? "Windows ends a killed process with a code, not a signal"
+        : false,
+  },
+  () =>
+    inScratch((dir) => {
+      writeFileSync(join(dir, "tsconfig.json"), '{ "include": ["*.ts"] }\n');
+      // The project's own TypeScript, as the check finds it, with a tsc that kills itself.
+      const typescript = join(dir, "node_modules", "typescript");
+      mkdirSync(join(typescript, "bin"), { recursive: true });
+      writeFileSync(
+        join(typescript, "package.json"),
+        '{ "name": "typescript", "version": "0.0.0", "bin": { "tsc": "bin/tsc" } }\n',
+      );
+      writeFileSync(
+        join(dir, "plan.ts"),
+        'export default { format: 0, units: "ft", dxf: "R2018", layers: [{ name: "0", color: 7 }], entities: [] };\n',
+      );
+
+      for (const tsc of [
+        'process.kill(process.pid, "SIGKILL");\n',
+        // A launcher whose compiler, a process it started, holds the pipes after it has gone.
+        'require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 90000)"], { stdio: "inherit" });\nprocess.kill(process.pid, "SIGKILL");\n',
+      ]) {
+        writeFileSync(join(typescript, "bin", "tsc"), tsc);
+
+        // Well inside the check's own 60 s deadline, so a run that waited for it fails here.
+        const run = spawnSync(
+          process.execPath,
+          [join(root, "src/cli.ts"), "render", "plan.ts", "--width", "200", "--brief", "--check"],
+          { cwd: dir, encoding: "utf8", timeout: 30_000 },
+        );
+
+        assert.equal(run.status, 0, run.stderr);
+        // SAFETY: with --brief the command prints a Brief.
+        const made = JSON.parse(run.stdout) as Brief;
+        assert.deepEqual(made.typescript, { ok: false, error: "tsc was ended by a signal" });
+      }
+    }),
+);
+
 test("render --drawing-json writes no JSON for a drawing that names a file by an absolute path", () => {
   const out = tempDir();
   const plan = join(tempDir(), "plan.ts");
@@ -1819,8 +2405,10 @@ test("render --view draws one rectangle of model space or of a layout, and nothi
     pngError: null,
     pngFonts: [{ font: "txt.shx", face: "JetBrains Mono" }],
   });
-  // The picture is the rectangle itself, with no margin around it.
-  assert.match(readFileSync(view!.svg, "utf8"), /^<svg [^>]*viewBox="8 -7 10.5 1.5">/);
+  // The picture is the rectangle itself, with no margin around it, written from its corner: the
+  // note at 1,6 is at -7,0.5.
+  assert.match(readFileSync(view!.svg, "utf8"), /^<svg [^>]*viewBox="0 -1.5 10.5 1.5">/);
+  assert.match(readFileSync(view!.svg, "utf8"), /<text transform="translate\(-7 0.5\) /);
   const png = readFileSync(view!.png!);
   assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [700, 100]);
   assert.ok(!existsSync(join(out, "crowded.svg")) && !existsSync(join(out, "crowded.png")));
@@ -1851,6 +2439,8 @@ test("render --view draws one rectangle of model space or of a layout, and nothi
   ]) {
     const run = spawnSync(process.execPath, [join(root, "src/cli.ts"), ...args], {
       encoding: "utf8",
+      timeout: 20_000,
+      killSignal: "SIGKILL",
     });
 
     assert.deepEqual([run.status, run.stdout], [64, ""], args.join(" "));
@@ -1882,7 +2472,8 @@ test("in the default folder a view replaces the whole pictures, and they replace
     assert.deepEqual([...there(names), ...there(views)], [true, true, true, true, false, false]);
   }));
 
-const prlimit = spawnSync("prlimit", ["--version"]).status === 0;
+const prlimit =
+  spawnSync("prlimit", ["--version"], { timeout: 5_000, killSignal: "SIGKILL" }).status === 0;
 
 // A core limit of one byte keeps the kernel from writing a dump of the renderer's process.
 test(
@@ -1920,7 +2511,7 @@ export default d.build();
     const run = spawnSync(
       "prlimit",
       ["--core=1:1", "--", process.execPath, join(root, "src/cli.ts"), "render", file],
-      { encoding: "utf8", timeout: 60_000 },
+      { encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" },
     );
 
     const state = stateOf(run.stdout);
@@ -2071,8 +2662,11 @@ test("render reads each image's file beside its drawing, an xref's beside the xr
 test("render reads no file a drawing names that is a pipe", { timeout: 60_000 }, (t) => {
   const dir = realpathSync(tempDir());
 
-  if (spawnSync("mkfifo", [join(dir, "held.pdf")]).status !== 0) return t.skip("no mkfifo");
-  spawnSync("mkfifo", [join(dir, "held.png")]);
+  const fifo = (name: string) =>
+    spawnSync("mkfifo", [join(dir, name)], { timeout: 5_000, killSignal: "SIGKILL" });
+
+  if (fifo("held.pdf").status !== 0) return t.skip("no mkfifo");
+  fifo("held.png");
 
   const underlay = { kind: "underlay", layer: "0", path: "held.pdf", at: [0, 0], pageSize: [1, 1] };
 
@@ -2166,3 +2760,412 @@ test("render draws a DXF as the file holds it: model space and each layout as it
     JSON.stringify(state.diagnostics),
   );
 });
+
+test("render fails when stdout cannot take its JSON, and ends quietly when its reader has gone", async (t) => {
+  if (!existsSync("/dev/full")) return t.skip("no /dev/full");
+
+  const args = [
+    join(root, "src/cli.ts"),
+    "render",
+    join(root, "examples/lot.ts"),
+    "--out",
+    tempDir(),
+  ];
+
+  const full = openSync("/dev/full", "w");
+
+  try {
+    const run = spawnSync(process.execPath, args, {
+      encoding: "utf8",
+      stdio: ["ignore", full, "pipe"],
+      timeout: 30_000,
+      killSignal: "SIGKILL",
+    });
+
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /^tsdraft: stdout could not be written: ENOSPC/);
+  } finally {
+    closeSync(full);
+  }
+
+  // A reader that closes the pipe after one chunk, as `head` does.
+  const child = spawn(process.execPath, args, {
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 30_000,
+    killSignal: "SIGKILL",
+  });
+
+  let stderr = "";
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  child.stdout.once("data", () => child.stdout.destroy());
+  const [status] = await once(child, "close");
+
+  assert.deepEqual([status, stderr], [0, ""]);
+});
+
+test("render warns when model space reaches far from the origin, and not for a view", () => {
+  const dir = tempDir();
+
+  const drawing = (at: number) => ({
+    format: 0,
+    units: "ft",
+    dxf: "R2018",
+    layers: [{ name: "0", color: 7 }],
+    entities: [{ kind: "line", layer: "0", from: [at, 0], to: [at + 10, 4] }],
+  });
+
+  writeFileSync(join(dir, "far.ts"), `export default ${JSON.stringify(drawing(37_496_366))};\n`);
+  writeFileSync(join(dir, "near.ts"), `export default ${JSON.stringify(drawing(0))};\n`);
+  const far = render(join(dir, "far.ts"), "--out", dir);
+  assert.equal(far.status, 0);
+
+  assert.deepEqual(
+    far.state.diagnostics.map((d) => [d.rule, d.severity, d.bounds]),
+    [["picture-far-from-origin", "warning", { min: [37_496_366, 0], max: [37_496_376, 4] }]],
+  );
+
+  assert.equal(far.state.drawing!.counts.warnings, 1);
+  const view = render(join(dir, "far.ts"), "--out", dir, "--view", "37496366,0,37496376,4");
+  assert.deepEqual([view.status, view.state.diagnostics], [0, []]);
+  assert.deepEqual(render(join(dir, "near.ts"), "--out", dir).state.diagnostics, []);
+});
+
+test("the far-from-origin warning weighs the distance against the size of a pixel", () => {
+  const dir = tempDir();
+
+  const drawing = (...lines: [number, number, number, number][]) => ({
+    format: 0,
+    units: "ft",
+    dxf: "R2018",
+    layers: [{ name: "0", color: 7 }],
+    entities: lines.map(([x0, y0, x1, y1]) => ({
+      kind: "line",
+      layer: "0",
+      from: [x0, y0],
+      to: [x1, y1],
+    })),
+  });
+
+  const diagnostics = (name: string, data: ReturnType<typeof drawing>) => {
+    writeFileSync(join(dir, name), `export default ${JSON.stringify(data)};\n`);
+
+    return render(join(dir, name), "--out", dir).state.diagnostics;
+  };
+
+  // A 40 by 30 foot plan with one stray line far off: a pixel is 975 feet, single precision
+  // steps there by 0.125, and nothing draws out of place.
+  assert.deepEqual(
+    diagnostics("stray.ts", drawing([0, 0, 40, 30], [1_500_000, 0, 1_500_001, 0])),
+    [],
+  );
+
+  // Just under 2 to the 32nd single precision steps by 256, half of what it steps by from there
+  // on: a pixel is 715, and nothing draws out of place.
+  assert.deepEqual(
+    diagnostics("under.ts", drawing([4_293_867_295.999999, 0, 4_294_967_295.999999, 100])),
+    [],
+  );
+
+  // A 600 by 450 foot site on state plane coordinates: a pixel is 0.39 feet, the step 0.125.
+  assert.deepEqual(diagnostics("site.ts", drawing([500_000, 1_300_000, 500_600, 1_300_450])), []);
+
+  // Ten feet at 900,000: a pixel is 0.0065 feet, and single precision steps by 0.0625.
+  const [warning] = diagnostics("small.ts", drawing([900_000, 0, 900_010, 4]));
+  assert.equal(warning?.rule, "picture-far-from-origin");
+  assert.match(
+    warning!.message,
+    /whose step there is 0.0625, more than half a pixel: its PNG is 1600 pixels across, each 0.0065,/,
+  );
+  assert.match(warning!.message, /Look at a closer view of the part you need/);
+  assert.doesNotMatch(warning!.message, /--view/);
+
+  // 100 by 400 feet at 900,000: the PNG fits its 116 feet across, with the margin, to 1600
+  // pixels of 0.0725 feet, and the step of 0.0625 is most of one. Its larger side is no guide.
+  const [tall] = diagnostics("tall.ts", drawing([900_000, 900_000, 900_100, 900_400]));
+  assert.equal(tall?.rule, "picture-far-from-origin");
+  assert.match(tall!.message, /step there is 0.0625, .* each 0.072,/);
+});
+
+test("a view gets the far-from-origin warning from a copy of tsdraft that writes it where the drawing is", () => {
+  // A copy from before views were written from their corner, whose `toSVG` runs `probe` first.
+  const older = (probe: string) => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "package.json"), '{ "type": "module" }\n');
+    const library = join(dir, "node_modules/tsdraft");
+    mkdirSync(library, { recursive: true });
+
+    writeFileSync(
+      join(library, "package.json"),
+      '{ "name": "tsdraft", "type": "module", "exports": "./index.js" }\n',
+    );
+
+    writeFileSync(
+      join(library, "index.js"),
+      `export const drawing = { format: 0, units: "ft", dxf: "R2018", layers: [], entities: [] };
+export const createDrawing = () => {};
+export const toDXF = () => "";
+export const lint = () => [];
+export const inspectText = () => [];
+export const toSVG = (d, o) => {
+  ${probe}
+  const [x0, y0, x1, y1] = o?.view ?? [0, 0, 1, 1];
+  return \`<svg xmlns="http://www.w3.org/2000/svg" viewBox="\${x0} \${-y1} \${x1 - x0} \${y1 - y0}"></svg>\`;
+};\n`,
+    );
+
+    writeFileSync(
+      join(dir, "plan.ts"),
+      `import { drawing } from "tsdraft";\nexport default drawing;\n`,
+    );
+
+    return render(join(dir, "plan.ts"), "--view", "37496366,0,37496376,4");
+  };
+
+  const { state, status } = older("");
+  assert.equal(status, 0);
+
+  assert.deepEqual(
+    state.diagnostics.map((d) => [d.rule, d.bounds]),
+    [["picture-far-from-origin", { min: [37_496_366, 0], max: [37_496_376, 4] }]],
+  );
+
+  assert.match(state.diagnostics[0]!.message, /^The copy of tsdraft this drawing imports/);
+  assert.match(state.diagnostics[0]!.message, /Update it/);
+
+  // A copy that throws on the drawing the command tells it by builds as it would without the
+  // check, with no warning.
+  const thrown = older(`if (o?.view?.[0] === 1) throw new Error("not this one");`);
+  assert.deepEqual([thrown.status, thrown.state.diagnostics], [0, []]);
+  assert.ok(thrown.state.outputs.view !== null);
+});
+
+test("only a failed write to stdout changes the exit code", (t) => {
+  if (!existsSync("/dev/full")) return t.skip("no /dev/full");
+  const full = openSync("/dev/full", "w");
+
+  const run = (args: string[], stdio: ("pipe" | number)[]) =>
+    spawnSync(process.execPath, [join(root, "src/cli.ts"), ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", ...stdio],
+      timeout: 20_000,
+      killSignal: "SIGKILL",
+    });
+
+  try {
+    // Nothing written to the full stream.
+    const help = run(["--help"], ["pipe", full]);
+    assert.equal(help.status, 0);
+    assert.match(help.stdout, /^Usage:/);
+    const misuse = run(["draw"], [full, "pipe"]);
+    assert.equal(misuse.status, 64);
+    assert.match(misuse.stderr, /^Give a command/);
+
+    // The help, which goes to stdout, cannot be written.
+    const lost = run(["--help"], [full, "pipe"]);
+    assert.equal(lost.status, 1);
+    assert.match(lost.stderr, /^tsdraft: stdout could not be written: ENOSPC/);
+
+    // A misuse whose help cannot be written to stderr is still a misuse.
+    assert.equal(run(["draw"], ["pipe", full]).status, 64);
+    assert.equal(
+      run(["dev", join(root, "../examples/site-plan.ts"), "--port", "0"], ["pipe", full]).status,
+      64,
+    );
+  } finally {
+    closeSync(full);
+  }
+});
+
+test("dev ends quietly when its reader has gone, fails when stdout cannot be written, and outlives stderr", async (t) => {
+  if (!existsSync("/dev/full")) return t.skip("no /dev/full");
+  const args = [join(root, "src/cli.ts"), "dev", join(root, "examples/lot.ts")];
+
+  const dev = (
+    stdio: ("pipe" | number)[],
+    first: (child: ChildProcess) => void,
+    pre: string[] = [],
+  ) => {
+    const child = spawn(process.execPath, [...pre, ...args], {
+      stdio: ["ignore", ...stdio],
+      timeout: 60_000,
+      killSignal: "SIGKILL",
+    });
+
+    let stderr = "";
+    child.stderr?.on("data", (chunk) => (stderr += chunk));
+    first(child);
+
+    return once(child, "close").then(([status]) => ({ status, stderr }));
+  };
+
+  // A reader that closes the pipe after the first line, as `head -1` does.
+  const gone = await dev(["pipe", "pipe"], (c) =>
+    c.stdout!.once("data", () => c.stdout!.destroy()),
+  );
+
+  assert.deepEqual(gone, { status: 0, stderr: "" });
+
+  // A pipe closed before dev writes, without the renderer: its warning on stderr is not written.
+  const closed = await dev(["pipe", "pipe"], (c) => c.stdout!.destroy(), [
+    "--require",
+    join(root, "test/fixtures/without-renderer.cjs"),
+  ]);
+
+  assert.deepEqual(closed, { status: 0, stderr: "" });
+
+  const full = openSync("/dev/full", "w");
+
+  try {
+    const lost = await dev([full, "pipe"], () => {});
+    assert.equal(lost.status, 1);
+    assert.match(lost.stderr, /^tsdraft: stdout could not be written: ENOSPC/);
+
+    // Without the optional PNG renderer, dev warns on stderr as it starts, and serves on.
+    let lines = "";
+
+    const warned = await dev(
+      ["pipe", full],
+      (c) =>
+        c.stdout!.on("data", (b: Buffer) => {
+          lines += b.toString();
+
+          if (/^build 1 /m.test(lines)) c.kill();
+        }),
+      ["--require", join(root, "test/fixtures/without-renderer.cjs")],
+    );
+
+    assert.match(lines, /^build 1 +ok/m);
+    assert.equal(warned.status, 0);
+  } finally {
+    closeSync(full);
+  }
+});
+
+test("render keeps its JSON when a warning finds stderr's reader gone", async () => {
+  const dir = tempDir();
+
+  const child = spawn(
+    process.execPath,
+    [
+      // Without the optional PNG renderer, the command warns on stderr before it plots.
+      "--require",
+      join(root, "test/fixtures/without-renderer.cjs"),
+      join(root, "src/cli.ts"),
+      "render",
+      join(root, "../examples/site-plan.ts"),
+      "--out",
+      dir,
+      "--pdf",
+    ],
+    { stdio: ["ignore", "pipe", "pipe"], timeout: 60_000, killSignal: "SIGKILL" },
+  );
+
+  child.stderr.destroy();
+  let stdout = "";
+  child.stdout.on("data", (chunk) => (stdout += chunk));
+  const [status] = await once(child, "close");
+  assert.equal(status, 0);
+  const state = stateOf(stdout);
+  assert.match(state.outputs.pngError!, /^No PNG: the renderer @resvg\/resvg-js/);
+  assert.ok(state.outputs.pdf !== null);
+});
+
+test("render holds a drawing's text to a file it is drawn over, under --ratio, with lines of --leader-layers as leaders", () => {
+  const dir = realpathSync(tempDir());
+  const library = JSON.stringify(pathToFileURL(join(root, "../src/index.ts")).href);
+  // A survey: a spot elevation, and a contour through the note.
+  const survey = createDrawing({ units: "ft" });
+  survey.layer("V-TOPO", {}, () => survey.text([0, 0], "15.43", { height: 3.75 }));
+  survey.layer("TOPO-1FT", {}, () => survey.line([0, 1], [200, 1]));
+  writeFileSync(join(dir, "survey.dxf"), toDXF(survey.build()));
+  // A note 1 ft past the spot elevation's end, and a leader to another note 1 ft past it.
+  writeFileSync(
+    join(dir, "plan.ts"),
+    `import { createDrawing, measureText } from ${library};
+const d = createDrawing({ units: "ft" });
+const end = measureText({ value: "15.43", height: 3.75, at: [0, 0] }).corners[1][0];
+d.text([end + 1, 0], "MH-1", { height: 3.75 });
+d.text([100, 30], "MH-2", { height: 3.75 });
+// Up 1 ft past MH-1's end, then across to MH-2.
+const past = measureText({ value: "MH-1", height: 3.75, at: [end + 1, 0] }).corners[1][0] + 1;
+d.layer("LEAD", {}, () => d.line([past, -10], [past, 31]).line([past, 31], [99.5, 31]));
+export default d.build();\n`,
+  );
+
+  const flags = ["--ratio", "480", "--over", "survey.dxf", "--over-skip", "TOPO-1FT"];
+  const run = renderRun(join(dir, "plan.ts"), [...flags, "--leader-layers", "LEAD"], dir);
+  const { diagnostics } = stateOf(run.stdout);
+
+  assert.equal(run.status, 0);
+  assert.deepEqual(
+    diagnostics.map((d) => [d.rule, d.entity, d.other?.entity, isString(d.overHandle)]),
+    [
+      ["text-overlaps-text", 0, undefined, true],
+      ["text-crossed-by-leader", 0, 2, false],
+    ],
+  );
+
+  // Without them the drawing alone warns of nothing.
+  assert.deepEqual(stateOf(renderRun(join(dir, "plan.ts"), [], dir).stdout).diagnostics, []);
+
+  // A file that cannot be read says so, and changes no exit code.
+  const missing = renderRun(join(dir, "plan.ts"), ["--over", "gone.dxf"], dir);
+  assert.equal(missing.status, 0);
+  assert.match(stateOf(missing.stdout).diagnostics[0]!.message, /--over could not be read/);
+
+  for (const [args, said] of [
+    [["--over-skip", "TOPO"], "--over-skip goes with --over."],
+    [["--over", "survey.dwg"], "--over takes a DXF"],
+    [["--ratio", "0"], "--ratio must be a number from 0.01"],
+  ] as const) {
+    const misuse = renderRun(join(dir, "plan.ts"), args, dir);
+    assert.equal(misuse.status, 64);
+    assert.match(misuse.stderr, new RegExp(said.replace(/[.]/g, "\\.")));
+  }
+});
+
+test("--over and --leader-layers that the drawing's copy of tsdraft does not read are warned of", () => {
+  const dir = realpathSync(tempDir());
+  writeFileSync(join(dir, "package.json"), '{ "type": "module" }\n');
+  writeFileSync(join(dir, "survey.dxf"), toDXF(createDrawing({ units: "ft" }).build()));
+  const library = join(dir, "node_modules/tsdraft");
+  mkdirSync(library, { recursive: true });
+  writeFileSync(
+    join(library, "package.json"),
+    '{ "name": "tsdraft", "type": "module", "exports": "./index.js" }\n',
+  );
+
+  /** A stand-in for tsdraft from before both, with an `inspectText` or none. */
+  const stub = (inspectText: string) =>
+    writeFileSync(
+      join(library, "index.js"),
+      `export const drawing = { format: 0, units: "ft", dxf: "R2018", layers: [], entities: [] };
+export const createDrawing = () => {};
+export const toDXF = () => "";
+export const lint = () => [];
+export const toSVG = () => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>';
+${inspectText}`,
+    );
+
+  writeFileSync(
+    join(dir, "plan.ts"),
+    'import { drawing } from "tsdraft";\nexport default drawing;\n',
+  );
+  const flags = ["--ratio", "480", "--over", "survey.dxf", "--leader-layers", "LEAD"];
+
+  for (const inspectText of ["export const inspectText = () => [];\n", ""]) {
+    stub(inspectText);
+    const run = renderRun(join(dir, "plan.ts"), flags, dir);
+    assert.equal(run.status, 0);
+
+    assert.deepEqual(
+      stateOf(run.stdout).diagnostics.map((d) => [d.rule, d.message]),
+      ["--over", "--leader-layers"].map((flag) => [
+        "text-check-capped",
+        `The copy of tsdraft this drawing imports reads no ${flag}, so the text was not held to it. Update it`,
+      ]),
+    );
+  }
+});
+
+const isString = (value: unknown): value is string => typeof value === "string";

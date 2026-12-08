@@ -8,6 +8,7 @@ import {
   type PicturePiece,
   type PictureRun,
 } from "../picture-marks.ts";
+import { handleKey, handleKeys } from "./model.ts";
 
 /** A picture in fragments, as `readPicture` gives one. */
 export interface PictureInPieces {
@@ -40,6 +41,14 @@ export interface PictureChange {
 /** A run's place in its picture: its space, and its viewport for model space through one. */
 export const runKey = (run: PictureRun): string => `${run.space}:${run.viewport ?? "-"}`;
 
+/** A fragment's handle in any spelling, or its place where it has no handle. */
+const fragmentKey = (fragment: PictureFragment): string =>
+  handleKey(fragment.handle) ?? `#${fragment.index}`;
+
+/** An xref's run in a space, by the xref's name and the insert that places it. */
+export const xrefRunKey = (key: string, xref: string, fragment: PictureFragment): string =>
+  `${key}|${xref}|${fragmentKey(fragment)}`;
+
 /**
  * The runs of a picture by space and viewport, and of each xref in them by its name and the
  * handle of the insert that places it, since one space may place an xref more than once.
@@ -55,9 +64,12 @@ export function runsOf(pieces: readonly PicturePiece[]): Map<string, PictureRun>
 
     for (const fragment of piece.fragments) {
       const inner = fragment.run;
-      const at = `${key}|${inner?.xref}|${fragment.handle ?? `#${fragment.index}`}`;
 
-      if (inner?.xref !== undefined && !runs.has(at)) runs.set(at, inner);
+      if (inner?.xref !== undefined) {
+        const at = xrefRunKey(key, inner.xref, fragment);
+
+        if (!runs.has(at)) runs.set(at, inner);
+      }
     }
   }
 
@@ -75,26 +87,28 @@ function edited(
   const again = new Map<string, PictureFragment>();
 
   for (const fragment of drawn?.fragments ?? []) {
-    if (fragment.handle !== undefined) again.set(fragment.handle, fragment);
+    const key = handleKey(fragment.handle);
+
+    if (key !== undefined && !again.has(key)) again.set(key, fragment);
   }
 
   const fragments: PictureFragment[] = [];
 
   for (const fragment of run.fragments) {
-    const handle = fragment.handle;
+    const key = handleKey(fragment.handle);
 
-    if (handle !== undefined && erased?.has(handle)) continue;
-    const redrawn = handle === undefined ? undefined : again.get(handle);
+    if (key !== undefined && erased?.has(key)) continue;
+    const redrawn = key === undefined ? undefined : again.get(key);
 
-    if (redrawn) again.delete(handle!);
-    else if (handle !== undefined && changed?.has(handle)) continue;
+    if (redrawn) again.delete(key!);
+    else if (key !== undefined && changed?.has(key)) continue;
     fragments.push(redrawn ?? fragment);
   }
 
   for (const fragment of drawn?.fragments ?? []) {
-    if (fragment.handle === undefined || again.get(fragment.handle) === fragment) {
-      fragments.push(fragment);
-    }
+    const key = handleKey(fragment.handle);
+
+    if (key === undefined || again.get(key) === fragment) fragments.push(fragment);
   }
 
   return { ...run, fragments };
@@ -113,12 +127,14 @@ export function editedPicture(kept: PictureInPieces, change: PictureChange): str
   const drawnRuns = change.drawn ? runsOf(change.drawn.pieces) : new Map<string, PictureRun>();
   const defs = change.drawn ? { ...kept.defs, ...change.drawn.defs } : kept.defs;
   const { xref, erased, changed } = change;
+  const erasedKeys = erased === undefined ? undefined : handleKeys(erased);
+  const changedKeys = changed === undefined ? undefined : handleKeys(changed);
 
   const pieces = kept.pieces.map((piece): PicturePiece => {
     if (isString(piece) || piece.kind !== "fragments") return piece;
     const key = runKey(piece);
 
-    if (xref === undefined) return edited(piece, erased, changed, drawnRuns.get(key));
+    if (xref === undefined) return edited(piece, erasedKeys, changedKeys, drawnRuns.get(key));
     let touched = false;
 
     const fragments = piece.fragments.map((fragment) => {
@@ -129,9 +145,9 @@ export function editedPicture(kept: PictureInPieces, change: PictureChange): str
         ...fragment,
         run: edited(
           fragment.run,
-          erased,
-          changed,
-          drawnRuns.get(`${key}|${xref}|${fragment.handle ?? `#${fragment.index}`}`),
+          erasedKeys,
+          changedKeys,
+          drawnRuns.get(xrefRunKey(key, xref, fragment)),
         ),
       };
     });

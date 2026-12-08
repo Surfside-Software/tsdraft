@@ -16,13 +16,20 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createDrawing, toDXF } from "tsdraft";
 import { readDrawingFile, readDrawingFiles } from "../src/read.ts";
-import { findReaders, OWN_FOLDER, readerFor, ReaderRefusal } from "../src/readers.ts";
+import {
+  editorFor,
+  findReaders,
+  noReader,
+  OWN_FOLDER,
+  readerFor,
+  ReaderRefusal,
+} from "../src/readers.ts";
 
 const fixtures = fileURLToPath(new URL("fixtures/read/", import.meta.url));
 const readerA = join(fixtures, "reader-a");
@@ -86,6 +93,10 @@ test("the readers are the dependencies of the project whose tsdraft is the one r
   });
   assert.equal(readerFor(readers, ".pdf"), null);
   assert.equal(readerFor(readers, ".dxf"), null);
+  assert.equal(
+    noReader(reader(readerA), ".pdf", "reads"),
+    "--reader reader-a: it reads no .pdf files",
+  );
 });
 
 test("two readers of one extension are refused, and --reader picks one", () => {
@@ -123,7 +134,8 @@ test("a folder that lists tsdraft and resolves another copy stops the walk", () 
   mkdirSync(copy);
   writeFileSync(join(copy, "package.json"), JSON.stringify({ name: "tsdraft" }));
   const inner = project(join(outer, "inner"), { "reader-a": readerA }, copy);
-  assert.deepEqual(findReaders({ cwd: inner, inputs: [] }), { project: null, packages: [] });
+  const found = findReaders({ cwd: inner, inputs: [] });
+  assert.deepEqual([found.project, found.packages], [null, []]);
   // With no project, --reader takes a path and not a name.
   assert.throws(
     () => findReaders({ cwd: inner, inputs: [], reader: "reader-a" }),
@@ -141,7 +153,8 @@ test("a project inside an input path is not used", () => {
   mkdirSync(join(dir, "drawings"));
 
   for (const inputs of [[dir], [dirname(dir)], ["."]]) {
-    assert.deepEqual(findReaders({ cwd: dir, inputs }), { project: null, packages: [] });
+    const found = findReaders({ cwd: dir, inputs });
+    assert.deepEqual([found.project, found.packages], [null, []]);
   }
 
   assert.equal(findReaders({ cwd: dir, inputs: ["drawings"] }).project, dir);
@@ -149,7 +162,418 @@ test("a project inside an input path is not used", () => {
 
 test("a dependency that resolves inside an input path is not a reader", () => {
   const dir = project(tempDir(), { "reader-a": readerA });
-  assert.deepEqual(findReaders({ cwd: dir, inputs: [readerA] }), { project: dir, packages: [] });
+  const found = findReaders({ cwd: dir, inputs: [readerA] });
+  assert.deepEqual([found.project, found.packages], [dir, []]);
+});
+
+/** A tsdraft of `version` in `dir`, which the command does not run: a package.json alone. */
+function otherCopy(dir: string, version: string): string {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "tsdraft", version }));
+
+  return dir;
+}
+
+test("a folder whose tsdraft is another copy finds readers where the running tsdraft finds them", () => {
+  const ws = tempDir();
+  // The running tsdraft, a copy of the command's reader lookup, in a workspace's packages.
+  const own = join(ws, "packages/tsdraft");
+  mkdirSync(join(own, "cli/src"), { recursive: true });
+  writeFileSync(join(own, "package.json"), JSON.stringify({ name: "tsdraft", version: "9.0.0" }));
+
+  for (const name of ["readers.ts", "guards.ts"])
+    cpSync(fileURLToPath(new URL(`../src/${name}`, import.meta.url)), join(own, "cli/src", name));
+
+  // A job whose package.json lists the reader, with its tsdraft linked to another copy.
+  const job = join(ws, "job");
+  mkdirSync(join(job, "node_modules"), { recursive: true });
+  writeFileSync(
+    join(job, "package.json"),
+    JSON.stringify({ dependencies: { tsdraft: "*", "reader-a": "*", "reader-b": "*" } }),
+  );
+  symlinkSync(otherCopy(join(ws, "other"), "9.0.0"), join(job, "node_modules/tsdraft"), "dir");
+
+  const script = [
+    `import { findReaders, readerFor, noReader } from ${JSON.stringify(join(own, "cli/src/readers.ts"))};`,
+    `const readers = findReaders({ cwd: process.cwd(), inputs: process.argv.slice(1) });`,
+    `let dwg;`,
+    `try { dwg = readerFor(readers, ".dwg")?.name ?? noReader(readers, ".dwg", "reads"); } catch (e) { dwg = e.message; }`,
+    `console.log(JSON.stringify({ project: readers.project, dwg }));`,
+  ].join("\n");
+
+  const found = (...inputs: string[]) => {
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", script, ...inputs], {
+      cwd: job,
+      encoding: "utf8",
+    });
+
+    assert.equal(run.status, 0, run.stderr);
+
+    // SAFETY: the script prints this object, and the status above says it ran to the end.
+    return JSON.parse(run.stdout) as { project: string | null; dwg: string };
+  };
+
+  // None beside it: the message names each place looked, and --reader.
+  const none = found();
+  assert.equal(none.project, null);
+  assert.match(none.dwg, /^No installed package reads \.dwg files\. Looked at no project: /);
+  assert.ok(none.dwg.includes(`${realpathSync(job)} lists tsdraft and resolves another copy`));
+  assert.ok(none.dwg.includes(`beside this tsdraft, ${realpathSync(own)}, for reader-a, reader-b`));
+  assert.match(none.dwg, /Name the package with --reader <folder>$/);
+  const nothing = /^No installed package reads \.dwg files\./;
+
+  /** reader-a in `folder`, with its tsdraft linked to `tsdraft`. */
+  const readerIn = (folder: string, tsdraft: string) => {
+    cpSync(readerA, folder, { recursive: true });
+    mkdirSync(join(folder, "node_modules"));
+    symlinkSync(tsdraft, join(folder, "node_modules/tsdraft"), "dir");
+  };
+
+  // A package of the workspace beside it, in a folder of its name, whose tsdraft is the running one.
+  const sibling = join(ws, "packages/reader-a");
+  readerIn(sibling, own);
+  assert.equal(found().dwg, "reader-a");
+  // Not one inside a path the command was given to read.
+  assert.match(found(join(ws, "packages/reader-a")).dwg, nothing);
+  // Not one whose tsdraft is another copy.
+  rmSync(sibling, { recursive: true });
+  readerIn(sibling, join(ws, "other"));
+  assert.match(found().dwg, nothing);
+  // Nor a link out of the folder, though it leads to such a package.
+  rmSync(sibling, { recursive: true });
+  readerIn(join(ws, "elsewhere/reader-a"), own);
+  symlinkSync(join(ws, "elsewhere/reader-a"), sibling, "dir");
+  assert.match(found().dwg, nothing);
+
+  // One Node finds from the running tsdraft's folder, through its link.
+  rmSync(sibling);
+  mkdirSync(join(ws, "node_modules"));
+  symlinkSync(readerB, join(ws, "node_modules/reader-b"), "dir");
+  assert.equal(found().dwg, "reader-b");
+
+  // Two found there are named with their folders, and --reader takes a folder, with no project.
+  readerIn(sibling, own);
+  assert.equal(
+    found().dwg,
+    `2 packages read .dwg files: reader-a at ${realpathSync(sibling)}, reader-b at ${realpathSync(readerB)}. Pick one with --reader <folder>`,
+  );
+});
+
+test("the walk from the running tsdraft's own install passes over the paths given to read", () => {
+  // The running tsdraft in a workspace whose package.json lists it and reader-b.
+  const ws = tempDir();
+  const own = join(ws, "packages/tsdraft");
+  mkdirSync(join(own, "cli/src"), { recursive: true });
+  writeFileSync(join(own, "package.json"), JSON.stringify({ name: "tsdraft", version: "9.0.0" }));
+
+  for (const name of ["readers.ts", "guards.ts"])
+    cpSync(fileURLToPath(new URL(`../src/${name}`, import.meta.url)), join(own, "cli/src", name));
+
+  writeFileSync(
+    join(ws, "package.json"),
+    JSON.stringify({ dependencies: { tsdraft: "*", "reader-b": "*" } }),
+  );
+  mkdirSync(join(ws, "node_modules"));
+  symlinkSync(own, join(ws, "node_modules/tsdraft"), "dir");
+  symlinkSync(readerB, join(ws, "node_modules/reader-b"), "dir");
+  // Run from a folder of its own, with no package.json above it.
+  const cwd = tempDir();
+
+  const script = [
+    `import { findReaders, readerFor } from ${JSON.stringify(join(own, "cli/src/readers.ts"))};`,
+    `const readers = findReaders({ cwd: process.cwd(), inputs: process.argv.slice(1) });`,
+    `console.log(readerFor(readers, ".dwg")?.name ?? "none");`,
+  ].join("\n");
+
+  const found = (...inputs: string[]) =>
+    spawnSync(process.execPath, ["--input-type=module", "-e", script, ...inputs], {
+      cwd,
+      encoding: "utf8",
+    }).stdout.trim();
+
+  assert.equal(found(), "reader-b");
+  // A path given to read that holds the workspace, relative to the working folder.
+  assert.equal(found(relative(cwd, ws)), "none");
+});
+
+test("a found reader is used whatever tsdraft it would load: one that refers to itself, and one whose editor has its own", async () => {
+  // A package that names itself tsdraft and refers to itself, under a folder with another copy.
+  const up = tempDir();
+  otherCopy(join(up, "node_modules/tsdraft"), "0.0.1");
+  const self = join(up, "self");
+  cpSync(readerA, self, { recursive: true });
+  writeFileSync(join(self, "index.js"), "export const self = true;\n");
+  writeFileSync(
+    join(self, "package.json"),
+    JSON.stringify({
+      name: "tsdraft",
+      version: "0.0.2",
+      type: "module",
+      exports: { ".": "./index.js" },
+      tsdraft: { readers: { ".dwg": "./read.js" } },
+    }),
+  );
+  // It imports tsdraft as it reads, which is itself.
+  const own = await readDrawingFile(file("imports.dwg"), readerFor(reader(self), ".dwg"));
+  assert.ok("read" in own, JSON.stringify(own));
+
+  // An editor with a copy of tsdraft of another version beside it, which a read never loads.
+  const edits = join(tempDir(), "reader-e");
+  cpSync(readerA, edits, { recursive: true });
+  mkdirSync(join(edits, "edit"));
+  writeFileSync(join(edits, "edit/editor.js"), "export const editor = {};\n");
+  otherCopy(join(edits, "edit/node_modules/tsdraft"), "0.0.1");
+  writeFileSync(
+    join(edits, "package.json"),
+    JSON.stringify({
+      name: "reader-e",
+      version: "1.0.0",
+      type: "module",
+      tsdraft: { readers: { ".dwg": "./read.js" }, editors: { ".dwg": "./edit/editor.js" } },
+    }),
+  );
+  const found = reader(edits);
+  assert.equal(editorFor(found, ".dwg")?.name, "reader-e");
+  const read = await readDrawingFile(file("good.dwg"), readerFor(found, ".dwg"));
+  assert.ok("read" in read, JSON.stringify(read));
+});
+
+/** reader-a in a folder of `dir`, its module run after `first` when it loads. */
+function loadsAfter(dir: string, first: string): string {
+  const folder = join(dir, "reader-a");
+  cpSync(readerA, folder, { recursive: true });
+  writeFileSync(
+    join(folder, "read.js"),
+    `${first}\n${readFileSync(join(readerA, "read.js"), "utf8")}`,
+  );
+
+  return folder;
+}
+
+/** Why a read of a file by reader-a in `folder` was skipped. */
+const skippedBy = async (folder: string): Promise<string> => {
+  const result = await readDrawingFile(file("good.dwg"), readerFor(reader(folder), ".dwg"));
+
+  return "skipped" in result ? result.skipped : "read";
+};
+
+test(
+  "a reader denied a file it reads as it loads says which, and to link its tsdraft only for tsdraft's",
+  {
+    skip: process.allowedNodeEnvironmentFlags.has("--permission")
+      ? false
+      : "needs Node's permission model",
+  },
+  async () => {
+    // Its import of tsdraft finds a copy outside the two folders, further up.
+    const dir = tempDir();
+    otherCopy(join(dir, "node_modules/tsdraft"), "0.0.1");
+    assert.match(
+      await skippedBy(loadsAfter(dir, `import "tsdraft";`)),
+      /^the reader could not be loaded: it was denied reading .*node_modules\/tsdraft.*, which is outside its own folder and the running tsdraft's\. Link the reader's tsdraft directly to the running tsdraft's folder$/,
+    );
+
+    // A folder whose name only ends in node_modules: no advice.
+    const art = join(tempDir(), "not_node_modules/tsdraft/art.txt");
+    mkdirSync(dirname(art), { recursive: true });
+    writeFileSync(art, "art");
+    assert.equal(
+      await skippedBy(
+        loadsAfter(
+          tempDir(),
+          `import { readFileSync as read } from "node:fs"; read(${JSON.stringify(art)});`,
+        ),
+      ),
+      `the reader could not be loaded: it was denied reading ${art}, which is outside its own folder and the running tsdraft's`,
+    );
+
+    // A file of its own choosing outside them: no advice.
+    const outside = join(tempDir(), "outside.txt");
+    writeFileSync(outside, "outside");
+    assert.equal(
+      await skippedBy(
+        loadsAfter(
+          tempDir(),
+          `import { readFileSync as read } from "node:fs"; read(${JSON.stringify(outside)});`,
+        ),
+      ),
+      `the reader could not be loaded: it was denied reading ${outside}, which is outside its own folder and the running tsdraft's`,
+    );
+  },
+);
+
+test("a reader whose error cannot be inspected, or holds a denial past eight causes, keeps its own message", async () => {
+  const getter = (field: string) =>
+    `const e = new Error("odd"); Object.defineProperty(e, ${JSON.stringify(field)}, { get() { throw new Error("getter"); } }); throw e;`;
+
+  for (const field of ["cause", "code"])
+    assert.equal(
+      await skippedBy(loadsAfter(tempDir(), getter(field))),
+      "the reader could not be loaded: odd",
+    );
+
+  /** A denial of a file read with `causes` errors wrapped around it. */
+  const wrapped = (causes: number) =>
+    `let e = Object.assign(new Error("denied"), { code: "ERR_ACCESS_DENIED", permission: "FileSystemRead", resource: "/x" });` +
+    ` for (let i = 0; i < ${causes}; i++) e = new Error("wrap", { cause: e }); throw e;`;
+
+  assert.equal(
+    await skippedBy(loadsAfter(tempDir(), wrapped(8))),
+    "the reader could not be loaded: it was denied reading /x, which is outside its own folder and the running tsdraft's",
+  );
+  assert.equal(
+    await skippedBy(loadsAfter(tempDir(), wrapped(9))),
+    "the reader could not be loaded: wrap",
+  );
+});
+
+test(
+  "a reader that fails to load for any other reason keeps Node's message",
+  {
+    skip: process.allowedNodeEnvironmentFlags.has("--permission")
+      ? false
+      : "needs Node's permission model",
+  },
+  async () => {
+    const written = join(tempDir(), "written.txt");
+
+    const loads = [
+      [
+        `import { writeFileSync as write } from "node:fs"; write(${JSON.stringify(written)}, "");`,
+        /--allow-fs-write/,
+      ],
+      [
+        `import { spawn as start } from "node:child_process"; start("true");`,
+        /--allow-child-process/,
+      ],
+      [
+        `import { Worker as Thread } from "node:worker_threads"; new Thread("", { eval: true });`,
+        /--allow-worker/,
+      ],
+    ] as const;
+
+    for (const [first, flag] of loads) {
+      const skipped = await skippedBy(loadsAfter(tempDir(), first));
+      assert.match(
+        skipped,
+        /^the reader could not be loaded: Access to this API has been restricted/,
+      );
+      assert.match(skipped, flag);
+    }
+
+    // An error of its own with the code of a denial.
+    const own = `throw Object.assign(new Error("mine"), { code: "ERR_ACCESS_DENIED" });`;
+    assert.equal(
+      await skippedBy(loadsAfter(tempDir(), own)),
+      "the reader could not be loaded: mine",
+    );
+  },
+);
+
+test(
+  "a reader that cannot load gives its reason where its file is left out: an xref in render, the file in shows",
+  {
+    skip: process.allowedNodeEnvironmentFlags.has("--permission")
+      ? false
+      : "needs Node's permission model",
+  },
+  () => {
+    // The project's reader reaches the running tsdraft through a second link, outside its folder.
+    const links = tempDir();
+    mkdirSync(join(links, "node_modules"));
+    symlinkSync(OWN_FOLDER, join(links, "node_modules/tsdraft"), "dir");
+    const folder = loadsAfter(tempDir(), `import "tsdraft";`);
+    mkdirSync(join(folder, "node_modules"));
+    symlinkSync(join(links, "node_modules/tsdraft"), join(folder, "node_modules/tsdraft"), "dir");
+    const dir = project(tempDir(), { "reader-a": folder });
+    const d = createDrawing({ units: "ft" });
+    d.line([0, 0], [10, 0]);
+    d.xref("BASE", "base.dwg", { attach: true }).insert("BASE", [0, 0]);
+    writeFileSync(join(dir, "host.dxf"), toDXF(d.build()));
+    writeFileSync(join(dir, "base.dwg"), Buffer.alloc(100, 7));
+    const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, [cli, ...args], { cwd: dir, encoding: "utf8", timeout: 120_000 });
+
+    const rendered = run("render", "host.dxf", "--out", tempDir(), "--width", "200");
+    assert.equal(rendered.status, 0, rendered.stderr);
+
+    // SAFETY: render prints the JSON of a build, whose diagnostics have a rule and a message.
+    const { diagnostics } = JSON.parse(rendered.stdout) as {
+      diagnostics: { rule: string; message: string }[];
+    };
+
+    const denied = `the reader could not be loaded: it was denied reading `;
+    assert.ok(
+      diagnostics.some(
+        (d) =>
+          d.rule === "read-picture" &&
+          d.message.startsWith(
+            `The xref "BASE", ${join(dir, "base.dwg")}, is not drawn: ${denied}`,
+          ),
+      ),
+      JSON.stringify(diagnostics),
+    );
+    // The xref has its own warning, so the count of xrefs not given leaves it out.
+    assert.ok(
+      diagnostics.every((d) => !d.message.includes("an xref whose drawing is not given")),
+      JSON.stringify(diagnostics),
+    );
+
+    const shown = run("shows", "base.dwg");
+    assert.equal(shown.status, 1, shown.stderr);
+    // SAFETY: shows prints the file and why it was skipped.
+    assert.ok((JSON.parse(shown.stdout) as { skipped: string }).skipped.startsWith(denied));
+  },
+);
+
+test("the count of xrefs not given keeps one whose own warning a drawing of its name made moot", () => {
+  // BASE has no reader, an xref of OTHER supplies a drawing named BASE, and GONE is missing.
+  const dir = tempDir();
+  const host = createDrawing({ units: "ft" });
+  host.line([0, 0], [10, 0]);
+
+  for (const name of ["BASE", "GONE", "OTHER"])
+    host.xref(name, `${name.toLowerCase()}.dwg`, { attach: true }).insert(name, [0, 0]);
+
+  // The builder names only a DWG as an xref; the command also reads a DXF there.
+  writeFileSync(join(dir, "host.dxf"), toDXF(host.build()).replace("other.dwg", "other.dxf"));
+  writeFileSync(join(dir, "base.dwg"), Buffer.alloc(100, 7));
+  const other = createDrawing({ units: "ft" });
+  other.line([0, 0], [5, 5]);
+  other.xref("BASE", "nested.dwg", { attach: true }).insert("BASE", [0, 0]);
+  writeFileSync(join(dir, "other.dxf"), toDXF(other.build()).replace("nested.dwg", "base.dxf"));
+  const base = createDrawing({ units: "ft" });
+  base.line([0, 0], [1, 1]);
+  writeFileSync(join(dir, "base.dxf"), toDXF(base.build()));
+  const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+
+  const rendered = spawnSync(
+    process.execPath,
+    [cli, "render", "host.dxf", "--out", tempDir(), "--width", "200"],
+    { cwd: dir, encoding: "utf8", timeout: 120_000 },
+  );
+
+  assert.equal(rendered.status, 0, rendered.stderr);
+
+  // SAFETY: render prints the JSON of a build, whose diagnostics have a message.
+  const messages = (
+    JSON.parse(rendered.stdout) as { diagnostics: { message: string }[] }
+  ).diagnostics.map((d) => d.message);
+
+  assert.ok(
+    messages.some((m) =>
+      m.startsWith(
+        `The xref "BASE", ${join(dir, "base.dwg")}, is not drawn: No installed package reads .dwg files`,
+      ),
+    ),
+    JSON.stringify(messages),
+  );
+  assert.ok(
+    messages.some((m) => m.includes(`1 of "an xref whose drawing is not given"`)),
+    JSON.stringify(messages),
+  );
 });
 
 test("render never takes a reader from the folder of the drawing it was given", () => {
@@ -165,7 +589,7 @@ test("render never takes a reader from the folder of the drawing it was given", 
   );
 
   assert.equal(run.status, 1, run.stderr);
-  assert.match(JSON.parse(run.stdout).error.message, /no installed reader reads plan\.dwg/);
+  assert.match(JSON.parse(run.stdout).error.message, /^No installed package reads \.dwg files\./);
 });
 
 const sha256 = (bytes: number) => createHash("sha256").update(Buffer.alloc(bytes, 7)).digest("hex");
@@ -437,4 +861,23 @@ test("shows says when an xref given lies deeper than it follows", async () => {
   const { json } = await shows({ file: join(dir, "x0.dxf"), xrefs });
   // SAFETY: shows answers with an object, which has xrefsCapped when it stopped short.
   assert.equal((json as { xrefsCapped?: boolean }).xrefsCapped, true);
+});
+
+test("shows prints the whole of a long answer into a pipe", () => {
+  const dir = tempDir();
+  const d = createDrawing({ units: "ft" });
+
+  for (let i = 0; i < 1500; i++) d.text([i * 10, 0], `NOTE ${i}`, { height: 1 });
+  writeFileSync(join(dir, "long.dxf"), toDXF(d.build()));
+  const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+
+  const run = spawnSync(process.execPath, [cli, "shows", join(dir, "long.dxf")], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(run.stdout.length > 4 * 65_536, `${run.stdout.length} characters`);
+  // SAFETY: shows prints an object with the entities it found.
+  assert.equal((JSON.parse(run.stdout) as { entities: unknown[] }).entities.length, 1500);
 });

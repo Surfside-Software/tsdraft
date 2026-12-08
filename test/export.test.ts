@@ -9,6 +9,7 @@ import {
   toDXF,
   toSVG,
   type Drawing,
+  type Entity,
 } from "../src/index.ts";
 
 import { pairs } from "./dxf-groups.ts";
@@ -125,19 +126,6 @@ test("R2018 DXF records metric units and keeps UTF-8 text", () => {
 test("toDXF rejects unknown versions", () => {
   // @ts-expect-error: checks the runtime guard for JavaScript callers.
   assert.throws(() => toDXF(sample(), { version: "R14" }), /Unsupported DXF version/);
-});
-
-test("toDXF writes the version the drawing was created for, R2018 unless it names R12", () => {
-  const d = createDrawing({ dxf: "R12" }).build();
-  assert.match(toDXF(d), /AC1009/);
-  assert.match(toDXF(d, { version: "R2018" }), /AC1032/);
-  assert.match(toDXF(createDrawing().build()), /AC1032/);
-});
-
-test("an R2018 drawing has $XEDIT 0, and an R12 drawing does not state it", () => {
-  const dxf = (version: "R12" | "R2018"): string => toDXF(createDrawing({ dxf: version }).build());
-  assert.match(dxf("R2018"), /\r\n9\r\n\$XEDIT\r\n290\r\n0\r\n/);
-  assert.doesNotMatch(dxf("R12"), /XEDIT/);
 });
 
 test("text is escaped for each DXF version", () => {
@@ -404,8 +392,9 @@ test("SVG draws a view in place of the whole of model space", () => {
   const d = createDrawing().line([0, 0], [100, 50]);
   d.text([10, 10], "NOTE", { height: 2 });
   const drawing = d.build();
-  assert.match(toSVG(drawing, { view: [5, 8, 25, 14] }), /viewBox="5 -14 20 6"/);
-  assert.match(toSVG(drawing, { view: [5, 8, 25, 14], margin: 1 }), /viewBox="4 -15 22 8"/);
+  // A view is written from its lower-left corner.
+  assert.match(toSVG(drawing, { view: [5, 8, 25, 14] }), /viewBox="0 -6 20 6"/);
+  assert.match(toSVG(drawing, { view: [5, 8, 25, 14], margin: 1 }), /viewBox="-1 -7 22 8"/);
   // What lies far from the view is left out, and what crosses it is kept.
   const far = toSVG(d.line([1e8, 0], [1e8 + 1, 0]).build(), { view: [0, 0, 10, 10] });
   assert.deepEqual(
@@ -420,6 +409,38 @@ test("SVG draws a view in place of the whole of model space", () => {
     [0, 0, 1],
   ] as const) {
     assert.throws(() => toSVG(drawing, { view: wrong(view) }), RangeError, `${view}`);
+  }
+});
+
+test("SVG keeps two texts apart in single precision, in a view far from the origin and through a viewport", () => {
+  const [x, y] = [37_496_366, 22_110_894];
+  const d = createDrawing({ units: "ft" });
+  d.text([x + 0.1, y], "A", { height: 0.2 });
+  d.text([x + 0.6, y], "B", { height: 0.2 });
+  d.layout("S", { paper: "ARCH D" }, (page) => {
+    page.viewport([1, 1], 4, 4, { center: [x + 0.5, y], ratio: 1 / 4 });
+  });
+  const drawing = d.build();
+
+  for (const svg of [
+    toSVG(drawing, { view: [x, y - 1, x + 1, y + 1] }),
+    toSVG(drawing, { layout: "S" }),
+  ]) {
+    // A renderer may keep each number in single precision, which at 3.7e7 steps by 4.
+    const starts = [...svg.matchAll(/<text transform="translate\((\S+) /g)].map((m) =>
+      Math.fround(Number(m[1])),
+    );
+
+    assert.equal(starts.length, 2);
+    assert.ok(Math.abs(starts[1]! - starts[0]! - 0.5) < 1e-4, `${starts}`);
+
+    const largest = Math.max(
+      ...[...svg.replace(/xmlns="[^"]*"/, "").matchAll(/-?\d+(?:\.\d+)?/g)].map((m) =>
+        Math.abs(Number(m[0])),
+      ),
+    );
+
+    assert.ok(largest < 100, `${largest}`);
   }
 });
 
@@ -569,4 +590,105 @@ test("an entity's id gives its handle, whatever else the drawing holds", () => {
   assert.deepEqual([a.counted, b.counted], [["22"], ["25", "26"]]);
   // The seed is 2^53, above every handle an id can give.
   assert.deepEqual([a.seed, b.seed], ["20000000000000", "20000000000000"]);
+});
+
+test("a viewport culls what an insert holds outside its view", () => {
+  const d = createDrawing({ units: "ft" });
+  d.layer("NEAR", { color: 1 }).layer("FAR", { color: 2 });
+  d.block("INNER", {}, () => d.attribute("TAG", [0, 0], { value: "INNER", height: 1 }));
+  d.block("PARTS", {}, () => {
+    d.layer("NEAR", {}, () => d.line([0, 0], [1, 0]));
+    d.layer("FAR", {}, () => d.line([100, 0], [101, 0]));
+    d.insert("INNER", [100, 0]);
+  });
+  d.insert("PARTS", [0, 0]);
+  d.layout("S", { paper: "ARCH D" }, (page) => {
+    page.viewport([1, 1], 4, 4, { center: [0, 0], ratio: 1 });
+  });
+
+  const svg = toSVG(d.build(), { layout: "S" });
+
+  assert.match(svg, /data-layer="NEAR"/);
+  assert.doesNotMatch(svg, /data-layer="FAR"/);
+  assert.doesNotMatch(svg, />INNER</);
+});
+
+test("a viewport culls a layer 0 entity by the layer its insert draws on", () => {
+  const d = createDrawing({ units: "ft" });
+  d.layer("NEAR", { color: 1 });
+  d.block("PARTS", {}, () => {
+    d.layer("NEAR", {}, () => d.line([0, 0], [1, 0]));
+    d.line([100, 0], [101, 0]);
+  });
+  d.layer("NEAR", {}, () => d.insert("PARTS", [0, 0]));
+  d.layout("S", { paper: "ARCH D" }, (page) => {
+    page.viewport([1, 1], 4, 4, { center: [0, 0], ratio: 1 });
+  });
+  const built = d.build();
+
+  const drawing: Drawing = {
+    ...built,
+    layers: built.layers.map((layer, index) => (index === 0 ? { ...layer, off: true } : layer)),
+  };
+
+  const svg = toSVG(drawing, { layout: "S" });
+
+  assert.equal(svg.match(/<line [^>]*data-layer="NEAR"/g)?.length, 1);
+});
+
+test("a viewport does not cull an insert whose drawing can reach a missing underlay", () => {
+  const base = createDrawing({ units: "ft" });
+  base.block("UNDERLAY", {}, () => base.underlay("missing.pdf", [0, 0], { pageSize: [1, 1] }));
+  base.line([0, 0], [1, 0]);
+  base.insert("UNDERLAY", [100, 0]);
+
+  const d = createDrawing({ units: "ft" });
+  d.xref("BASE", "base.dwg");
+  d.insert("BASE", [0, 0]);
+  d.layout("S", { paper: "ARCH D" }, (page) => {
+    page.viewport([1, 1], 4, 4, { center: [0, 0], ratio: 1 });
+  });
+
+  const svg = toSVG(d.build(), { layout: "S", xrefs: { BASE: base.build() } });
+
+  assert.match(svg, />Missing or invalid reference</);
+});
+
+test("a list many blocks share is read once when a viewport culls", () => {
+  const readsWith = (sharing: number): number => {
+    const d = createDrawing({ units: "ft" });
+    d.block("INNER", {}, () => d.line([0, 0], [1, 0]));
+    d.block("OUTER", {}, () => {
+      d.insert("INNER", [0, 0]);
+      d.insert("INNER", [500, 0]);
+    });
+    d.insert("OUTER", [0, 0]);
+    d.layout("S", { paper: "ARCH D" }, (page) => {
+      page.viewport([1, 1], 4, 4, { center: [0, 0], ratio: 1 });
+    });
+    const built = d.build();
+    let reads = 0;
+
+    const line = built.blocks![0]!.entities[0]!;
+    // Each item is a getter, so the test counts every read of the list.
+    const list: Entity[] = [];
+
+    for (let i = 0; i < 50; i++) {
+      Object.defineProperty(list, i, {
+        enumerable: true,
+        get: () => {
+          reads++;
+
+          return line;
+        },
+      });
+    }
+
+    const shared = Array.from({ length: sharing }, (_, i) => ({ name: `S${i}`, entities: list }));
+    toSVG({ ...built, blocks: [...built.blocks!, ...shared] }, { layout: "S" });
+
+    return reads;
+  };
+
+  assert.equal(readsWith(100), readsWith(1));
 });

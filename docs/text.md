@@ -143,25 +143,45 @@ shapes and may be a little taller or shorter than they plot. The
 `inspectText(drawing)` returns warnings about text that plots badly, which no rule of the file
 forbids, so `lint` does not report them and `toDXF` writes the file all the same:
 
-| Rule                   | The text                                                                     |
-| ---------------------- | ---------------------------------------------------------------------------- |
-| `text-overlaps-text`   | Lies over another text, by more than a tenth of the smaller one's height     |
-| `text-leaves-boundary` | Has its point inside a closed polyline, or on it, and runs past the polyline |
-| `text-off-paper`       | Is on a layout and runs off its paper                                        |
+| Rule                     | The text                                                                      |
+| ------------------------ | ----------------------------------------------------------------------------- |
+| `text-overlaps-text`     | Lies over another text, by more than a tenth of the smaller one's height      |
+| `text-leaves-boundary`   | Has its point inside a closed polyline, or on it, and runs past the polyline  |
+| `text-off-paper`         | Is on a layout and runs off its paper                                         |
+| `text-crossed-by-leader` | Has a leader's shaft pass through it, by more than a tenth of its height      |
+| `leader-crosses-leader`  | Is no text: a leader whose shaft crosses another leader's, away from its ends |
 
 The boundary of a text is the smallest closed polyline around its point: the border of a
 sheet, the outline of a room, the cell of a table drawn as a rectangle. Four separate lines
-bound nothing. A text may pass its boundary, or the paper, by a tenth of its height. Each
-warning has `bounds`, the box of the text as it plots, or of both texts of an overlap, in the
-coordinates of its space, and `other`, which names the other text or the polyline. `entity` is
-the index of the entity in model space, or in the layout that `layout` names. For a
-dimension's text it is the dimension's index. For a text an insert draws it is the insert's
-index, with the tag in `attribute` when the text is one of the insert's attributes.
+bound nothing. A text may pass its boundary, or the paper, by a tenth of its height, measured
+square to its baseline at the top and bottom, and along the baseline at the start and end. A
+leader's shaft runs from its arrowhead's tip through its bends to where it meets its landing or
+note, for a leader that `leader()` draws and for one a file read holds alike. It passes through
+a text when it reaches more than a tenth of the text's height inside the text's box, unless it
+points at that text: its tip is within a tenth of the text's height of the box of the whole
+paragraph, label or cell the line belongs to, so a leader may point at any line of the note it
+names. An old leader a file read holds, whose note is a text of its own, may also end in a text,
+whichever text that is, and a leader never counts against its own note. Two leaders cross when
+their shafts meet more than a tenth of the larger one's text height from the tip and the end of
+both shafts, so two leaders
+that point at one spot, or one that points at another's shaft, do not cross. The warning is on
+the later leader, with `other` naming the earlier and `bounds` the crossing with that text
+height around it, once for each pair. The roots of one leader never warn, whether they cross
+or not. A
+leader with no note of its own, as an old leader a file holds, counts its arrowhead's size in
+place of its text height, and one with no arrowhead either a hundredth of its shaft's length, so
+that the tenth of it is a thousandth. Each warning has `bounds`, the box of the text as it plots,
+or of both texts of an overlap, or of the text and the piece of the shaft through it, in the
+coordinates of its space, and `other`, which names the other text, the polyline or the leader.
+`entity` is the index of the entity in model
+space, or in the layout that `layout` names. For a dimension's text it is the dimension's
+index. For a text an insert draws it is the insert's index, with the tag in `attribute` when
+the text is one of the insert's attributes.
 
 Only what plots is looked at: nothing on a layer that is off, frozen or set not to plot,
 unless `drawNoPlot` is given, as for `toSVG`. Model space and each layout are looked at apart.
 A text with nothing but spaces in it is left out, so a blank attribute warns of nothing. A
-text gets one warning of each rule at most. Its work is bounded: a drawing with more text and
+text gets one warning of each rule at most, and a leader one for each leader it crosses. Its work is bounded: a drawing with more text and
 closed polylines near each other than it checks, such as thousands of texts on one spot, gets
 one `text-check-capped` warning, and what is left is not held against other texts or
 polylines. So does a drawing whose inserts draw more than it walks, such as blocks nested to
@@ -175,6 +195,83 @@ its length. Each insert takes its first 64 steps free, and the walks of all the 
 many more free as one walk of every block and xref, so a large xref placed once is checked in
 full. `inspectText` takes the `xrefs` that `toSVG` takes, and like it may throw on a drawing
 `lint` reports an error for.
+
+`inspectReadText(read, { handles })` makes the same checks on a file a reader read with
+`geometry`, as its picture draws it: a paragraph, an attribute, a dimension's label and a
+multileader's note are all text there, and a multileader and an old leader are leaders. With
+`handles`, it judges only what concerns them: a text one of them names, an overlap with one, or
+a leader one of them names passing through a text, each with the `handle` of its text and the
+`otherHandle` of the other text or the leader. A collision the file already has never hides one
+of theirs. An insert's attribute counts as its insert, and two texts of one insert that overlap
+as its block lays them out, or a text and its block's own leader or outline, are not its warning
+unless `drawn` holds the insert, as one an edit adds, or `handles` names one of them itself, as an
+attribute an edit changed. Two leaders that cross warn when one of them is theirs. With
+`handles` and a `scale` it also gives `text-over-linework`, for a read file alone, as the next
+section says, with `otherHandle` naming the earliest linework near the text; without a `scale` it
+gives none. With `handles`, a text or a leader that none of them names is held only against those
+that one of them names, so a crowded sheet of the firm's costs the check little. That is how the
+render of an edit file hears of the text and leaders it adds or moves landing on the firm's text
+and linework, and never of the firm's own. `placeCallouts` finds places for an edit's notes that
+these checks pass, as [editing.md](editing.md#callouts-placed-clear) says.
+
+`inspectText(drawing, { over: { read, skipLayers } })` holds a new drawing to a file it is drawn
+over and does not include, read with `geometry`, such as a survey under a plan. Model space's texts
+and leaders are held against the file's texts, leaders, linework and symbols as `inspectReadText`
+with `handles` holds an edit's against the file it edits, and the file's own are never held against
+each other. `skipLayers` leaves layers of the file out whole, such as contours a plan lies over. A
+warning about the file has `overHandle`, the handle of its entity, in place of `other`, and one of a
+leader of the drawing near the file's text is on the leader. A file whose `$INSUNITS` states units
+that are not the drawing's throws a `RangeError`. [`tsdraft render`](command.md#the-json) gives it
+as `--over`.
+
+`leaderLayers` names layers whose lines and open polylines are leaders, of those model space and
+each layout hold themselves: each chain of them, joined end to end where exactly two ends meet as
+written, is one leader, and a chain that closes on itself, as an arrowhead of three lines, is none.
+An open polyline of more than 64 points, one with a bulge, and a line or polyline with a point that
+is not two finite numbers are no leaders.
+They then count for `text-crossed-by-leader` and `leader-crosses-leader`. Without a scale such a
+leader may end in a text at either end, as an old leader may.
+
+### Clear on paper, under a plot scale
+
+Give `inspectText` or `inspectReadText` the `scale` model space plots at, as `fromPaper` takes
+it, and model space's text keeps 1/32 in on paper clear, as a sheet's notes must. At 1" = 20' in
+a drawing in feet, `{ ratio: 240, units: "ft" }`, that is 0.625 ft, and 1/64 in is 0.3125 ft:
+
+```ts
+inspectReadText(read, { handles, scale: { ratio: 240, units: "ft" } });
+```
+
+With it, the rules above take their "too close" sense, and each warning says by how much, on
+paper:
+
+- `text-overlaps-text`: a text whose box comes within 1/32 in of another text's.
+- `text-crossed-by-leader`: a leader's line, from its tip through its bends and its landing, that
+  comes within 1/32 in of a text's box, its tip too. Only its own note is exempt: a multileader's,
+  or the text an old leader's group 340 names, whatever its group 73 says, or else, of the texts
+  that concern the caller and that no other leader has, the one whose box is nearest its end
+  within that text's height. A leader of `leaderLayers` names none and has no tip of its own: its
+  note is the text or paragraph the space holds itself nearest either end, never one an insert
+  draws, such as the name in the symbol it starts on.
+- `leader-crosses-leader`: two leaders that meet more than 1/64 in from all four of their ends,
+  or run together along one line for more than 1/64 in in all.
+- `text-over-linework`, with `handles`, or with `over` of the file drawn over alone: linework that
+  comes within 1/32 in of a text's box: lines,
+  polylines, arcs, circles, splines, ellipses and a dimension's lines, the file's and the edit's
+  own, and an insert's symbol, the box around the linework its block draws, turned with the
+  insert, or that linework where a side of the box is longer than 1/2 in on paper. A table's grid,
+  a hatch and a leader are not linework. The text's own insert is exempt, and a mask behind a text
+  hides nothing. A spline and an ellipse are held as chords within 1/2048 in on paper of them.
+
+A paragraph's box is then one box around all its lines, which `text-leaves-boundary` holds to the
+outline its point is in as well: a short line under a long one leaves the outline where the long
+one does. A box comes within the gap of another, or of a line, when they are less than that apart
+at their nearest, or overlap. A layout's text keeps the rules above, and without `scale` nothing
+changes but for `leader-crosses-leader`, which every call gives. A ratio outside `PLOT_RATIOS`,
+from 0.01 to 1,000,000, or units that are not the drawing's, throws a `RangeError`; a read file
+whose `$INSUNITS` is missing, 0, or a unit tsdraft does not draw in, such as 3 for miles, is taken
+to be in the scale's. An edit file gives the scale
+with `ratio` in its source, which [the render](command.md#the-json) holds its text to.
 
 ## Escapes
 

@@ -23,7 +23,8 @@ drawn.model.entities?.filter((e) => e.kind === "text").map((t) => [t.at, t.value
 From the R2007 format, `AC1021`, on, a DXF's text is UTF-8. Before it, the text is in the
 code page `$DWGCODEPAGE` names, such as `ANSI_1252`, and the reader decodes it in that code
 page. `encoding` says which it used. A string given to `readDXF` is text already, so it is read
-as it is, whatever its header says, and its `sha256` is that of its UTF-8 bytes.
+as it is, whatever its header says, and its `sha256` is that of its UTF-8 bytes. `fileFormat` is
+`dxf` for a read of a DXF, and `dwg` from a reader of DWG files.
 
 Each string then holds what the leading CAD app holds after reading the same file. A caret and a
 space is a caret, and a caret before a letter is a control character, so `^J` is a line feed. Beyond
@@ -48,7 +49,11 @@ The model is format 1, `READ_FORMAT`, and is not settled. Until it is, a release
 fields and what a reader of another format gives, below.
 
 A `DrawingRead` is not a `Drawing`, and nothing writes it back to a file. It holds what a file
-states and keeps each object's handle, and it keeps going past what it does not understand:
+states and keeps each object's handle, and it keeps going past what it does not understand. A
+handle that points to another object finds it whatever case its letters are in and however many
+leading zeros it has, so `A`, `0a` and `00A` all name one object. Where two records' handles are
+one in this way, the reader goes by the first of them, and counts a later block record, style,
+dictionary, image or PDF definition, field, leader style or table style under `malformed`.
 
 - `sha256` and `bytes` of the file, its `version`, and `header`: `$INSUNITS`, `$MEASUREMENT`,
   `$LTSCALE`, `$PSLTSCALE`, `$MSLTSCALE`, `$DIMSCALE`, `$PDMODE`, `$PDSIZE` and the current
@@ -76,7 +81,8 @@ states and keeps each object's handle, and it keeps going past what it does not 
   comes past that under `past the limit`.
   The pictures the leading CAD app makes for dimensions and tables, the blocks named `*D` or `*T`
   and a number, are kept by a read with `geometry` alone.
-- `xrefs`: each with its name, its path as the file holds it, and whether it is an overlay.
+- `xrefs`: each with its name, its path as the file holds it, and whether it is an overlay. A
+  DXF's `BLOCK` that states more than one path gives the first, and `paths`, how many it states.
 - `images`: each image definition of the file's dictionary of them, with its name, its path as
   the file holds it, the pixels it states, whether it is loaded, and how many images name it. One
   no image uses is kept, as CAD programs keep it through a save and a purge.
@@ -94,7 +100,8 @@ states and keeps each object's handle, and it keeps going past what it does not 
 - `fields`: the field codes of `MTEXT` that the file's name, the layout's name and the date
   come from, `\AcVar Filename`, `\AcVar ctab` or a DIESEL expression that reads `CTAB`, and
   `\AcVar Date`, with the `MTEXT`'s point, height and width. `otherFields` counts the other
-  codes by kind.
+  codes by kind, and under `field text past the limit` each `MTEXT` whose `fieldText` the read's
+  budget for the text of fields left `"not kept"`.
 - For model space and each layout, a `census`: entities by layer and kind, how many set their
   own color, linetype or lineweight, and the lineweights they set; each text's kind, layer,
   style, point and height, with the heights an `MTEXT` sets inside its text with `\H`; each
@@ -119,18 +126,26 @@ The texts of a block's definition are kept, since a title block's labels belong 
 A space and a block hold one type, `ReadEntity`, of the kinds tsdraft's writers write, and the old
 leader:
 
-- `line`, `circle` and `arc`, and `polyline` for a lightweight polyline or a 2D one, open or
-  closed, with `bulges`, one for each side, when a side is an arc, and `width`, one width for
+- `line`, `circle` and `arc`, and `polyline` for a lightweight polyline, a 2D one or a level 3D
+  one, open or closed, with `bulges`, one for each side, when a side is an arc, and `width`, one width for
   every side, or `widths`, each side's width at its start and its end, when a side is wide, as
   a `Polyline` holds them, and `linetypeGeneration` when its pattern runs on past its vertices.
   A 2D polyline's vertex with no width of its own has the polyline's, and `heavy` says the
-  file holds it as a 2D polyline with its vertices.
+  file holds it as a heavy polyline with its vertices. A level 3D polyline reads as its footprint
+  in the same way, with no widths or bulges; one whose vertices move up or down is counted under
+  `other` as `POLYLINE in 3D`.
+- `ray`: a ray, from its point `at` on through its `direction`, or with `both` a construction
+  line, an `XLINE`, through it both ways. Its picture draws nothing for it, as the leading CAD app
+  leaves one out of the extents, and counts it in the notes.
+- `mline`: a multiline, as its `elements`, each the line through its vertices at that element's
+  offset, which the file stores beside each vertex; its picture draws each as a polyline.
 - `text`: a text of one line, with its `value`.
 - `insert`: its block, by name and by the handle of its record in `blockHandle`, its point,
   scale and rotation, `tags`, and with `geometry` its `attributes`: each a text with its `tag`
   and its `value` where the file places it, and `invisible` for one that does not show. An
   attribute of paragraph text has its `paragraph` too, below, and its `value` is the paragraph's.
-  An insert with columns and rows is counted under `other`.
+  An insert with columns and rows, a `MINSERT`, has `array`: its `columns` and `rows` and how far
+  apart they are along the insert's own axes, and its picture draws each copy, up to 4,096.
 - `mtext`: a paragraph text with its point, height, width, attachment, rotation, from its
   direction or else from group 50 in degrees, style,
   value, its formatting codes kept, `lineSpacing`, its line spacing factor, 1 where the file
@@ -215,8 +230,9 @@ leader:
   associative hatch's loop its `boundaries`, the handles of the entities it is made from. A loop of lines
   and arcs is read as points and bulges, a whole circle as two half circles. CAD programs fill a
   hatch of style `normal` by the parity of all its loops, one of style `outer` by the parity of
-  those marked external or outermost, and one of style `ignore` by the external ones. A hatch
-  bounded by an ellipse or a spline is counted under `other`, as is one out of the plane. One that
+  those marked external or outermost, and one of style `ignore` by the external ones. An ellipse
+  or spline edge is read as the straight sides CAD programs plot it as. A hatch out of the plane
+  is counted under `other`. One that
   is not solid holds its `patternType`, 0 for user-defined lines, named `_U`, 1 for a pattern CAD
   programs ship and 2 for one of a file, its `patternAngle`, its `patternScale`, which is the
   spacing of user-defined lines, `crossed` for user-defined lines crossed by as many more, and
@@ -264,6 +280,18 @@ leader:
   limits, or of more rows or items than the read may still keep, is counted under `other`, and
   one whose rows, columns or cells are not as many as it says under `unread.malformed`. One out
   of the plane is counted under `other`.
+- An `mtext` whose text is made of fields holds `fieldText`: its `template`, the text with
+  `%<\_FldIdx n>%` where the n-th field shows, and its `parts`, each field's `code`, the `value` it
+  showed when the file was saved and its `evaluation` options, a DXF's FIELD group 91. The template
+  with each saved value in its place is the text's `value`, which keeps meaning what the file
+  holds: a read is never evaluated. A text of 1 to 64 fields, none with fields of its own, each
+  string at most 4,096 characters, is kept so. One that may show fields the read did not keep is
+  `"not kept"`, and draws its `value`. A read holds at most 4,000,000 characters of fields' saved
+  values, and of the texts it gives them to; a field's code is held for the census, apart from
+  that, up to 4,096 characters, past which it counts as `other`. `readDXF` gives `fieldText` unless
+  `ReadOptions.fieldText` is `false`; a reader of another format gives it only when the option is
+  `true`, so a core that does not know the field is given none. An edit that gives the text a new
+  value drops `fieldText`, a move keeps it, and an edit refuses to copy a text that has it.
 - An `mtext` with a background holds `mask`: its `offsetFactor`, and its `color` or `trueColor`
   where it is not in the drawing's background.
 - `3dsolid`, `region` and `body`, which CAD programs keep as modeler data: their `edges`, in the
@@ -407,12 +435,28 @@ layer, block name or tag is longer than the 2,049 characters a DXF value holds i
 
 `toSVG(read, options)` draws a `DrawingRead` read with `geometry` as the leading CAD app shows the
 file: model space, or with `layout` the sheet as it plots, with its viewports, their scale, twist
-and frozen layers, at the layout's plot style table where tsdraft has it and at `acad.ctb` where
-the layout names none. It takes the options a drawing's picture takes, and two more: `xrefs`, the
+and frozen layers, at the layout's plot style table where tsdraft has it, and at `acad.ctb`, each
+pen in its own color, where the layout names none or one tsdraft does not have. It takes the options a drawing's picture takes, and two more: `xrefs`, the
 read each xref stands for, by its name in any case, drawn with the states of its layers the host
 holds as `XREF|LAYER`; and `pageSizes`, the size in inches of each page the underlays show, by
 path and page, as `pdfPageSize` reads it. A read given for an xref that is not a `DrawingRead`,
 as `checkDrawingRead` says, draws nothing and is counted in the notes.
+
+`file`, the name of the file the read is of without folders, such as `A-101.dwg`, is what the
+fields of a title block show on a sheet. A layout drawn works out the fields of each `MTEXT`'s
+`fieldText` in the xrefs it draws, at any depth, on its paper and in model space seen through a
+viewport, as CAD programs plot them: `\AcVar Filename \f "%fn2"` shows `file` without its part
+from the last dot, `%tc1%fn2` the same with its ASCII letters in capitals, and `\AcVar ctab`,
+`\AcDiesel $(getvar,ctab)` and `\AcDiesel $(substr,$(getvar,ctab),1)` the layout's name as the
+read spells it, each of evaluation options 63. `\AcVar Date` of options 32 plots its saved value.
+Every other field draws its saved value, and so does every field in a picture of model space, a
+field of the read's own rather than an xref's, a file's name under `%tc1` with a letter outside
+ASCII, and the file's name where `file` is not given or is longer than 255 characters or holds
+`/`, `\` or a control character. A field is worked out only where it stands in the text's literal
+text, outside any code, and its value goes in as literal text. `notes.approximate` counts each text
+drawn as saved for a reason that holds on every layout under `a field drawn as saved`, and each
+past the 4,000,000 characters of work one picture does on fields, which every picture of the read
+draws alike, under `a field drawn as saved past the picture's limit`.
 
 Each kind the readers keep is drawn by the code that draws a drawing's:
 
@@ -420,10 +464,21 @@ Each kind the readers keep is drawn by the code that draws a drawing's:
   app shows and plots. One with no such block draws nothing.
 - A multileader is drawn from its own points, its landing and sizes, with the arrowheads of
   `leaderPicture`; one with no leader, its note alone where the file places it; an old leader
-  from its points, with its dimension style's arrow size.
+  from its points, with its dimension style's arrow size. The leading CAD app suppresses an old
+  leader's arrowhead when the first segment is shorter than twice that size.
 - A text starts where that app starts it, `at`. A text justified to `fit` or `aligned` is fitted
   between its two points. A text in a font tsdraft does not have is measured and drawn in the
-  nearest font of `FONTS`, as `nearestFont` picks it.
+  nearest font of `FONTS`, as `nearestFont` picks it, and so is the part of paragraph text that a
+  `\f` code sets in one. The part a `\F` code sets in an SHX font tsdraft does not have is drawn
+  in an SHX font: the one around it when that is an SHX font, else `simplex.shx`. That font only
+  stands in for the drawing and the measure; an edit may keep such a code only as a text of the
+  file writes it, never because a text style names the font, as
+  [Editing a firm's drawing](editing.md) says. A bare line feed paragraph text holds as itself,
+  as a file may in place of `\P`, ends its line as `\P` does, and so does one in the paragraph text
+  of a dimension's or a table's picture block, which is what draws their text. It draws nothing in
+  a stack's parts. The other control characters from U+0000
+  to U+001F but a tab, and U+007F, draw nothing in paragraph text and take no room, so a carriage
+  return before a line feed leaves one line's end. A single-line text keeps them in the place the file gives them.
 - An insert draws its block and each attribute that shows, where the file places it. A constant
   attribute draws in every insert of its block.
 - A solid draws as a filled outline, a hatch with the lines of its pattern as the file holds
@@ -446,8 +501,11 @@ Each kind the readers keep is drawn by the code that draws a drawing's:
   its `svg` and the ids of the definitions it uses, such as an image's picture or a gradient.
   Each id a fragment makes starts from its viewport and its entity's handle, and an image's
   comes from its file, so a fragment kept from one picture joins with fragments of another.
+  When fragments are joined again after an edit, a handle in any spelling names the same fragment.
 
-`pictureDrawing(read)` gives the `Drawing` the picture draws, where each of its entities came
+`pictureDrawing(read, options)` takes `file` and `layout`, the layout's name as the read spells
+it, and works out the fields as `readPicture` does; without `layout`, every field draws as saved.
+It gives the `Drawing` the picture draws, where each of its entities came
 from, the handle of each and the notes. It holds what a `Drawing` cannot, such as a paper tsdraft
 does not list, where `toSVG` alone reads it, and it is for pictures and for the checks of text:
 `toDXF` of it is not the file.
@@ -508,8 +566,10 @@ The module exports `readDrawingFile(chunks, name, options)`, of the type `ReadDr
 takes the file's bytes as an `AsyncIterable<Uint8Array>`, its name without folders and the
 `ReadOptions` `readDXF` takes, and gives a promise of a `DrawingRead` with the same fields
 `readDXF` fills. A reader of another format reads `only` as `readDXF` does with `partFilter`,
-which takes a read of the file without geometry and the `only` it was given, and says which
-layouts to keep and which entities of model space. `checkDrawingRead(value)` lists what is wrong with an answer as plain data, with
+which takes a read of the file without geometry, the `only` it was given and, as a third
+argument, the `MTEXT`s whose fields a picture may work out, by handle in capitals, each with how
+many: such a text is kept where a name of 255 characters in each of those fields would reach the
+area. It says which layouts to keep and which entities of model space. `checkDrawingRead(value)` lists what is wrong with an answer as plain data, with
 the path of each field, and is empty for a sound one. A reader gives the `format` it was built
 for. The command still takes format 0, which a reader built for an older tsdraft gives, and
 renames a mark's `shape` to `glyph` and a text style's `shapes` to `glyphFile` before it checks

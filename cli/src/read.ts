@@ -136,6 +136,9 @@ function permission(reader: ReaderPackage | null): string[] {
 const size = (bytes: number): string =>
   bytes < MB ? `${bytes} bytes` : `${Math.round(bytes / MB)} MB`;
 
+/** How the reason starts when the reader could not be loaded, before it read anything. */
+export const NOT_LOADED = "the reader could not be loaded: ";
+
 /**
  * Reads one drawing file with a reader's package, or with the core's `readDXF` when `reader` is
  * `null`, as `readerFor` gives for a DXF, within the limits. Never throws: a file that breaks a limit, makes the reader throw,
@@ -224,6 +227,8 @@ function run(
       geometry: options.geometry === true,
       ...(options.geometry === true && options.only !== undefined && { only: options.only }),
       ...(options.blocks !== undefined && { blocks: options.blocks }),
+      // This command's core takes each MTEXT's `fieldText`, so every reader is asked for it.
+      fieldText: true,
     }),
     ...(module ? [module] : []),
   ];
@@ -334,9 +339,7 @@ function run(
         const loading = "loading" in answer ? answer.loading : undefined;
 
         return done({
-          skipped: loading
-            ? `the reader could not be loaded: ${error}`
-            : `the reader threw: ${error}`,
+          skipped: loading ? `${NOT_LOADED}${error}` : `the reader threw: ${error}`,
         });
       }
 

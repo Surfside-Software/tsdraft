@@ -188,7 +188,8 @@ export function indexRead(read: DrawingRead): ReadIndex {
 /**
  * The handles a statement names and what each takes with it, in the order it names them: a
  * change reaches its entity and the attributes it names, a viewport's change the viewport, and a
- * layer's change its layer, as `layer:` and its name's key. A handle `reached` holds takes nothing
+ * layer's change its layer, as `layer:` and its name's key, and an xref's new path its xref, as
+ * `xref:` and its name's key. A handle `reached` holds takes nothing
  * with it, for it is reached twice already.
  */
 export function reachOf(
@@ -197,6 +198,8 @@ export function reachOf(
   reached: (handle: string) => boolean = () => false,
 ): string[] {
   if (statement.kind === "layer") return [`layer:${layerKey(statement.name)}`];
+
+  if (statement.kind === "xref") return [`xref:${layerKey(statement.name)}`];
 
   if (statement.kind === "viewport") return [canonicalHandle(statement.handle)];
 
@@ -258,7 +261,8 @@ export interface EditReach {
   readonly copied: ReadonlyMap<string, number>;
   /**
    * Each handle a change or a viewport's change reaches, the attributes it names among them, and
-   * each layer a layer's change reaches as `layer:` and its name's key, by its statement.
+   * each layer a layer's change reaches as `layer:` and its name's key, and each xref a new path
+   * reaches as `xref:` and its name's key, by its statement.
    */
   readonly changed: ReadonlyMap<string, number>;
   /** Each handle two statements reach, with the two. */

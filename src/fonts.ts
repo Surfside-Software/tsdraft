@@ -60,6 +60,12 @@ export const FONTS = {
     capHeight: 0.6348,
     bold: { file: "calibrib.ttf" },
   },
+  "Baskerville Old Face": {
+    file: "BASKVILL.TTF",
+    pitchAndFamily: 18,
+    family: '"Baskerville Old Face", serif',
+    capHeight: 0.6665,
+  },
   Consolas: {
     file: "consola.ttf",
     pitchAndFamily: 49,

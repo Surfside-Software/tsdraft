@@ -1872,6 +1872,66 @@ const fileDefinitionsOf = new WeakMap<
   { readonly file: FileDefinitions; readonly standard: Standard | undefined }
 >();
 
+/** Set by `DrawingBuilder`'s static block: its own `#leader`. */
+let madeLeader:
+  | ((
+      d: DrawingBuilder<"R2018", number, undefined, string, string>,
+      text: readonly string[],
+      options: LeaderAsDrawnOptions,
+    ) => Leader)
+  | undefined;
+
+/** Why a label `drawCallouts` placed is not drawn in a block. */
+const LABEL_IN_BLOCK =
+  "a label drawCallouts places is placed in model space, and cannot be drawn in a block. Call drawCallouts outside the block";
+
+/** Set by `DrawingBuilder`'s static block: draws a leader's note made by `#leader` as a paragraph. */
+let drawnNote:
+  | ((
+      d: DrawingBuilder<"R2018", number, undefined, string, string>,
+      note: Omit<Paragraph, "kind" | "layer">,
+      label: boolean,
+    ) => void)
+  | undefined;
+
+/**
+ * Internal, not part of the library's interface: draws a leader's note, or with `label` a label
+ * `drawCallouts` placed, as a paragraph of its own on `d`'s current layer, in the text style and
+ * height the leader's own checks gave it, as a role of a standard gives them. Either is placed in
+ * model space, so neither is drawn in a block.
+ */
+export function drawNoteAsParagraph(
+  d: DrawingBuilder<"R2018", number, undefined, string, string>,
+  note: Omit<Paragraph, "kind" | "layer">,
+  label = false,
+): void {
+  drawnNote!(d, note, label);
+}
+
+/** What `leaderAsDrawn` takes: `leader()`'s options, with a standard's `view` and `role` too. */
+export type LeaderAsDrawnOptions = Omit<LeaderOptions, "view" | "role"> & {
+  readonly view?: View;
+  readonly role?: string;
+};
+
+/**
+ * Internal, not part of the library's interface: the leader `d.leader(text, options)` would draw,
+ * made by its own checks, which throw an `Error` with the message it gives, without drawing it. Under a standard, finding
+ * its style defines the style in `d`, as drawing it would.
+ */
+export function leaderAsDrawn(
+  d: DrawingBuilder<"R2018", number, undefined, string, string>,
+  text: readonly string[],
+  options: LeaderAsDrawnOptions,
+): Leader {
+  try {
+    return madeLeader!(d, text, options);
+  } catch (thrown) {
+    // A refusal is the rule's message, as `leader()` gives it.
+    throw thrown instanceof Problem ? new Error(thrown.message) : thrown;
+  }
+}
+
 /**
  * The builder of an edit's additions, over the definitions of the file it adds to. A standard's
  * names are checked as a drawing file's are, at run time, so its type is the builder's of none.
@@ -4328,6 +4388,19 @@ export class DrawingBuilder<
   ): this {
     return this.#add(DrawingBuilder.prototype.polyline, options, () => {
       if (points.length < 2) refuse("geometry", "A polyline needs at least 2 points");
+
+      // An options object here is the commonest wrong call, and lint would only see a bad `closed`.
+      // What JavaScript, or a value cast past the types, passed in the place of the boolean.
+      const given: unknown = closed;
+
+      if (!isBoolean(given)) {
+        const meant = isKeyed(given) && isBoolean(given.closed) ? given.closed : false;
+
+        refuse(
+          "geometry",
+          `polyline's second argument is closed, true or false, and its options go third: d.polyline(points, ${meant}, { ... })`,
+        );
+      }
 
       return this.#polyline(points.map(pt), closed, options);
     });
@@ -7117,6 +7190,21 @@ export class DrawingBuilder<
     return this.#add(DrawingBuilder.prototype.leader, idOf(options), () =>
       this.#leader(text, options),
     );
+  }
+
+  static {
+    // The leader `leader()` would draw, made by the same checks, for `leaderAsDrawn`.
+    madeLeader = (d, text, options) => d.#leader(text, options);
+
+    drawnNote = (d, note, label) => {
+      d.#add(DrawingBuilder.prototype.paragraph, {}, () => {
+        if (d.#open && label) refuse("paragraph", LABEL_IN_BLOCK);
+
+        if (d.#open) refuse("leader", LEADER_IN_BLOCK);
+
+        return { kind: "paragraph", layer: d.#current, ...note };
+      });
+    };
   }
 
   /** Checks what a leader names, its note and its shafts, and returns it. */

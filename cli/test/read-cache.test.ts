@@ -15,7 +15,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { createDrawing, toDXF } from "tsdraft";
-import { type CachedRead, ReadCache } from "../src/read-cache.ts";
+import { codePrint, ReadCache } from "../src/read-cache.ts";
+import { inScratch } from "./scratch.ts";
 
 const temp = realpathSync(mkdtempSync(join(tmpdir(), "tsdraft-read-cache-")));
 
@@ -26,20 +27,6 @@ function dxf(text: string): string {
   d.text([0, 0], text, { height: 1 });
 
   return toDXF(d.build());
-}
-
-/**
- * Reads until a read comes from where it is looked for, at most three times. The key holds the
- * core's build, whose files another test may touch while this one runs, so a read again may miss
- * under a new key, and the read after it finds the new key.
- */
-async function readFrom(from: "memory" | "disk", read: () => Promise<CachedRead>) {
-  let done = await read();
-
-  for (let tries = 1; tries < 3 && !("read" in done && done.from === from); tries++)
-    done = await read();
-
-  return done;
 }
 
 /** Writes a file with a time well in the past, as a file saved a while ago has. */
@@ -56,7 +43,7 @@ test("a file is read once, kept in memory and on disk, and read again when it ch
   const cache = new ReadCache(folder);
   const first = await cache.read(file, null);
   assert.ok("read" in first && first.from === "file");
-  const again = await readFrom("memory", () => cache.read(file, null));
+  const again = await cache.read(file, null);
   assert.ok("read" in again && again.from === "memory");
   assert.equal(JSON.stringify(again.read), JSON.stringify(first.read));
   // With geometry it is another read.
@@ -64,7 +51,7 @@ test("a file is read once, kept in memory and on disk, and read again when it ch
   assert.ok("read" in drawn && drawn.from === "file" && drawn.read.model.entities?.length === 1);
 
   // A restart finds it on disk without reading the file.
-  const restarted = await readFrom("disk", () => new ReadCache(folder).read(file, null));
+  const restarted = await new ReadCache(folder).read(file, null);
   assert.ok("read" in restarted && restarted.from === "disk");
   assert.equal(JSON.stringify(restarted.read), JSON.stringify(first.read));
 
@@ -92,9 +79,7 @@ test("a read by layout reaches the reading process and is kept apart from the wh
   assert.equal(part.read.model.entities?.length, 1);
   assert.equal(JSON.stringify(part.read.only), JSON.stringify({ layouts: ["A"] }));
 
-  const again = await readFrom("memory", () =>
-    cache.read(file, null, {}, { geometry: true, only: { layouts: ["A"] } }),
-  );
+  const again = await cache.read(file, null, {}, { geometry: true, only: { layouts: ["A"] } });
 
   assert.ok("read" in again && again.from === "memory");
 });
@@ -111,8 +96,6 @@ test("a kept read that is not the file's is thrown away and the file read again"
     "not json",
     JSON.stringify({ ...first.read, bytes: 1 }),
   ]) {
-    // Every kept read, since the key holds the core's build, whose files another test may touch
-    // while this one runs, and a read again may be kept under a new key.
     for (const kept of readdirSync(folder).filter((name) => name.endsWith(".json")))
       writeFileSync(join(folder, kept), tampered);
     const read = await new ReadCache(folder).read(file, null);
@@ -165,6 +148,47 @@ test("a file over the size limit is refused, kept or not, and a kept read that i
   mkdirSync(join(folder, kept!));
   const read = await new ReadCache(folder).read(file, null);
   assert.ok("read" in read && read.from === "file");
+});
+
+test("a project made in the core's package leaves the core's reads where they are kept", async () => {
+  const folder = join(temp, "cache-h");
+  const file = join(temp, "h.dxf");
+  save(file, dxf("STAYS"));
+  assert.ok("read" in (await new ReadCache(folder).read(file, null)));
+
+  await inScratch(async (dir) => {
+    writeFileSync(join(dir, "drawing.ts"), "export {};\n");
+    // The core's fingerprint is taken anew after a second.
+    await new Promise((done) => setTimeout(done, 1_100));
+    const again = await new ReadCache(folder).read(file, null);
+    assert.ok("read" in again && again.from === "disk");
+  });
+});
+
+test("a build is told apart by its folders' code files and by a file named on its own", () => {
+  const folder = join(temp, "print");
+  const manifest = join(folder, "package.json");
+  const build = join(folder, "dist");
+  mkdirSync(build, { recursive: true });
+  writeFileSync(manifest, '{"exports":"./dist/a.js"}');
+  writeFileSync(join(build, "a.js"), "export {};\n");
+  writeFileSync(join(folder, "project.ts"), "export {};\n");
+  const by = { name: "print", version: "1.0.0" };
+  const print = () => codePrint(by, [build, manifest, join(folder, "missing.json")]);
+  const first = print();
+
+  // A file beside them, which neither the build nor the manifest is, changes nothing.
+  writeFileSync(join(folder, "project.ts"), "export const more = 1;\n");
+  assert.equal(print(), first);
+
+  // The manifest pointed at another build, with the version kept.
+  writeFileSync(manifest, '{"exports":"./dist/other.js"}');
+  const pointed = print();
+  assert.notEqual(pointed, first);
+
+  // A file of the build added.
+  writeFileSync(join(build, "other.js"), "export {};\n");
+  assert.notEqual(print(), pointed);
 });
 
 test("a reader whose deep file changes in place, with its version kept, reads again", async () => {

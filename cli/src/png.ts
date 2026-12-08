@@ -5,6 +5,7 @@ import { fork, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { faces, pictureFaces, shippedCap, type Face } from "./fonts.ts";
+import { fitted, MAX_PIXELS } from "./framed.ts";
 import type { PngAnswer, PngRequest } from "./png-child.ts";
 import { PngTooLarge, PngUnavailable, RendererCrashed } from "./png-errors.ts";
 
@@ -13,9 +14,6 @@ const require = createRequire(import.meta.url);
 const childPath = fileURLToPath(
   new URL(import.meta.url.endsWith(".ts") ? "./png-child.ts" : "./png-child.js", import.meta.url),
 );
-
-/** The most pixels one PNG may have: 16 million, 64 MB while it is drawn. */
-export const MAX_PIXELS = 16_000_000;
 
 let unavailable: string | null | undefined;
 
@@ -173,18 +171,16 @@ export async function toPNG(
   const reason = pngUnavailable();
 
   if (reason !== null) throw new PngUnavailable(reason);
-  const [, , w = 1, h = 1] = (/viewBox="([^"]+)"/.exec(svg)?.[1] ?? "").split(" ").map(Number);
-  const aspect = Math.max(h, 1e-9) / Math.max(w, 1e-9);
-  const fitted = Math.max(1, Math.min(width, Math.floor(Math.sqrt(MAX_PIXELS / aspect))));
+  const { width: drawn } = fitted(svg, width);
 
   // Too tall even one pixel wide, or a box that is not numbers.
-  if (!(fitted * fitted * aspect <= MAX_PIXELS)) {
+  if (Number.isNaN(drawn)) {
     throw new PngTooLarge(`The picture cannot be drawn within ${MAX_PIXELS} pixels at any width`);
   }
 
   // The font files this picture's text is set in, beside the renderer's own.
   const used = pictureFaces(svg, known);
-  const request = { id: ++lastId, svg, width: fitted, faces: used, capHeight: shippedCap() };
+  const request = { id: ++lastId, svg, width: drawn, faces: used, capHeight: shippedCap() };
 
   const png = await new Promise<Uint8Array>((done, failed) => {
     queue.push({ request, done, failed });
@@ -192,5 +188,5 @@ export async function toPNG(
     if (queue.length === 1) next();
   });
 
-  return { png: Buffer.from(png.buffer, png.byteOffset, png.byteLength), width: fitted };
+  return { png: Buffer.from(png.buffer, png.byteOffset, png.byteLength), width: drawn };
 }

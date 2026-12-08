@@ -904,6 +904,26 @@ function insertAlpha(insert: Insert, outer: number | undefined): number | undefi
   return entityTransparencyProblem(own) === undefined && isNumber(own) ? alphaOf(own) : undefined;
 }
 
+/** Where an entity is held when a walk asks whether it can show. */
+export interface CullPlacement {
+  /** The matrix from the holding block or drawing's coordinates to the drawing's. */
+  readonly matrix: Matrix | undefined;
+  /** The referenced drawing whose names the entity uses. */
+  readonly inside: Referenced | undefined;
+  /** The blocks an insert in the same place finds its block among. */
+  readonly inner: ReadonlyMap<string, Block>;
+  /** The layer the entity draws on: its own, or its insert's for an entity on layer `"0"`. */
+  readonly layer: LayerRef;
+}
+
+/** A clip of an insert the walk came through, as `clipOf` gives it, in the drawing's coordinates. */
+export interface WalkClip {
+  readonly outline: readonly Point[];
+  /** The box of its outline: its least x and y, then its most. */
+  readonly box: readonly [number, number, number, number];
+  readonly inverted: boolean;
+}
+
 /** Where one entity is drawn. */
 export interface Placement {
   /** The matrix from the entity's coordinates to the drawing's, or undefined in model space. */
@@ -942,12 +962,20 @@ export interface Placement {
    * block's coordinates: given when `eachDrawn` is asked for them.
    */
   readonly inserts?: readonly { readonly insert: Insert; readonly matrix: Matrix }[];
+  /** The clips `clipOf` gave for the inserts the walk came through, the outermost first. */
+  readonly clips?: readonly WalkClip[];
   /**
    * True for an attribute of paragraph text an insert scales unevenly, whose value, with the code
    * before it, is no string the drawing holds: whatever lays it out pays as `made` says.
    */
   readonly made?: boolean;
 }
+
+/**
+ * The most points the clips a placement gives hold together, which bounds what testing an entity
+ * against them costs. A clip past what is left of it is not given.
+ */
+export const CLIP_ROOM = 64;
 
 /** A block the walk of an insert is in, and how far it has read it. */
 interface Entered {
@@ -971,6 +999,9 @@ interface Entered {
   /** The next item to read: an entity until `entities` is false, then an attribute definition. */
   next: number;
   entities: boolean;
+  /** The clips of the inserts the walk came through to here, and how many points they hold. */
+  readonly clips: readonly WalkClip[];
+  readonly clipPoints: number;
   /** The inserts the last item drawn holds, as `holding` gives them, and the next to enter. */
   queued?: { readonly inserts: readonly Insert[]; next: number } | undefined;
 }
@@ -1007,6 +1038,12 @@ function holds(list: readonly unknown[], index: number): boolean {
  * @param top - Told the index of each entity of the insert's own block or drawing as the walk
  *   reaches it, before what it draws.
  * @param withInserts - Gives each placement the inserts the walk came through, as `inserts`.
+ * @param cull - Asked of each entity an item holds before it is read, false when it cannot show
+ *   where the walk is drawn. What it holds is not walked.
+ * @param clipOf - Asked once as the walk enters an insert, with its block's matrix and how many
+ *   points the clips above it leave of `room`: the insert's clip with no more points than that, or
+ *   undefined. What it gives each placement inside has as `clips`, so a walk reads a clip once
+ *   for each time it enters the insert and never for each entity.
  * @returns False when `spend` ended the walk.
  */
 export function eachDrawn(
@@ -1021,6 +1058,8 @@ export function eachDrawn(
   heldByBlock?: (from: Referenced | undefined) => ReadonlySet<string>,
   top?: (index: number) => void,
   withInserts = false,
+  cull?: (entity: Entity, placement: CullPlacement) => boolean,
+  clipOf?: (insert: Insert, matrix: Matrix, room: number) => WalkClip | undefined,
 ): boolean {
   if (entity.kind !== "insert") {
     draw(entity, {
@@ -1063,12 +1102,16 @@ export function eachDrawn(
     const own = insertMatrix(insert, block?.base);
     const items = block ? block.entities : referenced!.drawing.entities;
     const definitions = block?.attributes ?? [];
+    const matrix = outer ? compose(outer, own) : own;
+    const up = stack.at(-1);
+    const [above, abovePoints] = up ? [up.clips, up.clipPoints] : [[], 0];
+    const clip = clipOf?.(insert, matrix, CLIP_ROOM - abovePoints);
     stack.push({
       insert,
       held,
       items: Array.isArray(items) ? items : [],
       definitions: Array.isArray(definitions) ? definitions : [],
-      matrix: outer ? compose(outer, own) : own,
+      matrix,
       outer,
       base: block?.base,
       layer,
@@ -1081,6 +1124,8 @@ export function eachDrawn(
       inner: referenced ? referenced.blocks : within,
       next: 0,
       entities: true,
+      clips: clip === undefined ? above : [...above, clip],
+      clipPoints: abovePoints + (clip?.outline.length ?? 0),
     });
 
     return true;
@@ -1096,15 +1141,17 @@ export function eachDrawn(
   let chain: Chain = [];
   let chainOf: Entered | undefined;
 
-  const through = (at: Entered): Pick<Placement, "inserts"> => {
-    if (!withInserts) return {};
+  const through = (at: Entered): Pick<Placement, "inserts" | "clips"> => {
+    const clipped = at.clips.length > 0 ? { clips: at.clips } : {};
+
+    if (!withInserts) return clipped;
 
     if (chainOf !== at) {
       chainOf = at;
       chain = stack.map(({ insert, matrix }) => ({ insert, matrix }));
     }
 
-    return { inserts: chain };
+    return { inserts: chain, ...clipped };
   };
 
   while (stack.length > 0) {
@@ -1141,13 +1188,22 @@ export function eachDrawn(
     if (at.entities) {
       const item: unknown = at.items[at.next++];
 
+      // An item that is no object, which `lint` reports, draws nothing.
+      if (!isEntity(item)) {
+        if (!spend(1)) return false;
+        continue;
+      }
+
       if (!spend(1)) return false;
+
+      if (
+        cull?.(item, { matrix: at.matrix, inside, inner: at.inner, layer: layerOf(item.layer) }) ===
+        false
+      )
+        continue;
 
       // Each entity the insert's own block or drawing holds starts with its index.
       if (stack.length === 1) top?.(at.next - 1);
-
-      // An item that is no object, which `lint` reports, draws nothing.
-      if (!isEntity(item)) continue;
 
       if (item.kind !== "insert") {
         const matrix = at.matrix;

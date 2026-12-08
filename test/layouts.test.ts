@@ -21,8 +21,10 @@ import {
 } from "../src/index.ts";
 import { layoutNameKey } from "../src/layers.ts";
 import { findLayout } from "../src/layouts.ts";
+import { written } from "../src/format.ts";
 import { pairs, records } from "./dxf-groups.ts";
 import { dataOf, wrong, type Data, type Field } from "./values.ts";
+import { timeLimit } from "./time-limit.ts";
 
 /** A plan in feet with one sheet: a border and a note on the paper, and a view at 1" = 10'. */
 function sheet(): Drawing {
@@ -612,15 +614,15 @@ test("toSVG draws a layout as it plots: the sheet, each view clipped at its scal
   assert.match(svg, /<g data-viewport="0" data-id="plan" clip-path="url\(#tsdraft-viewport-0\)">/);
   assert.match(
     svg,
-    /<g transform="translate\(18 12\) scale\(0.1\) translate\(-170 -110\)" stroke-width="0.0984251968504">/,
+    /<g transform="translate\(18 12\) scale\(0.1\)" stroke-width="0.0984251968504">/,
   );
 
   // Inside it a 0.5 mm line is 0.5 mm on the paper, black under monochrome.ctb, and its
   // dashes are as long on the paper as the pattern: 0.5 of an inch is 5 feet of model space.
   // The wall, 100 feet long, holds 13 patterns of 7.5 feet, and starts and ends with half of
-  // its first dash and of the 2.5 feet left over.
+  // its first dash and of the 2.5 feet left over. Model space is written from the view's center.
   const wall =
-    /<path d="M 100 100 L 103.75 100 M 106.25 100 L 111.25 100[^"]*" stroke="#000000" stroke-width="0.196850393701" [^>]*data-id="wall"\/>/;
+    /<path d="M -70 -10 L -66.25 -10 M -63.75 -10 L -58.75 -10[^"]*" stroke="#000000" stroke-width="0.196850393701" [^>]*data-id="wall"\/>/;
 
   assert.match(svg, wall);
   // The border of the viewport is on a layer that does not plot, so it is not drawn.
@@ -668,16 +670,22 @@ test("toSVG draws a layout as it plots: the sheet, each view clipped at its scal
 });
 
 test("a view keeps its scale and its place when the scale is small or the model is far off", () => {
-  /** Where the picture of a sheet puts a point of model space, from the viewport's transform. */
+  /**
+   * Where the picture of a sheet puts a point of model space, from the viewport's transform and
+   * where it writes the start of the drawing's one line, the view's center.
+   */
   const placed = (drawing: Drawing, point: readonly [number, number]): [number, number] => {
     const svg = toSVG(drawing, { layout: "S" });
 
-    const [, cx, cy, scale, tx, ty] =
-      /transform="translate\((\S+) (\S+)\) scale\((\S+)\) translate\((\S+) (\S+)\)"/
-        .exec(svg)!
-        .map(Number);
+    const [, cx, cy, scale] = /transform="translate\((\S+) (\S+)\) scale\((\S+)\)"/
+      .exec(svg)!
+      .map(Number);
 
-    return [cx! + scale! * (point[0] + tx!), cy! + scale! * (point[1] + ty!)];
+    const [, x1, y1] = /<line x1="(\S+)" y1="(\S+)"/.exec(svg)!.map(Number);
+    // SAFETY: the drawings of this test hold one line, from the view's center.
+    const [x, y] = (drawing.entities[0] as { from: readonly [number, number] }).from;
+
+    return [cx! + scale! * (point[0] - x + x1!), cy! + scale! * (point[1] - y + y1!)];
   };
 
   const close = (got: readonly number[], want: readonly number[]): void => {
@@ -702,8 +710,123 @@ test("a view keeps its scale and its place when the scale is small or the model 
   close(placed(one("mm", [1000000, 0], 50), [1001270, 1270]), [6, 6]);
   // A default pen is 0.25 mm of paper at any scale: its width in model units times the scale.
   const svg = toSVG(one("mm", [0, 0], 1000), { layout: "S" });
-  const [, scale, width] = /scale\((\S+)\) [^>]*stroke-width="(\S+)"/.exec(svg)!.map(Number);
+  const [, scale, width] = /scale\((\S+)\)" stroke-width="(\S+)"/.exec(svg)!.map(Number);
   assert.ok(Math.abs(scale! * width! - 0.25 / 25.4) < 1e-12);
+});
+
+/**
+ * Where the picture of a sheet puts a point written in its one viewport's group: the group's
+ * transform applied to it. With `single`, each number is read in single precision first, as a
+ * renderer may read it.
+ */
+function onSheet(svg: string, point: readonly [number, number], single = false): [number, number] {
+  const read = (v: number): number => (single ? Math.fround(v) : v);
+  const list = /<g transform="(translate\([^"]+)" stroke-width/.exec(svg)![1]!;
+  let [x, y] = [read(point[0]), read(point[1])];
+
+  for (const [, name, args] of [...list.matchAll(/(\w+)\(([^)]*)\)/g)].reverse()) {
+    const [a = 0, b = 0] = args!.split(" ").map((v) => read(Number(v)));
+    const [cos, sin] = [Math.cos((a * Math.PI) / 180), Math.sin((a * Math.PI) / 180)];
+
+    if (name === "translate") [x, y] = [x + a, y + b];
+    else if (name === "scale") [x, y] = [x * a, y * a];
+    else [x, y] = [x * cos - y * sin, x * sin + y * cos];
+  }
+
+  return [x, y];
+}
+
+/** Where a viewport puts a point of model space on the paper, as the file holds the view. */
+function onPaper(drawing: Drawing, point: readonly [number, number]): [number, number] {
+  const view = viewportView(drawing.layouts![0]!.viewports[0]!, "in", drawing.units);
+
+  const [cos, sin] = [
+    Math.cos((view.twist * Math.PI) / 180),
+    Math.sin((view.twist * Math.PI) / 180),
+  ];
+
+  const [x, y] = [point[0] * cos - point[1] * sin, point[0] * sin + point[1] * cos];
+
+  return [
+    view.paperCenter[0] + view.scale * (x - view.displayCenter[0]),
+    view.paperCenter[1] + view.scale * (y - view.displayCenter[1]),
+  ];
+}
+
+const near = (got: readonly number[], want: readonly number[], within: number): void => {
+  got.forEach((value, i) =>
+    assert.ok(Math.abs(value - want[i]!) < within, `${got} is not ${want}`),
+  );
+};
+
+test("a turned view of a sliver of model space draws where the file puts it", () => {
+  // Four inches of paper show a millionth of an inch, turned 45 degrees: the view's center turned
+  // back has more than six decimals, and none of them may move the line.
+  const d = createDrawing({ units: "in" });
+  const center: [number, number] = [0.123457, 0.765432];
+  d.line(center, [0.123458, 0.765433]);
+  d.layout("S", { paper: "ARCH D" }, (page) => {
+    page.viewport([1, 1], 4, 4, { center, ratio: 2.5e-7, twist: 45 });
+  });
+  const drawing = d.build();
+  assert.deepEqual(lint(drawing), []);
+  const svg = toSVG(drawing, { layout: "S" });
+
+  const [, x1, y1, x2, y2] = /<line x1="(\S+)" y1="(\S+)" x2="(\S+)" y2="(\S+)"/
+    .exec(svg)!
+    .map(Number);
+
+  near(onSheet(svg, [x1!, y1!]), onPaper(drawing, center), 1e-6);
+  near(onSheet(svg, [x2!, y2!]), onPaper(drawing, [0.123458, 0.765433]), 1e-6);
+});
+
+test("a view written from its own origin rounds each point as the drawing writes it", () => {
+  // Half a millionth rounds to 0, and half a millionth less the origin, a millionth, rounds to 0
+  // as well: rounded after the origin is taken off, the line would start a millionth to the right.
+  const d = createDrawing({ units: "in" });
+  d.line([0.0000005, 0], [0.000002, 0]);
+  d.layout("S", { paper: "ARCH D" }, (page) => {
+    page.viewport([1, 1], 4, 4, { center: [0.000001, 0], ratio: 5e-7 });
+  });
+  const drawing = d.build();
+  assert.deepEqual(lint(drawing), []);
+  const svg = toSVG(drawing, { layout: "S" });
+  const [, x1, y1] = /<line x1="(\S+)" y1="(\S+)"/.exec(svg)!.map(Number);
+  near(onSheet(svg, [x1!, y1!]), onPaper(drawing, [written(0.0000005), 0]), 1e-6);
+
+  // A view of model space starts at its lower-left corner, a millionth from 0.
+  const close = toSVG(drawing, { view: [0.000001, -1, 1, 1] });
+  assert.match(close, /<line x1="-0.000001" y1="1" x2="0.000001"/);
+});
+
+test("an insert far from the origin in a turned view draws where the file puts it", () => {
+  const at: [number, number] = [37_496_366, 22_110_894];
+  const d = createDrawing({ units: "ft" });
+  d.block("B", {}, () => {
+    d.line([0, 0], [1, 0]);
+    d.text([0.5, 0], "A", { height: 0.2 });
+  });
+  d.insert("B", at, { scale: [2, 2], rotation: 30 });
+  d.layout("S", { paper: "ARCH D" }, (page) => {
+    page.viewport([1, 1], 4, 4, { center: at, ratio: 12, twist: 45 });
+  });
+  const drawing = d.build();
+  assert.deepEqual(lint(drawing), []);
+  const svg = toSVG(drawing, { layout: "S" });
+  const [cos, sin] = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)];
+
+  // The line's end and the text's point, as a renderer reads them in single precision.
+  const [, x2, y2] = /<line x1="\S+" y1="\S+" x2="(\S+)" y2="(\S+)"/.exec(svg)!.map(Number);
+  near(onSheet(svg, [x2!, y2!], true), onPaper(drawing, [at[0] + 2 * cos, at[1] + 2 * sin]), 1e-5);
+
+  const [a, b, c, e, x, y] = /<text transform="matrix\(([^)]+)\) scale\(1 -1\)/
+    .exec(svg)![1]!
+    .split(" ")
+    .map(Number);
+
+  near(onSheet(svg, [x!, y!], true), onPaper(drawing, [at[0] + cos, at[1] + sin]), 1e-5);
+  // The text keeps the insert's scale and turn.
+  near([a!, b!, c!, e!], [2 * cos, 2 * sin, -2 * sin, 2 * cos], 1e-11);
 });
 
 test("a view draws all that may show in it, and a clipped group always holds its own rectangle", () => {
@@ -809,7 +932,7 @@ test("a sheet of many entities and many blocks is drawn without a pass over the 
   const start = performance.now();
   toSVG(drawing, { layout: "S" });
   // About 0.1 s. With the blocks looked through again for each entity it was over 4 s.
-  assert.ok(performance.now() - start < 2000);
+  assert.ok(performance.now() - start < timeLimit(2000));
 });
 
 test("a view is drawn only where it can be seen: on the paper and in the picture, as written", () => {

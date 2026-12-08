@@ -11,9 +11,10 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  watch,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { inScratch } from "./scratch.ts";
@@ -62,6 +63,23 @@ function settled(builder: Builder): Promise<void> {
   });
 
   return Promise.race([builder.warmed(), stuck]).finally(() => clearTimeout(timer));
+}
+
+/** Settles once `path` exists. */
+function appeared(path: string): Promise<void> {
+  return new Promise((resolve) => {
+    const watcher = watch(dirname(path), () => {
+      if (existsSync(path)) {
+        watcher.close();
+        resolve();
+      }
+    });
+
+    if (existsSync(path)) {
+      watcher.close();
+      resolve();
+    }
+  });
 }
 
 /** A file's answer from a process that waited and warmed up, and from one just started. */
@@ -452,35 +470,56 @@ test("a library whose folder was gone when a warm-up tried it is loaded ahead on
     );
   }));
 
-test("a library that missed the warm-up's deadline once is tried again after the next build", () =>
-  inScratch(async (dir) => {
-    // Its warm-up does not end until the file `open` exists, outside the library's folder.
-    const open = join(dir, "open");
+// Its own limit stands in for `settled`'s, whose timer the mocked clock would hold.
+test(
+  "a library that missed the warm-up's deadline once is tried again after the next build",
+  { timeout: 120_000 },
+  (t) =>
+    inScratch(async (dir) => {
+      // Its warm-up marks that it has begun, then does not end until the file `open` exists, both
+      // outside the library's folder.
+      const [begun, open] = [join(dir, "begun"), join(dir, "open")];
 
-    const own = await ownCommand(
-      dir,
-      `const { existsSync } = process.getBuiltinModule("node:fs");
-if (given[0].layers.some((layer) => layer.name === "C-SETB")) while (!existsSync(${JSON.stringify(open)}));
+      const own = await ownCommand(
+        dir,
+        `const { existsSync, writeFileSync } = process.getBuiltinModule("node:fs");
+if (given[0].layers.some((layer) => layer.name === "C-SETB")) {
+  writeFileSync(${JSON.stringify(begun)}, "");
+  while (!existsSync(${JSON.stringify(open)}));
+}
 return draw(...given);`,
-    );
+      );
 
-    const outcomes = await builds(
-      own.file,
-      3,
-      // The first warm-up has missed its deadline by now.
-      (n) => n === 1 && writeFileSync(open, ""),
-      new own.Builder({ timeout: 30_000, warm: true }),
-    );
+      // The deadline passes only when the test moves the clock: the first warm-up misses it, and
+      // the second has as long as it takes, however busy the machine.
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const builder = new own.Builder(WAITING);
+      const outcomes: Outcome[] = [];
 
-    assert.deepEqual(
-      outcomes.map((o) => [o.ok, o.modules.ahead > 0]),
-      [
-        [true, false],
-        [true, false],
-        [true, true],
-      ],
-    );
-  }));
+      try {
+        outcomes.push((await builder.build(own.file, root))!);
+        // The parent sets the deadline before it asks for the warm-up that marks `begun`.
+        await appeared(begun);
+        t.mock.timers.tick(WAITING.warmDeadline);
+        writeFileSync(open, "");
+        await builder.warmed();
+        outcomes.push((await builder.build(own.file, root))!);
+        await builder.warmed();
+        outcomes.push((await builder.build(own.file, root))!);
+      } finally {
+        builder.close();
+      }
+
+      assert.deepEqual(
+        outcomes.map((o) => [o.ok, o.modules.ahead > 0]),
+        [
+          [true, false],
+          [true, false],
+          [true, true],
+        ],
+      );
+    }),
+);
 
 const prlimit = spawnSync("prlimit", ["--version"]).status === 0;
 

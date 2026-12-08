@@ -1,6 +1,9 @@
-// Finds the packages that read drawing files. They come from one place: the project whose
-// tsdraft is the one running, or `--reader`. No package.json is read but those on the walk up to
-// the project, the project's dependencies', and the one `--reader` names.
+// Finds the packages that read drawing files: `--reader`'s alone, or the project's, then those the
+// running tsdraft finds beside its own folder. No package.json is read but those on the walks up
+// to the project and to the running tsdraft's own, their dependencies', and the one `--reader`
+// names. Which tsdraft a reader loads is not checked. Where Node has the permission model, the
+// reading process may read only the running tsdraft's folder, the reader's own and the reader's
+// link to the running tsdraft.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +29,13 @@ export interface Readers {
   readonly project: string | null;
   /** Each dependency of the project that names a reader, or the one package `--reader` named. */
   readonly packages: readonly ReaderPackage[];
+  /**
+   * The packages the running tsdraft finds beside its own folder, which read an extension no
+   * package of `packages` reads. Empty with `--reader`.
+   */
+  readonly beside: readonly ReaderPackage[];
+  /** Each place looked, in order, which a message that finds no reader names. */
+  readonly looked: readonly string[];
 }
 
 /** Why the command will not pick a reader. Its message says what to do. */
@@ -108,6 +118,40 @@ const inside = (path: string, folder: string): boolean => {
   return rest === "" || (rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest));
 };
 
+/** Where the walk for a project ended. */
+interface Walk {
+  /** The project, or `null`. */
+  readonly project: string | null;
+  /** The folder whose package.json lists tsdraft, the project or one whose tsdraft is another. */
+  readonly listed: string | null;
+  /** The copy of tsdraft `listed` resolves to when it is not the running one, or `null`. */
+  readonly other: string | null;
+}
+
+/** The real path of each input, from the folder the command runs in. */
+const realInputs = (cwd: string, inputs: readonly string[]): string[] =>
+  inputs.map((input) => real(resolve(cwd, input)));
+
+/** The walk up from `from` for a project, passing over each folder inside `within`. */
+function walk(from: string, within: readonly string[]): Walk {
+  for (let dir = real(from); ; dir = dirname(dir)) {
+    const listed =
+      !within.some((input) => inside(dir, input)) &&
+      dependencies(manifest(dir) ?? {}).includes("tsdraft");
+
+    if (listed) {
+      const found = lookup(dir, "tsdraft");
+      const copy = found === null ? null : real(found);
+
+      return copy === OWN_FOLDER
+        ? { project: dir, listed: dir, other: null }
+        : { project: null, listed: dir, other: copy };
+    }
+
+    if (dirname(dir) === dir) return { project: null, listed: null, other: null };
+  }
+}
+
 /**
  * The project: the nearest folder from `cwd` upward whose package.json lists `tsdraft` in
  * `dependencies` or `devDependencies`, and from which `tsdraft` resolves to this very package.
@@ -115,21 +159,7 @@ const inside = (path: string, folder: string): boolean => {
  * folder inside an input path is passed over unread.
  */
 export function findProject(cwd: string, inputs: readonly string[]): string | null {
-  const within = inputs.map((input) => real(resolve(cwd, input)));
-
-  for (let dir = real(cwd); ; dir = dirname(dir)) {
-    const listed =
-      !within.some((input) => inside(dir, input)) &&
-      dependencies(manifest(dir) ?? {}).includes("tsdraft");
-
-    if (listed) {
-      const found = lookup(dir, "tsdraft");
-
-      return found !== null && real(found) === OWN_FOLDER ? dir : null;
-    }
-
-    if (dirname(dir) === dir) return null;
-  }
+  return walk(cwd, realInputs(cwd, inputs)).project;
 }
 
 /** The modules a package.json names under one field of `"tsdraft"`, each inside its folder. */
@@ -169,6 +199,36 @@ function readerPackage(folder: string): ReaderPackage | null {
 }
 
 /**
+ * The folder of a package the running tsdraft finds: where Node's lookup from its own folder
+ * finds it, through links as Node follows them, or else the folder of that name beside its own,
+ * as in a workspace. That one is taken only when its name is unscoped, its real path is a direct
+ * child of the folder that holds the running tsdraft and outside the input paths, its
+ * package.json has the name, and its tsdraft resolves to the running one: so a folder beside a
+ * checkout that belongs to another build is not where this one looks. `null` when neither holds
+ * it.
+ */
+function besideOwn(name: string, usable: (folder: string) => boolean): string | null {
+  const found = lookup(OWN_FOLDER, name);
+
+  if (found !== null) return real(found);
+
+  // A scoped name is never a direct child of the folder.
+  if (!PACKAGE_NAME.test(name) || name.startsWith("@")) return null;
+  const parent = dirname(OWN_FOLDER);
+  const path = join(parent, name);
+
+  if (!existsSync(path)) return null;
+  const folder = real(path);
+
+  if (dirname(folder) !== parent || !usable(folder)) return null;
+  const own = lookup(folder, "tsdraft");
+
+  return manifest(folder)?.name === name && own !== null && real(own) === OWN_FOLDER
+    ? folder
+    : null;
+}
+
+/**
  * The readers for a run of the command in `cwd` on `inputs`: the dependencies of the project
  * that name a reader, or, with `reader`, that one package alone. `reader` is a package resolved
  * from the project, or a path to a package's folder. Throws a `ReaderRefusal` for a `reader`
@@ -180,7 +240,9 @@ export function findReaders(options: {
   readonly reader?: string | undefined;
 }): Readers {
   const { cwd, inputs, reader } = options;
-  const project = findProject(cwd, inputs);
+  // A folder among the input paths is a file of the run: no walk reads it, and no reader is in it.
+  const within = realInputs(cwd, inputs);
+  const { project, listed, other } = walk(cwd, within);
 
   if (reader !== undefined) {
     const path = reader.startsWith(".") || isAbsolute(reader);
@@ -211,46 +273,101 @@ export function findReaders(options: {
       );
     }
 
-    return { project, packages: [found] };
+    return { project, packages: [found], beside: [], looked: [] };
   }
 
-  if (project === null) return { project, packages: [] };
-  // A dependency that resolves among the input paths is a file of the run, not a reader.
-  const within = inputs.map((input) => real(resolve(cwd, input)));
+  const usable = (folder: string | null): folder is string =>
+    folder !== null && !within.some((input) => inside(folder, input));
+
   const packages: ReaderPackage[] = [];
+  const looked: string[] = [];
 
-  for (const name of dependencies(manifest(project) ?? {})) {
-    const found = name === "tsdraft" ? null : lookup(project, name);
-    const folder = found === null ? null : real(found);
+  if (project !== null) {
+    looked.push(`the dependencies of the project ${project}`);
 
-    if (folder === null || within.some((input) => inside(folder, input))) continue;
-    const reader = readerPackage(folder);
+    for (const name of dependencies(manifest(project) ?? {})) {
+      const found = name === "tsdraft" ? null : lookup(project, name);
+      const folder = found === null ? null : real(found);
 
-    if (reader) packages.push(reader);
+      if (!usable(folder)) continue;
+      const reader = readerPackage(folder);
+
+      if (reader) packages.push(reader);
+    }
+  } else if (listed !== null) {
+    looked.push(
+      `no project: ${listed} lists tsdraft and resolves ${other === null ? "no copy of it" : `another copy, ${other}`}, not this one, ${OWN_FOLDER}`,
+    );
+  } else looked.push(`no project: no folder from ${real(cwd)} up lists tsdraft`);
+
+  // Then where the running tsdraft finds them: the names the folder that lists tsdraft gives,
+  // and those of the project the running tsdraft itself is installed in.
+  const own = walk(dirname(OWN_FOLDER), within).project;
+
+  const names = new Set([
+    ...(listed === null ? [] : dependencies(manifest(listed) ?? {})),
+    ...(own === null ? [] : dependencies(manifest(own) ?? {})),
+  ]);
+
+  names.delete("tsdraft");
+  const seen = new Set(packages.map((p) => p.folder));
+  const beside: ReaderPackage[] = [];
+
+  for (const name of names) {
+    const folder = besideOwn(name, usable);
+
+    if (!usable(folder) || seen.has(folder)) continue;
+    seen.add(folder);
+    const found = readerPackage(folder);
+
+    if (found) beside.push(found);
   }
 
-  return { project, packages };
+  looked.push(
+    names.size === 0
+      ? `beside this tsdraft, ${OWN_FOLDER}, no package, since no package.json names one to look for`
+      : `beside this tsdraft, ${OWN_FOLDER}, for ${[...names].join(", ")}`,
+  );
+
+  return { project, packages, beside, looked };
 }
 
+/** How `--reader` takes a package here: by its name only from a project. */
+const pick = (readers: Readers): string =>
+  readers.project === null ? "--reader <folder>" : "--reader <package or folder>";
+
 /**
- * The package that reads files of an extension, such as `.dwg`, or `null` when none does.
- * Throws a `ReaderRefusal` that names them when two or more do. For `.dxf` it is `null`: the
- * core reads DXF, with no reader.
+ * The package that reads files of an extension, such as `.dwg`, or `null` when none does: the
+ * project's, or else one the running tsdraft finds beside it. Throws a `ReaderRefusal` that
+ * names them when two or more of one place do. For `.dxf` it is `null`: the core reads DXF, with
+ * no reader.
  */
 export function readerFor(readers: Readers, extension: string): ReaderPackage | null {
   const key = extension.toLowerCase();
 
   if (key === ".dxf") return null;
-  const found = readers.packages.filter((reader) => key in reader.modules);
 
-  if (found.length > 1) {
-    throw new ReaderRefusal(
-      `${found.length} packages read ${key} files: ${found.map((p) => p.name).join(", ")}. ` +
-        `Pick one with --reader <package>`,
-    );
+  for (const place of [readers.packages, readers.beside]) {
+    const found = place.filter((reader) => key in reader.modules);
+
+    if (found.length > 1) {
+      const which =
+        place === readers.packages
+          ? found.map((p) => p.name).join(", ")
+          : found.map((p) => `${p.name} at ${p.folder}`).join(", ");
+
+      throw new ReaderRefusal(
+        `${found.length} packages read ${key} files: ${which}. Pick one with ` +
+          (place === readers.packages ? "--reader <package>" : pick(readers)),
+      );
+    }
+
+    const [reader] = found;
+
+    if (reader) return reader;
   }
 
-  return found[0] ?? null;
+  return null;
 }
 
 /**
@@ -261,4 +378,24 @@ export function editorFor(readers: Readers, extension: string): ReaderPackage | 
   const reader = readerFor(readers, extension);
 
   return reader?.editors !== undefined && extension.toLowerCase() in reader.editors ? reader : null;
+}
+
+/** What a command says when no package reads, or edits, files of an extension: where it looked. */
+export function noReader(readers: Readers, extension: string, does: "reads" | "edits"): string {
+  const key = extension.toLowerCase();
+  const reader = readerFor(readers, key);
+
+  // With --reader, the one package named is all that was looked at.
+  const named = readers.looked.length === 0 ? readers.packages[0] : undefined;
+
+  if (named !== undefined) {
+    return `--reader ${named.name || named.folder}: it ${does} no ${key} files`;
+  }
+
+  const found =
+    reader === null
+      ? `No installed package ${does} ${key} files`
+      : `${reader.name || reader.folder}, which reads ${key} files, edits none`;
+
+  return `${found}. Looked at ${readers.looked.join("; then ")}. Name the package with ${pick(readers)}`;
 }

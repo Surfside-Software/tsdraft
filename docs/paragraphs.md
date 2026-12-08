@@ -62,9 +62,13 @@ it gives a text's, and in model space the `view` it is read in.
 
 ## The value
 
-A line feed in the value given to `paragraph()` starts a new paragraph. The paragraph holds it as
-`\P`, the code a CAD program writes, so a value read back from a file has `\P` where the line
-feed was.
+A line feed in the value given to `paragraph()`, outside an inline code, starts a new paragraph.
+The paragraph holds it as `\P`, the code a CAD program writes, so a value read back from a file has
+`\P` where the line feed was. A drawing you build holds only `\P`: `paragraph()` writes a line feed
+as `\P`, and `lint` refuses a bare one in a value built as data. A file may store a bare line feed
+in place of `\P`: a read lays it out as the end of a line, as `\P`. An edit's replacement,
+`{ replace: [from, to] }`, keeps one the file stores; a whole new value replaces the old value,
+line feeds included, once it is accepted.
 
 The value holds the inline codes of an `MTEXT`, as the DXF Reference gives them. tsdraft lays out
 these:
@@ -157,6 +161,10 @@ d.paragraph(
 With `x`, as the helpers write it, a `\p` code's numbers are in heights of the text; without it,
 in drawing units, as a firm's drawing may hold them.
 
+In a file's code, `i*`, `l*` and `r*` reset those indents to none, `b*` and `a*` the room before
+and after it, `q*` resets the justification the paragraph inherits and `s*` its spacing, and `t`
+alone or `t*` restores the default tab stops.
+
 ## What `lint` refuses
 
 `lint` refuses a value it cannot lay out as the leading CAD app does, and the builder refuses the
@@ -167,16 +175,22 @@ message names the code.
 - A code tsdraft does not know, such as `\Z`, and a backslash at the end of the value.
 - A code with no `;` to end it, such as `\fArial` with nothing after it.
 - A font in `\f` or `\F` that is not one of `FONTS`, since the leading CAD app draws a font it does
-  not have in another font. Italic, `\f...|i1;`, since tsdraft has no widths for italic letters.
-  Bold in an SHX font, which has no bold. An option other than `b0`, `b1`, `i0`, and `c` or `p`
-  with digits after it, and an option given twice, as `\fArial|b1|b0;`.
+  not have in another font. A file's paragraph that names one is laid out in a font of `FONTS`: a
+  `\f` code's in the one nearest it, and a `\F` code's in an SHX font, the one around it when that
+  is an SHX font, else `simplex.shx`, as the leading CAD app draws an SHX font it lacks in an SHX
+  font. That font only stands in, to draw and measure the text, and decides nothing `lint`
+  refuses. An edit's whole value may keep a font code a text of the file already holds, exactly as
+  it is written; a text style's font authorizes none, as [Editing a firm's drawing](editing.md)
+  says. Italic, `\f...|i1;`, since tsdraft has no widths
+  for italic letters. Bold in an SHX font, which has no bold. An option other than `b0`, `b1`,
+  `i0`, and `c` or `p` with digits after it, and an option given twice, as `\fArial|b1|b0;`.
 - `%%c` in an SHX font, the style's or one a `\f` code sets, which draws a diameter sign of its
   own, narrower than `Ø`, that tsdraft does not lay out yet. A TrueType font draws it as `Ø`, and
   keeps it. The type of a literal value refuses it in a font a `\f` or `\F` code sets, as far as
   that code's group reaches; in the style's font only `lint` and the builder refuse it, since the
   type does not know the style's font. A read `MTEXT` that holds one is laid out as approximate.
-- A control character but a tab, a character above U+FFFF and the private-use characters
-  U+E800 to U+E8FF, which a text cannot hold either. The type of a literal value refuses all but a
+- A character from U+0000 to U+001F but a tab, U+007F, a character above U+FFFF and the
+  private-use characters U+E800 to U+E8FF, which a text cannot hold either. The type of a literal value refuses all but a
   character above U+FFFF, which only `lint` and the builder refuse: TypeScript reads a template
   literal type by characters and never splits the two halves of one, so no type can find it.
 - In `\p`, an option it does not know, a tab stop that aligns text by its right, its center or a

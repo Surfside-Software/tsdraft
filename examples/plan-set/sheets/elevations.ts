@@ -556,9 +556,11 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
     );
 
     dimString(d, v, pts, "y", at);
-    // The building height, from the design flood elevation to the mean roof height.
+    // The building height, from the end of the design flood elevation's line to where the roof's
+    // slope passes the mean roof height, so that each extension line reaches what it measures.
     const x2 = o[0] + right + v.p(0.45);
-    d.linearDimension(L.P(right, Z.dfe), L.P(right, Z.mean), [x2, 0], {
+    const meanAt = len + ov - (Z.mean - Z.eave) * 2;
+    d.linearDimension(L.P(len, Z.dfe), L.P(meanAt, Z.mean), [x2, 0], {
       style: v.dim,
       along: "y",
       text: `<> BLDG. HT., D.F.E. TO MEAN ROOF (${CRITERIA.zoning.maxHeight}'-0" MAX.)`,

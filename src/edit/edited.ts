@@ -14,6 +14,7 @@ import type {
   ReadSpace,
   ReadUnreadEntity,
   ReadViewport,
+  ReadXref,
 } from "../read/model.ts";
 import { isString } from "../guards.ts";
 import { inlineHeights } from "../read/dxf.ts";
@@ -42,6 +43,7 @@ import { copies, copyPlan, type CopiedEntity, type CopyPlan } from "./copy.ts";
 import { editReach, indexRead, ownPicture, type ReadIndex } from "./reach.ts";
 import { stretchPlan, transformOf } from "./stretch.ts";
 import type { Applied } from "./transform.ts";
+import { xrefChangeProblems, xrefOf } from "./xref.ts";
 
 /** The kind a census counts an entity of the read under, as its file names it. */
 export function fileKind(e: ReadEntity): string {
@@ -909,7 +911,22 @@ function statementsRead(read: DrawingRead, edit: Edit): DrawingRead {
   const changed = new Map<string, EntityChanges>();
   const viewports = new Map<string, ViewportChanges>();
   const layers = new Map<string, LayerChanges>();
+  // Each xref's new path, by the xref of the read it names.
+  const paths = new Map<ReadXref, string>();
   edit.statements.forEach((s, i) => {
+    if (s.kind === "xref") {
+      const x = xrefOf(read, s);
+
+      if (
+        x !== undefined &&
+        !twice.has(`xref:${layerKey(s.name)}`) &&
+        xrefChangeProblems(read, s).length === 0
+      )
+        paths.set(x, s.changes.path);
+
+      return;
+    }
+
     if (s.kind === "layer") {
       const k = `layer:${layerKey(s.name)}`;
 
@@ -945,7 +962,8 @@ function statementsRead(read: DrawingRead, edit: Edit): DrawingRead {
     repointed.size === 0 &&
     changed.size === 0 &&
     viewports.size === 0 &&
-    layers.size === 0
+    layers.size === 0 &&
+    paths.size === 0
   )
     return read;
   const plan: Plan = { erased, moved, repointed, changed, viewports, read, index };
@@ -1021,6 +1039,11 @@ function statementsRead(read: DrawingRead, edit: Edit): DrawingRead {
       const c = layers.get(layerKey(l.name));
 
       return c === undefined ? l : changedLayer(l, c, read);
+    }),
+    xrefs: read.xrefs.map((x) => {
+      const path = paths.get(x);
+
+      return path === undefined ? x : { ...x, path };
     }),
     model: space(read.model, plan),
     layouts: read.layouts.map((l) => layout(l, plan)),

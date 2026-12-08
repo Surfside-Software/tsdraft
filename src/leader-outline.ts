@@ -4,7 +4,6 @@ import type { Block, Point } from "./drawing.ts";
 import { ellipsePoint, splinePolyline, unturned } from "./curves.ts";
 import { isNumber, isObjectOrArray, isRecord, isString } from "./guards.ts";
 import { drawnEllipse, drawnSpline } from "./rules.ts";
-import { filled } from "./shape.ts";
 
 /** A block's own outline, as a block in place of a leader's note is placed by it. */
 interface Outline {
@@ -35,17 +34,64 @@ const num = (value: unknown): number => (isNumber(value) ? value : Number.NaN);
 const OUTLINE_DEPTH = 8;
 
 /**
+ * The items of a list up to its first empty slot, and no more than `most` of them, or none when it
+ * is no list: what `filled` gives, read no further than the outline reads. It pays `pay` for each
+ * item it may look at before it looks, and is undefined when there is no room.
+ */
+function leading<T>(
+  list: readonly T[] | undefined,
+  most: number,
+  pay: (cost: number) => boolean,
+): readonly T[] | undefined {
+  // A block made by hand may give anything in place of a list.
+  if (!Array.isArray(list)) return [];
+  const end = Math.max(0, Math.min(list.length, most));
+
+  if (!pay(end)) return undefined;
+
+  for (let i = 0; i < end; i++) {
+    if (list[i] === undefined && !(i in list)) return list.slice(0, i);
+  }
+
+  return list.length > end ? list.slice(0, end) : list;
+}
+
+/**
  * The outline of a block's lines, polylines, circles and arcs, and of the blocks it inserts, up to
  * `OUTLINE_DEPTH` deep, worked out once for each block: their box, and where they cross
  * the level line through the base point. Text takes no part, nor anything past the first
  * `OUTLINE_ITEMS` read at any depth.
  */
 export function outlineOf(block: Block, findBlock?: (name: string) => Block | undefined): Outline {
+  // SAFETY: with nothing to pay, the outline is never cut short.
+  return outlineWithin(block, findBlock)!;
+}
+
+/**
+ * `outlineOf`, paying `spend` a unit for each item of a list it reads, an entity, a point or a
+ * bulge, before it reads it, when it works the outline out; a block worked out before costs nothing. Undefined, and
+ * nothing kept, when `spend` says there is no room left.
+ */
+export function outlineWithin(
+  block: Block,
+  findBlock?: (name: string) => Block | undefined,
+  spend?: (cost: number) => boolean,
+): Outline | undefined {
   // A block made by hand may give entities of any type.
   if (!isObjectOrArray(block.entities)) return { box: undefined, crossing: undefined };
   const known = outlines.get(block);
 
   if (known) return known;
+  let stopped = false;
+
+  /** Pays for what is about to be read, and says whether there was room. */
+  const pay = (cost: number): boolean => {
+    if (stopped || spend === undefined || cost === 0) return !stopped;
+    stopped = !spend(cost);
+
+    return !stopped;
+  };
+
   let box: [number, number, number, number] | undefined;
   let crossing: [number, number] | undefined;
 
@@ -125,15 +171,20 @@ export function outlineOf(block: Block, findBlock?: (name: string) => Block | un
 
     open.add(inner);
 
-    for (const e of filled(inner.entities)) {
+    // The loop stops at the item that takes `read` past `OUTLINE_ITEMS`, so it looks at no more.
+    const items = leading(inner.entities, OUTLINE_ITEMS - read + 1, pay) ?? [];
+
+    for (const e of items) {
       if (++read > OUTLINE_ITEMS) break;
 
       if (!isObjectOrArray(e)) continue;
 
       if (e.kind === "line") segment(map(e.from), map(e.to));
       else if (e.kind === "polyline") {
-        const points = filled(e.points).slice(0, OUTLINE_ITEMS);
-        const bulges = filled(e.bulges);
+        const points = leading(e.points, OUTLINE_ITEMS, pay);
+        const bulges = points && leading(e.bulges, points.length, pay);
+
+        if (!points || !bulges) break;
         read += points.length;
         const sides = e.closed && points.length > 2 ? points.length : points.length - 1;
 
@@ -151,9 +202,10 @@ export function outlineOf(block: Block, findBlock?: (name: string) => Block | un
         // An array, which no spline is, holds no field that reads, so it reads as none.
         const fields = isRecord(e) ? e : NO_FIELDS;
         const lists = [fields.fitPoints, fields.controlPoints, fields.knots, fields.weights];
-        read += lists.reduce((n: number, l) => n + (Array.isArray(l) ? l.length : 0), 0);
+        const held = lists.reduce((n: number, l) => n + (Array.isArray(l) ? l.length : 0), 0);
+        read += held;
 
-        if (read > OUTLINE_ITEMS) break;
+        if (read > OUTLINE_ITEMS || !pay(held)) break;
         let points: Point[] = [];
 
         if (e.kind === "ellipse") {
@@ -177,6 +229,8 @@ export function outlineOf(block: Block, findBlock?: (name: string) => Block | un
 
         read += points.length;
 
+        if (!pay(points.length)) break;
+
         for (let i = 1; i < points.length; i++) segment(map(points[i - 1]!), map(points[i]!));
       } else if (e.kind === "insert" && depth < OUTLINE_DEPTH && isString(e.block)) {
         const nested = findBlock?.(e.block);
@@ -199,6 +253,8 @@ export function outlineOf(block: Block, findBlock?: (name: string) => Block | un
         ];
 
         walk(nested, compose(m, placed), depth + 1);
+
+        if (stopped) break;
       }
     }
 
@@ -207,6 +263,8 @@ export function outlineOf(block: Block, findBlock?: (name: string) => Block | un
 
   const [bx, by] = Array.isArray(block.base) ? block.base : [0, 0];
   walk(block, [1, 0, 0, 1, -num(bx), -num(by)], 0);
+
+  if (stopped) return undefined;
   const outline = { box, crossing };
   outlines.set(block, outline);
 

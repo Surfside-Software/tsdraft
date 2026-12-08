@@ -27,10 +27,18 @@ import {
   type Later,
   type PendingStart,
 } from "./entities.ts";
-import { GroupReader, ReadError, textTwice, unescaped } from "./groups.ts";
+import { GroupReader, ReadError, textOnce, textTwice, unescaped } from "./groups.ts";
+import { FIELD_CHARS, FIELD_PARTS, FIELD_STRING, placedParts } from "./fields.ts";
 import { MARK_APP, recordAdditions } from "./mark.ts";
 import { TableGroups, tableStyleOf, type TableStyleHeld } from "./table.ts";
-import { OUTSIDE_THE_READ, ownBlocks, partFilter, type PartFilter } from "./part.ts";
+import {
+  OUTSIDE_THE_READ,
+  ownBlocks,
+  partFilter,
+  workedKind,
+  type FieldReach,
+  type PartFilter,
+} from "./part.ts";
 import {
   add,
   facing,
@@ -50,9 +58,11 @@ import {
 import { isHex, OLE_HEAD } from "./ole.ts";
 import {
   BLOCK_ITEMS,
+  byHandle,
   canonicalHandle,
   CENSUS_LIMIT,
   GEOMETRY_ITEMS,
+  handleKey,
   READ_FORMAT,
   type DrawingRead,
   type ReadAttribute,
@@ -67,6 +77,8 @@ import {
   type ReadEntity,
   type ReadEntityBase,
   type ReadField,
+  type ReadFieldPart,
+  type ReadFieldText,
   type ReadHeader,
   type ReadImage,
   type ReadImageDefinition,
@@ -79,6 +91,7 @@ import {
   type ReadLeaderStyle,
   type ReadLinetype,
   type ReadLinetypeMark,
+  type ReadMtext,
   type ReadMultileader,
   type ReadOptions,
   type ReadTable,
@@ -232,11 +245,17 @@ function second(
     ...first.read,
     layouts: first.read.layouts.map((l) => ({
       ...l,
-      viewports: l.viewports.filter((v) => v.handle === undefined || !own.has(v.handle)),
+      viewports: l.viewports.filter((v) => {
+        const key = handleKey(v.handle);
+
+        return key === undefined || !own.has(key);
+      }),
     })),
   };
 
-  const filter = partFilter(read, options.only!);
+  // A text's fields reach as far as their names only in a read that gives them.
+  const reach = options.fieldText === false ? undefined : first.reader.fieldReach();
+  const filter = partFilter(read, options.only!, reach);
   const papers = new Set<string>();
 
   for (const [name, space] of first.reader.layoutSpaces)
@@ -375,12 +394,14 @@ const BLOCK_READS = new Set([
   "LEADER",
   "LINE",
   "LWPOLYLINE",
+  "MLINE",
   "MTEXT",
   "MULTILEADER",
   "OLE2FRAME",
   "PDFUNDERLAY",
   "POINT",
   "POLYLINE",
+  "RAY",
   "REGION",
   "SEQEND",
   "SOLID",
@@ -390,6 +411,7 @@ const BLOCK_READS = new Set([
   "VERTEX",
   "VIEWPORT",
   "WIPEOUT",
+  "XLINE",
 ]);
 
 /**
@@ -647,6 +669,59 @@ function stateOf(r: Rec): string | undefined {
   return undefined;
 }
 
+/** A field's string the reader does not hold: longer than `FIELD_STRING`, or past `FIELD_CHARS`. */
+const TOO_LONG = Symbol("too long");
+const SPENT = Symbol("spent");
+
+type FieldValue = string | typeof TOO_LONG | typeof SPENT;
+
+/** A field's string, its groups `picked` joined in order, or `TOO_LONG` past `FIELD_STRING`. */
+function joined(
+  field: Rec,
+  picked: (code: number, at: number) => boolean,
+): string | typeof TOO_LONG {
+  let out = "";
+
+  for (let i = 0; i < field.codes.length; i++) {
+    if (!picked(field.codes[i]!, i)) continue;
+    const piece = field.values[i]!;
+
+    if (out.length + piece.length > FIELD_STRING) return TOO_LONG;
+    out += piece;
+  }
+
+  return out;
+}
+
+/** A FIELD object as the reader holds it. */
+interface FieldObject {
+  readonly handle: string;
+  readonly evaluator: string;
+  readonly code: string | typeof TOO_LONG;
+  /** Its value string, after its value's `ACVALUE_END`, where it has one. */
+  readonly value?: FieldValue;
+  /** Group 91. */
+  readonly evaluation?: number;
+  /** True for a field a picture may work out, as `workedKind` says. */
+  readonly worked: boolean;
+  readonly children: readonly string[];
+}
+
+/** What a reader finds of the text of an `MTEXT`'s fields, and the work it took. */
+interface FieldTextFound {
+  /** None where it shows none, `"not kept"` where the reader cannot keep it. */
+  readonly text: ReadFieldText | "not kept" | undefined;
+  readonly work: number;
+  /** True where `FIELD_CHARS` ran out first. */
+  readonly spent?: boolean;
+}
+
+/** Gives an `MTEXT` the reader made the text of its fields, before the read is given out. */
+function setFieldText(e: ReadMtext, text: ReadFieldText | "not kept"): void {
+  // SAFETY: the reader made the entity, and finishes it here before the read is given out.
+  (e as { fieldText?: ReadFieldText | "not kept" }).fieldText = text;
+}
+
 interface PendingMtext {
   handle: string | undefined;
   dictionary: string;
@@ -740,6 +815,9 @@ interface PolylineOwner {
   widths: [number, number][];
   /** The widths of a vertex that gives none, the polyline's own. */
   readonly widthsAt: readonly [number, number];
+  /** The least and greatest vertex height, for a 3D polyline. */
+  lowZ: number;
+  highZ: number;
   over: boolean;
   broken: boolean;
   readonly face: Facing;
@@ -765,12 +843,16 @@ class DxfReader {
   #variable = "";
   #rec: Rec | undefined;
   readonly #geometry: boolean;
+  /** Whether a kept `MTEXT` is given its `fieldText`. */
+  readonly #fieldText: boolean;
   readonly #limits: ReadLimits;
   /** With `only`: what model space keeps, and the paper spaces kept, by their blocks in capitals. */
   readonly #part: PartKept | undefined;
   /** Each layout's space, by its block in capitals, keyed by the layout's name. */
   readonly layoutSpaces = new Map<string, string>();
-  /** The handle of each paper space's first viewport where the file does not number it 1. */
+  /**
+   * The `handleKey` of each paper space's first viewport where the file does not number it 1.
+   */
   readonly ownViewports = new Set<string>();
 
   readonly header: Record<string, string> = map();
@@ -778,13 +860,16 @@ class DxfReader {
   readonly linetypes: ReadLinetype[] = [];
   /** The marks of each linetype that has them, by its index, whose styles are named last. */
   readonly #marked: [number, PendingMark[]][] = [];
-  /** Each style's name and file, by its handle, for the marks of linetypes. */
+  /** Each style's name and file, by `handleKey`, for the marks of linetypes. */
   readonly #stylesByHandle = new Map<string, { name: string; file: string; height: number }>();
   readonly textStyles: ReadTextStyle[] = [];
   readonly dimensionStyles: DimensionStyleDraft[] = [];
-  /** Each block record's name, by its handle. */
-  readonly blockRecords = new Map<string, string>();
-  /** The dynamic block each block record that is a state of one is of, by the record's handle. */
+  /**
+   * Each block record's handle as the file spells it and its name, by `handleKey`: the first of
+   * the records whose handles are one.
+   */
+  readonly blockRecords = new Map<string, { readonly handle: string; readonly name: string }>();
+  /** The dynamic block each block record that is a state of one is of, by its `handleKey`. */
   readonly #states = new Map<string, string>();
   readonly blocks: BlockDraft[] = [];
   readonly xrefs: ReadXref[] = [];
@@ -793,28 +878,40 @@ class DxfReader {
   readonly mtexts: PendingMtext[] = [];
   /**
    * The entries `ACAD_FIELD`, `TEXT`, `ACAD_FILTER` and `SPATIAL` of each dictionary that has one,
-   * by its handle.
+   * by its `handleKey`.
    */
   readonly dictionaries = new Map<string, Record<string, string>>();
+  /** The keys of the dictionaries read so far, so that a later one under the same key is dropped. */
+  readonly #firstDictionaries = new Set<string>();
   /** Each insert with an extension dictionary, which may hold its clip. */
   readonly #clipped: { insert: { clip?: ReadInsert["clip"] }; dictionary: string }[] = [];
-  /** The outline of each spatial filter, in its block's coordinates, by its handle. */
+  /** The outline of each spatial filter, in its block's coordinates, by its `handleKey`. */
   readonly #spatialFilters = new Map<string, Point[]>();
 
-  readonly fieldObjects = new Map<
-    string,
-    { evaluator: string; code: string; children: string[] }
-  >();
-  /** The dictionary of leader styles, which the root dictionary names. */
+  /** Each field, by its `handleKey`. */
+  readonly fieldObjects = new Map<string, FieldObject>();
+  /** Each `MTEXT` kept with an extension dictionary, which may show fields. */
+  readonly #fieldMtexts: { readonly entity: ReadMtext; readonly dictionary: string }[] = [];
+  /** The characters of saved values and texts of fields left to hold, of `FIELD_CHARS`. */
+  #fieldChars = FIELD_CHARS;
+  /** True when a dictionary was past the most `dictionaries` holds, so a text's may be missing. */
+  #dictionariesPast = false;
+  /**
+   * The dictionary of leader styles, which the root dictionary names. This and the other
+   * dictionaries and variables named below are held by `handleKey`.
+   */
   #leaderStyleDictionary: string | undefined;
-  /** Each leader style's name, by its handle. */
-  readonly leaderStyles = new Map<string, string>();
-  /** The dictionary `TSDRAFT` of the named object dictionary, its entries, and their records. */
+  /** Each leader style's handle as its dictionary spells it and its name, by `handleKey`. */
+  readonly leaderStyles = new Map<string, { readonly handle: string; readonly name: string }>();
+  /**
+   * The dictionary `TSDRAFT` of the named object dictionary, its entries, and their records by
+   * `handleKey`.
+   */
   #editDictionary: string | undefined;
   #rootDictionary: string | undefined;
   readonly #editEntries: (readonly [name: string, handle: string])[] = [];
   readonly #editRecords = new Map<string, ReturnType<typeof recordAdditions>>();
-  /** Each multileader style's sizes, by its handle, and the handles of what it names. */
+  /** Each multileader style's sizes, by its `handleKey`, and the handles of what it names. */
   readonly #leaderStyleObjects = new Map<
     string,
     {
@@ -826,7 +923,7 @@ class DxfReader {
   /** The dictionary of table styles, which the root dictionary names, and its entries in its order. */
   #tableStyleDictionary: string | undefined;
   readonly #tableStyleEntries: (readonly [name: string, handle: string])[] = [];
-  /** Each table style read, by its handle in capitals. */
+  /** Each table style read, by its `handleKey`. */
   readonly #tableStyleObjects = new Map<string, TableStyleHeld>();
   /** The groups of the table read now, from its `AcDbTable` on, and whether they have begun. */
   #table: TableGroups | undefined;
@@ -871,44 +968,47 @@ class DxfReader {
   };
   /** The images kept, to finish once the definitions are read. */
   readonly #images: ReadImage[] = [];
-  /** How many images name each definition, by its handle. */
+  /** How many images name each definition, by its `handleKey`. */
   readonly #imageUses = new Map<string, number>();
   /** The handle of the dictionary of image definitions, from the root dictionary. */
   #imageDictionary: string | undefined;
   /** The underlays kept, to finish once the definitions are read. */
   readonly #underlays: ReadUnderlay[] = [];
-  /** How many underlays name each definition, by its handle. */
+  /** How many underlays name each definition, by its `handleKey`. */
   readonly #underlayUses = new Map<string, number>();
   /** The handle of the dictionary of PDF definitions, from the root dictionary. */
   #underlayDictionary: string | undefined;
   /** The dictionary's entries, in its order: each definition's name and handle. */
   readonly #underlayEntries: (readonly [name: string, handle: string])[] = [];
-  /** Each PDF definition, by its handle. */
+  /** Each PDF definition and its handle as the file spells it, by its `handleKey`. */
   readonly #underlayDefinitions = new Map<
     string,
-    { readonly path: string; readonly page: string }
+    { readonly handle: string; readonly path: string; readonly page: string }
   >();
   /** The variable PDFFRAME's handle in the dictionary of variables. */
   #pdfFrameVariable: string | undefined;
   /** The dictionary of the drawing's variables, and the variable WIPEOUTFRAME's handle in it. */
   #variableDictionary: string | undefined;
   #wipeoutFrameVariable: string | undefined;
-  /** The value of each DICTIONARYVAR read, by its handle, up to the census's limit. */
+  /** The value of each DICTIONARYVAR read, by its `handleKey`, up to the census's limit. */
   readonly #variables = new Map<string, string>();
   /**
-   * Each sort table, by the handle of the block record it orders, with each entity's sort
-   * handle, up to as many entries as the geometry's items.
+   * Each sort table, by the `handleKey` of the block record it orders, with each entity's sort
+   * handle, both canonical, up to as many entries as the geometry's items.
    */
   readonly #sortTables = new Map<string, Map<string, string>>();
   #sortEntries = 0;
-  /** Each block record's handle, without leading zeros and in capitals. */
-  readonly #recordHandles = new Set<string>();
   /** The dictionary's entries, in its order: each definition's name and handle. */
   readonly #imageEntries: (readonly [name: string, handle: string])[] = [];
-  /** Each image definition, by its handle. */
+  /** Each image definition and its handle as the file spells it, by its `handleKey`. */
   readonly #imageDefinitions = new Map<
     string,
-    { readonly path: string; readonly pixels: readonly [number, number]; readonly loaded: boolean }
+    {
+      readonly handle: string;
+      readonly path: string;
+      readonly pixels: readonly [number, number];
+      readonly loaded: boolean;
+    }
   >();
   readonly #later: Later = {
     start: (pending) => this.#staged.starts.push(pending),
@@ -935,6 +1035,7 @@ class DxfReader {
 
   constructor(options: ReadOptions, limits: ReadLimits, part?: PartKept) {
     this.#geometry = options.geometry === true;
+    this.#fieldText = options.fieldText !== false;
     this.#part = this.#geometry ? part : undefined;
     this.#limits = limits;
     this.#ownBlocks = ownBlocks(options.blocks);
@@ -1189,12 +1290,18 @@ class DxfReader {
       case "STYLE": {
         this.#listRoom(Math.max(this.#stylesByHandle.size, this.textStyles.length), "text styles");
 
-        if (handle !== undefined)
-          this.#stylesByHandle.set(normalHandle(handle), {
-            name: recordName,
-            file: name(r, 3) ?? "",
-            height: num(r, 40) ?? 0,
-          });
+        if (handle !== undefined) {
+          const key = canonicalHandle(handle);
+
+          if (this.#stylesByHandle.has(key))
+            add(this.unread.malformed, "STYLE of a handle another has");
+          else
+            this.#stylesByHandle.set(key, {
+              name: recordName,
+              file: name(r, 3) ?? "",
+              height: num(r, 40) ?? 0,
+            });
+        }
 
         // A style with flag 1 holds a shape file; one with no name is the font of a complex
         // linetype's shapes.
@@ -1277,11 +1384,16 @@ class DxfReader {
         this.#listRoom(this.blockRecords.size, "block records");
 
         if (handle !== undefined) {
-          this.blockRecords.set(handle, recordName);
-          this.#recordHandles.add(canonicalHandle(handle));
-          const state = stateOf(r);
+          const key = canonicalHandle(handle);
 
-          if (state !== undefined) this.#states.set(canonicalHandle(handle), state);
+          if (this.blockRecords.has(key))
+            add(this.unread.malformed, "BLOCK_RECORD of a handle another has");
+          else {
+            this.blockRecords.set(key, { handle, name: recordName });
+            const state = stateOf(r);
+
+            if (state !== undefined) this.#states.set(key, state);
+          }
         }
 
         return;
@@ -1315,10 +1427,12 @@ class DxfReader {
         this.#space = this.#spaceFor(upper);
       } else if ((flags & 4) !== 0) {
         this.#listRoom(this.xrefs.length, "xrefs");
+        const paths = r.codes.filter((c) => c === 1).length;
         this.xrefs.push({
           handle: ownerOf(r),
           name: blockName,
           path: name(r, 1) ?? "",
+          ...(paths > 1 && { paths }),
           overlay: (flags & 8) !== 0,
         });
         // An xref's block holds nothing of its own in the host.
@@ -1327,7 +1441,8 @@ class DxfReader {
         this.#inDimensionPicture = true;
       } else {
         const handle = ownerOf(r);
-        const state = handle === undefined ? undefined : this.#states.get(canonicalHandle(handle));
+        const key = handleKey(handle);
+        const state = key === undefined ? undefined : this.#states.get(key);
 
         this.#block = {
           handle,
@@ -1339,8 +1454,7 @@ class DxfReader {
           entities: [],
           other: map(),
           block: true,
-          ...(handle !== undefined &&
-            this.#ownBlocks.has(handle.replace(/^0+(?=.)/, "").toUpperCase()) && { ownRoom: true }),
+          ...(key !== undefined && this.#ownBlocks.has(key) && { ownRoom: true }),
         };
         this.#listRoom(this.blocks.length, "blocks");
         this.blocks.push(this.#block);
@@ -1370,8 +1484,7 @@ class DxfReader {
 
   #entitiesRecord(r: Rec): void {
     this.#block = undefined;
-    const owner = ownerOf(r);
-    const ownerName = owner === undefined ? undefined : this.blockRecords.get(owner);
+    const ownerName = byHandle(this.blockRecords, ownerOf(r))?.name;
 
     const spaceName =
       ownerName !== undefined && ownerName.toUpperCase().startsWith("*PAPER_SPACE")
@@ -1504,6 +1617,124 @@ class DxfReader {
     return true;
   }
 
+  /**
+   * A field's saved value as the reader holds it: its groups joined, within `FIELD_STRING` and
+   * the read's `FIELD_CHARS`, past which it is not held, and is `TOO_LONG` or `SPENT`.
+   */
+  #fieldValue(field: Rec, picked: (code: number, at: number) => boolean): FieldValue {
+    // Its length first, so nothing is joined past either limit.
+    let length = 0;
+
+    for (let i = 0; i < field.codes.length; i++)
+      if (picked(field.codes[i]!, i)) length += field.values[i]!.length;
+
+    if (length > FIELD_STRING) return TOO_LONG;
+
+    if (length > this.#fieldChars) {
+      this.#fieldChars = 0;
+
+      return SPENT;
+    }
+
+    this.#fieldChars -= length;
+
+    return joined(field, picked);
+  }
+
+  /**
+   * The text of the fields an `MTEXT` of `value` shows, from its extension dictionary: none where
+   * it shows none, `"not kept"` where they are not what `ReadFieldText` holds or the work left,
+   * `left`, ran out, and the work it took. `spent` is true where `FIELD_CHARS` ran out first.
+   */
+  #fieldTextOf(value: string, dictionary: string, left: number): FieldTextFound {
+    if (left < 2) return { text: "not kept", work: 0 };
+    const entries = byHandle(this.dictionaries, dictionary);
+
+    if (entries === undefined)
+      return { text: this.#dictionariesPast ? "not kept" : undefined, work: 1 };
+    const fields = entries.ACAD_FIELD;
+
+    if (fields === undefined) return { text: undefined, work: 1 };
+    const top = byHandle(this.dictionaries, fields)?.TEXT;
+    const root = top === undefined ? undefined : this.fieldObjects.get(canonicalHandle(top));
+    const count = root?.children.length ?? 0;
+
+    if (root === undefined || root.evaluator !== "_text" || count < 1 || count > FIELD_PARTS)
+      return { text: "not kept", work: 2 };
+
+    if (left < 2 + count) return { text: "not kept", work: left };
+    let spent = false;
+    const parts: ReadFieldPart[] = [];
+
+    for (const handle of root.children) {
+      const child = this.fieldObjects.get(canonicalHandle(handle));
+
+      if (child === undefined) continue;
+      spent ||= child.value === SPENT;
+
+      if (
+        child.children.length === 0 &&
+        isString(child.code) &&
+        isString(child.value) &&
+        child.evaluation !== undefined
+      )
+        parts.push({ code: child.code, value: child.value, evaluation: child.evaluation });
+    }
+
+    const work = 2 + count;
+
+    if (spent) return { text: "not kept", work, spent };
+    const template = root.code;
+
+    if (parts.length !== count || !isString(template)) return { text: "not kept", work };
+    // Each text a field is given to is charged for it, before its template is compared.
+    let cost = template.length;
+
+    for (const p of parts) cost += p.code.length + p.value.length;
+
+    if (cost > this.#fieldChars) {
+      this.#fieldChars = 0;
+
+      return { text: "not kept", work, spent: true };
+    }
+
+    this.#fieldChars -= cost;
+
+    return placedParts(template, parts, value) !== undefined
+      ? { text: { template, parts }, work }
+      : { text: "not kept", work };
+  }
+
+  /**
+   * The `MTEXT`s the census lists whose fields a picture may work out, judged on the fields alone:
+   * a first pass keeps no text of a space. Within `FIELD_WORK` fields looked at.
+   */
+  fieldReach(): FieldReach {
+    const reach = new Map<string, number>();
+    let work = FIELD_WORK;
+
+    for (const { handle, dictionary } of this.mtexts) {
+      const key = handleKey(handle);
+      const fields = byHandle(this.dictionaries, dictionary)?.ACAD_FIELD;
+      const top = byHandle(this.dictionaries, fields)?.TEXT;
+      const root = top === undefined ? undefined : this.fieldObjects.get(canonicalHandle(top));
+
+      if (key === undefined || root === undefined || root.children.length > FIELD_PARTS) continue;
+      work -= 1 + root.children.length;
+
+      if (work < 0) break;
+      let n = 0;
+
+      for (const child of root.children) {
+        if (this.fieldObjects.get(canonicalHandle(child))?.worked === true) n++;
+      }
+
+      if (n > 0) reach.set(key, n);
+    }
+
+    return reach;
+  }
+
   /** An entity of the current space or block. */
   #entity(r: Rec): void {
     if (this.#owner) {
@@ -1560,6 +1791,8 @@ class DxfReader {
           bulges: [],
           widths: [],
           widthsAt: [num(r, 40) ?? 0, num(r, 41) ?? 0],
+          lowZ: Infinity,
+          highZ: -Infinity,
           over: false,
           broken: brokenNumber(r),
           face,
@@ -1577,9 +1810,6 @@ class DxfReader {
           keep = false;
         } else if (target && face === 0) {
           add(target.other, "INSERT in 3D");
-          keep = false;
-        } else if (target && ((num(r, 70) ?? 1) > 1 || (num(r, 71) ?? 1) > 1)) {
-          add(target.other, "INSERT with columns and rows");
           keep = false;
         } else if (target && brokenNumber(r)) {
           add(this.unread.malformed, "INSERT with a number that is not finite");
@@ -1689,7 +1919,7 @@ class DxfReader {
     // How many images name each definition, whatever the read keeps of them, for as many
     // definitions as the census holds.
     if (r.type === "IMAGE") {
-      const definition = handleAt(r, 340);
+      const definition = handleKey(handleAt(r, 340));
       const uses = definition === undefined ? undefined : this.#imageUses.get(definition);
 
       if (uses !== undefined) this.#imageUses.set(definition!, uses + 1);
@@ -1698,7 +1928,7 @@ class DxfReader {
     }
 
     if (r.type === "PDFUNDERLAY") {
-      const definition = handleAt(r, 340);
+      const definition = handleKey(handleAt(r, 340));
       const uses = definition === undefined ? undefined : this.#underlayUses.get(definition);
 
       if (uses !== undefined) this.#underlayUses.set(definition!, uses + 1);
@@ -1715,6 +1945,12 @@ class DxfReader {
     if (kept && reading.entity.kind === "image") this.#images.push(reading.entity);
 
     if (kept && reading.entity.kind === "underlay") this.#underlays.push(reading.entity);
+
+    if (kept && reading.entity.kind === "mtext" && this.#fieldText) {
+      const dictionary = inGroup(r, "{ACAD_XDICTIONARY", 360);
+
+      if (dictionary !== undefined) this.#fieldMtexts.push({ entity: reading.entity, dictionary });
+    }
 
     for (const pending of this.#settle(kept, target)) this.#starts.push(pending);
 
@@ -1766,9 +2002,7 @@ class DxfReader {
       return add(this.unread.malformed, `ACAD_TABLE ${why}`);
     }
 
-    const read = groups.end(
-      (record) => this.blockRecords.get(record) ?? this.blockRecords.get(record.toUpperCase()),
-    );
+    const read = groups.end((record) => byHandle(this.blockRecords, record)?.name);
 
     if ("other" in read) return add(target.other, read.other);
 
@@ -1947,6 +2181,8 @@ class DxfReader {
       } else {
         owner.points.push(point(r, 10));
         owner.bulges.push(num(r, 42) ?? 0);
+        owner.lowZ = Math.min(owner.lowZ, num(r, 30) ?? 0);
+        owner.highZ = Math.max(owner.highZ, num(r, 30) ?? 0);
         // A vertex with no width of its own has the polyline's.
         owner.widths.push([num(r, 40) ?? owner.widthsAt[0], num(r, 41) ?? owner.widthsAt[1]]);
       }
@@ -2011,8 +2247,12 @@ class DxfReader {
     const flags = num(r, 70) ?? 0;
 
     // 8 is a 3D polyline, 16 a mesh and 64 a face mesh.
+    const three = (flags & 8) !== 0;
+    const rises = owner.lowZ <= owner.highZ && owner.highZ - owner.lowZ > 1e-9;
+
     if (hidden(r)) add(target.other, "invisible");
-    else if ((flags & (8 | 16 | 64)) !== 0 || owner.face === 0) add(target.other, "POLYLINE in 3D");
+    else if ((flags & (16 | 64)) !== 0 || (!three && owner.face === 0) || (three && rises))
+      add(target.other, "POLYLINE in 3D");
     else if (owner.broken) add(this.unread.malformed, "POLYLINE with a number that is not finite");
     else if (owner.over) add(target.other, "past the limit");
     else {
@@ -2020,9 +2260,16 @@ class DxfReader {
       this.#kept(target, {
         ...baseOf(r, name(r, 8) ?? "0", handleAt(r, 5)),
         kind: "polyline",
-        points: owner.face === -1 ? owner.points.map((p) => placed(p, -1)) : owner.points,
+        points: !three && owner.face === -1 ? owner.points.map((p) => placed(p, -1)) : owner.points,
         closed,
-        ...sidesOf(owner.points.length, closed, owner.bulges, owner.widths, 0, owner.face),
+        ...sidesOf(
+          owner.points.length,
+          closed,
+          three ? [] : owner.bulges,
+          three ? [] : owner.widths,
+          0,
+          three ? 1 : owner.face,
+        ),
         ...((flags & 128) !== 0 && { linetypeGeneration: true }),
         heavy: true,
       });
@@ -2032,9 +2279,18 @@ class DxfReader {
   #object(r: Rec): void {
     switch (r.type) {
       case "DICTIONARY": {
-        const handle = handleAt(r, 5);
+        const handle = handleKey(handleAt(r, 5));
 
         if (handle === undefined) return;
+
+        if (this.#firstDictionaries.has(handle)) {
+          add(this.unread.malformed, "DICTIONARY of a handle another has");
+
+          return;
+        }
+
+        if (this.#firstDictionaries.size < 2 * this.#limits.census)
+          this.#firstDictionaries.add(handle);
         // The first dictionary of the section is the named object dictionary.
         this.#rootDictionary ??= handle;
         let entries: Record<string, string> | undefined;
@@ -2050,7 +2306,9 @@ class DxfReader {
           const value = r.values[i + 1]!;
 
           // An entry keys a map by the handle it holds, which is 1 to 16 hexadecimal digits.
-          if (!/^[0-9A-Fa-f]{1,16}$/.test(value)) continue;
+          const entry = handleKey(value);
+
+          if (entry === undefined) continue;
 
           // The dictionary of table styles names each by its name, whatever the name is.
           if (handle === this.#tableStyleDictionary) {
@@ -2064,26 +2322,26 @@ class DxfReader {
           ) {
             entries ??= {};
             entries[key] = value;
-          } else if (handle.toUpperCase() === this.#editDictionary) {
+          } else if (handle === this.#editDictionary) {
             if (this.#editEntries.length < this.#limits.census)
               this.#editEntries.push([unescaped(key), value.toUpperCase()]);
           } else if (key === MARK_APP && handle === this.#rootDictionary)
-            this.#editDictionary ??= value.toUpperCase();
-          else if (key === "ACAD_MLEADERSTYLE") this.#leaderStyleDictionary ??= value;
-          else if (key === "ACAD_TABLESTYLE") this.#tableStyleDictionary ??= value;
-          else if (key === "ACAD_IMAGE_DICT") this.#imageDictionary ??= value;
-          else if (key === "ACAD_PDFDEFINITIONS") this.#underlayDictionary ??= value;
+            this.#editDictionary ??= entry;
+          else if (key === "ACAD_MLEADERSTYLE") this.#leaderStyleDictionary ??= entry;
+          else if (key === "ACAD_TABLESTYLE") this.#tableStyleDictionary ??= entry;
+          else if (key === "ACAD_IMAGE_DICT") this.#imageDictionary ??= entry;
+          else if (key === "ACAD_PDFDEFINITIONS") this.#underlayDictionary ??= entry;
           else if (handle === this.#variableDictionary && key === "PDFFRAME")
-            this.#pdfFrameVariable ??= value;
+            this.#pdfFrameVariable ??= entry;
           else if (
             handle === this.#underlayDictionary &&
             key.length <= LONGEST_NAME &&
             this.#underlayEntries.length < this.#limits.census
           )
             this.#underlayEntries.push([unescaped(key), value]);
-          else if (key === "AcDbVariableDictionary") this.#variableDictionary ??= value;
+          else if (key === "AcDbVariableDictionary") this.#variableDictionary ??= entry;
           else if (handle === this.#variableDictionary && key === "WIPEOUTFRAME")
-            this.#wipeoutFrameVariable ??= value;
+            this.#wipeoutFrameVariable ??= entry;
           else if (
             handle === this.#imageDictionary &&
             key.length <= LONGEST_NAME &&
@@ -2093,27 +2351,30 @@ class DxfReader {
           } else if (
             styles &&
             key.length <= LONGEST_NAME &&
-            !this.leaderStyles.has(value) &&
+            !this.leaderStyles.has(entry) &&
             this.leaderStyles.size < this.#limits.census
           ) {
-            this.leaderStyles.set(value, unescaped(key));
+            this.leaderStyles.set(entry, { handle: value, name: unescaped(key) });
           }
         }
 
-        if (entries && this.dictionaries.size < 2 * this.#limits.census) {
-          this.dictionaries.set(handle, entries);
+        if (entries && !this.dictionaries.has(handle)) {
+          if (this.dictionaries.size < 2 * this.#limits.census)
+            this.dictionaries.set(handle, entries);
+          else this.#dictionariesPast = true;
         }
 
         return;
       }
 
       case "DICTIONARYVAR": {
-        const handle = handleAt(r, 5);
+        const handle = handleKey(handleAt(r, 5));
         const value = first(inSubclass(r, "DictionaryVariables"), 1);
 
         if (handle === undefined || value === undefined) return;
 
-        if (this.#variables.size < this.#limits.census) this.#variables.set(handle, value);
+        if (!this.#variables.has(handle) && this.#variables.size < this.#limits.census)
+          this.#variables.set(handle, value);
 
         return;
       }
@@ -2124,11 +2385,10 @@ class DxfReader {
         const at = table.codes.indexOf(330);
         const named = at < 0 ? undefined : table.values[at]!.trim();
 
-        const owner =
-          named !== undefined && HANDLE.test(named) ? canonicalHandle(named) : undefined;
+        const owner = handleKey(named);
 
         // One no block record of the file holds is not read, and counted, as readDWG counts it.
-        if (owner === undefined || !this.#recordHandles.has(owner)) {
+        if (owner === undefined || !this.blockRecords.has(owner)) {
           add(this.unread.objects, r.type);
 
           return;
@@ -2149,19 +2409,21 @@ class DxfReader {
 
           if (this.#sortEntries >= this.#limits.geometryItems) break;
           this.#sortEntries++;
-          entries.set(canonicalHandle(entity), canonicalHandle(sort));
+
+          if (!entries.has(canonicalHandle(entity)))
+            entries.set(canonicalHandle(entity), canonicalHandle(sort));
         }
 
         return;
       }
 
       case "XRECORD": {
-        const handle = handleAt(r, 5)?.toUpperCase();
-        const owner = ownerOf(r)?.toUpperCase();
+        const handle = handleKey(handleAt(r, 5));
+        const owner = handleKey(ownerOf(r));
 
         if (handle === undefined || owner === undefined || owner !== this.#editDictionary) return;
 
-        if (this.#editRecords.size < this.#limits.census)
+        if (!this.#editRecords.has(handle) && this.#editRecords.size < this.#limits.census)
           this.#editRecords.set(
             handle,
             recordAdditions(r.codes.map((code, i) => ({ code, value: r.values[i] }))),
@@ -2174,10 +2436,12 @@ class DxfReader {
         const handle = handleAt(r, 5);
 
         if (handle === undefined || this.#leaderStyleObjects.size >= this.#limits.census) return;
-        const key = handle.toUpperCase();
+        const key = canonicalHandle(handle);
         const at = (code: number, plain: number): number => num(r, code) ?? plain;
 
-        if (!this.#leaderStyleObjects.has(key))
+        if (this.#leaderStyleObjects.has(key))
+          add(this.unread.malformed, "MLEADERSTYLE of a handle another has");
+        else
           this.#leaderStyleObjects.set(key, {
             textStyleHandle: handleAt(r, 342),
             arrowheadHandle: handleAt(r, 341),
@@ -2200,9 +2464,11 @@ class DxfReader {
         const handle = handleAt(r, 5);
 
         if (handle === undefined || this.#tableStyleObjects.size >= this.#limits.census) return;
-        const key = handle.toUpperCase();
+        const key = canonicalHandle(handle);
 
-        if (!this.#tableStyleObjects.has(key)) this.#tableStyleObjects.set(key, tableStyleOf(r));
+        if (this.#tableStyleObjects.has(key))
+          add(this.unread.malformed, "TABLESTYLE of a handle another has");
+        else this.#tableStyleObjects.set(key, tableStyleOf(r));
 
         return;
       }
@@ -2211,8 +2477,16 @@ class DxfReader {
         const handle = handleAt(r, 5);
 
         if (handle === undefined || this.#imageDefinitions.size >= this.#limits.census) return;
+
+        if (this.#imageDefinitions.has(canonicalHandle(handle))) {
+          add(this.unread.malformed, "IMAGEDEF of a handle another has");
+
+          return;
+        }
+
         const definition = inSubclass(r, "AcDbRasterImageDef");
-        this.#imageDefinitions.set(handle, {
+        this.#imageDefinitions.set(canonicalHandle(handle), {
+          handle,
           path: name(definition, 1) ?? "",
           pixels: [num(definition, 10) ?? 0, num(definition, 20) ?? 0],
           loaded: (num(definition, 280) ?? 1) !== 0,
@@ -2225,8 +2499,16 @@ class DxfReader {
         const handle = handleAt(r, 5);
 
         if (handle === undefined || this.#underlayDefinitions.size >= this.#limits.census) return;
+
+        if (this.#underlayDefinitions.has(canonicalHandle(handle))) {
+          add(this.unread.malformed, "PDFDEFINITION of a handle another has");
+
+          return;
+        }
+
         const definition = inSubclass(r, "AcDbUnderlayDefinition");
-        this.#underlayDefinitions.set(handle, {
+        this.#underlayDefinitions.set(canonicalHandle(handle), {
+          handle,
           path: name(definition, 1) ?? "",
           page: name(definition, 2) ?? "",
         });
@@ -2238,8 +2520,13 @@ class DxfReader {
         const handle = handleAt(r, 5);
         const outline = spatialOutline(inSubclass(r, "AcDbSpatialFilter"));
 
-        if (handle !== undefined && outline && this.#spatialFilters.size < this.#limits.census) {
-          this.#spatialFilters.set(handle, outline);
+        if (
+          handle !== undefined &&
+          outline &&
+          !this.#spatialFilters.has(canonicalHandle(handle)) &&
+          this.#spatialFilters.size < this.#limits.census
+        ) {
+          this.#spatialFilters.set(canonicalHandle(handle), outline);
         }
 
         return;
@@ -2250,19 +2537,57 @@ class DxfReader {
 
         if (handle === undefined) return;
         const field = inSubclass(r, "AcDbField");
-        let code = "";
         const children: string[] = [];
+        // The value string, groups 301 and 9, follows the last `ACVALUE_END`, its value's.
+        let valueAt = -1;
 
         for (let i = 0; i < field.codes.length; i++) {
-          if (field.codes[i] === 2 || field.codes[i] === 3) code += field.values[i];
-
           if (field.codes[i] === 360 && /^[0-9A-Fa-f]{1,16}$/.test(field.values[i]!)) {
             children.push(field.values[i]!);
           }
+
+          if (field.codes[i] === 304 && field.values[i] === "ACVALUE_END") valueAt = i;
         }
 
-        if (this.fieldObjects.size >= this.#limits.census) this.#fieldsPast++;
-        else this.fieldObjects.set(handle, { evaluator: first(field, 1) ?? "", code, children });
+        if (this.fieldObjects.has(canonicalHandle(handle))) {
+          add(this.unread.malformed, "FIELD of a handle another has");
+
+          return;
+        }
+
+        if (this.fieldObjects.size >= this.#limits.census) {
+          this.#fieldsPast++;
+
+          return;
+        }
+
+        // The code is held for the census whatever the budget, as in a read that gives no text of
+        // fields; only a saved value is charged.
+        const code = joined(field, (c) => c === 2 || c === 3);
+
+        const value =
+          valueAt < 0 || !this.#fieldText
+            ? undefined
+            : this.#fieldValue(field, (c, i) => i > valueAt && (c === 301 || c === 9));
+
+        const evaluation = num(field, 91);
+        const evaluator = first(field, 1) ?? "";
+        // A root's code is the text's template, as the leading CAD app holds its text.
+        const held = evaluator === "_text" && isString(code) ? textOnce(code) : code;
+
+        this.fieldObjects.set(canonicalHandle(handle), {
+          handle,
+          evaluator,
+          code: held,
+          // Whether a picture may work it out, decided once for each field.
+          worked: isString(code) && workedKind(code, evaluation ?? -1),
+          ...(value !== undefined && { value: isString(value) ? textOnce(value) : value }),
+          // A count, as `checkDrawingRead` holds it; any other is no evaluation the text keeps.
+          ...(evaluation !== undefined &&
+            Number.isSafeInteger(evaluation) &&
+            evaluation >= 0 && { evaluation }),
+          children,
+        });
 
         return;
       }
@@ -2337,7 +2662,7 @@ class DxfReader {
     const seed = h.$HANDSEED?.trim();
 
     if (seed !== undefined && /^[0-9A-Fa-f]{1,16}$/.test(seed))
-      header.handseed = seed.replace(/^0+(?=.)/, "").toUpperCase();
+      header.handseed = canonicalHandle(seed);
 
     if (h.$CLAYER !== undefined) header.clayer = unescaped(h.$CLAYER);
 
@@ -2351,22 +2676,23 @@ class DxfReader {
     const layerNames = new Map<string, string>();
 
     for (const layer of this.layers) {
-      if (layer.handle !== undefined) layerNames.set(layer.handle, layer.name);
+      const key = handleKey(layer.handle);
+
+      if (key !== undefined && !layerNames.has(key)) layerNames.set(key, layer.name);
     }
 
     const styleNames = new Map<string, string>();
 
     for (const style of this.textStyles) {
-      if (style.handle !== undefined) styleNames.set(style.handle, style.name);
+      const key = handleKey(style.handle);
+
+      if (key !== undefined && !styleNames.has(key)) styleNames.set(key, style.name);
     }
 
     const dimensionStyles = this.dimensionStyles.map(
       ({ textStyleHandle, arrowheadHandle, ...style }) => {
-        const textStyle =
-          textStyleHandle === undefined ? undefined : styleNames.get(textStyleHandle);
-
-        const arrowheadBlock =
-          arrowheadHandle === undefined ? undefined : this.blockRecords.get(arrowheadHandle);
+        const textStyle = byHandle(styleNames, textStyleHandle);
+        const arrowheadBlock = byHandle(this.blockRecords, arrowheadHandle)?.name;
 
         return {
           ...style,
@@ -2383,9 +2709,9 @@ class DxfReader {
 
     // Each insert's clip, through its extension dictionary's `ACAD_FILTER` and `SPATIAL`.
     for (const { insert, dictionary } of this.#clipped) {
-      const filters = this.dictionaries.get(dictionary)?.ACAD_FILTER;
-      const spatial = filters === undefined ? undefined : this.dictionaries.get(filters)?.SPATIAL;
-      const outline = spatial === undefined ? undefined : this.#spatialFilters.get(spatial);
+      const filters = byHandle(this.dictionaries, dictionary)?.ACAD_FILTER;
+      const spatial = byHandle(this.dictionaries, filters)?.SPATIAL;
+      const outline = byHandle(this.#spatialFilters, spatial);
 
       if (outline) insert.clip = { outline };
     }
@@ -2404,19 +2730,15 @@ class DxfReader {
     }
 
     const spaceOf = (draft: LayoutDraft): string =>
-      draft.space ??
-      (draft.blockRecord === undefined
-        ? ""
-        : (this.blockRecords.get(draft.blockRecord) ?? "")
-      ).toUpperCase();
+      draft.space ?? (byHandle(this.blockRecords, draft.blockRecord)?.name ?? "").toUpperCase();
 
     // The handle of each block's record by its name in capitals, and the order of what a space
     // or a block draws, when the file holds a sort table for it.
     const recordOf = new Map<string, string>();
 
-    for (const [handle, recordName] of this.blockRecords) {
+    for (const [key, { name: recordName }] of this.blockRecords) {
       if (recordName.length <= LONGEST_NAME && !recordOf.has(recordName.toUpperCase()))
-        recordOf.set(recordName.toUpperCase(), canonicalHandle(handle));
+        recordOf.set(recordName.toUpperCase(), key);
     }
 
     // A block's entities are read with geometry and without, and a space's with it alone.
@@ -2466,8 +2788,10 @@ class DxfReader {
       if (!this.layoutSpaces.has(layoutName)) this.layoutSpaces.set(layoutName, recordName);
       const first = space?.viewports[0];
 
-      if (first?.handle !== undefined && (first.id === undefined || first.id === 0))
-        this.ownViewports.add(first.handle);
+      const firstKey =
+        first?.id === undefined || first.id === 0 ? handleKey(first?.handle) : undefined;
+
+      if (firstKey !== undefined) this.ownViewports.add(firstKey);
       const drawn = this.#geometry && this.#keepsSpace(recordName);
       layouts.push({
         handle,
@@ -2478,7 +2802,7 @@ class DxfReader {
           .filter((v) => v.id !== 1)
           .map(({ id: _id, frozenLayers, ...v }) => ({
             ...v,
-            frozenLayers: frozenLayers.map((h) => layerNames.get(h) ?? h),
+            frozenLayers: frozenLayers.map((h) => byHandle(layerNames, h) ?? h),
           })),
         inserts: space?.inserts ?? [],
         census: (space?.census ?? new Census(0)).done(),
@@ -2515,10 +2839,8 @@ class DxfReader {
     let exhausted = false;
 
     for (const mtext of this.mtexts) {
-      const fieldDictionary = this.dictionaries.get(mtext.dictionary)?.ACAD_FIELD;
-
-      const top =
-        fieldDictionary === undefined ? undefined : this.dictionaries.get(fieldDictionary)?.TEXT;
+      const fieldDictionary = byHandle(this.dictionaries, mtext.dictionary)?.ACAD_FIELD;
+      const top = byHandle(this.dictionaries, fieldDictionary)?.TEXT;
 
       if (top === undefined) continue;
 
@@ -2534,17 +2856,21 @@ class DxfReader {
 
       while (stack.length > 0 && work > 0) {
         const handle = stack.pop()!;
+        // Each handle on the stack is one, from a field's children or a dictionary's entry.
+        const key = canonicalHandle(handle);
 
         // A field is read once, however many MTEXTs reach it: it is kept for the first.
-        if (seen.has(handle) || reached.has(handle)) continue;
+        if (seen.has(key) || reached.has(key)) continue;
         work--;
-        seen.add(handle);
-        reached.add(handle);
-        const field = this.fieldObjects.get(handle);
+        seen.add(key);
+        reached.add(key);
+        const field = this.fieldObjects.get(key);
 
         if (!field) continue;
 
-        if (field.evaluator !== "_text") {
+        if (!isString(field.code)) {
+          if (field.evaluator !== "_text") add(otherFields, "other");
+        } else if (field.evaluator !== "_text") {
           const kind = fieldKind(field.code);
 
           if (kind === undefined) add(otherFields, field.code === "" ? "empty" : "other");
@@ -2553,7 +2879,7 @@ class DxfReader {
           else {
             const layout = layoutOf(mtext.space);
             fields.push({
-              handle,
+              handle: field.handle,
               code: field.code,
               text: {
                 handle: mtext.handle,
@@ -2590,38 +2916,41 @@ class DxfReader {
       }
     }
 
+    // Each MTEXT kept is given the text of its fields, within the budget the census left.
+    let past = 0;
+
+    for (const { entity, dictionary } of this.#fieldMtexts) {
+      const found = this.#fieldTextOf(entity.value, dictionary, work);
+      work -= found.work;
+
+      if (found.text === undefined) continue;
+
+      if (found.spent) past++;
+      setFieldText(entity, found.text);
+    }
+
+    if (past > 0) add(otherFields, "field text past the limit", past);
+
     if (this.#fieldsPast > 0) add(otherFields, "past the limit", this.#fieldsPast);
 
-    for (const image of this.#images) {
-      const definition =
-        image.definition === undefined ? undefined : this.#imageDefinitions.get(image.definition);
+    for (const image of this.#images)
+      imageInWorld(image, byHandle(this.#imageDefinitions, image.definition)?.path);
 
-      imageInWorld(image, definition?.path);
-    }
-
-    for (const underlay of this.#underlays) {
-      const definition =
-        underlay.definition === undefined
-          ? undefined
-          : this.#underlayDefinitions.get(underlay.definition);
-
-      underlayInWorld(underlay, definition);
-    }
+    for (const underlay of this.#underlays)
+      underlayInWorld(underlay, byHandle(this.#underlayDefinitions, underlay.definition));
 
     const underlaysListed = new Set<string>();
     const underlays: ReadUnderlayDefinition[] = [];
 
     const listUnderlay = (handle: string, name: string): void => {
-      const definition = this.#underlayDefinitions.get(handle);
+      const key = canonicalHandle(handle);
+      const definition = this.#underlayDefinitions.get(key);
 
-      if (definition === undefined || underlaysListed.has(handle)) return;
-      underlaysListed.add(handle);
-      underlays.push({
-        handle,
-        name,
-        ...definition,
-        underlays: this.#underlayUses.get(handle) ?? 0,
-      });
+      if (definition === undefined || underlaysListed.has(key)) return;
+      underlaysListed.add(key);
+      const { handle: own, ...rest } = definition;
+
+      underlays.push({ handle: own, name, ...rest, underlays: this.#underlayUses.get(key) ?? 0 });
     };
 
     for (const [name, handle] of this.#underlayEntries) listUnderlay(handle, name);
@@ -2638,11 +2967,14 @@ class DxfReader {
     const images: ReadImageDefinition[] = [];
 
     const listDefinition = (handle: string, name: string): void => {
-      const definition = this.#imageDefinitions.get(handle);
+      const key = canonicalHandle(handle);
+      const definition = this.#imageDefinitions.get(key);
 
-      if (definition === undefined || listed.has(handle)) return;
-      listed.add(handle);
-      images.push({ handle, name, ...definition, images: this.#imageUses.get(handle) ?? 0 });
+      if (definition === undefined || listed.has(key)) return;
+      listed.add(key);
+      const { handle: own, ...rest } = definition;
+
+      images.push({ handle: own, name, ...rest, images: this.#imageUses.get(key) ?? 0 });
     };
 
     for (const [name, handle] of this.#imageEntries) listDefinition(handle, name);
@@ -2661,6 +2993,7 @@ class DxfReader {
       ...(groups.version !== undefined && { version: groups.version }),
       ...(groups.codepage !== undefined && { codepage: groups.codepage }),
       encoding: groups.encoding,
+      fileFormat: "dxf",
       // SAFETY: each field set is one of ReadHeader's, a number or for the styles a string.
       header: header as ReadHeader,
       layers: this.layers,
@@ -2669,7 +3002,7 @@ class DxfReader {
       dimensionStyles,
       leaderStyles: this.#leaderStylesRead(styleNames),
       edits: this.#editEntries.flatMap(([name, handle]) => {
-        const additions = this.#editRecords.get(handle);
+        const additions = byHandle(this.#editRecords, handle);
 
         return additions === undefined ? [] : [{ name, handle, additions }];
       }),
@@ -2783,9 +3116,9 @@ class DxfReader {
     let tags: Map<string, string> | undefined;
 
     for (const { entity, style, textStyle, block, target } of this.#leaders) {
-      const named = style === undefined ? undefined : this.leaderStyles.get(style);
-      const note = (textStyle === undefined ? undefined : styleNames.get(textStyle)) ?? "Standard";
-      const blockName = block === undefined ? "" : (this.blockRecords.get(block) ?? "");
+      const named = byHandle(this.leaderStyles, style)?.name;
+      const note = byHandle(styleNames, textStyle) ?? "Standard";
+      const blockName = byHandle(this.blockRecords, block)?.name ?? "";
       let cost = nameCost(named) + nameCost(note) - nameCost(entity.textStyle);
 
       if (entity.block) cost += nameCost(blockName) - nameCost(entity.block.name);
@@ -2833,18 +3166,12 @@ class DxfReader {
   #leaderStylesRead(styleNames: ReadonlyMap<string, string>): ReadLeaderStyle[] {
     const out: ReadLeaderStyle[] = [];
 
-    for (const [handle, name] of this.leaderStyles) {
-      const held = this.#leaderStyleObjects.get(handle.toUpperCase());
+    for (const [key, { handle, name }] of this.leaderStyles) {
+      const held = this.#leaderStyleObjects.get(key);
 
       if (held === undefined) continue;
-
-      const textStyle =
-        held.textStyleHandle === undefined ? undefined : styleNames.get(held.textStyleHandle);
-
-      const arrowhead =
-        held.arrowheadHandle === undefined
-          ? undefined
-          : this.blockRecords.get(held.arrowheadHandle);
+      const textStyle = byHandle(styleNames, held.textStyleHandle);
+      const arrowhead = byHandle(this.blockRecords, held.arrowheadHandle)?.name;
 
       out.push({
         handle,
@@ -2869,7 +3196,7 @@ class DxfReader {
     const named = new Map<string, { readonly name: string; readonly held: TableStyleHeld }>();
 
     for (const [styleName, handle] of this.#tableStyleEntries) {
-      const key = handle.toUpperCase();
+      const key = canonicalHandle(handle);
       const held = this.#tableStyleObjects.get(key);
 
       if (held === undefined || named.has(key)) continue;
@@ -2881,7 +3208,7 @@ class DxfReader {
     const targets = new Set<Target>();
 
     for (const { entity, target, style, noTitle, noHeader } of this.#tables) {
-      const found = style === undefined ? undefined : named.get(style.toUpperCase());
+      const found = byHandle(named, style);
       const cost = nameCost(found?.name);
 
       if (!this.#fits(target, cost)) {
@@ -2908,14 +3235,16 @@ class DxfReader {
     return styles;
   }
 
-  /** The tag of each attribute definition the blocks read hold, by its handle in capitals. */
+  /** The tag of each attribute definition the blocks read hold, by its `handleKey`. */
   #definitionTags(): Map<string, string> {
     const tags = new Map<string, string>();
 
     for (const block of this.blocks)
-      for (const { handle, tag } of block.attributeDefinitions)
-        if (handle !== undefined && !tags.has(handle.toUpperCase()))
-          tags.set(handle.toUpperCase(), tag);
+      for (const { handle, tag } of block.attributeDefinitions) {
+        const key = handleKey(handle);
+
+        if (key !== undefined && !tags.has(key)) tags.set(key, tag);
+      }
 
     return tags;
   }
@@ -2924,7 +3253,7 @@ class DxfReader {
   #blockHandles(): void {
     const records = new Map<string, string>();
 
-    for (const [handle, recordName] of this.blockRecords) {
+    for (const { handle, name: recordName } of this.blockRecords.values()) {
       if (recordName.length > LONGEST_NAME) continue;
       const key = layerKey(recordName);
 
@@ -2973,7 +3302,18 @@ function insertOf(r: Rec, base: ReadEntityBase, face: Facing): Omit<ReadInsert, 
   const rotation = num(r, 50) ?? 0;
   const sx = num(r, 41) ?? 1;
 
+  const [columns, rows] = [
+    Math.max(1, Math.floor(num(r, 70) ?? 1)),
+    Math.max(1, Math.floor(num(r, 71) ?? 1)),
+  ];
+  // A MINSERT's columns run along its X, mirrored with it when it is seen from below.
+
+  const columnSpacing = (num(r, 44) ?? 0) * (face === -1 ? -1 : 1);
+
   return {
+    ...((columns > 1 || rows > 1) && {
+      array: { columns, rows, columnSpacing, rowSpacing: num(r, 45) ?? 0 },
+    }),
     ...base,
     kind: "insert",
     block: name(r, 2) ?? "",
@@ -3129,9 +3469,6 @@ interface PendingMark {
 /** What a linetype's text height is multiplied by: a style's fixed height, or 1 for none. */
 const fixed = (height: number): number => (Number.isFinite(height) && height > 0 ? height : 1);
 
-/** A handle as a key: its digits in capitals. */
-const normalHandle = (handle: string): string => handle.trim().toUpperCase();
-
 /** The groups of a mark after its 74: shape number, style, scale, rotation, offsets, text. */
 const MARK_CODES = new Set([75, 340, 46, 50, 44, 45, 9]);
 
@@ -3160,7 +3497,7 @@ function withMarks(
       const [size, rotation, x, y] = [number(46, 1), number(50, 0), number(44, 0), number(45, 0)];
 
       if (![size, rotation, x, y].every(Number.isFinite)) continue;
-      const style = styles.get(normalHandle(m.values.get(340) ?? ""));
+      const style = byHandle(styles, m.values.get(340)?.trim());
 
       if (style === undefined) continue;
 

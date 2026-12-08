@@ -218,6 +218,17 @@ export function facingOf(groups: readonly HeldGroup[]): 1 | -1 | 0 {
   return z > 0 ? 1 : z < 0 ? -1 : 0;
 }
 
+/**
+ * The face a POLYLINE gives its vertices. A 3D one's, flag 8 of group 70, are the world's
+ * whatever extrusion it holds, as `readDXF` reads them.
+ */
+export function verticesFacingOf(polyline: readonly HeldGroup[]): 1 | -1 | 0 {
+  for (const [i, value] of own(polyline))
+    if (polyline[i]!.code === 70 && (Number(value) & 8) !== 0) return 1;
+
+  return facingOf(polyline);
+}
+
 interface Mover {
   readonly t: Applied;
   /** True for an embedded paragraph seen from below, whose direction turns the other way. */
@@ -409,7 +420,7 @@ export function moveRecord(
   const table = KINDS.get(kind);
 
   if (table === undefined) return `a ${kind} is not moved by this version of tsdraft`;
-  const face = facingOf(owner ?? groups);
+  const face = owner === undefined ? facingOf(groups) : verticesFacingOf(owner);
 
   if (face === 0) return `the ${kind} is not in the plan's plane`;
   const m: Mover = { t, face, out: [] };

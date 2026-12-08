@@ -3,6 +3,7 @@
 import type {
   CallSite,
   Diagnostic,
+  DimensionWarning,
   DxfVersion,
   EditRule,
   EditStatement,
@@ -58,7 +59,8 @@ export interface BuildState {
   /**
    * What `lint` reports for the drawing, errors first, held to the file's export `standard` when
    * it has one, and after it what `inspectText` warns of
-   * in the text as it plots: a rule that starts with `text-`. Then, when the file has an export
+   * in the text as it plots: a rule that starts with `text-`, and what `inspectDimensions` warns
+   * of in the dimensions: a rule that starts with `dimension-`. Then, when the file has an export
    * `intent`, what `checkIntent` warns of where the drawing does not hold to it. When the file
    * threw a `DrawingError`, as `toDXF` and the builder do, its diagnostics, without `kind` and
    * `bounds`. When the build failed because the drawing could not be drawn even without what
@@ -92,6 +94,9 @@ export interface BuildState {
    *
    * `drawingJson` is the drawing as `toJSON` writes it, which `render --drawing-json` writes, and
    * `drawingJsonError` says why it is `null`. Both are missing from every other run.
+   *
+   * `dxf` is the path `render --dxf` wrote the drawing's DXF to, as `toDXF` writes it, and
+   * `dxfError` says why it is `null`. Both are missing from every other run.
    */
   readonly outputs: {
     readonly svg: string | null;
@@ -104,7 +109,12 @@ export interface BuildState {
     readonly pdfError: string | null;
     readonly drawingJson?: string | null;
     readonly drawingJsonError?: string | null;
-    /** For an edit file, the pictures of what its edit changes; `null` for any other. */
+    readonly dxf?: string | null;
+    readonly dxfError?: string | null;
+    /**
+     * For an edit file, the pictures of what its edit changes; `null` for any other, and for an
+     * edit that gives an xref a new path, which is not drawn.
+     */
     readonly changes: ChangesOutput | null;
   };
   /**
@@ -112,8 +122,28 @@ export interface BuildState {
    * its statements, with where it is. Missing for any other drawing file.
    */
   readonly edit?: EditSummary;
+  /**
+   * With `render --check`: what the project's own TypeScript reports, run as `tsc --noEmit` in the
+   * working folder beside the build, or why it could not run. Missing from every other run.
+   */
+  readonly typescript?: TypescriptCheck;
   /** What the drawing file printed to stdout and stderr, cut to its last 8,000 characters. */
   readonly log: string;
+}
+
+export type TypescriptCheck =
+  | { readonly ok: boolean; readonly diagnostics: readonly TypescriptDiagnostic[] }
+  | { readonly ok: false; readonly error: string };
+
+export interface TypescriptDiagnostic {
+  /** The file, by its absolute path. None for the project as a whole. */
+  readonly file?: string;
+  readonly line?: number;
+  readonly column?: number;
+  readonly severity: string;
+  /** Such as `TS2353`. */
+  readonly code: string;
+  readonly message: string;
 }
 
 /**
@@ -134,7 +164,13 @@ export interface EditSummary {
    * an `edit-hash` error says so.
    */
   readonly applied: boolean;
-  /** How many entities at the top of a space the pictures draw erased, and how many moved. */
+  /**
+   * How many of the file's own entities at the top of model space or a layout the edit erases, and
+   * how many it moves, stretches or changes in any other way, such as a text's value: a change that
+   * moves nothing counts in `moved`. Both are 0 when the edit is not applied. The picture of
+   * changes, when drawn, marks in amber where each was that the picture before the edit shows. The
+   * next bump of `schema` renames `moved`.
+   */
   readonly erased: number;
   readonly moved: number;
   /** Each statement, in the order the edit file made them. */
@@ -289,7 +325,9 @@ export interface PngFont {
  * `layer` are that entity's, and `block` is never set. `bounds` is the box of the text as it
  * plots, turned and justified, and of both texts when two overlap, in the coordinates of its
  * picture: pass it to `render --view`. `other` names the other text of an overlap, or the
- * closed polyline the text runs past, the same way.
+ * closed polyline the text runs past, the same way. With `--over`, a warning about the file drawn
+ * over has `overHandle` in place of `other`, and one of the drawing's leader near the file's text
+ * is the leader's.
  *
  * A warning of `checkIntent` has the rule `footprint-in-setback`, `footprint-off-property` or
  * `intent-unchecked`, and `item`, the path in the export `intent` of what it is about, such as
@@ -313,23 +351,49 @@ export interface PngFont {
  * `standard-unchecked` is a warning of the command's own, among lint's: the file exports a
  * standard, and the copy of tsdraft the drawing loaded is from before standards, so `lint` held
  * the drawing to none of it.
+ *
+ * `picture-far-from-origin` is a warning of the command's own: model space lies so far from the
+ * origin for its size that its whole picture, in the drawing's own coordinates, may draw wrong in a
+ * renderer that keeps numbers in single precision, whose step at the farthest coordinate is more
+ * than half a pixel of the PNG as it is drawn. `bounds` is model space's extents. A `--view` is drawn from its own corner and draws
+ * true, unless the drawing's copy of tsdraft is from before that: it then gets the warning too,
+ * with the view's rectangle as `bounds`.
  */
 export interface BuildDiagnostic extends Omit<Diagnostic, "rule"> {
   readonly rule:
     | Diagnostic["rule"]
     | TextWarning["rule"]
+    | DimensionWarning["rule"]
     | IntentWarning["rule"]
     | "standard-unchecked"
     | "read-picture"
+    | "picture-far-from-origin"
     | EditRule;
   /** For a diagnostic of `lintEdit`, the place of its statement in the edit, counted from 0. */
   readonly statement?: number;
-  /** For a diagnostic of `lintEdit`, the handle it is about. */
+  /**
+   * For a diagnostic of `lintEdit`, the handle it is about; for a warning of an edit's render, the
+   * handle of the dimension or text it is about.
+   */
   readonly handle?: string;
+  /**
+   * For a text warning of an edit's render, the handle of the other text of an overlap, of the
+   * leader through the text, or of the outline it leaves.
+   */
+  readonly otherHandle?: string;
+  /**
+   * For a text warning of a render with `--over`, the handle of the entity of that file the
+   * drawing's text or leader comes near: its text, linework or symbol.
+   */
+  readonly overHandle?: string;
   readonly kind?: Entity["kind"];
   /** The box around the entity, in drawing units, worked out as `extents` is. */
   readonly bounds?: Box;
   readonly other?: TextWarning["other"];
+  /** For `dimension-off-geometry`, the field of the dimension whose point missed. */
+  readonly point?: DimensionWarning["point"];
+  /** For `dimension-off-geometry`, where that point is. */
+  readonly at?: DimensionWarning["at"];
   /** The side of the property line, counted from 0 in the order of its points. */
   readonly side?: number;
   /** The setback of that side, in drawing units. */
@@ -351,6 +415,8 @@ export interface Timings {
   readonly lint?: number;
   /** Looking at the text as it plots, for the warnings whose rule starts with `text-`. */
   readonly inspect?: number;
+  /** Looking at what the dimensions measure, for the warnings whose rule starts with `dimension-`. */
+  readonly dimensions?: number;
   /** Checking the drawing against the file's export `intent`, when it has one. */
   readonly intent?: number;
   readonly svg?: number;

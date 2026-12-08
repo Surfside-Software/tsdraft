@@ -19,7 +19,7 @@ import {
 } from "../src/index.ts";
 import { isString } from "../src/guards.ts";
 import { guarded, lintStandard } from "../src/standard/lint.ts";
-import { within } from "./time-limit.ts";
+import { timeLimit, within } from "./time-limit.ts";
 import {
   copies,
   dataOf,
@@ -532,7 +532,7 @@ test("the checks of heights stop at a limit, and say so", () => {
   });
 
   const ms = performance.now() - started;
-  assert.ok(ms < 1000, `${ms} ms`);
+  assert.ok(ms < timeLimit(1000), `${ms} ms`);
   assert.deepEqual(found, ["standard-check-capped"]);
 });
 
@@ -668,7 +668,6 @@ test("the walk of an insert enters what can draw a text, and pays for each item 
 });
 
 test("lint stops at the first empty slot of a list, as the other rules do", () => {
-  // oxlint-disable-next-line unicorn/no-new-array
   const slots = () => new Array(2 ** 32 - 1);
   const holed: Block = { name: "HOLED", base: [0, 0], entities: [], attributes: slots() };
 
@@ -731,7 +730,6 @@ test("the checks of a standard stay bounded on any data, and never throw", () =>
     const holed = [item, item, item];
     delete holed[1];
 
-    // oxlint-disable-next-line unicorn/no-new-array
     return pick([() => new Array(2 ** 32 - 1), () => holed, () => new Array(500).fill(item)])();
   };
 

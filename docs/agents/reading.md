@@ -22,3 +22,12 @@ that hold for every change.
   a seed, and `test/read-agreement.ts` holds a read with geometry to the `Drawing` it came from.
   A read with `only` reads the file twice, and `src/read/part.ts` decides what it keeps: a box
   there is never smaller than what the picture draws, and an entity it cannot box is kept.
+- An `MTEXT`'s `fieldText` is attached in the reader's last pass, after `GEOMETRY_ITEMS` chose
+  what is kept, within `FIELD_WORK` and `FIELD_CHARS` of `src/read/fields.ts`, so it never takes
+  an entity away. A text whose fields the reader did not keep, or never looked at, is `"not
+  kept"`, and the edit rules refuse its copy. `src/read/fields.ts` alone works a text out for a
+  picture: once a conversion, for the host and its xrefs together, within `FIELD_DRAWN`, and the
+  same on every layout. A picture of a read by area, as of an xref a named sheet's preview reads,
+  may work out past `FIELD_DRAWN` a text a whole read leaves as saved, as such a read keeps
+  entities a whole read leaves past `GEOMETRY_ITEMS`: that is not a bug. The add-on keeps its own copies of the rules it needs in its
+  `src/read/rules.ts`, held to these by its `test/read-rules.test.ts`.

@@ -1,22 +1,38 @@
 // The skills `tsdraft mcp` serves through MCP's skills extension: how to use its tools, served
-// with them. Each file is read once, the first time a client asks, and its digest and size are of
-// the text served, so a file always has the ones its skill's manifest gives.
+// with them. The skill `draw` is the guide with a frontmatter of its own, and every page of the
+// docs, the guide among them, at the skill's root so their links resolve: one text, whether an
+// agent reads it as the skill or as `docs/guide.md`. Each file is read once, the first time a client asks, and its
+// digest and size are of the text served, so a file always has the ones its skill's manifest gives.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import type { JsonObject } from "./guards.ts";
 
 export const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
 
-/** Each skill's files by their paths in its folder, `SKILL.md` first. */
-const SOURCES: readonly (readonly [string, readonly (readonly [string, URL])[]])[] = [
-  [
-    "draw",
+const DOCS = new URL("../../docs/", import.meta.url);
+
+/** Each skill's files by their paths in its folder, `SKILL.md` first, with their text. */
+function sources(): readonly (readonly [string, readonly (readonly [string, string])[]])[] {
+  const read = (url: URL): string => readFileSync(url, "utf8");
+
+  const pages = readdirSync(DOCS)
+    .filter((name) => name.endsWith(".md"))
+    .sort();
+
+  return [
     [
-      ["SKILL.md", new URL("../assets/skills/draw/SKILL.md", import.meta.url)],
-      ["references/GUIDE.md", new URL("../../docs/guide.md", import.meta.url)],
+      "draw",
+      [
+        [
+          "SKILL.md",
+          read(new URL("../assets/skills/draw/SKILL.md", import.meta.url)) +
+            read(new URL("guide.md", DOCS)),
+        ],
+        ...pages.map((name) => [name, read(new URL(name, DOCS))] as const),
+      ],
     ],
-  ],
-];
+  ];
+}
 
 export interface SkillFile {
   readonly uri: string;
@@ -34,10 +50,8 @@ interface Skill {
 let loaded: readonly Skill[] | undefined;
 
 function skills(): readonly Skill[] {
-  loaded ??= SOURCES.map(([name, sources]) => {
-    const files = sources.map(([path, url]): SkillFile => {
-      const text = readFileSync(url, "utf8");
-
+  loaded ??= sources().map(([name, texts]) => {
+    const files = texts.map(([path, text]): SkillFile => {
       return {
         uri: `skill://${name}/${path}`,
         text,

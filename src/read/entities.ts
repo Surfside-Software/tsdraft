@@ -6,6 +6,7 @@ import { carets, textOnce, textTwice } from "./groups.ts";
 import { MARK_APP, markOf } from "./mark.ts";
 import { decipherSat, satEdges } from "./modeler.ts";
 import { oleDataOf, type OleData } from "./ole.ts";
+import { ellipsePoint, splinePoint, SPLINE_DEGREE_MOST } from "../curves.ts";
 import { readAlpha } from "../transparency.ts";
 import { wholeImageClip } from "../images.ts";
 import { UNDERLAY_CONTRAST_DEFAULT, UNDERLAY_FADE_DEFAULT } from "../underlays.ts";
@@ -30,7 +31,7 @@ import type {
   ReadPolyline,
   ReadTextPlacement,
 } from "./model.ts";
-import { dimensionTextParts, gradientDegrees } from "./model.ts";
+import { canonicalHandle, dimensionTextParts, gradientDegrees } from "./model.ts";
 import {
   facing,
   first,
@@ -324,6 +325,28 @@ export function readingOf(
       return spline(r, base, face);
     case "LWPOLYLINE":
       return lwpolyline(r, base, face);
+    case "RAY":
+    case "XLINE": {
+      // In the world's coordinates, with no plane of its own.
+      const [dx, dy] = point(r, 11);
+      const dz = num(r, 31) ?? 0;
+      const length = Math.hypot(dx, dy);
+
+      if (dz !== 0 || !(length > 0)) return { other: `${r.type} in 3D` };
+
+      return {
+        entity: {
+          ...base,
+          kind: "ray",
+          at: point(r, 10),
+          direction: [dx / length, dy / length],
+          both: r.type === "XLINE",
+        },
+      };
+    }
+
+    case "MLINE":
+      return mline(r, base, face);
     case "TEXT": {
       if (face === 0) return { other: "TEXT in 3D" };
       const value = textTwice(first(r, 1) ?? "");
@@ -510,10 +533,65 @@ const HATCH_STYLES = ["normal", "outer", "ignore"] as const;
 /** The bulge of an arc that turns through `sweep` degrees, counterclockwise when above 0. */
 const bulgeOf = (sweep: number): number => Math.tan((sweep * Math.PI) / 720);
 
+/** The pieces of a turn a hatch's ellipse edge is drawn as, and of a span of a spline edge. */
+const HATCH_ELLIPSE_STEPS = 64;
+const HATCH_SPLINE_STEPS = 16;
+
+/**
+ * A spline edge of a hatch as the ends of straight sides, all but the edge's own end,
+ * `HATCH_SPLINE_STEPS` to each span of its knots. Undefined for a B-spline the core cannot draw.
+ */
+function hatchSplineEdge(
+  degree: number,
+  knots: readonly number[],
+  controlPoints: readonly Point[],
+  weights: readonly number[] | undefined,
+): Point[] | undefined {
+  if (
+    !Number.isInteger(degree) ||
+    degree < 1 ||
+    degree > SPLINE_DEGREE_MOST ||
+    controlPoints.length <= degree ||
+    knots.length !== controlPoints.length + degree + 1 ||
+    (weights !== undefined && weights.length !== controlPoints.length)
+  )
+    return undefined;
+
+  const spans: number[] = [];
+
+  for (let k = degree; k <= controlPoints.length; k++) {
+    const u = knots[k]!;
+
+    if (!Number.isFinite(u)) return undefined;
+
+    if (spans.length === 0 || u > spans[spans.length - 1]!) spans.push(u);
+  }
+
+  if (spans.length < 2) return undefined;
+  const points: Point[] = [];
+
+  for (let span = 0; span + 1 < spans.length; span++) {
+    const [u0, u1] = [spans[span]!, spans[span + 1]!];
+
+    for (let step = 0; step < HATCH_SPLINE_STEPS; step++)
+      points.push(
+        splinePoint(
+          degree,
+          knots,
+          controlPoints,
+          weights,
+          u0 + ((u1 - u0) * step) / HATCH_SPLINE_STEPS,
+        ),
+      );
+  }
+
+  return points;
+}
+
 /**
  * A hatch: its pattern, its style and its loops, each a polyline, or a loop of lines and arcs
- * read as one, as points and the bulge of each side. One with an ellipse or a spline in a loop,
- * which `ReadHatchLoop` does not hold, is counted.
+ * read as one, as points and the bulge of each side. An ellipse or spline edge is read as the
+ * straight sides CAD programs plot it as.
  */
 function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
   if (face === 0) return { other: "HATCH in 3D" };
@@ -606,8 +684,78 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
             points.push(at(a0));
             bulges.push(sign * bulgeOf(sweep));
           }
-        } else if (type === 3 || type === 4) {
-          return { other: "HATCH bounded by an ellipse or a spline" };
+        } else if (type === 3) {
+          const [cx, cy] = [take(10) ?? 0, take(20) ?? 0];
+          const major: Point = [take(11) ?? 0, take(21) ?? 0];
+          const ratio = take(40) ?? 0;
+          const [start, end] = [take(50) ?? 0, take(51) ?? 0];
+          const ccw = take(73) !== 0;
+          const turn = 360;
+          let sweep = (((end - start) % turn) + turn) % turn;
+
+          if (sweep === 0 && end !== start) sweep = turn;
+          const steps = Math.max(1, Math.ceil((HATCH_ELLIPSE_STEPS * sweep) / turn));
+          const sign = ccw ? 1 : -1;
+          const from = ccw ? start : -start;
+
+          for (let step = 0; step < steps; step++) {
+            const t = ((from + (sign * sweep * step) / steps) * Math.PI) / 180;
+            points.push(mirror(ellipsePoint([cx, cy], major, ratio, t)));
+            bulges.push(0);
+          }
+        } else if (type === 4) {
+          const degree = take(94) ?? 0;
+          const rational = take(73) === 1;
+          take(74);
+          const knotCount = take(95) ?? 0;
+          const controlCount = take(96) ?? 0;
+          const knots: number[] = [];
+
+          for (let k = 0; k < knotCount && codes[i] === 40; k++) knots.push(take(40) ?? 0);
+          const controlPoints: Point[] = [];
+          const weights: number[] = [];
+
+          for (let k = 0; k < controlCount && codes[i] === 10; k++) {
+            const x = value(i++);
+            controlPoints.push([x, take(20) ?? 0]);
+
+            if (rational) weights.push(take(42) ?? 1);
+          }
+
+          const fitCount = take(97) ?? 0;
+
+          for (let k = 0; k < fitCount && codes[i] === 11; k++) {
+            value(i++);
+            take(21);
+          }
+
+          if (codes[i] === 12) {
+            value(i++);
+            take(22);
+          }
+
+          if (codes[i] === 13) {
+            value(i++);
+            take(23);
+          }
+
+          const curve = hatchSplineEdge(
+            degree,
+            knots,
+            controlPoints,
+            rational ? weights : undefined,
+          );
+
+          if (curve === undefined)
+            return {
+              malformed:
+                "HATCH with a spline edge whose knots do not match its degree and control points",
+            };
+
+          for (const point of curve) {
+            points.push(mirror(point));
+            bulges.push(0);
+          }
         } else return { malformed: "HATCH with an edge of no known kind" };
       }
     }
@@ -1019,6 +1167,85 @@ export function imageInWorld(image: ReadImage, path: string | undefined): void {
 
     return [at[0] + s * u[0] + t * v[0], at[1] + s * u[1] + t * v[1]];
   });
+}
+
+/**
+ * A multiline's elements. Each vertex, group 11, is followed by its segment's direction, 12, its
+ * miter's, 13, and for each element a count of parameters, 74, and the parameters, 41: the first
+ * is how far along the miter from the vertex the element passes. Area fill parameters, 75 and 42,
+ * are passed over.
+ */
+function mline(r: Rec, base: ReadEntityBase, face: Facing): Reading {
+  // Its points are in the world's coordinates, whichever way its plane faces.
+  if (face === 0) return { other: "MLINE in 3D" };
+  const count = num(r, 73) ?? 0;
+  const elements: Point[][] = Array.from({ length: Math.min(count, 64) }, () => []);
+  let vertex: Point | undefined;
+  let along: Point = [0, 0];
+  let miter: Point = [0, 0];
+  let element = 0;
+  let expecting = 0;
+  let params: number[] = [];
+  let vertices = 0;
+
+  let broken = false;
+
+  /** Places the element's start at this vertex: its offset along the miter, then along the segment. */
+  const place = (): void => {
+    if (vertex !== undefined && element < elements.length && params.length > 0) {
+      const [offset, start = 0] = params;
+
+      // A start past a vertex other than the first breaks the element there.
+      if (start !== 0 && vertices > 1) broken = true;
+      elements[element]!.push([
+        vertex[0] + miter[0] * offset! + along[0] * start,
+        vertex[1] + miter[1] * offset! + along[1] * start,
+      ]);
+    }
+
+    element++;
+    params = [];
+  };
+
+  for (let i = 0; i < r.codes.length; i++) {
+    const code = r.codes[i];
+    const value = Number(r.values[i]);
+
+    if (code === 11) {
+      vertex = [value, Number(r.values[i + 1])];
+      element = 0;
+      vertices++;
+    } else if (code === 12) {
+      along = [value, Number(r.values[i + 1])];
+    } else if (code === 13) {
+      miter = [value, Number(r.values[i + 1])];
+    } else if (code === 74 && vertex !== undefined) {
+      // Past the offset and the start, the parameters break the element, which is not read.
+      if (value > 2) return { other: "MLINE with breaks" };
+      expecting = value;
+      params = [];
+
+      if (value === 0) place();
+    } else if (code === 41 && vertex !== undefined && expecting > 0) {
+      params.push(value);
+
+      if (params.length === expecting) {
+        place();
+        expecting = 0;
+      }
+    }
+  }
+
+  if (broken) return { other: "MLINE with breaks" };
+
+  return {
+    entity: {
+      ...base,
+      kind: "mline",
+      elements: elements.filter((e) => e.length > 1),
+      closed: ((num(r, 71) ?? 0) & 2) !== 0,
+    },
+  };
 }
 
 function lwpolyline(r: Rec, base: ReadEntityBase, face: Facing): Reading {
@@ -1495,7 +1722,7 @@ function multileader(r: Rec, base: ReadEntityBase, later: Later): Reading {
       const handle = value.trim();
       // A label of the null handle fills no definition.
       const known = HANDLE.test(handle) && !/^0+$/.test(handle);
-      labels.push({ definition: known ? handle.toUpperCase() : undefined, text: "" });
+      labels.push({ definition: known ? canonicalHandle(handle) : undefined, text: "" });
     } else if (where === "after" && code === 302 && labels.length > 0) labels.at(-1)!.text = value;
     else {
       let groups = after;
@@ -1629,7 +1856,8 @@ function leader(r: Rec, base: ReadEntityBase, face: Facing): Reading {
     points.push([Number(r.values[i]), r.codes[i + 1] === 20 ? Number(r.values[i + 1]) : 0]);
   }
 
-  const note = (num(r, 73) ?? 3) === 3 ? undefined : handleAt(r, 340);
+  const named = handleAt(r, 340);
+  const note = (num(r, 73) ?? 3) === 3 ? undefined : named;
 
   return {
     entity: {
@@ -1640,6 +1868,7 @@ function leader(r: Rec, base: ReadEntityBase, face: Facing): Reading {
       shaft: num(r, 72) === 1 ? "curved" : "straight",
       arrowhead: num(r, 71) !== 0,
       ...(note !== undefined && { note }),
+      ...(note === undefined && named !== undefined && { annotation: named }),
     },
   };
 }
@@ -1804,7 +2033,10 @@ export function costOf(e: ReadEntity): number {
 
   switch (e.kind) {
     case "line":
+    case "ray":
       return own + 2;
+    case "mline":
+      return own + e.elements.reduce((sum, points) => sum + points.length, 0);
     case "point":
     case "circle":
     case "arc":
@@ -1860,9 +2092,10 @@ export function costOf(e: ReadEntity): number {
     }
 
     case "leader":
-      return own + e.points.length + chars(e.style) + chars(e.note);
+      return own + e.points.length + chars(e.style) + chars(e.note) + chars(e.annotation);
     case "insert": {
-      let more = 2 + chars(e.block);
+      // An array is drawn once for each of its copies.
+      let more = 2 + chars(e.block) + (e.array ? e.array.columns * e.array.rows : 0);
 
       for (const tag in e.tags) more += 1 + chars(tag);
 

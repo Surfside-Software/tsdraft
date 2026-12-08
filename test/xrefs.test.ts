@@ -506,6 +506,6 @@ test("one drawing given at two places draws what each place gives for its attach
   assert.match(svg, /<line x1="1000" y1="0" x2="1001" y2="0" /);
   assert.match(
     toSVG(sheet.build(), { xrefs, view: [990, -5, 1010, 5] }),
-    /<line x1="1000" y1="0" x2="1001" y2="0" /,
+    /<line x1="10" y1="5" x2="11" y2="5" /,
   );
 });

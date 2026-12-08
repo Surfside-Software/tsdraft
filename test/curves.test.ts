@@ -94,21 +94,27 @@ test("toDXF writes an ellipse and a spline as the leading CAD app saves them", (
     ]),
   );
 
-  assert.deepEqual(recordFields(dxf, "ELLIPSE", "AcDbEllipse"), [
-    ...["10=1", "20=2", "30=0", "11=3", "21=0", "31=0", "210=0", "220=0", "230=1", "40=0.5"],
-    ...["41=0", "42=6.28318530717959"],
-  ]);
+  assert.deepEqual(
+    recordFields(dxf, "ELLIPSE", "AcDbEllipse"),
+    [
+      ["10=1", "20=2", "30=0", "11=3", "21=0", "31=0", "210=0", "220=0", "230=1", "40=0.5"],
+      ["41=0", "42=6.28318530717959"],
+    ].flat(),
+  );
   assert.deepEqual(recordFields(dxf, "ELLIPSE", "AcDbEllipse", 1).slice(-2), [
     "41=5.23598775598299",
     "42=7.33038285837618",
   ]);
-  assert.deepEqual(recordFields(dxf, "SPLINE", "AcDbSpline"), [
-    ...["210=0", "220=0", "230=1", "70=12", "71=2", "72=6", "73=3", "74=0"],
-    ...["42=0.000000001", "43=0.0000000001"],
-    ...["40=0", "40=0", "40=0", "40=1", "40=1", "40=1"],
-    ...["10=0", "20=0", "30=0", "41=1", "10=0", "20=1", "30=0", "41=0.5"],
-    ...["10=1", "20=1", "30=0", "41=1"],
-  ]);
+  assert.deepEqual(
+    recordFields(dxf, "SPLINE", "AcDbSpline"),
+    [
+      ["210=0", "220=0", "230=1", "70=12", "71=2", "72=6", "73=3", "74=0"],
+      ["42=0.000000001", "43=0.0000000001"],
+      ["40=0", "40=0", "40=0", "40=1", "40=1", "40=1"],
+      ["10=0", "20=0", "30=0", "41=1", "10=0", "20=1", "30=0", "41=0.5"],
+      ["10=1", "20=1", "30=0", "41=1"],
+    ].flat(),
+  );
   const periodic = recordFields(dxf, "SPLINE", "AcDbSpline", 1);
   assert.deepEqual(periodic.slice(3, 8), ["70=11", "71=3", "72=11", "73=7", "74=0"]);
   assert.deepEqual(
@@ -119,11 +125,14 @@ test("toDXF writes an ellipse and a spline as the leading CAD app saves them", (
   assert.deepEqual(points.slice(0, 2), points.slice(-2));
   // Through two points: a line, its four control points a third of the way apart.
   const two = recordFields(dxf, "SPLINE", "AcDbSpline", 2);
-  assert.deepEqual(two.slice(3, 15), [
-    ...["70=1080", "71=3", "72=8", "73=4", "74=2"],
-    ...["42=0.000000001", "43=0.0000000001", "44=0.0000000001"],
-    ...["40=0", "40=0", "40=0", "40=0"],
-  ]);
+  assert.deepEqual(
+    two.slice(3, 15),
+    [
+      ["70=1080", "71=3", "72=8", "73=4", "74=2"],
+      ["42=0.000000001", "43=0.0000000001", "44=0.0000000001"],
+      ["40=0", "40=0", "40=0", "40=0"],
+    ].flat(),
+  );
   assert.deepEqual(
     two.filter((g) => /^[12]0=/.test(g)),
     [

@@ -2,6 +2,371 @@
 
 ## Unreleased
 
+- `placeCallouts` and `drawCallouts` place labels too: a text with no leader, `kind: "label"`,
+  near a point or along a path, such as a run's length and slope or a station beside its tick,
+  turned along the path or level, never upside down. It keeps the clearances a note keeps, may keep
+  its middle nearer its own path than the other labels' (`nearest`), may sit on its own path's line
+  (`onPath`), and may break into lines (`maxLines`). The labels are placed first and the callouts
+  clear of them, in one call. A leader with no room straight or bent once is now routed around the
+  texts on a lattice, with up to three bends. Before, a run label or a station text was placed by
+  hand, apart from the callouts, and a callout in a crowded spot was left with no room.
+- `placeCallouts` and `drawCallouts` take `tryLongerReaches`, off by default. With it, a callout
+  left with no room that gave no `reachInches` is tried alone at 6 in and then 8 in, and where some
+  are still left with no room, all are placed again at those reaches, keeping the result that
+  places more. A callout given its own `reachInches` keeps it, and a placement the search
+  lengthened says so by `reachInches`. Without it, such a callout comes back `no-room`, as before.
+- A callout of `placeCallouts` and `drawCallouts` may give `within`, a distance in drawing units up
+  to 1 in on paper: its tip may land that near `to`, tried first, where a text covers `to` or a
+  leader from it finds no room. A `tip-on-text` reason now says how far the nearest clear point is.
+- `inspectText` takes `over`, a file read with geometry that a new drawing is drawn over and does
+  not include, such as a survey under a plan, with `skipLayers` to leave its contours out: the
+  drawing's texts and leaders are held against the file's texts, leaders, linework and symbols as
+  an edit's are against the file it edits, and the file's own never against each other. A warning
+  about the file names its entity by `overHandle`. It also takes `leaderLayers`: the lines and open
+  polylines of up to 64 points with no bulge on those layers, joined end to end, are leaders, whose
+  note is the text nearest one of
+  their ends. `tsdraft render` gives a drawing file these as `--ratio`, `--over`, `--over-skip` and
+  `--leader-layers`, so a new drawing's text is held to 1/32 in on paper clear, as an edit's is.
+  Before, a new drawing had no scale to give, and its text warned only where it overlapped.
+- An edit's leader that names its own text style, and a table style whose cells name one, now
+  write that style with the edit's additions. Before, the style was left out, the writer refused
+  the leader or table, and an edit could not draw a note in a style of its own.
+- A paragraph's `\p` code lays out its reset forms: `i*`, `l*` and `r*` reset those indents,
+  `b*` and `a*` the room before and after the paragraph, `q*` the justification it inherits,
+  `s*` its spacing, and `t` alone or `t*` its tab stops. Before, one made the paragraph
+  approximate and centered or indented text after a heading kept the heading's justification.
+- `drawCallouts(d, read, callouts)`, new, places an edit's notes clear of a crowded sheet at the
+  edit's `ratio` and draws each as a multileader: every note 1/32 in on paper from the file's text,
+  symbols, linework and leaders and from what the edit has drawn, read as the file will hold it,
+  every leader clear of every text but its note, and no two leaders crossing, as the render warns.
+  Each callout names the point its tip touches, `to`, or a path it may touch anywhere along,
+  `along`, its text and its leader style as `d.leader` names it, and may prefer a side, limit the
+  leader's length on paper through its landing, `reachInches`, 3 in by default, the usual guide for
+  a note's distance from what it names, and let its note break into lines,
+  `maxLines`. A leader is straight or bent once. `placeCallouts(read, callouts, options)` gives the
+  places alone, ready for `d.leader`. A callout with no clear place, or one `d.leader` would refuse,
+  comes back with a `code` and the reason: `no-room` rather than a leader across the sheet, or
+  `work-limit` where the search stopped at its limit of work first. The cheapest clear straight leader wins; a bent one is
+  taken only where no straight one is clear. Where a style's landing has no room, a short landing,
+  or none, is tried. A curved style of the edit or the standard is refused; one only the file
+  holds is not detected, and is placed as if straight. Under a standard a callout takes `view` and `role`. Each note is measured and
+  each placement checked as the edit writes it and the render reads it again, with the xrefs' reads
+  given as `xrefs`. The search is the same for the same input, and is bounded. Both need the file
+  read with geometry, and a read for each xref model space inserts; an xref attached inside another
+  needs its read given under its host's, `{ CHILD: { read, xrefs: { SUB: read } } }`.
+- `drawCallouts` places a new drawing's notes too, over a file it is drawn over and does not
+  include, given a `ratio`. With `as: "lines"` it draws each callout as a paragraph text and an
+  open polyline, on `leaderLayer` if given, at the places and clearance of the multileaders,
+  checked as drawn with the polylines read as leaders, and no two sharing a tip, nor a tip with a
+  line already drawn on `leaderLayers`. A style the drawing and the file both define, `Standard`
+  among the text styles and one a standard's role makes on first use, is measured as the
+  drawing's, in its blocks too, and so is a layer or a block both name: the notes keep clear of the
+  drawing's texts on a layer the file turns off and the drawing shows, and of its own block of a
+  name the file holds too. Each
+  placement gives its `note` and `path`, to draw by hand. `placeCallouts` and `drawCallouts` take
+  `leaderLayers`: the lines the drawing has drawn on them are leaders to the search, read as
+  `inspectText` reads them, which a new leader may not cross. `leaderLayer` is one of them, so a
+  second call keeps its leaders off the first's.
+
+- A sheet's picture shows the sheet's own file name and layout in the fields of a title block,
+  as CAD programs plot them. `readPicture` and `toSVG` of a read take `file`, the name of the file
+  without folders, and the layout drawn works out each field of its xrefs' paragraph text, at any
+  depth and through viewports: `\AcVar Filename` under `%fn2` and `%tc1%fn2`, and the layout's name
+  by `\AcVar ctab` and the DIESEL expressions `$(getvar,ctab)` and `$(substr,$(getvar,ctab),1)`.
+  Before, every field drew the value its file saved, which is another sheet's when a title block
+  is shared. Every other field still draws its saved value, and the notes count those that may
+  plot otherwise. `tsdraft render` and the preview pass each file's name. The read model's
+  `mtext` gains `fieldText`, its template and each field's code, saved value and evaluation
+  options; `readDXF` gives it, and a reader of another format gives it when
+  `ReadOptions.fieldText` asks. An edit refuses to copy a text that has it, and drops it with a new
+  value.
+- `FONTS` now holds Baskerville Old Face, and text measurement, paragraphs, standards and the
+  writers know it by the file and pitch and family the leading CAD app stores for it. Before, a
+  paragraph code that named it was refused unless an edit's file already held the same code. It
+  has no bold face, so `|b1` in it is refused, and `%%c` in it is a TrueType diameter sign.
+- `tsdraft render <edit file> --dxf <path>`, and `dxf` in the MCP `render` tool, write the edited
+  copy of an edit file of a DXF to the path once the build has no error, made by `tsdraft write`'s
+  own code: the same checks, refusals and bytes, of the source and SHA-256 the build drew. It
+  replaces a file at the path only when the `.tsdraft-write.json` in its folder lists it, so a
+  render and `tsdraft write --out` there replace each other's copies, and never another file. A
+  refusal is `outputs.dxfError`, and the run exits 1. The path is left as it was whenever no copy
+  is written. Before, an edit file refused `--dxf` and the run exited 1. An edit of a DWG still
+  writes no DXF, since its copy is a DWG: `outputs.dxfError` gives the `tsdraft write` command that
+  writes it.
+- `tsdraft write` removes its temporary copies, and ends its edits' processes, when SIGINT, SIGTERM
+  or SIGHUP ends it. Before, a temporary copy was left beside the copy's path.
+- An erasure in a DWG is no longer refused for an `XRECORD` whose data does not read to its end,
+  such as data with a group code no DXF group code type covers, where all three hold: every other
+  reference the record holds reads, the file's data storage holds none of its data, and the data
+  holds none of the handles the erasure takes out in any form the erasure looks for. It looks for
+  each handle as 8 bytes, lowest or highest byte first, at any byte, and for its hexadecimal digits,
+  in its shortest form and either case, anywhere in the data read as 8-bit text or as UTF-16 text
+  lowest byte first, whatever is beside them. Text stored highest byte first is not looked for. Past
+  where such data stops, its groups cannot be told apart, so this one rule holds for all of it, and
+  it refuses more than the data forbids: a short handle's digits can occur by chance in binary data.
+  This holds only where the record's data gives no reference before the point where it stops
+  reading; where it gives one there, the record refuses every erasure, as before. Any other record
+  whose references do not all read still refuses every erasure, and the refusal now names the
+  record, the part of it that does not read and why.
+- In an `XRECORD` of a DWG that reads, a group 1005 whose text is a handle refers to that handle,
+  as it does in a DXF, so an erasure of what it names is refused. Both formats take the text by
+  `handleText(value, below?)`, new: the handle a group's text names, past white space of ASCII and
+  U+00A0 at its ends, which a DXF's reader took off before too, or nothing, as for text that names
+  a handle from `below` on. A handle past what a DWG can hold names nothing in one. Text under
+  another group code names nothing, such as an edit's own record of its additions, which keeps
+  their handles as text.
+- `lintEdit` now refuses a change of a text the file holds that a DWG cannot store when the read
+  says the file is one, by its new `fileFormat`, or when a writer passes `format: "dwg"`, whatever
+  the edit calls the file: a new value or height for a justified single-line text or attribute
+  whose start or size tsdraft does not work out, and a value past the 65,534 characters,
+  `MOST_STORED_TEXT`, a DWG holds in a text as it stores it (`storedLength`). The refusal shows
+  when the edit is checked, not only when the copy is written. The message names the text's style
+  and font, whether its value or its height changed, and why, and says what to do instead: erase
+  the text and add one justified left in its place, or, for an attribute, that an edit cannot
+  change it. A paragraph value the edit gives is held to the length whether it changed or not, as
+  the copy stores it again. The writer can still refuse a change after `lintEdit` passes it; a text
+  seen from below whose backward flag hides that from the read, when the change moves its start or
+  changes its width factor, is one case. A DXF's start is written where tsdraft works it out, and left as the
+  file stores it elsewhere, which CAD programs work out again when they read it.
+- `tsdraft write`, `render` and `shows` find the package that reads or edits a DWG from a folder
+  whose `package.json` resolves `tsdraft` to another copy than the one running, where `write`
+  refused with "No installed package edits .dwg files" and `render` and `shows` with "no installed
+  reader reads" and the file's name. They take
+  `--reader` alone when it is given. Otherwise they look at the project's own packages, then for
+  each package a `package.json` lists where the running tsdraft finds it: from its own folder, as
+  Node does, or, for an unscoped name, in the folder of that name directly beside it, as in a
+  workspace, when that folder's own `tsdraft` is the running one. A file no package reads is
+  refused with a message that names each place looked and says `--reader`. The command does not
+  check which `tsdraft` a reader would load. A reader denied reading a file as it loads, outside
+  its own folder and the running tsdraft's, is skipped with a message that names the file and,
+  for a file of a `node_modules/tsdraft`, says to link the reader's tsdraft directly to the
+  running one. `shows` gives that reason too, and exits 1 when the drawing it was asked for cannot
+  be read and 0 when only an xref it was given is skipped. The warning for a direct xref of the
+  host that the pictures leave out gives it, in place of the count of xrefs not given.
+- `edit.moved` in the JSON of an edit file is documented as what it counts: the file's own entities
+  at the top of model space or a layout that the edit moves, stretches or changes in any other
+  way, so an edit that changes seven texts' values and moves nothing gives 7. The picture of
+  changes marks in amber where each was that the picture before the edit shows. `erased` and
+  `moved` are 0 when the edit is not applied.
+- `tsdraft dev` ends with exit code 0 and writes nothing more to stderr when the reader of its log
+  closes the pipe, as `head` does, and keeps serving when a warning cannot be written to stderr.
+  Any other failed write to stdout, such as a full disk, still ends it with exit code 1, now with
+  the error on one line of stderr. It ended with 1 and a stack trace in each case.
+- `inspectText` and `inspectReadText` take a `scale`, the `PaperScale` model space plots at, and
+  under it hold model space's text 1/32 in on paper clear: `text-overlaps-text`,
+  `text-crossed-by-leader` and `text-over-linework` warn of what comes within that, saying by how
+  much on paper, a leader's tip and landing included and only its own note exempt. An old
+  leader's note is the text its group 340 names, whatever group 73 says, or else the text nearest
+  its end, within that text's height, of those that concern the caller and no other leader has.
+  Two leaders cross by more than 1/64 in on paper, or run together that far along one line. An
+  insert is its symbol, the box around its linework, turned with it, or that linework past 1/2 in;
+  a dimension's lines, a spline and an ellipse are linework; and a mask hides nothing. A
+  paragraph's lines are one box around them all, which `text-leaves-boundary` holds to its outline
+  too. A ratio from 0.01 to 1,000,000, `PLOT_RATIOS`, and the drawing's units are taken; any other
+  throws a `RangeError`, and a read whose `$INSUNITS` is missing, 0 or a unit tsdraft does not draw
+  in is taken to be in the scale's units. A layout's text, and every call without `scale`, keeps the rules before,
+  apart from `leader-crosses-leader`, which is new on every call, below. An edit file's source
+  takes `ratio` in the same range, as 240 for 1" = 20', which the render holds its text to, and
+  `ReadLeader` keeps the handle group 340 names as `annotation` where group 73 says there is no
+  note.
+- `inspectText` warns of two leaders whose shafts cross away from their ends,
+  `leader-crosses-leader`, on every call, and with a plot scale the render of an edit file warns of
+  a text the edit adds or moves laid over linework, `text-over-linework`: the file's lines,
+  polylines, arcs, circles, splines and ellipses, the symbols its inserts draw, and the edit's own.
+  `TextRule` gains both.
+- The render of an edit file warns of the text the edit adds or moves that plots over the file's
+  text or over other text it adds, and of a leader through a text, the edit's through the firm's
+  or the firm's through the edit's: a note, a schedule's cells, a tag, a dimension's label or a
+  multileader's note, laid over the firm's notes, dimensions or labels. Filling in an attribute
+  is judged by the attribute alone. It never warns of the file's own text or leaders. It gave no
+  text warnings for an edit before. `inspectReadText(read, { handles })` makes the check for any
+  read file.
+- `inspectText` has a new rule, `text-crossed-by-leader`: a leader's line passes through a text
+  that is not its own note. A leader pointing into the text it names does not warn. `TextRule`
+  gains it, and `render` and the preview give it for every drawing.
+
+- A read keeps a `RAY` and an `XLINE` as a `ray`, a `MLINE` as an `mline` with its elements, and a
+  `MINSERT` as an `insert` with its `array`. The picture draws a multiline's elements and each
+  copy of an array, and leaves a ray out as the leading CAD app leaves it out of the extents. A
+  dimension may measure each of them. A space whose dimensions the check does not judge says so
+  and why, with one `dimension-not-judged` warning.
+- `inspectReadDimensions(read, { handles })` judges the dimensions of a read file, by handle, with
+  each one's text height from its picture's text, so an annotative or rescaled style is judged at
+  the size it plots. The render of an edit file now warns of a dimension the edit adds or moves
+  that measures blank paper, and never of the file's own, since a firm's drawing keeps its
+  template's sample dimensions, which measure nothing. A dimension may measure geometry on a layer
+  that does not plot, such as a construction line, and a point just past the end of a line along
+  its extension line, between it and the dimension line, measures that line.
+  A space holding what the reader keeps no place for and a dimension may measure, such as an
+  MLINE, a RAY or a proxy object, judges none of its dimensions.
+- `inspectDimensions(drawing)` warns of a dimension that measures blank paper: a point it
+  measures that lands on nothing drawn, as when a number missed the wall it was meant to
+  measure. `dimension-off-geometry` names the field that missed in `point`, where it is in `at`,
+  and gives `bounds` to look at. A point may stop short of what it measures along its extension
+  line, as a drafter leaves a gap, and may measure the middle of an opening.
+  `dimension-check-capped` says the check stopped short, and judges nothing past there. `render`
+  and the preview give its warnings after `inspectText`'s, and the JSON's `timings.dimensions`
+  how long it took. In the plan set example, the building height now runs from the D.F.E. line
+  to the roof's slope at the mean roof height, and the two overhang dimensions from the fascia
+  to the wall, so that each extension line reaches what it measures.
+- `tsdraft dev` hands the agent what you point at. Click an entity to copy one line such as
+  `plan.ts:42:7 entities[12] id "wall-n" layer A-WALL`: the call that drew it, its path as a
+  diagnostic's `item` gives it, and its id and layer. Shift-drag a box to copy
+  `view [x0, y0, x1, y1]`, with `layout "<name>"` on a sheet, which `render --view` takes. The page
+  shows what it copied. `/calls.json` gives the call of every entity and viewport on screen, and the
+  library exports `callOf`, which reads one from a drawing built with `recordCalls`, and
+  `findLayout`, which finds a layout by its name as `toSVG` does.
+- `tsdraft mcp`: a cancelled `render` starts no PNG or PDF after the one in flight, so the next
+  render waits less for it; it drew and plotted every one it was asked for before.
+- `tsdraft render --brief` prints the brief the MCP server's `render` answers with, in place of
+  the whole JSON: whether it built, the exit code, the counts, the diagnostics counted by rule and
+  the first of them, and the path of each picture, from the working folder.
+- `tsdraft render --dxf <path>` also writes the drawing's DXF there, as `toDXF` writes it, in
+  `outputs.dxf`. The path ends in `.dxf` and is not the drawing file, and a DXF or a DWG given to
+  `render` is refused with it. When a drawing file's build reports an error, none is written,
+  `outputs.dxfError` says why, and the file at the path is removed, so it never holds an older
+  build's DXF; a build that fails leaves the path alone. A run that would exit 0 and writes no DXF
+  exits 1. The MCP `render` tool
+  and `execute`'s `render` take `dxf` too.
+- `tsdraft render --check` runs the project's own TypeScript as `tsc --noEmit` while it builds, in
+  the nearest folder with a `tsconfig.json` from the drawing file's up to its project's, and gives
+  what it reports in `typescript`, and in the brief. An option name the types lack, such as
+  `{ colour: 3 }`, is dropped when the drawing file runs, so only tsc sees it: a tsc error makes a
+  run that would exit 0 exit 2. Without TypeScript or a `tsconfig.json`, `typescript.error` says
+  why and the exit code is the build's. The MCP `render` tool and `execute`'s `render` take
+  `check` too.
+- An edit gives an xref a new path: `e.xref(name, { path })` writes the path as given, relative or
+  absolute, with either slash, into the xref the file holds under that block name, in a DXF and in
+  a DWG. A relative path is read from the edited file's folder. Its inserts, the host's overrides
+  of its layers, its clip and whether it is attached or overlaid stay as they are, and every other
+  record of the drawing is kept byte for byte. A DWG's list of the files it depends on is among
+  them, so that list still names the old path; CAD programs load the xref from the path its block
+  holds. A DWG's container is written anew, as for any edit of a DWG.
+  `lintEdit` refuses, with `edit-xref`, a name the file holds as no xref or holds twice, an xref
+  nested in another, whose path belongs to the file that attaches it, an xref whose block record
+  another xref or block holds too, one for which the file holds no path or two, an empty path, one
+  that does not end in `.dwg`, and one with a character CAD programs find no file by; two
+  statements for one xref are refused with `edit-twice`, and a path longer than 32,000 characters
+  with `edit-malformed`. A new path is an edit of its own: `lintEdit` refuses, with `edit-xref`,
+  any other statement, addition or revision beside `e.xref`. `before-after` lets such an edit
+  change those paths alone, to the paths given: a DXF's copy must be the source's bytes with those
+  values replaced and no other byte changed, and a DWG's every record but the xrefs' block records
+  the source's, each of those the source's with only its path changed. Where every path is the one
+  the file already holds, either writer gives the source's bytes. The DXF writer finds the xref's
+  `BLOCK` where its owner handle is padded with spaces, as the reader does. The new path is checked
+  in the file's bytes, and tsdraft draws no picture for the edit: such an edit names no `sheets`,
+  which `lintEdit` refuses with `edit-xref`; `tsdraft write`'s changed sheets' check draws nothing
+  for it and passes, and the preview draws the file as it is, each with an `edit-xref` warning that
+  says so. Render the written copy, as any file, to look at it. A relative path is read from the
+  copy's folder, so the copy is written where its path finds the file, with `--in-place` or an
+  `--out` folder beside the source's folder, and rendered there. A `tsdraft write` job that gives an
+  xref a new path holds only such edits: where one edit gives a new path and another makes any other
+  change, `write` writes neither. An edit refused before it is built, for a changed SHA-256 or a
+  file that does not read, does not count. Within such a job each edit stands alone, and
+  `--in-place` still writes every file of its job or none. A new path that
+  finds no file, or finds the file itself, is a warning of `write`, not a refusal, so a sheet may
+  be repathed to a model that is not copied in yet. In a picture, one xref name draws one file, so
+  where a tree attaches one name to two files, a picture shows one of them; names scoped to the
+  file that attaches them are planned.
+- The pictures of a read file match xref names without regard to case, as CAD programs match block
+  names, when they draw one file for each name. A host whose own `MODEL` and an xref's nested
+  `model` name different files now draws the host's own file where it drew the nested one.
+- The fonts a picture of a read file reports, and so `pngFonts`, include those of its xrefs'
+  drawings.
+- The pictures find the file of an xref whose path is a drive and a file name, `C:plan.dwg`, by
+  that file name beside the drawing, where they looked for `C:plan.dwg`.
+- A text that holds half of a surrogate pair is refused with a message that says so, where the
+  message spoke of characters above U+FFFF.
+- `d.polyline(points, { closed: true })` is refused at the call, with the form it takes:
+  `d.polyline(points, true, { ... })`, with the `closed` the options held. The second argument is `closed`, true or false, and an
+  options object there built a polyline that only `lint` refused, as `closed must be true or
+  false`, with no word of where the options go.
+- A view of model space far from the origin draws as one near it. `toSVG` wrote a `view` in the
+  drawing's own coordinates, and the PNG renderer, like a browser, keeps numbers in single
+  precision, which near 37,000,000 units steps by 4: the texts of a title block there drew on top
+  of each other and its lines out of place. A `view` of model space is now written from its
+  lower-left corner, which is 0,0 in the picture, model space in a viewport from the view's
+  center, and a text in an insert from where the insert puts it. The pictures look the same near
+  the origin; their numbers change. The SVG of a view of model space starts at `box.min`, and
+  `outputs.view.box` and a diagnostic's `bounds` stay in the drawing's coordinates. Each point is
+  rounded where the drawing puts it before it is moved, so a picture holds the same points it did.
+  The whole of model space keeps the drawing's coordinates, and `render` warns
+  `picture-far-from-origin` when the step of single precision at model space's farthest
+  coordinate is more than half a pixel of the PNG as it is drawn; `--view` draws true there. A
+  text in a scaled insert is rounded once, where the insert puts it, so it may sit up to about a
+  millionth of a unit times the insert's scale from where it did, nearer its true place.
+- The command prints the whole of its JSON into a pipe. `shows`, `write`, `feedback` and a misuse
+  ended the process before a pipe had taken more than 64 KB, so `tsdraft shows file.dwg | jq` read
+  a cut answer. They now end once their output has left them, and so does `mcp` when its client
+  closes stdin, once its last answers have left stdout. A command whose stdout cannot be written,
+  as to a full disk, now exits 1 with the error on stderr; a reader that closes the pipe early, as
+  `head` does, still ends it quietly. A failure to write stderr alone never changes the exit code,
+  and a warning to a closed stderr no longer costs the JSON on stdout, or ends `tsdraft mcp`.
+  `tsdraft dev` keeps its own way: a failed write to either stream ends it with exit code 1.
+- A file can store a bare line feed (U+000A, `^J` in a DXF) in paragraph text in place of `\P`, and
+  a read now ends the line there, as `\P` does: in paragraph text, an attribute of paragraph text,
+  and the paragraph text of a dimension's or a table's picture block, which draws their text. Their picture, plot,
+  extents and `inspectText` box hold every line, and nothing below such a line feed sits a line too
+  high. A carriage return before it draws nothing, so the pair ends one line, and a line feed in a
+  stack's parts or in a code's argument draws nothing. `paragraphReads`, a schedule's text and the
+  search of an edit's `{ replace: [from, to] }` read it as a line's end too, so `from` may hold
+  `"\n"` there. A schedule's text ends a stacked fraction at its first `;` that no backslash escapes,
+  as the layout does, and keeps an escaped `#` or `^` inside one as written, where it was read as
+  `/`. A replacement in such a text works, where every one was refused before as if it
+  would split a pair of surrogates. It keeps each stored line feed, and one that would remove it is
+  refused, in a single-line text too, which keeps one in the place the file gives it. A whole new
+  value is written as given, and replaces the stored line feeds with the rest. A replacement is
+  checked as it will be written, so one whose line's end would split a pair of surrogates is
+  refused.
+- A replacement of the text alone in paragraph text whose columns the file gives one height, and
+  whose text holds a column break, `\N`, is taken when its replaced part holds no break, and keeps
+  each break; every change whose text after it held a break was refused before. It is refused when
+  it flows the text into more columns than it took before, and the refusal says how many it took
+  and would take, or when either layout reaches 1000 columns. Any other change whose text after it
+  holds a break is refused, as before.
+- A replacement whose replaced part holds a column break, `\N`, is refused in any paragraph text,
+  a multileader's note and an attribute of paragraph text included, where it turned the break into
+  a paragraph break or removed it.
+- A whole value of paragraph text may keep a `\p` code that tsdraft does not lay out, such as
+  `\pxi-3,l3,q*;`, which a firm's bulleted notes hold, when the text it replaces holds the same code
+  in the paragraph of the same number, up to 256 characters between `\p` and its `;`. `lintEdit`
+  gives one `edit-paragraph-code` warning for the statement, since the pictures approximate the
+  paragraph; it names up to four codes, each cut to 64 characters, and counts the rest. Any other
+  `\p` code is held to the rules of a new text.
+- A whole value that holds a character from U+0000 to U+001F but a tab, or U+007F, is refused
+  with the character's code point, and a form feed is named as what a `\f` in a string that does not escape it gives.
+- An edit's whole value of paragraph text may keep a `\f` or `\F` code whose font is not one of
+  `FONTS` when the file already holds that code as it is written: the same letter, name and
+  options, character for character. A text style's font authorizes no code. Nothing else is taken:
+  no other case, folder, extension or name of the same font, and never a code with no name. A name
+  of `FONTS` keeps its rules. A refusal says what may be kept, and, where it applies, that the file
+  holds the name with other options or under the other letter, that a text style sets that font so
+  a text in that style needs no font code, that the name is longer than the scan keeps, or that
+  the scan of the file's text stopped at its limit. `lintEdit` gives one warning for the statement with the new rule `edit-font`,
+  which names each font and the font of `FONTS` that stands in for it in the pictures. A new
+  drawing still takes only `FONTS`.
+- Paragraph text a file holds that names a font tsdraft does not have is laid out in a font of
+  `FONTS`: in a `\f` code, the one nearest it; in a `\F` code, an SHX font, the one around it when
+  that is an SHX font, else `simplex.shx`. Both were laid out in the font around the code. The
+  font that stands in decides only how the text is drawn and measured, never what is refused.
+  `RunFormat` gains the optional `standIn`, true where a font stands in for one tsdraft does not
+  have.
+- A character from U+0000 to U+001F but a tab, or U+007F, in a stack's part draws nothing and
+  takes no room.
+- `lintEdit`'s `edit-limit`, which counts the diagnostics past `most`, is an error only when an
+  error is among them, so a full list of warnings no longer refuses an edit.
+- `tsdraft write` gives what `lintEdit` gives for each file's edit in its `diagnostics`: its
+  warnings for a copy it made or one the writer refused after `lintEdit` passed it, and its errors
+  and warnings for one its errors refused. A warning does not change the exit code.
+- Where the job's before-and-after check finds that the written file reads otherwise than the
+  edit says, and either read counts entities past its limit of items, the problem names the first
+  difference as before and then gives a possible cause and what to do. An edit that changes what
+  an entity costs, such as a text made shorter or longer, an erasure or an addition, changes which
+  entities the read of the copy keeps, so the reads can differ though the copy is right. Reading
+  only the part the edit works on, with the edit's `only` by `areas` or `layouts`, settles a
+  difference in model space or a layout. Where the difference is in a block's entities, the
+  file's blocks are past their limit, and `only` does not change that.
+
 ## 0.6.2
 
 This release has a breaking change, though its number is a patch's. A project that depends on

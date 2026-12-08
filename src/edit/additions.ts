@@ -297,6 +297,7 @@ function used(
           break;
         case "leader":
           want.leaderStyles.add(layerKey(e.style));
+          textStyle(e.textStyle);
 
           if (e.block !== undefined) block(e.block);
           break;
@@ -334,7 +335,11 @@ function used(
 
   for (const key of want.dimensionStyles) textStyle(all.dimensionStyles.get(key)?.textStyle);
 
-  for (const key of want.tableStyles) textStyle(all.tableStyles.get(key)?.textStyle);
+  for (const key of want.tableStyles) {
+    const s = all.tableStyles.get(key);
+
+    for (const own of [s, s?.title, s?.header, s?.data]) textStyle(own?.textStyle);
+  }
 
   for (const key of want.layers) {
     const l = all.layers.get(key)?.linetype;

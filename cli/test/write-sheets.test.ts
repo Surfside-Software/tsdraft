@@ -95,6 +95,31 @@ test("write draws a layout an edit changes as a PNG and a PDF, and takes it away
     assert.equal(after.pictures, undefined);
   }));
 
+test("write draws two files when their multiplied sheets deadline reaches Node's cap", () =>
+  inScratch(async (dir) => {
+    const { plan } = await project(dir);
+    writeFileSync(join(dir, "second.dxf"), readFileSync(join(dir, "plan.dxf")));
+
+    const edit = (file: string, name: string) =>
+      `import { editDrawing } from "tsdraft";\n` +
+      `export default editDrawing({ file: "./${file}", sha256: ${JSON.stringify(plan)}, name: ${JSON.stringify(name)} });\n`;
+
+    writeFileSync(join(dir, "one.edit.ts"), edit("plan.dxf", "one"));
+    writeFileSync(join(dir, "two.edit.ts"), edit("second.dxf", "two"));
+
+    const { status, json } = run(
+      dir,
+      "write",
+      "one.edit.ts",
+      "two.edit.ts",
+      "--timeout",
+      "1073741824",
+    );
+
+    assert.equal(status, 0, JSON.stringify(json));
+    assert.equal(json.files.filter((f: { written: boolean }) => f.written).length, 2);
+  }));
+
 test("write fails a sheet it cannot draw, and writes no copy", () =>
   inScratch(async (dir) => {
     const { plan, tag } = await project(dir);

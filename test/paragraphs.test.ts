@@ -13,6 +13,7 @@ import {
   paragraphFormat,
   paragraphInStyle,
   parseParagraph,
+  pictureDrawing,
   plain,
   readDXF,
   stack,
@@ -32,6 +33,7 @@ import {
   type Point,
 } from "../src/index.ts";
 import { isNumber } from "../src/guards.ts";
+import { extents } from "../src/extents.ts";
 import { paragraphMeasurer } from "../src/paragraphs.ts";
 import { readProblems } from "./read-agreement.ts";
 import { within } from "./time-limit.ts";
@@ -91,6 +93,7 @@ test("a paragraph's codes draw what the DXF Reference gives them", () => {
     ["R", plainFormat],
   ]);
   assert.equal(parseParagraph("{\\fArial|b1;B}\\P\\S2^ ;").problem, undefined);
+  assert.equal(parseParagraph("{\\fBaskerville Old Face|b0|i0|c0|p18;B}").problem, undefined);
 });
 
 test("the helpers write codes that draw their text as given", () => {
@@ -127,6 +130,7 @@ test("what tsdraft does not lay out is refused, and named", () => {
     ["\\fArial|i1;A", /sets italic/],
     ["\\fArial|x;A", /option "x"/],
     ["\\fromans.shx|b1;A", /SHX font, which has no bold/],
+    ["\\fBaskerville Old Face|b1;A", /"Baskerville Old Face", which has no bold face/],
     ["A\\", /ends with a \\/],
     ["A\nB", /control characters/],
     ["\\U+0009", /control characters/],
@@ -342,10 +346,36 @@ test("a list hangs its items under their marks, and its tabs and indents fall wh
     ]),
   );
   assert.deepEqual(lines("\\pxt3;HHH\tHHH HHH HHH", 6), ["HHH", "\tHHH", "HHH", "HHH"]);
+
+  // A star resets what its paragraph inherits: centering and the indents end, and default
+  // tab stops return.
+  const reset = "\\pxqc,i2,l2,b1;H\\P\\pi*,l*,r*,b*,q*,t;H\tH";
+
+  assert.equal(parseParagraph(reset).problem, undefined);
+  // A star given again resets nothing more, so a code of many stays as short to read as its text.
+  const again = parseParagraph(`\\p${"q*s*".repeat(100_000)};H`).pieces[0];
+  assert.deepEqual(again?.kind === "properties" && again.properties.reset, [
+    "justification",
+    "spacing",
+  ]);
+  assert.ok(
+    near(runs({ value: reset, width: 10, ...arial }), [
+      ["H", 6.49591, -2],
+      ["H", -0.11187, -3.66667],
+      ["H", 3.88813, -3.66667],
+    ]),
+  );
   assert.ok(
     near(runs({ value: "\\pxqc;H\tH", width: 10, ...arial }), [
       ["H", 2.49591, -1],
       ["H", 6.49591, -1],
+    ]),
+  );
+  assert.ok(
+    near(runs({ value: "\\pxqc;H\\P\\pi-3,l4,q*,t4;1.\tH", width: 10, ...arial }), [
+      ["H", 4.49591, -1],
+      ["1.", 0.84789, -2.67076],
+      ["H", 3.88813, -2.67076],
     ]),
   );
 
@@ -390,6 +420,8 @@ test("a list hangs its items under their marks, and its tabs and indents fall wh
 
   assert.deepEqual(baselines("\\psm1.5;HHH\\P1\\S1/2;\\PHHH"), [-1, -4.8415, -7.8903]);
   assert.deepEqual(baselines("\\pse0.6;HHH\\PHHH"), [-0.6, -1.6]);
+  assert.deepEqual(baselines("\\pxsm2;A\\P\\ps*;B\\PC"), [-1, -4.3333, -6.0171]);
+  assert.deepEqual(baselines("\\pa2;A\\P\\pa*;B\\PC"), [-1, -4.6667, -6.3504]);
   assert.deepEqual(baselines("\\pb1;HHH\\P\\pa2;HHH\\PHHH"), [-2, -4.6667, -9.3333]);
   // Room before a paragraph is a quarter of a height at least, and `x` holds for the codes after.
   assert.deepEqual(baselines("\\pxa0.5;HHH\\P\\pb0.1;HHH"), [-1, -3.4167]);
@@ -694,6 +726,58 @@ test("lint refuses a paragraph built as data that the leading CAD app would not 
   const shadowed = holding({ value: "A\\NB", width: 2, columns: { heights: odd } });
   assert.deepEqual(errors(shadowed), []);
   assert.doesNotThrow(() => toSVG(shadowed));
+});
+
+test("a line feed a file holds in a paragraph ends its line, as \\P does", async () => {
+  assert.deepEqual(drawn("ONE\nTWO"), drawn("ONE\\PTWO"));
+  // A carriage return draws nothing, so one before a line feed ends one line.
+  assert.deepEqual(drawn("ONE\r\nTWO\n\nTHREE"), ["ONE", "|", "TWO", "|", "|", "THREE"]);
+  // A stack's parts are one line each, as `\P` in one is a P; a line feed in a code is the code's.
+  assert.deepEqual(drawn("\\S1\n/2;"), [["1", "/", "2"]]);
+  assert.deepEqual(drawn("A\\H2\n;B"), ["AB"]);
+  // tsdraft still writes a line's end as \P alone.
+  assert.ok(parseParagraph("ONE\nTWO").problem);
+
+  const d = createDrawing({ units: "in" });
+  d.textStyle({ name: "NOTES", font: "Arial" });
+  d.layout("SHEET", { paper: "ARCH D" }, () => {
+    d.paragraph("ALPHA\nBETA\nGAMMA", { at: [1, 20], height: 0.1, width: 3, style: "NOTES" });
+    // A text over the third line, which inspectText finds only where that line is.
+    d.text([1, 19.56], "DELTA", { height: 0.1, style: "NOTES" });
+  });
+  const dxf = toDXF(d.build());
+  assert.ok(dxf.includes("ALPHA\\PBETA\\PGAMMA"));
+  const broken = await readDXF(dxf, { geometry: true });
+
+  const fed = await readDXF(dxf.replace("ALPHA\\PBETA\\PGAMMA", "ALPHA^JBETA^M^JGAMMA"), {
+    geometry: true,
+  });
+
+  const style = fed.textStyles.find((s) => s.name === "NOTES");
+  const [a, b] = [broken, fed].map((r) => r.layouts[0]!.entities!.find((e) => e.kind === "mtext"));
+  assert.ok(a?.kind === "mtext" && b?.kind === "mtext");
+  assert.equal(b.value, "ALPHA\nBETA\r\nGAMMA");
+  assert.equal(layoutMtext(b, style).lines.length, 3);
+  assert.deepEqual(layoutMtext(b, style).lines, layoutMtext(a, style).lines);
+  assert.deepEqual(measureMtext(b, style).frame, measureMtext(a, style).frame);
+
+  // The picture differs only in the value it names.
+  const picture = (r: typeof fed) =>
+    toSVG(r, { layout: "SHEET" }).replace(/ data-paragraph="[^"]*"/, "");
+
+  assert.equal(picture(fed), picture(broken));
+
+  // The extents, the plot and inspectText take the same three lines from the picture.
+  const [one, other] = [broken, fed].map((r) => pictureDrawing(r).drawing);
+  const box = (drawing: Drawing) => extents(drawing.layouts![0]!.entities, drawing.textStyles);
+  assert.deepEqual(box(other!), box(one!));
+  assert.deepEqual(toPDF(other!), toPDF(one!));
+  const warned = inspectText(other!);
+  assert.ok(warned.length > 0);
+  assert.deepEqual(
+    warned.map((w) => w.bounds),
+    inspectText(one!).map((w) => w.bounds),
+  );
 });
 
 test("readDXF gives back each paragraph as toDXF wrote it, in model space, a block and a layout", async () => {

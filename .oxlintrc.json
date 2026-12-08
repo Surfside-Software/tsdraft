@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "extends": ["./.oxlintrc.shared.json"],
-  "ignorePatterns": ["tools/oxlint/**", "node_modules/**", "dist/**", "cli/dist/**"],
+  "ignorePatterns": ["tools/oxlint/anti-slop/**", "node_modules/**", "dist/**", "cli/dist/**"],
   "overrides": [
     {
       "files": ["src/guards.ts", "src/json.ts", "src/shape.ts"],

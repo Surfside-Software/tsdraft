@@ -25,6 +25,7 @@
     "cli/src",
     "cli/test",
     "cli/examples",
-    "cli/scripts"
+    "cli/scripts",
+    "tools/oxlint/tsdraft"
   ]
 }

@@ -64,9 +64,12 @@ import { isNumber, isObjectOrArray, isString, type Json } from "./guards.ts";
 // - A line that ends in a stack and drops the spaces after it is placed by its first point and not
 //   by the left of its first character's ink, at any attachment.
 // - A `\p` code sets what it gives of the paragraph it stands in, wherever in it, and of each
-//   later one until another changes it: in heights after `x`, in drawing units without. With a
-//   width, a paragraph's first line starts at its left indent plus its first-line indent from the
-//   left of the box, never left of it, its other lines at its left indent, and its words wrap at
+//   later one until another changes it: in heights after `x`, in drawing units without. A star
+//   after `i`, `l`, `r`, `b` or `a` sets that number to none, after `q` restores the
+//   attachment's alignment, after `s` the paragraph's own spacing, and `t` alone or with a star
+//   restores the default stops. With a width, a paragraph's first line starts at its left indent
+//   plus its first-line indent from the left of the box, never left of it, its other lines at its
+//   left indent, and its words wrap at
 //   its right indent. Without a width no indent moves a line.
 // - A tab ends a word and starts the next, which takes it along where the line wraps. It takes the
 //   pen to a stop, from the left of the box: of the left indent and each stop given, the first
@@ -809,20 +812,26 @@ function resolve(pieces: readonly ParagraphPiece[], height: number): Resolved[] 
     const size = (value: number | undefined, was: number): number =>
       value === undefined ? was : held(value * unit);
 
+    const reset = p.reset ?? [];
+
     current = {
       indent: size(p.indent, current.indent),
       left: size(p.left, current.left),
       right: size(p.right, current.right),
       tabs: p.tabs ? stopsOf(p.tabs, unit) : current.tabs,
-      justification: p.justification ?? current.justification,
+      justification: reset.includes("justification")
+        ? undefined
+        : (p.justification ?? current.justification),
       before: size(p.before, current.before),
       after: size(p.after, current.after),
-      spacing: p.spacing
-        ? {
-            style: p.spacing.style,
-            value: held(p.spacing.style === "e" ? p.spacing.value * unit : p.spacing.value),
-          }
-        : current.spacing,
+      spacing: reset.includes("spacing")
+        ? undefined
+        : p.spacing
+          ? {
+              style: p.spacing.style,
+              value: held(p.spacing.style === "e" ? p.spacing.value * unit : p.spacing.value),
+            }
+          : current.spacing,
     };
   }
 
@@ -1053,8 +1062,11 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
   // The faces of the call, by font and weight. A paragraph names at most the fonts of `FONTS`.
   const faces = new Map<string, Face>();
 
+  // A `\F` code's SHX font tsdraft does not have, in a paragraph whose own font is not SHX.
+  const fallback = fontInfo(ownFont)?.file.endsWith(".shx") === true ? ownFont : "simplex.shx";
+
   const faceFor = (format: RunFormat): Face => {
-    const font = format.font ?? ownFont;
+    const font = format.font ?? (format.standIn === true ? fallback : ownFont);
     const metrics = font === ownFont ? own.metrics : FONT_METRICS[font]!;
     const bold = format.bold && metrics.bold !== undefined;
     const key = `${font}|${bold}`;

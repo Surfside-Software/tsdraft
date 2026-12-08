@@ -68,7 +68,7 @@ function linetypeOf(l: ReadLinetype): Linetype {
 
 /**
  * A text style by the font of `FONTS` it names, by its TrueType family or else its file, in any
- * spelling `nearestFont` takes. A font not in `FONTS`, such as a firm's Baskerville Old Face,
+ * spelling `nearestFont` takes. A font not in `FONTS`, such as a firm's Firm Serif,
  * stands in as the nearest one: an edit writes no style of the file's, so the stand-in only
  * measures what the additions draw, and `lintEdit` refuses an addition whose layout the writers
  * would work out from the stand-in's widths.

@@ -28,6 +28,8 @@ import {
   type TextChange,
 } from "./model.ts";
 import { indexRead } from "./reach.ts";
+import { xrefOf } from "./xref.ts";
+import { xrefBlockFinder, xrefPathSplice } from "./dxf-xref.ts";
 
 /** What the changes need of the DXF's records, as `recordEdits` holds them. */
 export interface ChangeRecords {
@@ -168,7 +170,33 @@ export function changeSplices(r: ChangeRecords, edit: Edit, read: DrawingRead): 
       );
   };
 
+  // The xref's own BLOCK: the one its block record owns that has its name, as the reader names it.
+  const blockOf = xrefBlockFinder(r);
+
   edit.statements.forEach((s, statement) => {
+    if (s.kind === "xref") {
+      // The path is the group 1 of the xref's BLOCK, decoded once as the reader decodes it.
+      const x = xrefOf(read, s);
+      const found = x?.handle === undefined ? [] : blockOf(x);
+
+      if (x === undefined || found.length !== 1)
+        throw new EditError(
+          found.length > 1
+            ? `The file holds ${found.length} BLOCKs of the xref ${JSON.stringify(s.name)}, which the edit cannot tell apart`
+            : `The file holds no BLOCK of the xref ${JSON.stringify(s.name)}`,
+          statement,
+        );
+      const i = found[0]!;
+      const splice = xrefPathSplice(r.groups(i), x.name, s.changes.path);
+
+      if (isString(splice)) throw new EditError(splice, statement);
+
+      // A path the file already holds is no change: the record stays as it is.
+      if (x.path !== s.changes.path) add(i, [splice], statement, x.name);
+
+      return;
+    }
+
     if (s.kind === "change") {
       index ??= indexRead(read);
       const h = canonicalHandle(s.handle);

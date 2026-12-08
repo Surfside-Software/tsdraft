@@ -128,6 +128,23 @@ export function isFinitePoint(value: unknown): value is Point {
 }
 
 /**
+ * An array of length 2 whose two indexed slots hold finite numbers as plain values, whatever other
+ * keys it has. It reads three fields, never all the keys, so a walk can read a point that many
+ * places share at a constant cost.
+ */
+export function isFinitePair(value: unknown): value is Point {
+  if (!Array.isArray(value) || value.length !== 2) return false;
+
+  for (let i = 0; i < 2; i++) {
+    const item = Object.getOwnPropertyDescriptor(value, i);
+
+    if (!item || !("value" in item) || !Number.isFinite(item.value)) return false;
+  }
+
+  return true;
+}
+
+/**
  * Whether an image's or an underlay's clip can be drawn: absent, or a plain array of two points or
  * more. Many entities may share one list, so a call that passes `checked` reads each list once and
  * keeps the answer, `false` included.

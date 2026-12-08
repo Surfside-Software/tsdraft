@@ -182,7 +182,6 @@ test("fromJSON names what it does not know, and runs lint", () => {
 
   const refusals: [value: Field, first: string][] = [
     [
-      // oxlint-disable-next-line unicorn/no-new-array
       { ...base, entities: new Array(1e9) },
       "format: entities has no item at index 0. An array cannot have empty slots",
     ],

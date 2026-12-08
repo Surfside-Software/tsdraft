@@ -1,7 +1,7 @@
 // The inline codes of a paragraph's value, as the DXF Reference gives them for MTEXT: what each
 // one draws, read in one pass, and what tsdraft refuses to write. The layout and the writers read
 // a value through `parseParagraph`.
-import { FONTS, isFont, type Font } from "./fonts.ts";
+import { FONTS, isFont, nearestFont, type Font } from "./fonts.ts";
 import { isString } from "./guards.ts";
 
 /** How deep a paragraph's braces may nest. */
@@ -11,7 +11,7 @@ export const PARAGRAPH_NESTING = 16;
 const QUOTED = 64;
 
 export const PARAGRAPH_CONTROL =
-  "A paragraph's value holds no control characters but a tab, written as itself. paragraph() takes a line feed as a paragraph break and holds it as \\P";
+  "A paragraph's value holds no control characters from U+0000 to U+001F but a tab, nor U+007F, written as itself. paragraph() takes a line feed as a paragraph break and holds it as \\P";
 
 export const PARAGRAPH_ASTRAL =
   "A paragraph cannot hold emoji or other characters above U+FFFF, because the leading CAD app cannot read them from DXF";
@@ -107,6 +107,14 @@ export function paragraphShxBold<C extends string, N extends string>(
   return `The paragraph code \\${code} sets bold in "${quoted(name) as N}", an SHX font, which has no bold`;
 }
 
+export function paragraphNoBold<C extends string, N extends string>(
+  code: C,
+  name: N,
+): `The paragraph code \\${C} sets bold in "${N}", which has no bold face, and tsdraft has no widths for the bold the leading CAD app makes of it` {
+  // SAFETY: as in `paragraphShxBold`.
+  return `The paragraph code \\${code} sets bold in "${quoted(name) as N}", which has no bold face, and tsdraft has no widths for the bold the leading CAD app makes of it`;
+}
+
 export function paragraphFontOption<C extends string, O extends string>(
   code: C,
   option: O,
@@ -136,6 +144,14 @@ export interface RunFormat {
   readonly bold: boolean;
   /** The font of `FONTS` a `\f` or `\F` code set, or undefined for the paragraph's own. */
   readonly font: Font | undefined;
+  /**
+   * True where a `\f` or `\F` code named a font that is not one of `FONTS`, so `font` stands in
+   * for it, to draw and measure the run: for a `\f` code the font of `FONTS` nearest it, and for a
+   * `\F` code an SHX font, the one around it when that is an SHX font. Where `font` is undefined,
+   * the stand-in is the paragraph's own font when that is an SHX font, else `simplex.shx`. A
+   * stand-in decides how the run is drawn, never what is refused.
+   */
+  readonly standIn?: boolean;
   /** The height as a share of the paragraph's, which `\H` with an `x` sets. */
   readonly size: number;
   /**
@@ -179,6 +195,8 @@ export interface ParagraphProperties {
   readonly after?: number;
   /** `s`: the spacing of its lines, `m` a factor of the paragraph's own and `e` exactly. */
   readonly spacing?: { readonly style: "m" | "e"; readonly value: number };
+  /** What a `*` resets to the paragraph's default: `q` its justification and `s` its spacing. */
+  readonly reset?: readonly ("justification" | "spacing")[];
   /** True for `x`: the numbers are in heights of the text, and otherwise in drawing units. */
   readonly heights?: boolean;
 }
@@ -206,8 +224,10 @@ export type ParagraphPiece =
       readonly separator: "/" | "#" | "^";
       readonly format: RunFormat;
     }
-  /** A paragraph break, `\P`. */
-  /** `\P`, or `\N`, which also starts the next column: `column` true. */
+  /**
+   * A paragraph break: `\P`, a line feed the value holds as itself, as a file may, or `\N`, which
+   * also starts the next column: `column` true.
+   */
   | { readonly kind: "break"; readonly column?: boolean };
 
 export interface ParsedParagraph {
@@ -356,6 +376,7 @@ function hexAt(value: string, at: number): number {
 
 /** A tab, which a paragraph's characters may hold, and a stacked part may not. */
 const TAB = 9;
+const LINE_FEED = 10;
 
 /** What is wrong with a character a paragraph holds, or undefined. */
 function characterProblem(code: number, tab = false): string | undefined {
@@ -374,6 +395,7 @@ function sameFormat(a: RunFormat, b: RunFormat): boolean {
     a.overline === b.overline &&
     a.strikeThrough === b.strikeThrough &&
     a.bold === b.bold &&
+    (a.standIn ?? false) === (b.standIn ?? false) &&
     a.font === b.font &&
     a.size === b.size &&
     a.height === b.height &&
@@ -384,18 +406,111 @@ function sameFormat(a: RunFormat, b: RunFormat): boolean {
   );
 }
 
+/** A format with no stand-in, which a font code of `FONTS` gives. */
+function withoutStandIn(format: RunFormat): RunFormat {
+  const { standIn, ...rest } = format;
+
+  return standIn === undefined ? format : rest;
+}
+
 /**
  * Reads a paragraph's value in one pass, in time and memory in proportion to its length, with a
  * stack of its own for its braces that holds at most `PARAGRAPH_NESTING` formats: a brace past
  * that is counted and changes nothing. It never throws, and reads any string: what it refuses
- * is `problem`, the first it met. The text of a dimension's picture is read alike.
+ * is `problem`, the first it met. The text of a dimension's picture is read alike. A `\f` code
+ * that names a font not in `FONTS` sets the font of `FONTS` nearest it, as a text style in such a
+ * font is drawn. A `\F` code that names one sets an SHX font: the font around it when that is an
+ * SHX font, else `simplex.shx`.
  */
 export function parseParagraph(value: string): ParsedParagraph {
+  return parseParagraphIn(value);
+}
+
+/**
+ * The longest code of a font a file names that an edit may keep, its name and its options between
+ * its letter and its `;`: a file's code past it is not kept, and an edit's is refused.
+ */
+export const LONGEST_FONT_CODE = 320;
+
+/**
+ * The answer of the file an edit is of for a `\f` or `\F` code whose font is not one of `FONTS`:
+ * true when the edit may keep the code, or a sentence that says why it may not. `code` is what
+ * stands between the letter and the `;`, its name and its options, as written.
+ */
+export type FileFont = (letter: "f" | "F", code: string) => true | string;
+
+/** A font a code names that `FONTS` does not hold, taken because the edit's file names it. */
+export interface FileFontUse {
+  readonly letter: "f" | "F";
+  readonly name: string;
+  /**
+   * The font of `FONTS` that stands in for it, to draw and measure its text, or undefined for the
+   * paragraph's own font when that is an SHX font and `simplex.shx` when it is not.
+   */
+  readonly drawn: Font | undefined;
+}
+
+/**
+ * The answer of the text an edit changes for a `\p` code tsdraft does not lay out: true when the
+ * edit may keep it, or a sentence that says why it may not. `code` is what stands between `\p` and
+ * the `;`, and `paragraph` the number of the paragraph it stands in, from 0, each `\P`, `\N` and
+ * line feed held as itself starting the next.
+ */
+export type FileProperty = (code: string, paragraph: number) => true | string;
+
+/** `parseParagraph`'s answer, with the fonts and the `\p` codes it took from the edit's file. */
+export interface ParsedInFile extends ParsedParagraph {
+  readonly fileFonts: readonly FileFontUse[];
+  /** What stands between `\p` and the `;` of each `\p` code `fileProperty` let it keep. */
+  readonly fileProperties: readonly string[];
+  /**
+   * True when its codes or braces are broken: a brace never closed or never opened, braces past
+   * `PARAGRAPH_NESTING`, a backslash at its end, or a code with no `;` that needs one.
+   */
+  readonly malformed: boolean;
+}
+
+/**
+ * Where a paragraph holds a token of its own, read as nothing: from `at`, the token's length, or 0
+ * where none starts. Asked only where the parser stands in literal text, between codes.
+ */
+export type ParagraphToken = (at: number) => number;
+
+/**
+ * `parseParagraph`, with the fonts an edit takes from the file it edits: a code whose font is not
+ * one of `FONTS` is no problem when `fileFont` answers true for it, and its refusal says what
+ * `fileFont` answers otherwise. A name of `FONTS` is held to its rules alone. A `\p` code it does
+ * not lay out is no problem when `fileProperty` answers true for it, and is laid out as far as it
+ * is read, as in a file's text.
+ */
+export function parseParagraphIn(
+  value: string,
+  fileFont?: FileFont,
+  fileProperty?: FileProperty,
+  token?: ParagraphToken,
+): ParsedInFile {
+  const fileFonts: FileFontUse[] = [];
+  const fileProperties: string[] = [];
   const pieces: ParagraphPiece[] = [];
   let problem: string | undefined;
+  /** The number of the paragraph the parse is in. */
+  let paragraph = 0;
+
+  const broken = (column?: boolean): void => {
+    pieces.push(column === true ? { kind: "break", column } : { kind: "break" });
+    paragraph++;
+  };
+
+  let malformed = false;
 
   const fail = (message: string): void => {
     problem ??= message;
+  };
+
+  /** A fault of the value's codes or braces themselves. */
+  const broke = (message: string): void => {
+    malformed = true;
+    fail(message);
   };
 
   const saved: RunFormat[] = [];
@@ -407,7 +522,8 @@ export function parseParagraph(value: string): ParsedParagraph {
   let columnBreak = false;
 
   const flush = (): void => {
-    if (diameter) {
+    // A stand-in's diameter sign is drawn as approximate, and refused for none.
+    if (diameter && format.standIn !== true) {
       if (format.font === undefined) ownDiameter = true;
       else if (FONTS[format.font].file.endsWith(".shx")) fail(PARAGRAPH_SHX_DIAMETER);
     }
@@ -427,6 +543,13 @@ export function parseParagraph(value: string): ParsedParagraph {
   let i = 0;
 
   while (i < n) {
+    const skip = token?.(i) ?? 0;
+
+    if (skip > 0) {
+      i += skip;
+      continue;
+    }
+
     const c = value.charCodeAt(i);
     const character = value[i]!;
 
@@ -439,7 +562,7 @@ export function parseParagraph(value: string): ParsedParagraph {
       if (saved.length < PARAGRAPH_NESTING) saved.push(format);
       else {
         deeper++;
-        fail(PARAGRAPH_TOO_DEEP);
+        broke(PARAGRAPH_TOO_DEEP);
       }
 
       i++;
@@ -449,7 +572,7 @@ export function parseParagraph(value: string): ParsedParagraph {
     if (character === "}") {
       if (deeper > 0) deeper--;
       else if (saved.length > 0) set(saved.pop()!);
-      else fail(PARAGRAPH_NEVER_OPENED);
+      else broke(PARAGRAPH_NEVER_OPENED);
       i++;
       continue;
     }
@@ -470,6 +593,14 @@ export function parseParagraph(value: string): ParsedParagraph {
 
     if (wrong) fail(wrong);
 
+    // A line feed the value holds as itself, as a file may, ends the line as `\P` does.
+    if (c === LINE_FEED) {
+      flush();
+      broken();
+      i++;
+      continue;
+    }
+
     // A pair of surrogates is one character above U+FFFF.
     const pair =
       c >= 0xd800 &&
@@ -477,21 +608,21 @@ export function parseParagraph(value: string): ParsedParagraph {
       value.charCodeAt(i + 1) >= 0xdc00 &&
       value.charCodeAt(i + 1) <= 0xdfff;
 
-    // A control character but a tab draws nothing.
+    // Any other character from U+0000 to U+001F but a tab, or U+007F, draws nothing.
     if (!((c < 0x20 && c !== TAB) || c === 0x7f)) run += pair ? value.slice(i, i + 2) : character;
     i += pair ? 2 : 1;
   }
 
   flush();
 
-  if (saved.length > 0 || deeper > 0) fail(PARAGRAPH_NEVER_CLOSED);
+  if (saved.length > 0 || deeper > 0) broke(PARAGRAPH_NEVER_CLOSED);
 
-  return { pieces, problem, ownDiameter, columnBreak };
+  return { pieces, problem, ownDiameter, columnBreak, fileFonts, fileProperties, malformed };
 
   /** Reads the code after a backslash at `at`, and gives where the value goes on after it. */
   function code(at: number): number {
     if (at >= n) {
-      fail(PARAGRAPH_TRAILING);
+      broke(PARAGRAPH_TRAILING);
 
       return n;
     }
@@ -501,7 +632,7 @@ export function parseParagraph(value: string): ParsedParagraph {
     switch (letter) {
       case "P":
         flush();
-        pieces.push({ kind: "break" });
+        broken();
 
         return at + 1;
       case "~":
@@ -517,13 +648,13 @@ export function parseParagraph(value: string): ParsedParagraph {
       case "N":
         flush();
         columnBreak = true;
-        pieces.push({ kind: "break", column: true });
+        broken(true);
 
         return at + 1;
       case "X":
         fail(paragraphNotLaidOut(letter));
         flush();
-        pieces.push({ kind: "break" });
+        broken();
 
         return at + 1;
       case "f":
@@ -533,14 +664,21 @@ export function parseParagraph(value: string): ParsedParagraph {
         const end = value.indexOf(";", at + 1);
 
         if (end < 0) {
-          fail(paragraphNoSemicolon(letter));
+          broke(paragraphNoSemicolon(letter));
 
           return n;
         }
 
-        const read = readProperties(value.slice(at + 1, end));
+        const body = value.slice(at + 1, end);
+        const read = readProperties(body);
 
-        if (read.problem) fail(read.problem);
+        if (read.problem) {
+          const answer = fileProperty?.(body, paragraph);
+
+          if (answer === true) fileProperties.push(body);
+          else fail(answer === undefined ? read.problem : `${read.problem}. ${answer}`);
+        }
+
         flush();
         pieces.push({ kind: "properties", properties: read.properties });
 
@@ -586,7 +724,7 @@ export function parseParagraph(value: string): ParsedParagraph {
       const end = value.indexOf(";", at + 1);
 
       if (end < 0) {
-        fail(paragraphNoSemicolon(letter));
+        broke(paragraphNoSemicolon(letter));
 
         return n;
       }
@@ -621,16 +759,34 @@ export function parseParagraph(value: string): ParsedParagraph {
     const end = value.indexOf(";", at);
 
     if (end < 0) {
-      fail(paragraphNoSemicolon(letter));
+      broke(paragraphNoSemicolon(letter));
 
       return n;
     }
 
-    const parts = value.slice(at, end).split("|");
+    const code = value.slice(at, end);
+    const parts = code.split("|");
     const name = parts[0]!;
     const known = isFont(name) ? name : undefined;
+    const answer = known === undefined ? fileFont?.(letter, code) : undefined;
+    const taken = answer === true;
 
-    if (!known) fail(paragraphUnknownFont(letter, name));
+    if (known === undefined && !taken) {
+      const why = paragraphUnknownFont(letter, name);
+      fail(answer === undefined ? why : `${why}. ${answer}`);
+    }
+
+    // What stands in for a font tsdraft does not have: for a `\f` code the font nearest it, and
+    // for a `\F` code an SHX font, the one around it when that is one.
+    const nearest = known === undefined ? nearestFont(name) : undefined;
+    const around = format.font;
+    const aroundShx = around !== undefined && FONTS[around].file.endsWith(".shx");
+    const shx = aroundShx ? around : around === undefined ? undefined : "simplex.shx";
+
+    const drawn: Font | undefined =
+      known ?? (nearest!.exact || letter === "f" ? nearest!.font : shx);
+
+    if (taken) fileFonts.push({ letter, name, drawn });
     let bold = false;
     /** The letters of the options given so far, a bit each. */
     let given = 0;
@@ -641,7 +797,13 @@ export function parseParagraph(value: string): ParsedParagraph {
       if (option === "b1") {
         bold = true;
 
-        if (known && FONTS[known].file.endsWith(".shx")) fail(paragraphShxBold(letter, name));
+        if (known && !("bold" in FONTS[known])) {
+          fail(
+            FONTS[known].file.endsWith(".shx")
+              ? paragraphShxBold(letter, name)
+              : paragraphNoBold(letter, name),
+          );
+        }
       } else if (option === "i1") fail(paragraphItalic(letter));
       else if (option !== "b0" && option !== "i0" && !isNumbered(option)) {
         fail(paragraphFontOption(letter, option));
@@ -655,7 +817,15 @@ export function parseParagraph(value: string): ParsedParagraph {
       given |= bit;
     }
 
-    set({ ...format, font: known ?? format.font, bold });
+    // A font not in `FONTS` drawn in an SHX font has no bold face to draw.
+    set({
+      ...withoutStandIn(format),
+      font: drawn,
+      ...(known === undefined && { standIn: true }),
+      bold:
+        bold &&
+        (known !== undefined || (drawn !== undefined && !FONTS[drawn].file.endsWith(".shx"))),
+    });
 
     return end + 1;
   }
@@ -669,12 +839,12 @@ export function parseParagraph(value: string): ParsedParagraph {
     let top = "";
     let bottom = "";
     let separator: "/" | "#" | "^" | undefined;
+    const end = stackEnd(value, at);
+    const stop = end < 0 ? n : end;
     let k = at;
 
-    while (k < n) {
+    while (k < stop) {
       const character = value[k]!;
-
-      if (character === ";") break;
       let taken = character;
 
       if (character === "\\" && k + 1 < n) {
@@ -699,13 +869,18 @@ export function parseParagraph(value: string): ParsedParagraph {
       const wrong = characterProblem(taken.charCodeAt(0), true);
 
       if (wrong) fail(wrong);
+      const drawn = taken.charCodeAt(0);
+
+      // U+0000 to U+001F but a tab, and U+007F, draw nothing in a stack, a line feed too: its parts
+      // are one line each, and a `\P` in one is a P.
+      if ((drawn < 0x20 && drawn !== TAB) || drawn === 0x7f) continue;
 
       if (separator === undefined) top += taken;
       else bottom += taken;
     }
 
-    if (k >= n) {
-      fail(paragraphNoSemicolon("S"));
+    if (end < 0) {
+      broke(paragraphNoSemicolon("S"));
 
       return n;
     }
@@ -724,6 +899,22 @@ export function parseParagraph(value: string): ParsedParagraph {
 
     return k + 1;
   }
+}
+
+/**
+ * Where a `\S` code whose parts start at `at` ends: its first `;` that no backslash escapes, or -1
+ * when it has none. A backslash takes the character after it as it is.
+ */
+export function stackEnd(value: string, at: number): number {
+  const n = value.length;
+  let k = at;
+
+  while (k < n) {
+    if (value[k] === ";") return k;
+    k += value[k] === "\\" && k + 1 < n ? 2 : 1;
+  }
+
+  return -1;
 }
 
 /** The justification each letter of a `\pq` code names. */
@@ -747,12 +938,19 @@ export interface PropertiesRead {
 /**
  * Reads what a `\p` code sets, from the text between `\p` and its `;`: an `x` first, then
  * options one after another, a comma between them or not. Each takes a letter and what follows
- * it: `i`, `l`, `r`, `b` and `a` a number, `q` one of `l`, `c`, `r`, `j` and `d`, `s` one of
- * `m`, `e` and `a` and a number, and `t` `z` or numbers with a comma between each. It reads in
- * one pass and never throws.
+ * it: `i`, `l`, `r`, `b` and `a` a number or `*` for none, `q` one of `l`, `c`, `r`, `j` and
+ * `d` or `*` for the default, `s` one of `m`, `e` and `a` and a number or `*` for the default,
+ * and `t` `z`, nothing, `*` or numbers with a comma between each. It reads in one pass and
+ * never throws.
  */
 export function readProperties(body: string): PropertiesRead {
   const out: { -readonly [K in keyof ParagraphProperties]: ParagraphProperties[K] } = {};
+
+  /** Adds what a star resets, once, so the list holds two at most however many stars are given. */
+  const resets = (what: "justification" | "spacing"): void => {
+    if (!out.reset?.includes(what)) out.reset = [...(out.reset ?? []), what];
+  };
+
   let problem: string | undefined;
   const n = body.length;
   let k = 0;
@@ -786,21 +984,30 @@ export function readProperties(body: string): PropertiesRead {
       case "r":
       case "b":
       case "a": {
+        const field = ({ i: "indent", l: "left", r: "right", b: "before", a: "after" } as const)[
+          letter
+        ];
+
+        if (body[k] === "*") {
+          k++;
+          out[field] = 0;
+          break;
+        }
+
         const read = number();
 
         if (read === undefined) ok = false;
-        else {
-          const field = ({ i: "indent", l: "left", r: "right", b: "before", a: "after" } as const)[
-            letter
-          ];
-
-          out[field] = read;
-        }
-
+        else out[field] = read;
         break;
       }
 
       case "q": {
+        if (body[k] === "*") {
+          k++;
+          resets("justification");
+          break;
+        }
+
         const justification = JUSTIFICATIONS.get(body[k] ?? "");
 
         if (justification === undefined) ok = false;
@@ -814,6 +1021,12 @@ export function readProperties(body: string): PropertiesRead {
 
       case "s": {
         const style = body[k];
+
+        if (style === "*") {
+          k++;
+          resets("spacing");
+          break;
+        }
 
         if (style === "a") {
           problem = PARAGRAPH_SPACING_AT_LEAST;
@@ -834,6 +1047,12 @@ export function readProperties(body: string): PropertiesRead {
       }
 
       case "t": {
+        if (body[k] === "*" || body[k] === undefined || body[k] === ",") {
+          if (body[k] === "*") k++;
+          out.tabs = [];
+          break;
+        }
+
         if (body[k] === "z") {
           k++;
           out.tabs = [];
@@ -949,9 +1168,9 @@ export function underline(text: string): string {
   return `{\\L${text}}`;
 }
 
-/** The fonts of `FONTS` that have a bold face: the TrueType fonts. */
+/** The fonts of `FONTS` that have a bold face. */
 export type BoldFont = {
-  [K in Font]: (typeof FONTS)[K] extends { readonly pitchAndFamily: number } ? K : never;
+  [K in Font]: (typeof FONTS)[K] extends { readonly bold: unknown } ? K : never;
 }[Font];
 
 /**

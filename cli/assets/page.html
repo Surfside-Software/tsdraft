@@ -156,6 +156,10 @@
       main.dragging {
         cursor: grabbing;
       }
+      main.boxing,
+      main.shift {
+        cursor: crosshair;
+      }
       #drawing {
         position: absolute;
         inset: 40px;
@@ -194,6 +198,33 @@
         fill: none;
         stroke: var(--accent);
         stroke-dasharray: 4 3;
+      }
+      #box {
+        fill: var(--accent);
+        fill-opacity: 0.08;
+        stroke: var(--accent);
+        stroke-dasharray: 4 3;
+      }
+      #toast {
+        position: absolute;
+        left: 50%;
+        bottom: 56px;
+        transform: translateX(-50%);
+        max-width: calc(100% - 40px);
+        padding: 8px 12px;
+        border: 1px solid var(--border);
+        border-left: 2px solid var(--accent);
+        border-radius: 4px;
+        background: var(--surface);
+        cursor: auto;
+        overflow-wrap: anywhere;
+      }
+      #toast .what {
+        color: var(--muted);
+        margin-right: 10px;
+      }
+      #toast .ref {
+        user-select: all;
       }
       #empty {
         position: absolute;
@@ -446,6 +477,9 @@
           <pre class="mono" id="error-stack"></pre>
         </details>
       </div>
+      <div id="toast" class="mono" role="status" hidden>
+        <span class="what" id="toast-what"></span><span class="ref" id="toast-ref"></span>
+      </div>
       <div id="cursor" class="mono"></div>
       <div class="controls mono">
         <button id="zoom-out" title="Zoom out (-)">−</button>
@@ -479,6 +513,8 @@
       // the layout shown, or null for model space, and stays undefined until one is chosen.
       let pictures = { model: null, layouts: [] };
       let tab;
+      /** The tab of the picture on screen, which picks and boxes refer to. */
+      let svgTab;
       // For an edit file, whether the picture of what the edit changes is on screen.
       let showChanges = false;
       /** Counts the pictures of changes asked for, so only the last one asked is shown. */
@@ -552,8 +588,25 @@
       );
 
       let drag = null;
+      // A shift-drag draws a box, from its first corner, in the picture's own units.
+      let boxing = null;
       canvas.addEventListener("pointerdown", (event) => {
-        if (!svg || event.button !== 0 || event.target.closest(".controls, #error")) return;
+        if (!svg || event.button !== 0 || event.target.closest(".controls, #error, #toast")) return;
+        $("box")?.remove();
+        if (event.shiftKey) {
+          const rect = document.createElementNS(SVGNS, "rect");
+          rect.id = "box";
+          rect.setAttribute("vector-effect", "non-scaling-stroke");
+          svg.append(rect);
+          boxing = {
+            from: toUser(event.clientX, event.clientY),
+            at: [event.clientX, event.clientY],
+            rect,
+          };
+          canvas.setPointerCapture(event.pointerId);
+          canvas.classList.add("boxing");
+          return;
+        }
         drag = {
           x: event.clientX,
           y: event.clientY,
@@ -569,17 +622,54 @@
           const [x, y] = toUser(event.clientX, event.clientY);
           $("cursor").textContent = `${x.toFixed(2)}, ${(-y).toFixed(2)}`;
         }
+        canvas.classList.toggle("shift", event.shiftKey);
+        if (boxing) {
+          const [x0, y0] = boxing.from;
+          const [x1, y1] = toUser(event.clientX, event.clientY);
+          boxing.rect.setAttribute("x", Math.min(x0, x1));
+          boxing.rect.setAttribute("y", Math.min(y0, y1));
+          boxing.rect.setAttribute("width", Math.abs(x1 - x0));
+          boxing.rect.setAttribute("height", Math.abs(y1 - y0));
+          return;
+        }
         if (!drag) return;
         const dx = (event.clientX - drag.x) / drag.scale;
         const dy = (event.clientY - drag.y) / drag.scale;
-        if (Math.abs(dx) + Math.abs(dy) > 0) drag.still = false;
+        // A click that wobbles a few pixels is still a click, which copies a reference.
+        if (drag.still && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 4) return;
+        drag.still = false;
         const [x, y, w, h] = drag.view;
         setView([x - dx, y - dy, w, h]);
       });
-      const endDrag = () => {
+      const endDrag = (event) => {
+        if (boxing) {
+          const { from, at, rect } = boxing;
+          boxing = null;
+          canvas.classList.remove("boxing");
+          // A box under a few pixels on either side is a slip, not an area.
+          if (
+            event.type !== "pointerup" ||
+            Math.abs(event.clientX - at[0]) < 4 ||
+            Math.abs(event.clientY - at[1]) < 4
+          ) {
+            rect.remove();
+            return;
+          }
+          let line;
+          try {
+            line = viewReference(from, toUser(event.clientX, event.clientY));
+          } catch {
+            rect.remove();
+            return;
+          }
+          copyReference(line, "view");
+          return;
+        }
         if (!drag) return;
-        if (drag.still) select(null);
-        else {
+        if (drag.still) {
+          select(null);
+          if (event.type === "pointerup") pick(event.clientX, event.clientY);
+        } else {
           moved = true;
           save();
         }
@@ -588,7 +678,10 @@
       };
       canvas.addEventListener("pointerup", endDrag);
       canvas.addEventListener("pointercancel", endDrag);
-      canvas.addEventListener("pointerleave", () => ($("cursor").textContent = ""));
+      const HINT = "click: copy a reference · shift-drag: copy a view";
+      $("cursor").textContent = HINT;
+      canvas.addEventListener("pointerleave", () => ($("cursor").textContent = HINT));
+      addEventListener("keyup", (event) => canvas.classList.toggle("shift", event.shiftKey));
 
       $("fit").onclick = fit;
       $("zoom-in").onclick = () => zoom(1 / 1.5);
@@ -598,7 +691,11 @@
         if (event.key === "f") fit();
         else if (event.key === "+" || event.key === "=") zoom(1 / 1.5);
         else if (event.key === "-") zoom(1.5);
-        else if (event.key === "Escape") select(null);
+        else if (event.key === "Escape") {
+          select(null);
+          $("box")?.remove();
+          $("toast").hidden = true;
+        } else if (event.key === "Shift") canvas.classList.add("shift");
         else if (event.key === "c" || event.key === "C") toggleChanges();
       });
 
@@ -677,7 +774,17 @@
         paintHidden();
       }
 
+      /** Ends a box being drawn, which was in the old picture's units. */
+      function cancelBox() {
+        if (!boxing) return;
+        boxing = null;
+        canvas.classList.remove("boxing");
+      }
+
       function showDrawing(source) {
+        cancelBox();
+        // The tab whose picture this is: `tab` changes before a picture fetched for it arrives.
+        svgTab = tab;
         holder.innerHTML = source;
         svg = holder.querySelector("svg");
         $("empty").hidden = true;
@@ -908,6 +1015,12 @@
         if (!el || !svg) return;
         el.classList.add("hl");
         holder.classList.add("focus");
+        ringAround(el, true);
+      }
+
+      /** Draws a box around an element, and with `reveal` brings it into view when it is outside. */
+      function ringAround(el, reveal) {
+        $("ring")?.remove();
         // A box around the entity in the SVG's own units, so even one with no length shows.
         const r = el.getBoundingClientRect();
         const [x0, y0] = toUser(r.left, r.top);
@@ -921,7 +1034,7 @@
         ring.setAttribute("width", x1 - x0 + pad * 2);
         ring.setAttribute("height", y1 - y0 + pad * 2);
         svg.append(ring);
-        // Bring it into view when it is outside.
+        if (!reveal) return;
         const [vx, vy, vw, vh] = view;
         if (x0 < vx || y0 < vy || x1 > vx + vw || y1 > vy + vh) {
           const w = Math.max(vw, (x1 - x0) * 1.5);
@@ -930,6 +1043,154 @@
           moved = true;
           save();
         }
+      }
+
+      /** The call that drew each entity of the build on screen, from `/calls.json`. */
+      let calls = Promise.resolve(null);
+
+      function loadCalls(svgUrl) {
+        if (!svgUrl) {
+          calls = Promise.resolve(null);
+          return;
+        }
+        // The pictures' own session and build, so the table is never another build's, asked of
+        // the page's own origin, which may name the host differently from the server.
+        const url = new URL(`/calls.json${new URL(svgUrl, location.href).search}`, location.href);
+        url.searchParams.delete("layout");
+        calls = fetch(url)
+          .then((res) => (res.ok ? res.json() : null))
+          .catch(() => null);
+      }
+
+      /** The entity drawn at a point of the screen, or near it, as thin lines are hard to hit. */
+      function entityAt(clientX, clientY) {
+        for (const r of [0, 3, 6]) {
+          for (let k = 0; k < (r ? 8 : 1); k++) {
+            const a = (k * Math.PI) / 4;
+            for (const hit of document.elementsFromPoint(
+              clientX + r * Math.cos(a),
+              clientY + r * Math.sin(a),
+            )) {
+              if (!svg?.contains(hit) || hit === svg) continue;
+              const el = hit.closest("[data-entity], [data-viewport-border]");
+              if (el && svg.contains(el)) return el;
+            }
+          }
+        }
+        return null;
+      }
+
+      // A name is written bare when it has no space or quote, and quoted as JSON when it does.
+      const named = (name) => (/^[^\s"]+$/.test(name) ? name : JSON.stringify(name));
+      const quoted = (name) => JSON.stringify(name);
+
+      /**
+       * One line for the agent: the call that drew the entity, its path in the drawing as a
+       * diagnostic's `item` gives it, then its id, layer and block when it has them. An entity
+       * of model space seen through a viewport adds the viewport.
+       */
+      async function entityReference(el) {
+        // What the click is on is read now: the picture or the tab may change while the table
+        // comes, and then the click refers to nothing on screen.
+        const [picture, onTab, asked] = [svg, svgTab, calls];
+        const { id, layer, block, entity, viewportBorder } = el.dataset;
+        const viewport = onTab === null ? null : el.closest("[data-viewport]")?.dataset.viewport;
+        const table = await asked;
+        if (svg !== picture || svgTab !== onTab || calls !== asked) throw new Error("moved on");
+        // The layout the sheet draws, which its name alone may not tell.
+        const sheetAt =
+          onTab === null ? -1 : (table?.sheets?.find((s) => s.name === onTab)?.layout ?? -1);
+        const sheet = sheetAt < 0 ? undefined : table.layouts[sheetAt];
+        // A viewport the picture leaves out moves the ones after it there.
+        const port = (drawn) => sheet?.drawnViewports?.[drawn] ?? drawn;
+        const on = (path) =>
+          sheetAt < 0 ? `layout ${quoted(onTab)} ${path}` : `layouts[${sheetAt}].${path}`;
+        let item, call, through;
+        if (viewportBorder !== undefined) {
+          const v = port(Number(viewportBorder));
+          [item, call] = [on(`viewports[${v}]`), sheet?.viewports[v]];
+        } else {
+          const i = Number(entity);
+          if (onTab === null || viewport !== undefined) {
+            [item, call] = [`entities[${i}]`, table?.entities[i]];
+            if (viewport !== undefined)
+              through = `in ${on(`viewports[${port(Number(viewport))}]`)}`;
+          } else [item, call] = [on(`entities[${i}]`), sheet?.entities[i]];
+        }
+        return [
+          call,
+          item,
+          id !== undefined && `id ${quoted(id)}`,
+          layer !== undefined && `layer ${named(layer)}`,
+          block !== undefined && `block ${quoted(block)}`,
+          through,
+        ]
+          .filter(Boolean)
+          .join(" ");
+      }
+
+      /** The box between two corners, in drawing units, as `render`'s `view` takes it. */
+      function viewReference([ax, ay], [bx, by]) {
+        // The picture flips Y, so the drawing's Y is the picture's negated.
+        const [x0, x1] = [Math.min(ax, bx), Math.max(ax, bx)];
+        const [y0, y1] = [Math.min(-ay, -by), Math.max(-ay, -by)];
+        // Each side to four figures of its own length, rounded outward, so a thin box keeps its
+        // width; at most the six decimals the writers keep.
+        const side = (lo, hi) => {
+          const places = Math.min(6, Math.max(0, 3 - Math.floor(Math.log10(hi - lo))));
+          const step = 10 ** places;
+          const out = (n, round) => Number((round(n * step) / step).toFixed(places));
+          return [out(lo, Math.floor), out(hi, Math.ceil)];
+        };
+        const [[left, right], [bottom, top]] = [side(x0, x1), side(y0, y1)];
+        if (!(right > left && top > bottom)) throw new Error("no area");
+        const box = `view [${[left, bottom, right, top].join(", ")}]`;
+        return svgTab === null ? box : `${box} layout ${quoted(svgTab)}`;
+      }
+
+      function pick(clientX, clientY) {
+        const el = entityAt(clientX, clientY);
+        if (!el) return;
+        ringAround(el, false);
+        copyReference(entityReference(el), "entity");
+      }
+
+      let toastTimer;
+
+      /** Copies a reference to the clipboard and shows it, selectable where copying fails. */
+      async function copyReference(text, what) {
+        // Handed to the clipboard while the click is still the page's to act on, as Safari
+        // requires, with the line to follow once the table has come.
+        const write = () =>
+          navigator.clipboard.write([
+            new ClipboardItem({
+              "text/plain": Promise.resolve(text).then(
+                (t) => new Blob([t], { type: "text/plain" }),
+              ),
+            }),
+          ]);
+        let copied = true;
+        try {
+          await (window.ClipboardItem ? write() : Promise.reject());
+        } catch {
+          try {
+            await navigator.clipboard.writeText(await text);
+          } catch {
+            copied = false;
+          }
+        }
+        let line;
+        try {
+          line = await text;
+        } catch {
+          // The click's picture is gone, so it refers to nothing on screen.
+          return;
+        }
+        $("toast-what").textContent = copied ? `Copied ${what}` : "Select and copy";
+        $("toast-ref").textContent = line;
+        $("toast").hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => ($("toast").hidden = true), copied ? 5000 : 15000);
       }
 
       function relativePath(path) {
@@ -955,6 +1216,8 @@
         if (source) {
           swatches = colors;
           pictures = { model: source, layouts: layouts ?? [] };
+          loadCalls((shownState ?? state).outputs?.svg);
+          $("box")?.remove();
           showTab();
           paintHidden();
         }
@@ -1005,6 +1268,8 @@
 
       /** Forgets the drawing on screen and what was said about it, for a new session. */
       function clearAll() {
+        cancelBox();
+        svgTab = undefined;
         select(null);
         holder.replaceChildren();
         holder.classList.remove("stale");
@@ -1021,6 +1286,8 @@
         lastGood = null;
         renderStandard(null);
         swatches = {};
+        calls = Promise.resolve(null);
+        $("toast").hidden = true;
         for (const id of ["facts", "layers", "diagnostics"]) $(id).replaceChildren();
         $("error").hidden = true;
         $("empty").hidden = false;

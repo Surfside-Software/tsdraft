@@ -804,13 +804,13 @@ function oleFrame(
   const [[p0, q0], [p1, q1]] = place;
 
   return [
-    ...["0", "OLE2FRAME", "5", handle, "330", owner, "100", "AcDbEntity", "8", "0"],
-    ...(proxy === undefined ? [] : ["92", String(proxy.length / 2), "310", proxy]),
-    ...["100", "AcDbOle2Frame", "70", "2", "10", String(p0), "20", String(q0), "30", "0"],
-    ...["11", String(p1), "21", String(q1), "31", "0", "71", "2", "72", "0", "90", stated],
-    ...split(text).flatMap((v) => ["310", v]),
-    ...["1", "OLE"],
-  ];
+    ["0", "OLE2FRAME", "5", handle, "330", owner, "100", "AcDbEntity", "8", "0"],
+    proxy === undefined ? [] : ["92", String(proxy.length / 2), "310", proxy],
+    ["100", "AcDbOle2Frame", "70", "2", "10", String(p0), "20", String(q0), "30", "0"],
+    ["11", String(p1), "21", String(q1), "31", "0", "71", "2", "72", "0", "90", stated],
+    split(text).flatMap((v) => ["310", v]),
+    ["1", "OLE"],
+  ].flat();
 }
 
 /** A drawing's DXF with an OLE frame first in model space, at `corners`, and its handle. */

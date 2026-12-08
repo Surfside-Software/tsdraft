@@ -320,6 +320,7 @@ function trussAnchorDetail(d: D): void {
   const p = at(O.d4);
   const b = bx(O.d4);
   const pitch = 3 / 12;
+  const yb = (x: number) => 12 + 3.5 + 3 + pitch * x; // the top chord's underside
   // LB-1, 8" x 20", cut between its columns, so open below.
   concrete(d, b(0, -8, 8, 12), 31, v);
 
@@ -330,7 +331,6 @@ function trussAnchorDetail(d: D): void {
     // The bottom chord, the heel and the top chord, which runs out over the overhang.
     const x1 = 44;
     d.rect(p(0, 12), x1, 3.5);
-    const yb = (x: number) => 12 + 3.5 + 3 + pitch * x; // the top chord's underside
     const t = 3.5 / Math.cos(Math.atan(pitch));
     d.polyline([p(-18, yb(-18)), p(x1, yb(x1))]);
     d.polyline([p(-18, yb(-18) + t), p(x1, yb(x1) + t)]);
@@ -348,7 +348,8 @@ function trussAnchorDetail(d: D): void {
     d.line(p(-0.75, -8), p(8, -8));
   });
   d.layer(SL.rebar, {}, () => d.polyline([p(6.2, 8), p(6.2, 12), p(6.2, 15.5), p(6.2, 19)]));
-  dim(d, v, p(-18, -12), p(0, -12), p(0, -16), "x");
+  // From the end of the truss's tail to the wall's face.
+  dim(d, v, p(-18, yb(-18)), p(0, -8), p(0, -16), "x");
   dim(d, v, p(8, -8), p(8, 12), p(12, 0), "y");
   level(d, v, p(52, 12), "T.O. LB-1", `${ftIn(HEIGHTS.lanaiPlate)} A.F.F.`);
   d.layer(LAYERS.strAnno, {}, () => {
