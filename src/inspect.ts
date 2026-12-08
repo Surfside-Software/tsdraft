@@ -1775,7 +1775,7 @@ export function inspectWithin(
       // A search cut short may have missed the smallest, so it judges nothing.
       if (!around || capped) return undefined;
 
-      if (around.upright) return boxed(text.inner, around.box) ? undefined : around;
+      if (around.upright) return boxWithin(text, around.box) ? undefined : around;
 
       return spend(8 * around.points.length) && !within(text.inner, around.points)
         ? around
@@ -2391,7 +2391,7 @@ export function inspectWithin(
         );
       }
 
-      if (mine && paper && !boxed(text.inner, paper)) {
+      if (mine && paper && !boxWithin(text, paper)) {
         warn(
           "text-off-paper",
           text,
@@ -2954,15 +2954,16 @@ function overlap(a: PlacedText, b: PlacedText): boolean {
   return true;
 }
 
-/** Whether every point is in a box, or on its edge. */
-function boxed(points: readonly Point[], box: Box): boolean {
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i]!;
+/** Whether a text's plotted box comes no further than a tenth of its height past an upright box. */
+function boxWithin(text: PlacedText, box: Box): boolean {
+  const reach = TOLERANCE * text.height;
 
-    if (p[0] < box[0] || p[0] > box[2] || p[1] < box[1] || p[1] > box[3]) return false;
-  }
-
-  return true;
+  return (
+    text.box[0] >= box[0] - reach &&
+    text.box[1] >= box[1] - reach &&
+    text.box[2] <= box[2] + reach &&
+    text.box[3] <= box[3] + reach
+  );
 }
 
 /**

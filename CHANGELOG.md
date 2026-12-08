@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- A table whose column widths or row heights add up to 1e100 or more is refused, as one such
+  value already was. Bold text in a standard font plots in a PDF at the bold face's widths, no
+  longer stretched to the regular face's. A PNG whose zlib checksum is wrong is refused as
+  broken. An inline linetype whose marks list the same fields in another order is the same
+  linetype. `inspectText` measures a leaning or turned text against an upright outline or the
+  paper by its plotted box less a tenth of its height on each side: a text leaning past 45° and
+  turned along an upright edge no longer warns while inside, and a text turned near 45° now warns
+  a tenth of its height past the edge, where before it took about 0.14.
 - The readers keep more of a multileader, an old leader and a dimension style. A multileader a
   file spells `MLEADER` reads as a multileader; before, it was only counted. A multileader has its
   `overallScale`, its note's `textDirection`, `lineSpacing`, `lineSpacingStyle` and `textColor`,

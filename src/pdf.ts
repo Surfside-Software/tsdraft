@@ -422,8 +422,10 @@ interface Face {
     | "Helvetica-Bold"
     | "Times-Bold"
     | "Courier-Bold";
-  /** The font whose widths it is given, which has the same advances. */
+  /** The font whose metrics it is given. */
   readonly widthsOf: Font;
+  /** True for the font's bold face, whose own advances it is given. */
+  readonly bold?: boolean;
   /** The height of a capital as a share of the size, as the font it has the widths of has it. */
   readonly capHeight: number;
   /** The height of the face's own capitals, which sets the size of a text in another font. */
@@ -470,6 +472,7 @@ const FACES = {
     stem: 51,
   },
   sansBold: {
+    bold: true,
     name: "Helvetica-Bold",
     widthsOf: "Arial",
     capHeight: FONTS.Arial.capHeight,
@@ -481,6 +484,7 @@ const FACES = {
     stem: 140,
   },
   serifBold: {
+    bold: true,
     name: "Times-Bold",
     widthsOf: "Times New Roman",
     capHeight: FONTS["Times New Roman"].bold.capHeight,
@@ -492,6 +496,7 @@ const FACES = {
     stem: 139,
   },
   monoBold: {
+    bold: true,
     name: "Courier-Bold",
     widthsOf: "Courier New",
     capHeight: FONTS["Courier New"].bold.capHeight,
@@ -529,7 +534,7 @@ const FACE_OF_FONT: ReadonlyMap<string, Face> = new Map(
   }),
 );
 
-/** The bold face of each standard face, which has its widths: tsdraft measures bold as regular. */
+/** The bold face of each standard face. */
 const BOLD_OF: ReadonlyMap<Face, Face> = new Map<Face, Face>([
   [FACES.sans, FACES.sansBold],
   [FACES.serif, FACES.serifBold],
@@ -635,6 +640,9 @@ function winAnsi(code: number): number {
 function faceWidths(face: Face): number[] {
   const metrics: FontMetrics = FONT_METRICS[face.widthsOf]!;
 
+  const advances =
+    face.bold === true ? (metrics.bold?.advances ?? metrics.advances) : metrics.advances;
+
   const index = (code: number): number => {
     let before = 0;
 
@@ -646,12 +654,12 @@ function faceWidths(face: Face): number[] {
     return -1;
   };
 
-  const unknown = metrics.advances[index(QUESTION)]!;
+  const unknown = advances[index(QUESTION)]!;
   const widths: number[] = [];
 
   for (let code = 32; code <= 255; code++) {
     const at = index(code);
-    const advance = at < 0 ? unknown : metrics.advances[at]!;
+    const advance = at < 0 ? unknown : advances[at]!;
     widths.push(Math.round(advance * face.capHeight * 1_000_000) / 1000);
   }
 

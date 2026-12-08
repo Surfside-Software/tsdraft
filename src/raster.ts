@@ -205,6 +205,26 @@ function jpegInfo(bytes: Uint8Array): JpegInfo | undefined {
 
 // Inflate, RFC 1950 and 1951: the zlib stream of a PNG's data.
 
+/** A byte string's Adler-32, the checksum a zlib stream ends with. */
+function adler32(bytes: Uint8Array): number {
+  let a = 1;
+  let b = 0;
+
+  for (let at = 0; at < bytes.length;) {
+    const end = Math.min(at + 5552, bytes.length);
+
+    for (; at < end; at++) {
+      a += bytes[at]!;
+      b += a;
+    }
+
+    a %= 65521;
+    b %= 65521;
+  }
+
+  return ((b << 16) | a) >>> 0;
+}
+
 const LENGTH_BASE = [
   3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
   163, 195, 227, 258,
@@ -430,7 +450,8 @@ class Inflater {
     return this.block(literal, distance);
   }
 
-  run(): Uint8Array | undefined {
+  /** The bytes, checked against the stream's Adler-32 when `checked`, as PNG requires. */
+  run(checked = true): Uint8Array | undefined {
     const [cmf, flg] = [this.input[0] ?? 0, this.input[1] ?? 0];
 
     if ((cmf & 15) !== 8 || ((cmf << 8) | flg) % 31 !== 0 || (flg & 32) !== 0) return undefined;
@@ -460,7 +481,13 @@ class Inflater {
       if (last === 1) break;
     }
 
-    return this.#out.subarray(0, this.#length);
+    const out = this.#out.subarray(0, this.#length);
+
+    if (!checked) return out;
+
+    if (this.#at + 4 > this.input.length) return undefined;
+
+    return adler32(out) === u32(this.input, this.#at) ? out : undefined;
   }
 }
 
@@ -475,10 +502,13 @@ export interface Inflated {
   readonly written: number;
 }
 
-/** As `inflate`, with the count of bytes it wrote before it ended, broken or not. */
+/**
+ * As `inflate`, with the count of bytes it wrote before it ended, broken or not. It leaves the
+ * Adler-32 unchecked, as PDF viewers do, since it reads the streams of PDFs.
+ */
 export function inflateCounted(bytes: Uint8Array, limit: number): Inflated {
   const inflater = new Inflater(bytes, limit);
-  const out = inflater.run();
+  const out = inflater.run(false);
 
   return { bytes: out, written: inflater.written };
 }

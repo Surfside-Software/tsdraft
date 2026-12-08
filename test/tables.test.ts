@@ -18,7 +18,7 @@ import { TABLE_COLOR } from "../src/rules.ts";
 import { tableCost, tableRepeats } from "../src/table-walks.ts";
 import { within } from "./time-limit.ts";
 import { pairs } from "./dxf-groups.ts";
-import { dataOf, wrong } from "./values.ts";
+import { dataOf, wrong, type Data } from "./values.ts";
 
 const boxOf = (d: Drawing, xrefs?: Parameters<typeof referencedByKey>[1]) =>
   extents(
@@ -248,6 +248,57 @@ test("a table whose style the drawing lacks draws nothing and throws nothing", (
 
   assert.doesNotThrow(() => toSVG(drawing));
   assert.doesNotThrow(() => inspectText(drawing));
+});
+
+test("a table's widths and heights are checked added up, in the builder and in lint", () => {
+  const d = createDrawing({ units: "in" });
+  d.tableStyle({ name: "S", textHeight: 1 });
+
+  const table = {
+    style: "S",
+    at: [0, 0],
+    columns: [4, 4],
+    rows: [
+      ["A", "B"],
+      ["C", "D"],
+    ],
+    rowHeights: [1, 1],
+  } as const;
+
+  assert.throws(
+    () => d.table({ ...table, columns: [9e99, 9e99] }),
+    /column widths, added up, must be under 1e100/,
+  );
+  assert.throws(
+    () => d.table({ ...table, rowHeights: [9e99, 9e99] }),
+    /row heights, added up, must be under 1e100/,
+  );
+  d.table(table);
+  const built = d.build();
+
+  const changed = (fields: Data): Drawing => ({
+    ...built,
+    entities: [wrong({ ...dataOf(built.entities[0]!), ...fields })],
+  });
+
+  assert.deepEqual(
+    lint(changed({ columns: [9e99, 9e99] })).map((p) => [p.rule, p.message]),
+    [
+      [
+        "table",
+        "table #0: A table's column widths, added up, must be under 1e100, because the leading CAD app reads only two exponent digits from DXF",
+      ],
+    ],
+  );
+  assert.deepEqual(
+    lint(changed({ rowHeights: [9e99, 9e99] })).map((p) => [p.rule, p.message]),
+    [
+      [
+        "table",
+        "table #0: A table's row heights, added up, must be under 1e100, because the leading CAD app reads only two exponent digits from DXF",
+      ],
+    ],
+  );
 });
 
 test("a table takes no color of its own, from the builder or from lint", () => {

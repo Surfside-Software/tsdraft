@@ -77,6 +77,37 @@ test("marks and linetype generation are written and read back", async () => {
   assert.equal(polyline?.kind === "polyline" && polyline.linetypeGeneration, true);
 });
 
+test("an inline linetype's marks compare by their fields, and their offsets are copied", () => {
+  const d = createDrawing({ units: "in" });
+  d.textStyle({ name: "LT", font: "Arial" });
+  d.linetype(WATER);
+
+  const reordered: LinetypeDefinition = JSON.parse(
+    '{"name":"WATER","description":"Water ---- W ----","pattern":[0.75,-0.1,-0.1],"marks":[{"offset":[-0.035,-0.05],"height":0.1,"style":"LT","text":"W","after":1}]}',
+  );
+
+  d.line([0, 0], [4, 0], { linetype: reordered });
+  assert.throws(
+    () =>
+      d.line([0, 0], [4, 0], {
+        linetype: {
+          ...reordered,
+          marks: [{ ...reordered.marks![0]!, height: 0.2 }],
+        },
+      }),
+    /another pattern or description/,
+  );
+
+  const offset: [number, number] = [-0.035, -0.05];
+  const copied = createDrawing({ units: "in" });
+  copied.linetype({
+    ...WATER,
+    marks: [{ ...WATER.marks![0]!, offset }],
+  });
+  offset[0] = 9;
+  assert.deepEqual(copied.build().linetypes?.[0]?.marks?.[0]?.offset, [-0.035, -0.05]);
+});
+
 test("a mark's rules hold in the type and when the code runs", () => {
   const d = createDrawing({ units: "in" });
   assert.throws(

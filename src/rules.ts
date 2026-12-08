@@ -6094,6 +6094,12 @@ export const TABLE_IN_BLOCK =
 
 const CELL_COLOR = "a color is a color index, an integer from 1 to 255";
 
+const TABLE_WIDTHS_TOTAL =
+  "A table's column widths, added up, must be under 1e100, because the leading CAD app reads only two exponent digits from DXF";
+
+const TABLE_HEIGHTS_TOTAL =
+  "A table's row heights, added up, must be under 1e100, because the leading CAD app reads only two exponent digits from DXF";
+
 /** Returns what is wrong with a table style's name, or undefined. */
 export function tableStyleNameProblem(name: unknown): string | undefined {
   if (!isString(name)) return "A table style's name must be a string";
@@ -6400,6 +6406,8 @@ export function tableProblem(
 
   if (columns.length > TABLE_COLUMNS) return `A table has at most ${TABLE_COLUMNS} columns`;
 
+  let widthTotal = 0;
+
   for (let c = 0; c < columns.length; c++) {
     const width = columns[c];
 
@@ -6407,7 +6415,10 @@ export function tableProblem(
     const problem = sizeProblem(width);
 
     if (problem) return `columns[${c}]: ${problem}`;
+    widthTotal += written(width);
   }
+
+  if (isTooLarge(widthTotal)) return TABLE_WIDTHS_TOTAL;
 
   const count = columns.length;
   const rows = t.rows;
@@ -6450,6 +6461,18 @@ export function tableProblem(
       if (problem) return problem;
     }
   }
+
+  let heightTotal = 0;
+
+  for (const height of [
+    t.titleHeight,
+    t.headerHeight,
+    ...(Array.isArray(t.rowHeights) ? t.rowHeights : []),
+  ]) {
+    if (isNumber(height) && Number.isFinite(height)) heightTotal += written(height);
+  }
+
+  if (isTooLarge(heightTotal)) return TABLE_HEIGHTS_TOTAL;
 
   if (t.title !== undefined) {
     if (t.title === null) return "title must be a string or an object";

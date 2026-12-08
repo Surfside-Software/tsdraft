@@ -144,7 +144,8 @@ export function validViewportView(
 /**
  * True when a box of model space, `[minX, minY, maxX, maxY]`, reaches into a viewport's
  * rectangle: for a turned view, into the turned rectangle itself and not only the box around it,
- * which is the view's `box`. The two are apart along neither side of the rectangle.
+ * which is the view's `box`. The two are apart along no side of the rectangle and along neither
+ * axis of model space.
  */
 export function viewReaches(view: ViewportView, box: readonly number[]): boolean {
   const [cos, sin] = turning(view.twist);
@@ -156,7 +157,9 @@ export function viewReaches(view: ViewportView, box: readonly number[]): boolean
   // In model space the rectangle's sides run along (cos, -sin) and (sin, cos).
   return (
     Math.abs(dx * cos - dy * sin) <= halfWidth + Math.abs(cos) * rx + Math.abs(sin) * ry &&
-    Math.abs(dx * sin + dy * cos) <= halfHeight + Math.abs(sin) * rx + Math.abs(cos) * ry
+    Math.abs(dx * sin + dy * cos) <= halfHeight + Math.abs(sin) * rx + Math.abs(cos) * ry &&
+    Math.abs(dx) <= rx + halfWidth * Math.abs(cos) + halfHeight * Math.abs(sin) &&
+    Math.abs(dy) <= ry + halfWidth * Math.abs(sin) + halfHeight * Math.abs(cos)
   );
 }
 

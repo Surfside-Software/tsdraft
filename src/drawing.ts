@@ -8864,7 +8864,11 @@ export class DrawingBuilder<
     if (problem) refuse("linetype", `${label}: ${problem}`);
     // SAFETY: `marksProblem` has found marks given to be a list of marks.
     const given = definition.marks as readonly LinetypeMark[] | undefined;
-    const marks = given?.map((m) => ({ ...m })) ?? [];
+
+    const marks: LinetypeMark[] =
+      given?.map((m) =>
+        m.offset === undefined ? { ...m } : { ...m, offset: [m.offset[0], m.offset[1]] },
+      ) ?? [];
 
     // SAFETY: `linetypeProblem` has found the name and the description to be strings, and the
     // pattern numbers.
@@ -8882,11 +8886,25 @@ export class DrawingBuilder<
     const existing = this.#linetypes.get(key);
 
     if (inline && existing) {
+      const sameMark = (a: LinetypeMark, b: LinetypeMark): boolean =>
+        a.after === b.after &&
+        a.rotation === b.rotation &&
+        a.orient === b.orient &&
+        (a.offset === undefined
+          ? b.offset === undefined
+          : b.offset !== undefined && a.offset[0] === b.offset[0] && a.offset[1] === b.offset[1]) &&
+        ("text" in a
+          ? "text" in b && a.text === b.text && a.style === b.style && a.height === b.height
+          : !("text" in b) && a.glyph === b.glyph && a.file === b.file && a.scale === b.scale);
+
+      const held = existing.marks ?? [];
+
       const same =
         existing.description === description &&
         existing.pattern.length === lengths.length &&
         existing.pattern.every((length, i) => length === lengths[i]) &&
-        JSON.stringify(existing.marks ?? []) === JSON.stringify(marks);
+        held.length === marks.length &&
+        held.every((mark, i) => sameMark(mark, marks[i]!));
 
       if (!same) {
         refuse(

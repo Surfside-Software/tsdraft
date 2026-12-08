@@ -213,6 +213,29 @@ test("a leaning text may reach past an outline's top by a tenth of its height", 
   }
 });
 
+test("a leaning text rotated along an upright frame and the paper does not warn early", () => {
+  const measured = measureText({
+    value: "ABCDEFGHIJ",
+    height: 1,
+    font: "Arial",
+    obliqueAngle: 60,
+    rotation: 60,
+  });
+
+  const x = 36 - 0.03 - Math.max(...measured.corners.map((corner) => corner[0]));
+  const d = createDrawing();
+  d.layout("A-1", { paper: "ARCH D" }, () => {
+    d.rect([0, 0], 36, 24);
+    d.text([x, 12], "ABCDEFGHIJ", {
+      height: 1,
+      rotation: 60,
+      style: { name: "S", font: "Arial", obliqueAngle: 60 },
+    });
+  });
+
+  assert.deepEqual(found(d.build()), []);
+});
+
 test("a leaning text past an upright frame and the paper is warned about", () => {
   for (const obliqueAngle of [85, -85]) {
     const measured = measureText({ value: "AB", height: 1, font: "Arial", obliqueAngle });

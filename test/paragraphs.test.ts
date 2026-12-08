@@ -1002,6 +1002,10 @@ test("a bold run is drawn bold, and plotted in a bold face or the bold file give
   const text = (bytes: Uint8Array) => new TextDecoder("latin1").decode(bytes);
   const faces = text(svgToPDF([picture]));
   assert.ok(faces.includes("/BaseFont /Helvetica-Bold") && faces.includes("/BaseFont /Helvetica "));
+  assert.deepEqual(
+    [...faces.matchAll(/(\S+) Tz\n</g)].map((m) => m[1]),
+    ["100", "100"],
+  );
 
   const font = new Uint8Array(
     readFileSync(new URL("../cli/assets/fonts/JetBrainsMono-Regular.ttf", import.meta.url)),

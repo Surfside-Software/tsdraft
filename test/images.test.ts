@@ -53,6 +53,7 @@ function png(
   height: number,
   color: number,
   pixel: (x: number, y: number) => number[],
+  transparent = false,
 ): Uint8Array {
   const samples = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[color]!;
   const raw = new Uint8Array((width * samples + 1) * height);
@@ -72,7 +73,12 @@ function png(
   const parts = [
     new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
     chunk("IHDR", header),
-    ...(color === 3 ? [chunk("PLTE", new Uint8Array([255, 0, 0, 0, 255, 0, 0, 0, 255]))] : []),
+    ...(color === 3
+      ? [
+          chunk("PLTE", new Uint8Array([255, 0, 0, 0, 255, 0, 0, 0, 255])),
+          ...(transparent ? [chunk("tRNS", new Uint8Array([255, 255, 255]))] : []),
+        ]
+      : []),
     chunk("IDAT", new Uint8Array(deflateSync(raw))),
     chunk("IEND", new Uint8Array()),
   ];
@@ -119,6 +125,14 @@ test("a PNG's pixels come back of each color type, and a JPEG's size from its he
   // A JPEG keeps its pixels and loses the EXIF that would turn it in a browser.
   assert.equal(withoutExif(jpeg(2, 2)).length, jpeg(2, 2).length - 18);
   assert.equal(rasterSize(new Uint8Array([1, 2, 3])), undefined);
+});
+
+test("a zlib stream whose Adler-32 does not match is refused", () => {
+  const valid = new Uint8Array(deflateSync(new Uint8Array([1, 2, 3])));
+  assert.deepEqual([...inflate(valid, 100)!], [1, 2, 3]);
+  const broken = valid.slice();
+  broken[broken.length - 1]! ^= 1;
+  assert.equal(inflate(broken, 100), undefined);
 });
 
 test("a broken raster file is answered with undefined, never a throw, and in time", () => {
@@ -594,6 +608,25 @@ test("two long paths that agree where a long key is sampled are two files", () =
   assert.deepEqual(lint(drawing), []);
   const dxf = toDXF(drawing);
   assert.equal(dxf.match(/\r\n0\r\nIMAGEDEF\r\n/g)?.length, 2);
+});
+
+test("a paletted PNG plots in color on the PDF's decoded path", () => {
+  const file = png(2, 1, 3, (x) => [x % 3], true);
+  const d = createDrawing({ units: "in", dxf: "R2018" });
+  d.layout("S", { paper: "ANSI B" }, () => {
+    d.image("a.png", [1, 1], { pixels: [2, 1], width: 1, transparent: true });
+  });
+  const bytes = toPDF(d.build(), { images: { "a.png": file } });
+  const text = Buffer.from(bytes).toString("latin1");
+
+  const image =
+    /<< \/Length (\d+) \/Type \/XObject \/Subtype \/Image \/Width 2 \/Height 1 \/ColorSpace \/DeviceRGB \/BitsPerComponent 8[^>]*>>\nstream\n/.exec(
+      text,
+    );
+
+  assert.ok(image);
+  const at = image.index + image[0].length;
+  assert.deepEqual([...bytes.subarray(at, at + Number(image[1]))], [255, 0, 0, 0, 255, 0]);
 });
 
 test("a damaged PNG is left out of the PDF, which stays whole", () => {
