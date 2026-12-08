@@ -17,7 +17,7 @@ import { type Builder, projectRoot, round, toState } from "./build.ts";
 import { CHECK_TIMEOUT, check } from "./check.ts";
 import { faces, pdfFonts, pngFonts } from "./fonts.ts";
 import { isString } from "./guards.ts";
-import { RendererCrashed } from "./png-errors.ts";
+import { PngTooLarge, RendererCrashed } from "./png-errors.ts";
 import { pngUnavailable, startRenderer, toPNG } from "./png.ts";
 import type {
   BuildError,
@@ -182,8 +182,9 @@ async function rendered(
   const layouts: Mutable<LayoutOutput>[] = [];
 
   /**
-   * Draws a picture's PNG and writes it. When the renderer dies on the picture, gives the
-   * reason, and the rest of the run goes on: the SVG is written, and so is every other picture.
+   * Draws a picture's PNG and writes it. When the renderer dies on the picture, or no PNG can
+   * hold it, gives the reason, and the rest of the run goes on: the SVG is written, and so is
+   * every other picture.
    */
   const drawPng = async (svg: string, to: string): Promise<string | null> => {
     // A cancelled render draws no picture after the one in flight.
@@ -197,10 +198,17 @@ async function rendered(
 
       return null;
     } catch (error) {
-      if (!(error instanceof RendererCrashed)) throw error;
-      process.stderr.write(`tsdraft: ${error.message}.\n`);
+      const why =
+        error instanceof RendererCrashed
+          ? error.message
+          : error instanceof PngTooLarge
+            ? `No PNG: ${error.message}. Use the SVG`
+            : undefined;
 
-      return error.message;
+      if (why === undefined) throw error;
+      process.stderr.write(`tsdraft: ${why}.\n`);
+
+      return why;
     } finally {
       pngMs = (pngMs ?? 0) + performance.now() - t;
     }
@@ -220,7 +228,7 @@ async function rendered(
 
   let failed: BuildError | null = null;
   const dir = resolve(options.out ?? join(file, "..", "out"));
-  const name = basename(file, extname(file));
+  const name = pictureName(file);
   let path = dir;
   const given = options.drawingJson && outcome.ok ? outcome.drawingJson : undefined;
 
@@ -557,10 +565,13 @@ async function rendered(
       pdf: outputs.pdf,
       "drawing.json": outputs.drawingJson ?? null,
     })) {
+      // A view clears only an earlier view: the whole pictures may be what an earlier brief names.
+      if (view !== undefined && !kind.startsWith("view.")) continue;
+
       if (written === null) removeOld(join(dir, `${name}.${kind}`));
     }
 
-    if (existsSync(dir)) {
+    if (view === undefined && existsSync(dir)) {
       const kept = new Set([
         ...layouts.flatMap((made) => [made.svg, made.png, made.pdf]),
         ...(outputs.changes?.layouts ?? []).flatMap((made) => [made.svg, made.png]),
@@ -726,6 +737,36 @@ async function typescriptOf(file: string, signal: AbortSignal): Promise<Typescri
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/**
+ * The name of a drawing file's pictures, without an extension: the file's name without its own,
+ * `plan` for `plan.ts`. A DXF or a DWG keeps its extension, `plan.dxf`, when its folder holds
+ * another file the command draws by that name, such as `plan.ts`, so their pictures stay apart.
+ */
+function pictureName(file: string): string {
+  const stem = basename(file, extname(file));
+
+  if (!/\.(?:dxf|dwg)$/i.test(file)) return stem;
+  let others: string[];
+
+  try {
+    others = readdirSync(dirname(file));
+  } catch {
+    return stem;
+  }
+
+  // Without case, as a disk that ignores it would name the file itself.
+  const own = basename(file).toLowerCase();
+
+  const twin = others.some(
+    (other) =>
+      other.toLowerCase() !== own &&
+      /\.(?:[cm]?[jt]sx?|dxf|dwg)$/i.test(other) &&
+      basename(other, extname(other)).toLowerCase() === stem.toLowerCase(),
+  );
+
+  return twin ? basename(file) : stem;
 }
 
 /**

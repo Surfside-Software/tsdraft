@@ -206,7 +206,9 @@ export function readDrawingFiles(
   );
 }
 
-const extension = (file: string): string => /\.[^./\\]*$/.exec(file)?.[0].toLowerCase() ?? "";
+/** A file's extension as `ReaderPackage.modules` keys it: `.dwg` for `A-101.DWG`. */
+export const extension = (file: string): string =>
+  /\.[^./\\]*$/.exec(file)?.[0].toLowerCase() ?? "";
 
 function run(
   file: string,

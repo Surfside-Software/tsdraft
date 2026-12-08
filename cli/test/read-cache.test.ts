@@ -250,6 +250,58 @@ export async function readDrawingFile(chunks) {
   assert.ok("read" in rebuilt && rebuilt.read.encoding === "windows-1252");
 });
 
+test("byte-identical files of two extensions are kept apart, read by one module or by the core", async () => {
+  // One module for two extensions, which reads each by its name.
+  const folder = join(temp, "node_modules", "two-reader");
+  mkdirSync(folder, { recursive: true });
+  const module = join(folder, "read.js");
+  writeFileSync(
+    module,
+    `import { createHash } from "node:crypto";
+export async function readDrawingFile(chunks, name) {
+  const hash = createHash("sha256");
+  let bytes = 0;
+  for await (const chunk of chunks) { hash.update(chunk); bytes += chunk.length; }
+  const census = { layers: {}, texts: [], dimensions: [], inserts: [],
+    counts: { texts: 0, dimensions: 0, inserts: 0 }, capped: false };
+  return { format: 0, sha256: hash.digest("hex"), bytes,
+    encoding: name.endsWith(".dgn") ? "ibm437" : "utf-8", header: {}, layers: [],
+    linetypes: [], textStyles: [], dimensionStyles: [], tableStyles: [], blocks: [], xrefs: [],
+    images: [], underlays: [], model: { census }, layouts: [], fields: [], otherFields: {},
+    unread: { entities: {}, objects: {}, malformed: {} } };
+}
+`,
+  );
+  writeFileSync(
+    join(folder, "package.json"),
+    JSON.stringify({ name: "two-reader", type: "module" }),
+  );
+  const at = realpathSync(module);
+
+  const reader = {
+    name: "two-reader",
+    version: "1.0.0",
+    folder: realpathSync(folder),
+    modules: { ".dwg": at, ".dgn": at },
+  };
+
+  save(join(temp, "same.dwg"), "the same bytes");
+  save(join(temp, "same.dgn"), "the same bytes");
+  const cache = new ReadCache(join(temp, "cache-two"));
+  const dwg = await cache.read(join(temp, "same.dwg"), reader);
+  const dgn = await cache.read(join(temp, "same.dgn"), reader);
+  assert.ok("read" in dwg && "read" in dgn, JSON.stringify([dwg, dgn]));
+  assert.equal(dwg.read.encoding, "utf-8");
+  assert.equal(dgn.read.encoding, "ibm437");
+
+  // The core reads a DXF, and a DWG of the same bytes is no read of the core's.
+  const text = dxf("TWIN");
+  save(join(temp, "twin.dxf"), text);
+  save(join(temp, "twin.dwg"), text);
+  assert.ok("read" in (await cache.read(join(temp, "twin.dxf"), null)));
+  assert.ok("skipped" in (await cache.read(join(temp, "twin.dwg"), null)));
+});
+
 test("a kept read is used as it is kept, and one that is not sound is read again at the next keep", async () => {
   const folder = join(temp, "cache-g");
   const file = join(temp, "g.dxf");

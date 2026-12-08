@@ -48,7 +48,9 @@ default and at most 2147483647 ms; a build that runs longer fails.
 `tsdraft render <file> [--out <dir>] [--width <px>] [--draw-no-plot] [--pdf] [--drawing-json] [--dxf <path>] [--brief] [--check] [--ratio <n>] [--over <file.dxf> [--over-skip <layers>]] [--leader-layers <layers>]` builds once, runs `lint`,
 with the file's export `standard` when it has one,
 `inspectText` and, for a file that exports `intent`, `checkIntent`, writes `<name>.svg` and a `<name>.png` 1600 px wide to `out/` beside the
-file, and prints one JSON object. With `--view`, it writes one rectangle of the drawing and
+file, and prints one JSON object. `<name>` is the file's name without its extension, `plan` for
+`plan.ts`, except that a DXF or a DWG keeps its extension, `plan.dxf`, when its folder also holds
+a drawing file, a DXF or a DWG of the same name, so that each file's pictures are its own. With `--view`, it writes one rectangle of the drawing and
 no other picture: see [A closer look](#a-closer-look). It exits 0 when the drawing built with no lint errors, 2 when `lint` reported
 errors, and 1 when the build failed before `lint` could report or a picture could not be
 written. Wrong usage prints help to stderr
@@ -62,7 +64,9 @@ write to stderr alone leaves it serving.
 Read the pictures at the paths in
 `outputs`. A
 picture this run does not write, because the build failed or there is no PNG renderer, is
-removed from the default `out/` folder, so a file there is never from an earlier run. In a
+removed from the default `out/` folder, so a file there is never from an earlier run. A run with
+`--view` is the exception: it removes only an earlier view, and leaves the whole pictures as they
+were. In a
 folder named with `--out` the command removes nothing: a `<name>.svg` or `<name>.png` it did not
 write this run stays as it was, and `outputs` gives `null` for it. The pictures show the drawing
 as it plots: a layer that does not plot is left out, as one that is off or frozen is, and
@@ -446,9 +450,11 @@ Without `--layout` it is a rectangle of model space, and with it one of that lay
 Write `--view=-5,0,10,10` when the first number is negative. The run writes
 `<name>.view.svg` and `<name>.view.png`, with no margin around the rectangle, and its JSON has
 them in `outputs.view`, with the `layout` and the `box`. It draws no other picture:
-`outputs.svg` and `outputs.png` are `null` and `outputs.layouts` is empty, and in the default
-`out/` folder the whole pictures of an earlier run are removed, as a later run without
-`--view` removes the view's. The rest of the JSON is as in any run. A viewport is drawn where
+`outputs.svg` and `outputs.png` are `null` and `outputs.layouts` is empty. In the default
+`out/` folder it leaves the whole pictures of an earlier run as they were, so the paths an
+earlier JSON gave still hold them, and a later run without `--view` removes the view's. A
+rectangle so thin that no PNG of at most 16,000,000 pixels holds it gets its SVG, with
+`"png": null` and a `pngError` that says so. The rest of the JSON is as in any run. A viewport is drawn where
 the rectangle shows it, and a rectangle that misses every viewport shows the sheet's own
 entities alone. A layout the drawing does not have fails the build, with exit code 1.
 

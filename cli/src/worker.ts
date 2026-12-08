@@ -2142,11 +2142,14 @@ const NODE_FORMATTER = Error.prepareStackTrace;
 /**
  * Whether that is Node's own. Only a preload of `NODE_OPTIONS` runs before the worker loads, and
  * one may replace it, or wrap it under its name, so with any preload, quoted or not, it is not
- * taken for Node's.
+ * taken for Node's. Node takes a flag with quotes or backslashes inside its name, as
+ * `--im"port"=…`, so those go before the test.
  */
 const NODE_OWN =
   ![process.env["NODE_OPTIONS"] ?? "", ...process.execArgv].some((flags) =>
-    /--(?:import|require|loader|experimental-loader)\b|(?:^|[\s"'])-r(?:[=\s"']|$)/.test(flags),
+    /--(?:import|require|loader|experimental-loader)\b|(?:^|[\s"'])-r(?:[=\s"']|$)/.test(
+      flags.replaceAll(/["\\]/g, ""),
+    ),
   ) &&
   (NODE_FORMATTER === undefined ||
     (isFunction(NODE_FORMATTER) &&
@@ -2787,7 +2790,7 @@ async function preview({
           ? []
           : namedSheets.flatMap(({ label, drawn }) =>
               asked.startsWith(`${label}/`)
-                ? [{ drawn, layout: asked.slice(label.length + 1) }]
+                ? [{ label, drawn, layout: asked.slice(label.length + 1) }]
                 : [],
             );
 
@@ -2799,6 +2802,19 @@ async function preview({
       const unread = matched.find(({ drawn }) => isString(drawn))?.drawn;
 
       if (sheet === undefined && isString(unread)) throw new Error(unread);
+
+      // A sheet that was read and lacks the layout names the layouts it has.
+      const lacking = matched.flatMap(({ label, drawn, layout }) =>
+        isString(drawn) ? [] : [{ label, layout, has: pictured(drawn.read) }],
+      )[0];
+
+      if (sheet === undefined && lacking !== undefined) {
+        throw new Error(
+          `The sheet ${lacking.label} has no layout ${JSON.stringify(lacking.layout)}; it has ${
+            lacking.has.map((name) => JSON.stringify(name)).join(", ") || "none"
+          }`,
+        );
+      }
 
       const one =
         sheet === undefined

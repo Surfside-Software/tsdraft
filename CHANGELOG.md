@@ -414,6 +414,23 @@
   only the part the edit works on, with the edit's `only` by `areas` or `layouts`, settles a
   difference in model space or a layout. Where the difference is in a block's entities, the
   file's blocks are past their limit, and `only` does not change that.
+- `tsdraft render --view` leaves the whole pictures of an earlier run in the default `out/`
+  folder, where it removed them, so the paths an earlier JSON gave still hold them. It removes
+  only an earlier view.
+- A picture too thin for any PNG, as a `--view` of a narrow strip, gets its SVG with
+  `"png": null` and a `pngError` that says why. Before, the render failed with exit code 1.
+- A DXF or a DWG whose folder also holds a drawing file, a DXF or a DWG of the same name, such as
+  `plan.dxf` beside `plan.ts`, names its pictures with its extension, `plan.dxf.svg`, so the two
+  no longer write over each other's pictures. A file alone in its name keeps `plan.svg`.
+- The command's cache of reads keeps apart byte-identical files that one reader reads with a
+  module for each extension.
+- `tsdraft dev --port` above 65535, a second file to `render` or `dev`, `--port` to `render`, and
+  `--out` or `--width` to `dev` are misuse, with exit code 64, where they failed with a stack or
+  were ignored.
+- `tsdraft dev` counts a preload flag in `NODE_OPTIONS` written with quotes or a backslash inside
+  its name as a preload, and so names a call's place by the formatter it sets.
+- `render --view` of an edit file with `--layout "<sheet>/<layout>"`, for a sheet the edit names
+  that has no such layout, says so and lists the sheet's layouts.
 
 ## 0.6.2
 

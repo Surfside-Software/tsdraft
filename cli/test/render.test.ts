@@ -827,6 +827,28 @@ test("a timeout longer than Node's timers keep is misuse", () => {
   assert.equal(withTimeout("render", "2147483647").status, 0);
 });
 
+test("a port past 65535, a second file and a flag of the other command are misuse", () => {
+  const lot = join(root, "examples/lot.ts");
+
+  for (const [args, said] of [
+    [["dev", lot, "--port", "65536"], /^--port must be at most 65535, not "65536"/],
+    [["dev", lot, lot], /^dev takes one drawing file/],
+    [["render", lot, lot], /^render takes one drawing file/],
+    [["render", lot, "--port", "4610"], /^--port goes with dev\./],
+    [["dev", lot, "--out", "out"], /^--out does not go with dev\./],
+    [["dev", lot, "--width", "800"], /^--width does not go with dev\./],
+  ] as const) {
+    const run = spawnSync(process.execPath, [join(root, "src/cli.ts"), ...args], {
+      encoding: "utf8",
+      timeout: 20_000,
+      killSignal: "SIGKILL",
+    });
+
+    assert.deepEqual([run.status, run.stdout], [64, ""], args.join(" "));
+    assert.match(run.stderr, said);
+  }
+});
+
 test("a build that answered is drawn, though its process never ends on its own", () =>
   inScratch((dir) => {
     // Once its answer has left, the drawing holds its process in a loop.
@@ -1062,17 +1084,21 @@ test("dev's calls name the place a formatter preloaded through NODE_OPTIONS give
       'import { createDrawing } from "tsdraft";\nconst d = createDrawing();\n' +
         "d.line([0, 0], [1, 0]);\nexport default d.build();\n",
     );
-    const env = { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` };
-    await withDev(
-      file,
-      async (base) => {
-        const { session } = stateOf(await (await fetch(`${base}/state.json?after=0`)).text());
-        const calls = await callsOf(base, session);
-        assert.deepEqual(calls.entities, [`${relative(join(root, ".."), file)}:103:3`]);
-      },
-      [],
-      env,
-    );
+
+    // Node also takes the flag with quotes inside its name.
+    for (const flag of ["--import", '--im"port"']) {
+      const env = { ...process.env, NODE_OPTIONS: `${flag}=${pathToFileURL(preload).href}` };
+      await withDev(
+        file,
+        async (base) => {
+          const { session } = stateOf(await (await fetch(`${base}/state.json?after=0`)).text());
+          const calls = await callsOf(base, session);
+          assert.deepEqual(calls.entities, [`${relative(join(root, ".."), file)}:103:3`], flag);
+        },
+        [],
+        env,
+      );
+    }
   }));
 
 test("dev's calls keep each sheet's layout and viewports when no stack can be read", () =>
@@ -2448,7 +2474,7 @@ test("render --view draws one rectangle of model space or of a layout, and nothi
   }
 });
 
-test("in the default folder a view replaces the whole pictures, and they replace it", () =>
+test("in the default folder a view leaves the whole pictures, and they replace it", () =>
   inScratch((scratch) => {
     const file = join(scratch, "crowded.ts");
     writeFileSync(file, readFileSync(join(root, "test/fixtures/crowded.ts")));
@@ -2467,9 +2493,38 @@ test("in the default folder a view replaces the whole pictures, and they replace
     const view = render(file, "--view", "-1,-1,5,5");
     assert.equal(view.status, 0);
     assert.deepEqual(view.state.outputs.view?.box, { min: [-1, -1], max: [5, 5] });
-    assert.deepEqual([...there(names), ...there(views)], [false, false, false, false, true, true]);
+    assert.deepEqual([...there(names), ...there(views)], [true, true, true, true, true, true]);
+    // A view too thin for any PNG gives its SVG and the reason, and clears the earlier view's PNG.
+    const thin = render(file, "--view", "0,0,0.001,100000");
+    assert.equal(thin.status, 0);
+    assert.equal(thin.state.outputs.view?.png, null);
+    assert.match(thin.state.outputs.view?.pngError ?? "", /^No PNG: The picture cannot be drawn/);
+    assert.deepEqual([...there(names), ...there(views)], [true, true, true, true, true, false]);
     assert.equal(render(file).status, 0);
     assert.deepEqual([...there(names), ...there(views)], [true, true, true, true, false, false]);
+  }));
+
+test("a DXF beside a drawing file of its name has pictures of its own", () =>
+  inScratch((scratch) => {
+    const file = join(scratch, "crowded.ts");
+    writeFileSync(file, readFileSync(join(root, "test/fixtures/crowded.ts")));
+    const dxf = join(scratch, "crowded.dxf");
+    const drawn = render(file, "--dxf", dxf);
+    assert.equal(drawn.status, 0);
+    assert.equal(drawn.state.outputs.svg, join(scratch, "out", "crowded.svg"));
+    const own = ["crowded.svg", "crowded.png", "crowded.layout-S-1.png"];
+    const bytes = () => own.map((n) => readFileSync(join(scratch, "out", n)).toString("base64"));
+    const before = bytes();
+    const read = render(dxf);
+    assert.equal(read.status, 0);
+    assert.equal(read.state.outputs.svg, join(scratch, "out", "crowded.dxf.svg"));
+    assert.ok(
+      read.state.outputs.layouts.every((l) =>
+        l.svg.startsWith(join(scratch, "out", "crowded.dxf.layout-")),
+      ),
+    );
+    // The drawing file's pictures are its own still.
+    assert.deepEqual(bytes(), before);
   }));
 
 const prlimit =
