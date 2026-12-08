@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `placeCallouts` and `drawCallouts` refuse an xref the sheet shows with no read given wherever
+  the render draws one: inserted in a block, or attached inside a given xref's read, whose read
+  goes under its host's, `{ CHILD: { read, xrefs: { SUB: read } } }`. An xref's overlays are not
+  loaded inside it, and need none. The error names the chain and the `xrefs` to pass, and says to
+  give the read of an empty drawing for an xref whose file cannot be found. A curved leader style
+  the file holds is refused as `bad-input`, as the edit's or the standard's already was; before,
+  it was placed as if straight. A note or label given as more than 64 lines is `bad-input`.
+  `drawCallouts` no longer declares a callout's view on the builder it is given: a view that
+  builder did not declare is that callout's `bad-input`, where drawing it threw.
 - A table whose column widths or row heights add up to 1e100 or more is refused, as one such
   value already was. Bold text in a standard font plots in a PDF at the bold face's widths, no
   longer stretched to the regular face's. A PNG whose zlib checksum is wrong is refused as

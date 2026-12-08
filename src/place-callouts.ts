@@ -26,7 +26,7 @@ import { placeId } from "./edit/replaced.ts";
 import { editSpaceOf } from "./edit/spaces.ts";
 import { STANDARD_FONT, STANDARD_TEXT_STYLE } from "./fonts.ts";
 import { written } from "./format.ts";
-import { isBoolean, isNumber, isRecord, isString } from "./guards.ts";
+import { isBoolean, isNumber, isObjectOrArray, isRecord, isString } from "./guards.ts";
 import {
   boxOf,
   grid,
@@ -43,8 +43,8 @@ import { inspectReadTextWith, readTextFrame, type ReadTextOptions } from "./insp
 import { layerAuditKey, layerKey } from "./layers.ts";
 import { fromPaper, plotRatioProblem, type PaperScale } from "./paper.ts";
 import type { DrawingRead, ReadMultileader } from "./read/model.ts";
-import { UNITS } from "./read/picture.ts";
-import { LEADER_SIDES } from "./rules.ts";
+import { UNITS, type XrefReads } from "./read/picture.ts";
+import { LEADER_SIDES, XREF_DEPTH } from "./rules.ts";
 import type { Standard } from "./standard/document.ts";
 
 /** What a callout names and how its note is drawn: every length but `reachInches` is in drawing units. */
@@ -448,6 +448,9 @@ const WAYS: readonly Point[] = [
 /** The most callouts one call places. */
 export const MOST_CALLOUTS = 1000;
 
+/** The most lines a note or a label is given as. */
+const MOST_LINES = 64;
+
 /**
  * The most work one search does, in what it holds against what: each box the grids give, each place
  * of the lattice, each text, stroke, piece of a leader, callout laid or candidate looked at, and
@@ -574,8 +577,7 @@ type Builder = DrawingBuilder<"R2018", number, undefined, string, string>;
  * where no straight one is clear. Its cost is its length through its landing, with 1/4 in more for
  * a bend or each line a note is broken into, 1/2 in for the side not preferred, and twice the tip's
  * offset from `to` for a tip moved `within` it, on two rings of 12 at half and all of `within`. A
- * curved leader style of the edit or the standard is refused; one only the file holds is not
- * detected, and is placed as if straight. The callouts are placed greedily, one at a time, each clear of those before it:
+ * curved leader style is refused, the edit's, the standard's or the file's. The callouts are placed greedily, one at a time, each clear of those before it:
  * those of one point before those that may slide along a path, and of each, the fewest clear notes
  * near its tip first. One that finds no place goes first and all are placed again, up to four times;
  * then it tries to take the place of one of the six placed nearest it, which is placed again. With
@@ -601,10 +603,11 @@ type Builder = DrawingBuilder<"R2018", number, undefined, string, string>;
  * point first, and one that finds none goes first and all are placed again, up to four times.
  *
  * Throws on a read without geometry, a ratio outside the plot ratios, a file of no units with none
- * given, more than `MOST_CALLOUTS`, a `drawing` the file cannot hold, and an xref model space
- * inserts with no read given in `xrefs`. An xref attached inside another needs its read given under
- * its host's, `{ CHILD: { read, xrefs: { SUB: read } } }`, or the notes are placed against nothing
- * there. What else the edit does,
+ * given, more than `MOST_CALLOUTS`, a `drawing` the file cannot hold, and an xref model space shows
+ * with no read given in `xrefs`: one it inserts, itself or in a block, and one attached inside an
+ * xref given, whose read goes under its host's, `{ CHILD: { read, xrefs: { SUB: read } } }`. An
+ * xref's overlays are not shown inside it, so they need none. For an xref whose file cannot be
+ * found, give the read of an empty drawing under its name. What else the edit does,
  * such as an erase or a move, is not seen: the file is held as it stands, with `options.drawing`.
  */
 export function placeCallouts<const C extends Placeable>(
@@ -701,6 +704,7 @@ export function drawCallouts<const C extends Placeable, Z extends Standard | und
       leaderLayers,
       newDrawing: space === undefined,
       asLines: as === "lines",
+      callers: true,
     },
     d,
     fileTables(read),
@@ -835,6 +839,101 @@ function unitsOf(read: DrawingRead, given: Units | undefined): Units {
   return units;
 }
 
+/** The most reads of xrefs `xrefsMissing` follows, as many as a picture converts. */
+const XREFS_FOLLOWED = 256;
+
+/**
+ * Each xref model space shows with no read given for it, by the names of the xrefs it is shown
+ * through, as the render loads them: shown by an insert of it in model space, or in a block
+ * inserted there however deep, and inside each xref given, by the reads given for its own
+ * attachments, `XREF_DEPTH` drawings down. An xref's overlays are not loaded inside it, so they
+ * are not followed. Each read given is followed once, which also cuts a cycle, and at most
+ * `XREFS_FOLLOWED` of them.
+ */
+function xrefsMissing(read: DrawingRead, xrefs: XrefReads | undefined): string[][] {
+  const missing: string[][] = [];
+  const followed = new Set<object>();
+
+  const queue: { read: DrawingRead; xrefs: XrefReads | undefined; path: readonly string[] }[] = [
+    { read, xrefs, path: [] },
+  ];
+
+  for (let k = 0; k < queue.length; k++) {
+    const { read: of, xrefs: given, path } = queue[k]!;
+
+    // The render draws a chain of xrefs `XREF_DEPTH` drawings down and no further.
+    if (path.length >= XREF_DEPTH) continue;
+    const listed: unknown = of.xrefs;
+    const model: unknown = of.model;
+    const entities = isRecord(model) ? model["entities"] : undefined;
+
+    if (!Array.isArray(listed) || !Array.isArray(entities)) continue;
+    const names = new Map<string, string>();
+
+    for (const x of listed) {
+      if (isRecord(x) && isString(x["name"]) && (path.length === 0 || x["overlay"] !== true))
+        names.set(layerKey(x["name"]), x["name"]);
+    }
+
+    if (names.size === 0) continue;
+    const blocks = new Map<string, unknown>();
+    const held: unknown = of.blocks;
+
+    for (const b of Array.isArray(held) ? held : []) {
+      if (isRecord(b) && isString(b["name"]) && !blocks.has(layerKey(b["name"])))
+        blocks.set(layerKey(b["name"]), b["entities"]);
+    }
+
+    // The xrefs shown, in the order first met, through each block once.
+    const shown = new Set<string>();
+    const walked = new Set<string>();
+    const lists: unknown[] = [entities];
+
+    while (lists.length > 0) {
+      const list = lists.pop();
+
+      if (!Array.isArray(list)) continue;
+
+      for (const e of list) {
+        if (!isRecord(e) || e["kind"] !== "insert" || !isString(e["block"])) continue;
+        const key = layerKey(e["block"]);
+
+        if (names.has(key)) shown.add(key);
+        else if (!walked.has(key)) {
+          walked.add(key);
+          lists.push(blocks.get(key));
+        }
+      }
+    }
+
+    const byName = new Map(Object.entries(given ?? {}).map(([n, x]) => [layerKey(n), x] as const));
+
+    for (const key of shown) {
+      const name = names.get(key)!;
+      const x = byName.get(key);
+
+      if (x === undefined) {
+        missing.push([...path, name]);
+        continue;
+      }
+
+      if (!isObjectOrArray(x) || followed.has(x) || followed.size >= XREFS_FOLLOWED) continue;
+      followed.add(x);
+
+      // SAFETY: an xref given with no `read` of its own is given as its read alone, as the
+      // picture takes it.
+      const { read: below, xrefs: inside } =
+        "read" in x && isObjectOrArray(x.read) && "format" in x.read
+          ? x
+          : { read: x as DrawingRead, xrefs: undefined };
+
+      queue.push({ read: below, xrefs: inside, path: [...path, name] });
+    }
+  }
+
+  return missing;
+}
+
 /** The file's definitions with those a drawing adds, for a builder that names either. */
 function withTables(tables: FileTables, drawn: Drawing): FileTables {
   const merged = <T extends { readonly name: string }>(
@@ -871,6 +970,8 @@ function place(
     readonly units: Units;
     readonly newDrawing?: boolean;
     readonly asLines?: boolean;
+    /** Whether `builder` is the caller's own, as `drawCallouts` gives it. */
+    readonly callers?: boolean;
   },
   builder: Builder,
   tables: FileTables,
@@ -909,24 +1010,33 @@ function place(
 
   const finest = step / 8;
 
-  // The sheet shows an xref through each insert of one: with no read of it given, the notes would
-  // be placed against nothing there.
-  const xrefNames = new Set(read.xrefs.map((x) => layerKey(x.name)));
-  const given = new Set(Object.keys(options.xrefs ?? {}).map(layerKey));
-
-  const missing = [
-    ...new Set(
-      (read.model.entities ?? []).flatMap((e) =>
-        e.kind === "insert" && xrefNames.has(layerKey(e.block)) && !given.has(layerKey(e.block))
-          ? [e.block]
-          : [],
-      ),
-    ),
-  ];
+  // With no read of an xref the sheet shows, the notes would be placed against nothing there.
+  const missing = xrefsMissing(read, options.xrefs);
 
   if (missing.length > 0) {
+    // Each from the xref missing out to the one model space inserts.
+    const shown = missing.map((path) =>
+      [...path]
+        .reverse()
+        .map((p) => JSON.stringify(p))
+        .join(" inside "),
+    );
+
+    const nested = missing.find((path) => path.length > 1);
+
+    const way =
+      nested === undefined
+        ? "xrefs: { name: read }"
+        : `the read of one inside another under its host's, xrefs: ${nested.reduceRight(
+            (inner, name) =>
+              inner === ""
+                ? `{ ${JSON.stringify(name)}: read }`
+                : `{ ${JSON.stringify(name)}: { read, xrefs: ${inner} } }`,
+            "",
+          )}`;
+
     throw new RangeError(
-      `xrefs: model space shows the xref ${missing.map((m) => JSON.stringify(m)).join(", ")}, and no read of it was given: pass xrefs: { name: read }, as inspectReadText takes them`,
+      `xrefs: model space shows the xref ${shown.join(", ")}, and no read of it was given: pass ${way}, as inspectReadText takes them. Where its file cannot be found, give under its name the read of an empty drawing, await readDXF(toDXF(createDrawing({ units: "in" }).build()), { geometry: true }), and the notes are placed as if it drew nothing`,
     );
   }
 
@@ -1070,6 +1180,22 @@ function place(
     readonly to: boolean;
   }
 
+  // How each leader style of the file draws its shafts, under the name the builder holds it by: an
+  // edit's leader in one draws as the file's record says. A name the file holds twice is its first
+  // style's, as the builder takes it. A new drawing writes its own styles.
+  const fileShafts = new Map<string, "straight" | "curved" | "none" | undefined>();
+
+  if (options.newDrawing !== true) {
+    for (const s of read.leaderStyles ?? []) {
+      const key =
+        layerKey(s.name) === "standard"
+          ? layerKey(tables.aliases.get("leaderStyles:standard") ?? s.name)
+          : layerKey(s.name);
+
+      if (!fileShafts.has(key)) fileShafts.set(key, s.shaft);
+    }
+  }
+
   const made: Made[] = [];
   const labels: LabelMade[] = [];
   const ids = new Set<string>();
@@ -1117,7 +1243,11 @@ function place(
     const tip = tips[0]!.at;
 
     try {
-      const view = callout.view === undefined ? undefined : viewIn(builder, callout.view, views);
+      // The caller's own builder declared its views, and refuses one it did not.
+      const view =
+        callout.view === undefined || options.callers === true
+          ? undefined
+          : viewIn(builder, callout.view, views);
 
       const given = {
         ...givenOf(callout),
@@ -1135,7 +1265,7 @@ function place(
       const sides: LeaderSide[] =
         style?.direction === "vertical" ? ["above", "below"] : ["right", "left"];
 
-      if ((leader.shaft ?? style?.shaft) === "curved") {
+      if ((leader.shaft ?? style?.shaft ?? fileShafts.get(layerKey(leader.style))) === "curved") {
         unplaced(index, id, {
           code: "bad-input",
           reason: "its leader style draws curved leaders, which the search does not measure",
@@ -1270,13 +1400,26 @@ function place(
         if (w !== undefined && e.kind === "multileader" && e.shaft === "curved") curved.add(w.m);
       }
 
+      // Each leader's note, its first text, and the end of its last piece, by its handle.
+      const notes = new Map<string, (typeof found.texts)[number]>();
+      const ends = new Map<string, Point>();
+
+      for (const t of found.texts) {
+        const h = t.owner === undefined ? undefined : handleOf(t.entity);
+
+        if (h !== undefined && !notes.has(h)) notes.set(h, t);
+      }
+
+      for (const p of found.pieces) {
+        const h = handleOf(found.shafts[p.shaft]!.entity);
+
+        if (h !== undefined) ends.set(h, p.to);
+      }
+
       for (const [h, w] of at) {
         if (curved.has(w.m)) continue;
-        const note = found.texts.find((t) => t.owner !== undefined && handleOf(t.entity) === h);
-
-        const end = found.pieces
-          .filter((p) => handleOf(found.shafts[p.shaft]!.entity) === h)
-          .at(-1)?.to;
+        const note = notes.get(h);
+        const end = ends.get(h);
 
         if (note === undefined || end === undefined) continue;
 
@@ -1336,10 +1479,16 @@ function place(
 
       capped ||= texts.capped;
 
+      const byHandle = new Map<string, (typeof texts.texts)[number]>();
+
+      for (const t of texts.texts) {
+        const h = picture.handleOf(undefined, { entity: t.entity });
+
+        if (h !== undefined && !byHandle.has(h)) byHandle.set(h, t);
+      }
+
       for (const [k, h] of shown.handles.entries()) {
-        const text = texts.texts.find(
-          (t) => picture.handleOf(undefined, { entity: t.entity }) === h,
-        );
+        const text = byHandle.get(h);
 
         if (text === undefined) continue;
         const [x0, y0, x1, y1] = boxOf(text.corners);
@@ -3557,8 +3706,8 @@ function labelProblem(l: Label, step: number, mostWithin: number): string | unde
   const text: unknown = l.text;
   const lines = isString(text) ? [text] : text;
 
-  if (!everyString(lines) || lines.every((line) => line.trim() === "")) {
-    return "its text is a line, or a list of lines, each a string, with a character to draw";
+  if (!linesWithin(lines) || !everyString(lines) || lines.every((line) => line.trim() === "")) {
+    return `its text is a line, or a list of at most ${MOST_LINES} lines, each a string, with a character to draw`;
   }
 
   if (lines.some((line) => /[\\{}\n]/.test(line))) {
@@ -3902,8 +4051,8 @@ function layoutsOf(c: Pick<Callout, "text" | "maxLines">): (readonly string[])[]
 function calloutProblem(c: Callout, step: number, mostWithin: number): string | undefined {
   const text: unknown = c.text;
 
-  if (!isString(text) && !everyString(text)) {
-    return "its text is a line, or a list of lines, each a string";
+  if (!isString(text) && !(linesWithin(text) && everyString(text))) {
+    return `its text is a line, or a list of at most ${MOST_LINES} lines, each a string`;
   }
 
   const to: unknown = c.to;
@@ -3958,6 +4107,11 @@ function calloutProblem(c: Callout, step: number, mostWithin: number): string | 
   }
 
   return undefined;
+}
+
+/** Whether a value is a list of no more lines than a note holds, read before its lines are. */
+function linesWithin(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value) && value.length <= MOST_LINES;
 }
 
 /** Whether a value is a list of strings with no hole. */
@@ -4217,7 +4371,8 @@ function viewIn(builder: Builder, view: View, made: Map<string, View>): View {
     // SAFETY: a builder of an edit takes a standard's scale ids at run time, as `d.view` does.
     own = builder.view(view.id, { scale: view.scale as never });
   } catch {
-    // The builder declared it: the edit's own.
+    // The search's builder refuses to declare it: the view as given, which the leader's own checks
+    // then judge.
     own = view;
   }
 

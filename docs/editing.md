@@ -757,9 +757,9 @@ placed again, each that gave no reach at 6 in and then at 8 in, and the result t
 as many at less cost, stands, since a longer reach for all can place fewer. A placement the search
 lengthened says so by `reachInches`. Without it, such a callout comes back `no-room`. Each note
 and landing is measured, and each placement checked, as an edit writes the multileader and the
-render reads it again, in the file's own text styles. A curved leader style of the edit or the
-standard is refused, since the search does not measure the curve; one only the file holds is not
-detected, and is placed as if straight. The same input gives the same places, and
+render reads it again, in the file's own text styles. A curved leader style, the edit's, the
+standard's or the file's, is refused, since the search does not measure the curve. The same input
+gives the same places, and
 the work is bounded, with no callout taking more than its share: about 15 callouts over a sheet of
 400 entities take a few tenths of a second, and up to three times as long where `tryLongerReaches`
 tries the longer reaches.
@@ -777,9 +777,12 @@ A callout that is not placed is not drawn, and says why, by `code`:
 
 `drawCallouts` takes `ratio` from the edit, and throws for another, for no ratio at all, and in
 `e.layout`. A sheet that shows an xref is placed against the xref's read, given as `xrefs`, as
-`inspectReadText` takes them; both throw for an xref model space inserts with no read given, which
-would place against nothing there. An xref attached inside another needs its read given under its
-host's, `{ CHILD: { read, xrefs: { SUB: read } } }`, or the notes are placed against nothing there. `placeCallouts(read, callouts, { ratio, drawing, standard })`
+`inspectReadText` takes them; both throw for an xref model space shows with no read given, which
+would place against nothing there: one it inserts, itself or in a block, and one attached inside an
+xref given, whose read goes under its host's, `{ CHILD: { read, xrefs: { SUB: read } } }`. An xref's
+overlays are not shown inside it, and need none. Where an xref's file cannot be found, give the read
+of an empty drawing under its name, and the notes are placed as if it drew nothing there.
+`placeCallouts(read, callouts, { ratio, drawing, standard })`
 gives the places alone:
 `drawing` is what the notes keep clear of besides the file and what defines the styles they name,
 as `d.build()` gives it, and `standard` the edit's standard; draw each with

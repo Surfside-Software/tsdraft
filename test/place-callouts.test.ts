@@ -18,6 +18,7 @@ import {
   type CalloutPlacement,
   type DrawingRead,
   type Point,
+  type XrefReads,
 } from "../src/index.ts";
 import { inspectObstacles } from "../src/inspect.ts";
 import { inspectReadTextWith, readTextFrame } from "../src/inspect-read-text.ts";
@@ -803,6 +804,187 @@ test("an xref's read is held as the render holds it, and one not given is refuse
     ),
     [],
   );
+});
+
+test("an xref shown through a block or inside a given xref needs a read, and an overlay inside one does not", async () => {
+  const empty = await readDXF(toDXF(createDrawing({ units: "in" }).build()), { geometry: true });
+  const callouts: Callout[] = [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }];
+
+  const wrapped = await inchFile((d) => {
+    d.xref("ARCH", "arch.dwg");
+    d.block("WRAP", {}, () => d.insert("ARCH", [0, 0]));
+    d.insert("WRAP", [0, 0]);
+  });
+
+  assert.throws(() => placeCallouts(wrapped.read, callouts, { ratio: 1 }), /xref "ARCH"/);
+  assert.equal(
+    placeCallouts(wrapped.read, callouts, { ratio: 1, xrefs: { ARCH: empty } })[0]!.placed,
+    true,
+  );
+
+  const child = async (attach: boolean) =>
+    (
+      await inchFile((d) => {
+        d.xref("SUB", "sub.dwg", { attach });
+        d.insert("SUB", [0, 0]);
+      })
+    ).read;
+
+  const host = await inchFile((d) => {
+    d.xref("CHILD", "child.dwg");
+    d.insert("CHILD", [0, 0]);
+  });
+
+  const attached = await child(true);
+
+  assert.throws(
+    () => placeCallouts(host.read, callouts, { ratio: 1, xrefs: { CHILD: attached } }),
+    /xref "SUB" inside "CHILD".*xrefs: \{ "CHILD": \{ read, xrefs: \{ "SUB": read \} \} \}/,
+  );
+
+  const nested = { CHILD: { read: attached, xrefs: { SUB: empty } } };
+
+  assert.equal(placeCallouts(host.read, callouts, { ratio: 1, xrefs: nested })[0]!.placed, true);
+
+  const overlaid = { CHILD: await child(false) };
+
+  assert.equal(placeCallouts(host.read, callouts, { ratio: 1, xrefs: overlaid })[0]!.placed, true);
+
+  // An overlay inserted after a block leaves that block's xref still to be found.
+  const wraps = await inchFile((d) => {
+    d.xref("SUB", "sub.dwg", { attach: true });
+    d.xref("OV", "ov.dwg", { attach: false });
+    d.block("WRAP", {}, () => d.insert("SUB", [0, 0]));
+    d.insert("WRAP", [0, 0]);
+    d.insert("OV", [0, 0]);
+  });
+
+  assert.throws(
+    () => placeCallouts(host.read, callouts, { ratio: 1, xrefs: { CHILD: wraps.read } }),
+    /xref "SUB" inside "CHILD"/,
+  );
+});
+
+test("a missing xref is named from itself out to model space, and xrefs that hold themselves end", async () => {
+  const empty = await readDXF(toDXF(createDrawing({ units: "in" }).build()), { geometry: true });
+  const callouts: Callout[] = [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }];
+
+  const attaching = async (name: string) =>
+    (
+      await inchFile((d) => {
+        d.xref(name, `${name}.dwg`, { attach: true });
+        d.insert(name, [0, 0]);
+      })
+    ).read;
+
+  const [host, a, b] = [await attaching("A"), await attaching("B"), await attaching("C")];
+
+  assert.throws(
+    () => placeCallouts(host, callouts, { ratio: 1, xrefs: { A: { read: a, xrefs: { B: b } } } }),
+    /xref "C" inside "B" inside "A".*xrefs: \{ "A": \{ read, xrefs: \{ "B": \{ read, xrefs: \{ "C": read \} \} \} \} \}/,
+  );
+
+  // Every name given the same reads, as the command gives them: A holds B, which holds A again.
+  const back = await attaching("A");
+  const xrefs: Record<string, { read: DrawingRead; xrefs: XrefReads }> = {};
+  xrefs["A"] = { read: a, xrefs };
+  xrefs["B"] = { read: back, xrefs };
+
+  assert.equal(placeCallouts(host, callouts, { ratio: 1, xrefs })[0]!.placed, true);
+  assert.equal(
+    placeCallouts(host, callouts, { ratio: 1, xrefs: { A: { read: a, xrefs: { B: empty } } } })[0]!
+      .placed,
+    true,
+  );
+});
+
+test("a curved leader style the file holds is refused", async () => {
+  const { read } = await inchFile((d) =>
+    d.leaderStyle({
+      name: "CURVED",
+      textHeight: 0.1,
+      arrowSize: 0.05,
+      landing: 0.1,
+      gap: 0.05,
+      shaft: "curved",
+    }),
+  );
+
+  let placements: CalloutPlacement[] = [];
+
+  editDrawing({ file: "f.dxf", sha256: read.sha256, name: "e", ratio: 1 }, (e) =>
+    e.model((d) => {
+      placements = drawCallouts(d, read, [
+        { id: "a", text: "NOTE", to: [0, 0], style: "CURVED", reachInches: 0.5 },
+      ]);
+    }),
+  ).build(read);
+
+  assert.match(placements[0]!.placed ? "" : placements[0]!.reason, /curved leaders/);
+});
+
+test("a curved Standard leader style the file holds is refused under the name the builder gives it", async () => {
+  const file = await inchFile(() => {});
+
+  // The file's own Standard, which every file holds, drawing curved leaders.
+  const read: DrawingRead = {
+    ...file.read,
+    leaderStyles: (file.read.leaderStyles ?? []).map((s) =>
+      s.name.toUpperCase() === "STANDARD" ? { ...s, shaft: "curved" } : s,
+    ),
+  };
+
+  assert.ok(read.leaderStyles?.some((s) => s.shaft === "curved"));
+
+  let placements: CalloutPlacement[] = [];
+
+  editDrawing({ file: "f.dxf", sha256: read.sha256, name: "e", ratio: 1 }, (e) =>
+    e.model((d) => {
+      placements = drawCallouts(d, read, [
+        { id: "a", text: "NOTE", to: [0, 0], style: "Standard", reachInches: 0.5 },
+      ]);
+    }),
+  ).build(read);
+
+  assert.match(placements[0]!.placed ? "" : placements[0]!.reason, /curved leaders/);
+});
+
+test("drawCallouts refuses a view its builder did not declare as bad-input, and declares none", async () => {
+  const read = await readDXF(toDXF(createDrawing({ units: "ft" }).build()), { geometry: true });
+  const other = createDrawing({ standard: BUILT_IN_STANDARD, units: "ft" });
+  const foreign = other.view("plan", { scale: "1in-10ft" });
+  const s = createDrawing({ standard: BUILT_IN_STANDARD, units: "ft" });
+
+  s.layer("C-ANNO-TEXT", () => {
+    const [p] = drawCallouts(
+      s,
+      read,
+      [{ id: "a", text: "NOTE", to: [0, 0], style: "notes", view: foreign }],
+      { ratio: 120 },
+    );
+
+    assert.equal(p!.placed || p!.code, "bad-input");
+  });
+
+  // The id is still free in the caller's builder.
+  s.view("plan", { scale: "1in-10ft" });
+});
+
+test("a note of more lines than a note holds is bad input", async () => {
+  const { read } = await inchFile(() => {});
+  const lines = Array.from({ length: 65 }, () => "A");
+
+  const [c, l] = placeCallouts(
+    read,
+    [
+      { id: "c", text: lines, to: [0, 0], style: "N" },
+      { id: "l", kind: "label", text: lines, textHeight: 0.1, within: 0.1, near: [5, 5] },
+    ],
+    { ratio: 1 },
+  );
+
+  assert.match(c!.placed ? "" : c!.reason, /at most 64 lines/);
+  assert.match(l!.placed ? "" : l!.reason, /at most 64 lines/);
 });
 
 test("where its style's landing has no room, a note takes a short landing, or none", async () => {
