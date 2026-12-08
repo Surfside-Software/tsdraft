@@ -18,6 +18,7 @@ import {
   imageInWorld,
   underlayInWorld,
   MAX_TAGS,
+  mtextValue,
   nameCost,
   oleFrameCorners,
   placementOf,
@@ -905,6 +906,8 @@ class DxfReader {
   readonly dictionaries = new Map<string, Record<string, string>>();
   /** The keys of the dictionaries read so far, so that a later one under the same key is dropped. */
   readonly #firstDictionaries = new Set<string>();
+  /** The key of each layer read so far, so that a later one under the same key is counted. */
+  readonly #layerHandles = new Set<string>();
   /** Each insert with an extension dictionary, which may hold its clip. */
   readonly #clipped: { insert: { clip?: ReadInsert["clip"] }; dictionary: string }[] = [];
   /** The outline of each spatial filter, in its block's coordinates, by its `handleKey`. */
@@ -1249,10 +1252,18 @@ class DxfReader {
 
     switch (r.type) {
       case "LAYER": {
+        this.#listRoom(this.layers.length, "layers");
+        const key = handleKey(handle);
+
+        if (key !== undefined) {
+          if (this.#layerHandles.has(key))
+            add(this.unread.malformed, "LAYER of a handle another has");
+          else this.#layerHandles.add(key);
+        }
+
         const color = num(r, 62);
         const trueColor = num(r, 420);
         const plot = num(r, 290);
-        this.#listRoom(this.layers.length, "layers");
         this.layers.push({
           handle,
           name: recordName,
@@ -2112,12 +2123,7 @@ class DxfReader {
 
         if (space) {
           const style = name(r, 7) ?? "Standard";
-          let text = "";
-
-          for (let i = 0; i < r.codes.length; i++) {
-            if (r.codes[i] === 3 || r.codes[i] === 1) text += r.values[i];
-          }
-
+          const text = mtextValue(r) ?? "";
           const heights = text.includes("\\H") ? inlineHeights(text, height) : [];
           space.census.list(space.census.texts, "texts", () => ({
             handle,
@@ -2349,6 +2355,13 @@ class DxfReader {
 
         if (this.#firstDictionaries.size < 2 * this.#limits.census)
           this.#firstDictionaries.add(handle);
+        else {
+          this.#dictionariesPast = true;
+          add(this.unread.objects, "DICTIONARY past the limit");
+
+          return;
+        }
+
         // The first dictionary of the section is the named object dictionary.
         this.#rootDictionary ??= handle;
         let entries: Record<string, string> | undefined;
@@ -2372,14 +2385,6 @@ class DxfReader {
           if (handle === this.#tableStyleDictionary) {
             if (key.length <= LONGEST_NAME && this.#tableStyleEntries.length < this.#limits.census)
               this.#tableStyleEntries.push([unescaped(key), value]);
-          } else if (
-            key === "ACAD_FIELD" ||
-            key === "TEXT" ||
-            key === "ACAD_FILTER" ||
-            key === "SPATIAL"
-          ) {
-            entries ??= {};
-            entries[key] = value;
           } else if (handle === this.#editDictionary) {
             if (this.#editEntries.length < this.#limits.census)
               this.#editEntries.push([unescaped(key), value.toUpperCase()]);
@@ -2391,36 +2396,34 @@ class DxfReader {
           else if (key === "ACAD_PDFDEFINITIONS") this.#underlayDictionary ??= entry;
           else if (handle === this.#variableDictionary && key === "PDFFRAME")
             this.#pdfFrameVariable ??= entry;
-          else if (
-            handle === this.#underlayDictionary &&
-            key.length <= LONGEST_NAME &&
-            this.#underlayEntries.length < this.#limits.census
-          )
-            this.#underlayEntries.push([unescaped(key), value]);
-          else if (key === "AcDbVariableDictionary") this.#variableDictionary ??= entry;
+          else if (handle === this.#underlayDictionary) {
+            if (key.length <= LONGEST_NAME && this.#underlayEntries.length < this.#limits.census)
+              this.#underlayEntries.push([unescaped(key), value]);
+          } else if (key === "AcDbVariableDictionary") this.#variableDictionary ??= entry;
           else if (handle === this.#variableDictionary && key === "WIPEOUTFRAME")
             this.#wipeoutFrameVariable ??= entry;
-          else if (
-            handle === this.#imageDictionary &&
-            key.length <= LONGEST_NAME &&
-            this.#imageEntries.length < this.#limits.census
-          ) {
-            this.#imageEntries.push([unescaped(key), value]);
+          else if (handle === this.#imageDictionary) {
+            if (key.length <= LONGEST_NAME && this.#imageEntries.length < this.#limits.census)
+              this.#imageEntries.push([unescaped(key), value]);
+          } else if (styles) {
+            if (
+              key.length <= LONGEST_NAME &&
+              !this.leaderStyles.has(entry) &&
+              this.leaderStyles.size < this.#limits.census
+            )
+              this.leaderStyles.set(entry, { handle: value, name: unescaped(key) });
           } else if (
-            styles &&
-            key.length <= LONGEST_NAME &&
-            !this.leaderStyles.has(entry) &&
-            this.leaderStyles.size < this.#limits.census
+            key === "ACAD_FIELD" ||
+            key === "TEXT" ||
+            key === "ACAD_FILTER" ||
+            key === "SPATIAL"
           ) {
-            this.leaderStyles.set(entry, { handle: value, name: unescaped(key) });
+            entries ??= {};
+            entries[key] = value;
           }
         }
 
-        if (entries && !this.dictionaries.has(handle)) {
-          if (this.dictionaries.size < 2 * this.#limits.census)
-            this.dictionaries.set(handle, entries);
-          else this.#dictionariesPast = true;
-        }
+        if (entries) this.dictionaries.set(handle, entries);
 
         return;
       }
@@ -2431,8 +2434,9 @@ class DxfReader {
 
         if (handle === undefined || value === undefined) return;
 
-        if (!this.#variables.has(handle) && this.#variables.size < this.#limits.census)
-          this.#variables.set(handle, value);
+        if (this.#variables.has(handle))
+          add(this.unread.malformed, "DICTIONARYVAR of a handle another has");
+        else if (this.#variables.size < this.#limits.census) this.#variables.set(handle, value);
 
         return;
       }
@@ -2481,7 +2485,9 @@ class DxfReader {
 
         if (handle === undefined || owner === undefined || owner !== this.#editDictionary) return;
 
-        if (!this.#editRecords.has(handle) && this.#editRecords.size < this.#limits.census)
+        if (this.#editRecords.has(handle))
+          add(this.unread.malformed, "XRECORD of a handle another has");
+        else if (this.#editRecords.size < this.#limits.census)
           this.#editRecords.set(
             handle,
             recordAdditions(r.codes.map((code, i) => ({ code, value: r.values[i] }))),
@@ -2582,14 +2588,13 @@ class DxfReader {
         const handle = handleAt(r, 5);
         const outline = spatialOutline(inSubclass(r, "AcDbSpatialFilter"));
 
-        if (
-          handle !== undefined &&
-          outline &&
-          !this.#spatialFilters.has(canonicalHandle(handle)) &&
-          this.#spatialFilters.size < this.#limits.census
-        ) {
-          this.#spatialFilters.set(canonicalHandle(handle), outline);
-        }
+        if (handle === undefined || !outline) return;
+        const key = canonicalHandle(handle);
+
+        if (this.#spatialFilters.has(key))
+          add(this.unread.malformed, "SPATIAL_FILTER of a handle another has");
+        else if (this.#spatialFilters.size < this.#limits.census)
+          this.#spatialFilters.set(key, outline);
 
         return;
       }

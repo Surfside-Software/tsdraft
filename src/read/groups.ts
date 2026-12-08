@@ -92,6 +92,12 @@ export function encodingOf(version: string | undefined, codepage: string | undef
 /** How many bytes may wait for the header to name the encoding. */
 const HEADER_WAIT = 16 * 1024 * 1024;
 
+/**
+ * The overlap kept between streamed chunks while the header is found: enough for a group value of
+ * the most a DXF line holds, and the lines around it.
+ */
+const HEADER_OVERLAP = 4096;
+
 const BINARY = "AutoCAD Binary DXF";
 
 /** The longest line read. A DXF's lines are short: a string value holds at most 2,049. */
@@ -113,8 +119,10 @@ export class GroupReader {
   readonly #hash = new Sha256();
   #bytes = 0;
   #waiting: Uint8Array[] | undefined = [];
-  #scanned = "";
-  #searched = 0;
+  #starts = "";
+  #overlap = "";
+  #pending = "";
+  #headerEnded = false;
   #decoder: Decoder | undefined;
   #carry = "";
   #code: string | undefined;
@@ -138,15 +146,26 @@ export class GroupReader {
 
     if (this.#waiting) {
       this.#waiting.push(chunk);
-      this.#scanned += latin1(chunk);
+      const text = latin1(chunk);
 
-      if (this.#scanned.startsWith(BINARY)) {
+      if (this.#starts.length < BINARY.length)
+        this.#starts = (this.#starts + text).slice(0, BINARY.length);
+
+      if (this.#starts.startsWith(BINARY)) {
         throw new ReadError(
           "This is a binary DXF, which tsdraft does not read. Save it as an ASCII DXF",
         );
       }
 
-      if (!this.#headerSaid() && this.#scanned.length < HEADER_WAIT) return;
+      this.#pending += text;
+
+      if (
+        this.#pending.length >= Math.min(HEADER_OVERLAP, this.#overlap.length) ||
+        this.#bytes >= HEADER_WAIT
+      )
+        this.#findHeader();
+
+      if (!this.#headerSaid() && this.#bytes < HEADER_WAIT) return;
       this.#start();
     } else if (!this.#ended) this.#text(this.#decoder!.decode(chunk, { stream: true }));
   }
@@ -154,13 +173,13 @@ export class GroupReader {
   /** Ends the input. Returns the SHA-256 and the length of what was read. */
   end(): ReadEnd {
     if (this.#waiting) {
-      if (this.#scanned.startsWith(BINARY)) {
+      if (this.#starts.startsWith(BINARY)) {
         throw new ReadError(
           "This is a binary DXF, which tsdraft does not read. Save it as an ASCII DXF",
         );
       }
 
-      this.#headerSaid();
+      this.#findHeader();
       this.#start();
     }
 
@@ -177,18 +196,23 @@ export class GroupReader {
     return { sha256: this.#hash.digest(), bytes: this.#bytes };
   }
 
-  /** True once the header has given its version and code page, or has ended without them. */
-  #headerSaid(): boolean {
-    // Each search starts a little before the text it has not seen, so the whole is read once.
-    const text = this.#scanned.slice(Math.max(0, this.#searched - 64));
-    this.#searched = this.#scanned.length;
+  /** Search the text arrived since the last search, with the overlap before it. */
+  #findHeader(): void {
+    // Search the new text with enough of the text before it for a match across their boundary: a
+    // group value of the most a DXF line holds, and the lines around it. Only the overlap is
+    // searched again, however small the chunks were.
+    const text = this.#overlap + this.#pending;
+
     this.version ??= /\$ACADVER\r?\n *1\r?\n([^\r\n]*)\r?\n/.exec(text)?.[1]?.trim();
     this.codepage ??= /\$DWGCODEPAGE\r?\n *3\r?\n([^\r\n]*)\r?\n/.exec(text)?.[1]?.trim();
+    this.#headerEnded ||= /\n *0\r?\nENDSEC\r?\n/.test(text);
+    this.#overlap = text.slice(-HEADER_OVERLAP);
+    this.#pending = "";
+  }
 
-    return (
-      (this.version !== undefined && this.codepage !== undefined) ||
-      /\n *0\r?\nENDSEC\r?\n/.test(text)
-    );
+  /** True once the header has given its version and code page, or has ended without them. */
+  #headerSaid(): boolean {
+    return (this.version !== undefined && this.codepage !== undefined) || this.#headerEnded;
   }
 
   #start(): void {
@@ -196,7 +220,8 @@ export class GroupReader {
     this.#decoder = decoderOf(this.encoding);
     const waiting = this.#waiting!;
     this.#waiting = undefined;
-    this.#scanned = "";
+    this.#overlap = "";
+    this.#pending = "";
 
     for (const chunk of waiting) this.#text(this.#decoder.decode(chunk, { stream: true }));
   }

@@ -37,7 +37,8 @@ does not read again what it made:
   goes through two passes: `\U+XXXX` in the first, and `\U+XXXX` and `\M+NXXXX` in the second.
   So `\U+005CU+00B0` is held as `°`, and `\U+005CU+005CU+00B0` as `\U+00B0`.
 - The value of an `MTEXT`, a dimension's text, and a multileader's note and its block's labels go
-  through one pass of both.
+  through one pass of both. An `MTEXT` of more than 1,048,576 characters is counted under
+  `malformed` instead.
 - A name, such as a layer's, and an xref's path go through one pass of `\U+XXXX`.
 
 tsdraft's own DXF escapes what the leading CAD app would decode, so a read of it gives every text as
@@ -52,8 +53,9 @@ A `DrawingRead` is not a `Drawing`, and nothing writes it back to a file. It hol
 states and keeps each object's handle, and it keeps going past what it does not understand. A
 handle that points to another object finds it whatever case its letters are in and however many
 leading zeros it has, so `A`, `0a` and `00A` all name one object. Where two records' handles are
-one in this way, the reader goes by the first of them, and counts a later block record, style,
-dictionary, image or PDF definition, field, leader style or table style under `malformed`.
+one in this way, the reader goes by the first of them, and counts a later layer, block record,
+style, dictionary, dictionary variable, image or PDF definition, field, leader style, table
+style, edit record or spatial filter under `malformed`.
 
 - `sha256` and `bytes` of the file, its `version`, and `header`: `$INSUNITS`, `$MEASUREMENT`,
   `$LTSCALE`, `$PSLTSCALE`, `$MSLTSCALE`, `$DIMSCALE`, `$PDMODE`, `$PDSIZE` and the current
@@ -406,7 +408,9 @@ this order: a table's style, then a multileader's style, note style, block, shaf
 labels, then the names an entity's overrides give. A file of more than `CENSUS_LIMIT` layers, linetypes, text styles, dimension
 styles, block records, blocks, xrefs, spaces or layouts is a `ReadError`. A read of a DXF of more
 than 500 MB that reaches `GEOMETRY_ITEMS` and every census list answers in about 110 MB of JSON,
-within the 128 MB the command takes.
+within the 128 MB the command takes. The reader tells a repeated dictionary from a new one for
+twice `CENSUS_LIMIT` dictionaries. Past that bound it reads no further dictionary, so a repeated
+one is never read again, and counts it under `objects` as `DICTIONARY past the limit`.
 
 Points and angles are in the world's coordinates: an entity drawn seen from below, as a
 mirrored block's arcs and inserts are, is turned into them. An entity in another plane is counted

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { MTEXT_CHARACTERS } from "../src/read/entities.ts";
 import { READ_LIMITS, readDXFWithin } from "../src/read/dxf.ts";
+import { GroupReader } from "../src/read/groups.ts";
 import { fuzz, seedFiles } from "./read-fuzz.ts";
-import { within } from "./time-limit.ts";
+import { timeLimit, within } from "./time-limit.ts";
 
 test("readDXF gives a sound read or a ReadError for each bent file, within its time", async () => {
   const files = seedFiles();
@@ -102,4 +104,221 @@ test("an image whose clip the world's coordinates cannot hold is malformed", asy
   assert.deepEqual(JSON.parse(JSON.stringify(read.unread.malformed)), {
     "IMAGE whose clip is past the doubles": 1,
   });
+});
+
+test("a streamed header search finds its fields in linear time", () => {
+  const encoder = new TextEncoder();
+
+  const header =
+    "  9\r\n$ACADVER\r\n  1\r\nAC1015\r\n" + "  9\r\n$DWGCODEPAGE\r\n  3\r\nANSI_1252\r\n";
+
+  const text = encoder.encode(`${header}999\r\nx\r\n  0\r\nEOF\r\n`);
+
+  for (const size of [1, 2, 3, 7]) {
+    let groups = 0;
+    const reader = new GroupReader(() => groups++);
+
+    for (let at = 0; at < text.length; at += size) reader.push(text.subarray(at, at + size));
+    reader.end();
+
+    assert.ok(groups > 0);
+    assert.equal(reader.version, "AC1015");
+    assert.equal(reader.codepage, "ANSI_1252");
+  }
+
+  const piece = encoder.encode(`999\n${"x".repeat(2)}\n`);
+  assert.equal(piece.length, 7);
+  let groups = 0;
+  const waiting = new GroupReader(() => groups++);
+
+  const started = performance.now();
+
+  for (let i = 0; i < (2 * 1024 * 1024) / piece.length; i++) waiting.push(piece);
+
+  assert.equal(waiting.version, undefined);
+  assert.equal(groups, 0);
+  assert.ok(performance.now() - started < timeLimit(1_500));
+});
+
+test("a header's end settles the encoding before later chunks", () => {
+  const before = "0\r\nSECTION\r\n2\r\nHEADER\r\n9\r\n$ACADVER\r\n1\r\nAC1015\r\n";
+  const end = "0\r\nENDSEC\r\n";
+  const length = 4090 - before.length - end.length;
+  const padding = `999\r\n${"x".repeat(length - 7)}\r\n`;
+  const first = new TextEncoder().encode(before + padding + end);
+  assert.equal(first.length, 4090);
+  let groups = 0;
+  const reader = new GroupReader(() => groups++);
+
+  reader.push(first);
+
+  reader.push(new TextEncoder().encode("9\r\n$DWGCODEPAGE\r\n3\r\nANSI_1251\r\n0\r\nEOF\r\n"));
+  reader.end();
+
+  assert.ok(groups > 0);
+  assert.equal(reader.encoding, "windows-1252");
+});
+
+test("readDXF waits for a file with no header in linear time", async () => {
+  const piece = new TextEncoder().encode(`999\n${"x".repeat(4091)}\n`);
+  assert.equal(piece.length, 4096);
+
+  async function* bytes(): AsyncGenerator<Uint8Array> {
+    for (let i = 0; i < 4096; i++) yield piece;
+  }
+
+  const started = performance.now();
+  const read = await readDXFWithin(bytes(), {}, READ_LIMITS);
+  assert.equal(read.bytes, 16 * 1024 * 1024);
+  assert.ok(performance.now() - started < timeLimit(2_000));
+});
+
+test("numbers past the doubles made from finite input are malformed", async () => {
+  const lines = ["  0", "SECTION", "  2", "ENTITIES"];
+  lines.push(
+    "  0",
+    "WIPEOUT",
+    "  8",
+    "0",
+    "100",
+    "AcDbWipeout",
+    " 10",
+    "0",
+    " 20",
+    "0",
+    " 11",
+    "1e308",
+    " 21",
+    "0",
+    " 12",
+    "0",
+    " 22",
+    "1e308",
+    " 71",
+    "2",
+    " 14",
+    "2",
+    " 24",
+    "0",
+  );
+  lines.push(
+    "  0",
+    "HATCH",
+    "  8",
+    "0",
+    "100",
+    "AcDbHatch",
+    " 10",
+    "0",
+    " 20",
+    "0",
+    " 30",
+    "0",
+    "210",
+    "0",
+    "220",
+    "0",
+    "230",
+    "1",
+    " 91",
+    "1",
+    " 92",
+    "0",
+    " 93",
+    "1",
+    " 72",
+    "2",
+    " 10",
+    "1e308",
+    " 20",
+    "0",
+    " 40",
+    "1e308",
+    " 50",
+    "0",
+    " 51",
+    "90",
+    " 73",
+    "1",
+  );
+  lines.push(
+    "  0",
+    "DIMENSION",
+    "  8",
+    "0",
+    " 70",
+    "3",
+    " 10",
+    "1e308",
+    " 20",
+    "1e308",
+    " 15",
+    "1e308",
+    " 25",
+    "1e308",
+  );
+  lines.push(
+    "  0",
+    "MULTILEADER",
+    "  8",
+    "0",
+    "300",
+    "CONTEXT_DATA{",
+    "290",
+    "0",
+    "296",
+    "1",
+    " 46",
+    "1e308",
+    "301",
+    "}",
+  );
+  lines.push("  0", "ENDSEC", "  0", "EOF", "");
+  const read = await readDXFWithin(lines.join("\n"), { geometry: true }, READ_LIMITS);
+  assert.deepEqual(JSON.parse(JSON.stringify(read.unread.malformed)), {
+    "WIPEOUT with a number past the doubles": 1,
+    "HATCH with a number past the doubles": 1,
+    "DIMENSION with a number past the doubles": 1,
+    "MULTILEADER with a number past the doubles": 1,
+  });
+  assert.equal(read.model.entities!.length, 0);
+});
+
+test("an MTEXT past the reader's text cap is malformed", async () => {
+  const half = "x".repeat(MTEXT_CHARACTERS / 2);
+
+  const lines = [
+    "  0",
+    "SECTION",
+    "  2",
+    "ENTITIES",
+    "  0",
+    "MTEXT",
+    "  8",
+    "0",
+    " 10",
+    "0",
+    " 20",
+    "0",
+    " 40",
+    "1",
+    "  3",
+    half,
+    "  3",
+    half,
+    "  1",
+    "x",
+    "  0",
+    "ENDSEC",
+    "  0",
+    "EOF",
+    "",
+  ];
+
+  const read = await readDXFWithin(lines.join("\n"), { geometry: true }, READ_LIMITS);
+  assert.deepEqual(JSON.parse(JSON.stringify(read.unread.malformed)), {
+    [`MTEXT of more than ${MTEXT_CHARACTERS} characters`]: 1,
+  });
+  assert.equal(read.model.census.counts.texts, 1);
+  assert.equal(read.model.entities!.length, 0);
 });

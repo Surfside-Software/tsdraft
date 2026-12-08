@@ -8,7 +8,7 @@ import { decipherSat, satEdges } from "./modeler.ts";
 import { oleDataOf, type OleData } from "./ole.ts";
 import { ellipsePoint, splinePoint, SPLINE_DEGREE_MOST } from "../curves.ts";
 import { readAlpha } from "../transparency.ts";
-import { isString } from "../guards.ts";
+import { isNumber, isObjectOrArray, isString } from "../guards.ts";
 import { wholeImageClip } from "../images.ts";
 import { UNDERLAY_CONTRAST_DEFAULT, UNDERLAY_FADE_DEFAULT } from "../underlays.ts";
 import type {
@@ -104,6 +104,9 @@ export function handleAt(r: Rec, code: number): string | undefined {
 
 /** The most tags of one insert, and labels of one multileader's block, that are kept. */
 export const MAX_TAGS = 1000;
+
+/** The most characters an MTEXT's value holds. */
+export const MTEXT_CHARACTERS = 1 << 20;
 
 /**
  * A color of a book as DXF group 430 holds it, the book's name and the color's with a `$` between
@@ -296,6 +299,48 @@ export function readingOf(
   face: Facing,
   later: Later,
   r12 = false,
+): Reading | undefined {
+  const reading = readingOfKind(r, base, face, later, r12);
+
+  // An operation on finite numbers can make one past the doubles: radians as degrees, a point
+  // from a centre and a radius, or two ends averaged.
+  if (reading && "entity" in reading && pastDoubles(reading.entity))
+    return { malformed: `${r.type} with a number past the doubles` };
+
+  return reading;
+}
+
+/** A value an entity read can hold. */
+type HeldValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | readonly HeldValue[]
+  | { readonly [key: string]: HeldValue };
+
+/** True when an entity holds a number that is not finite. */
+function pastDoubles(entity: ReadEntity): boolean {
+  return Object.values(entity).some((value) => pastValue(value));
+}
+
+function pastValue(value: HeldValue): boolean {
+  if (isNumber(value)) return !Number.isFinite(value);
+
+  if (Array.isArray(value)) return value.some((item) => pastValue(item));
+
+  if (isObjectOrArray(value)) return Object.values(value).some((item) => pastValue(item));
+
+  return false;
+}
+
+function readingOfKind(
+  r: Rec,
+  base: ReadEntityBase,
+  face: Facing,
+  later: Later,
+  r12: boolean,
 ): Reading | undefined {
   // A frame is placed by its data alone, so groups 10 and 11 are neither read nor judged, and one
   // left unread is listed to erase whatever else it holds.
@@ -1355,16 +1400,38 @@ export function sidesOf(
   return parts;
 }
 
+/** An MTEXT's value, its groups 3 and 1 joined, or undefined past `MTEXT_CHARACTERS`. */
+export function mtextValue(record: Rec): string | undefined {
+  const pieces: string[] = [];
+  let length = 0;
+
+  const end = record.codes.indexOf(101);
+  const count = end < 0 ? record.codes.length : end;
+
+  for (let i = 0; i < count; i++) {
+    const code = record.codes[i]!;
+
+    if (code !== 1 && code !== 3) continue;
+    const piece = record.values[i]!;
+
+    length += piece.length;
+
+    if (length > MTEXT_CHARACTERS) return undefined;
+    pieces.push(piece);
+  }
+
+  return pieces.join("");
+}
+
 function mtext(record: Rec, base: ReadEntityBase): Reading {
   const face = facing(record);
 
   if (face !== 1) return { other: face === -1 ? "MTEXT seen from below" : "MTEXT in 3D" };
   const r = ownGroups(record);
-  let value = "";
+  const value = mtextValue(record);
 
-  for (let i = 0; i < r.codes.length; i++) {
-    if (r.codes[i] === 3 || r.codes[i] === 1) value += r.values[i];
-  }
+  if (value === undefined)
+    return { malformed: `MTEXT of more than ${MTEXT_CHARACTERS} characters` };
 
   const dx = num(r, 11);
   const dy = num(r, 21);
