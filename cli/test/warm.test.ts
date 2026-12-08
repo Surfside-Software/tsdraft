@@ -6,6 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
+  type FSWatcher,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -518,6 +519,82 @@ return draw(...given);`,
           [true, true],
         ],
       );
+    }),
+);
+
+test(
+  "a warm-up with no library that misses its deadline leaves its spare cold until the next build",
+  { timeout: 120_000 },
+  (t) =>
+    inScratch(async (dir) => {
+      const own = await ownCommand(dir);
+      // Each warm-up, with a library or none, adds a line to `begun`, then does not end until the
+      // file `open` exists.
+      const [begun, open] = [join(dir, "begun"), join(dir, "open")];
+      const steps = join(dir, "cli/src/warmup.ts");
+      const head = "export const formatSteps: readonly (() => void)[] = [";
+
+      writeFileSync(
+        steps,
+        readFileSync(steps, "utf8").replace(
+          head,
+          `${head}\n  () => {\n    const fs = process.getBuiltinModule("node:fs");\n` +
+            `    fs.appendFileSync(${JSON.stringify(begun)}, "\\n");\n` +
+            `    while (!fs.existsSync(${JSON.stringify(open)}));\n  },`,
+        ),
+      );
+
+      const watchers = new Set<FSWatcher>();
+
+      const unwatch = () => {
+        for (const watcher of watchers) watcher.close();
+        watchers.clear();
+      };
+
+      /** Settles once `n` warm-ups have begun. `unwatch` stops every wait still open. */
+      const started = (n: number) =>
+        new Promise<void>((resolve) => {
+          const check = () => {
+            if (existsSync(begun) && readFileSync(begun, "utf8").length >= n) {
+              watcher.close();
+              watchers.delete(watcher);
+              resolve();
+            }
+          };
+
+          const watcher = watch(dir, check);
+          watchers.add(watcher);
+          check();
+        });
+
+      const none = join(dir, "none.ts");
+      writeFileSync(none, "export default null;\n");
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const builder = new own.Builder(WAITING);
+
+      try {
+        // A build that fails leaves the builder with no library to load ahead.
+        await builder.build(none, root);
+        await started(1);
+        t.mock.timers.tick(WAITING.warmDeadline);
+
+        const next = await Promise.race([
+          builder.warmed().then(() => "rests"),
+          started(2).then(() => "warms again"),
+        ]);
+
+        unwatch();
+        assert.equal(next, "rests");
+        writeFileSync(open, "");
+        const outcome = await builder.build(own.file, root);
+        assert.equal(outcome!.ok, true);
+        await builder.warmed();
+        assert.equal(readFileSync(begun, "utf8").length, 2);
+      } finally {
+        unwatch();
+        writeFileSync(open, "");
+        builder.close();
+      }
     }),
 );
 

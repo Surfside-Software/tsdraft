@@ -168,6 +168,12 @@ export class Builder {
     string,
     { readonly files: readonly FileVersion[]; retries: number; trying: boolean }
   >();
+  /**
+   * Set when a warm-up with no library missed its deadline. No spare warms up again until the
+   * next build: another warm-up would add to the load that made that one late. One late during a
+   * build sets it after the build has cleared it, so the build after starts cold.
+   */
+  #lateUntilBuild = false;
 
   constructor(options: {
     timeout: number;
@@ -210,6 +216,7 @@ export class Builder {
    */
   async build(file: string, root: string, width?: number): Promise<Outcome | undefined> {
     const started = now();
+    this.#lateUntilBuild = false;
     // A spare that died while it waited is replaced; so is any child the request cannot reach.
     // A build that a warmed spare must not run goes to the spare that holds nothing.
     // The first spare is asked only when what it holds is on disk as it loaded it. It checks
@@ -313,7 +320,7 @@ export class Builder {
     this.#refill();
     const first = this.#spares[0];
 
-    if (first && first.holds === undefined) this.#warmUp(first, library);
+    if (first && first.holds === undefined && !this.#lateUntilBuild) this.#warmUp(first, library);
   }
 
   /** Ends a spare that must not build. */
@@ -336,6 +343,8 @@ export class Builder {
           // A first time late is tried again. A second, or a library that cannot be kept, waits.
           const retries = late && !this.#unkept.has(library) ? 1 : 0;
           this.#unkept.set(library, { files, retries, trying: false });
+        } else {
+          this.#lateUntilBuild = true;
         }
 
         this.#drop(spare);

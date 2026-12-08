@@ -1040,13 +1040,36 @@ function programPids(pid: number): number[] {
     });
 }
 
-test("a program that never yields ends with the server", async (t) => {
+// Its own limit bounds the wait for the program to end.
+test("a program that never yields ends with the server", { timeout: 60_000 }, async (t) => {
   if (!existsSync("/proc/self/stat")) return t.skip("no /proc to look for the process in");
 
   await inScratch(async (dir) => {
     const child = spawn(process.execPath, [cli, "mcp"], {
       cwd: dir,
       stdio: ["pipe", "ignore", "ignore"],
+    });
+
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    let pid = 0;
+    let gone = false;
+
+    // Nothing this test started outlives it, whatever fails. A process seen gone is not killed,
+    // since its id may have been given to another.
+    t.after(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // It has ended.
+      }
+
+      if (pid > 0 && !gone) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // It has ended.
+        }
+      }
     });
 
     const write = (message: JsonObject) =>
@@ -1068,13 +1091,27 @@ test("a program that never yields ends with the server", async (t) => {
 
     const file = join(dir, "pid");
 
-    for (let i = 0; i < 100 && !existsSync(file); i++) await settle(100);
-    const pid = readFileSync(file, "utf8");
-    child.kill("SIGTERM");
-    await new Promise((resolve) => child.once("exit", resolve));
+    // Each wait ends with the test, so a timeout leaves no loop running.
+    const running = () => !t.signal.aborted && child.exitCode === null && child.signalCode === null;
 
-    for (let i = 0; i < 30 && existsSync(`/proc/${pid}`); i++) await settle(100);
-    assert.equal(existsSync(`/proc/${pid}`), false);
+    while (!existsSync(file) && running()) await settle(100);
+    assert.ok(existsSync(file), "the program never wrote its process id");
+    pid = Number(readFileSync(file, "utf8"));
+    child.kill("SIGTERM");
+    await exited;
+
+    // The server ends it before it exits, and a busy machine may take a while to finish the
+    // ending. A process that has ended but not been reaped stays in /proc as a zombie, `Z`.
+    while (!gone && !t.signal.aborted) {
+      try {
+        const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+        gone = stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z");
+      } catch {
+        gone = true;
+      }
+
+      if (!gone) await settle(100);
+    }
   });
 });
 
