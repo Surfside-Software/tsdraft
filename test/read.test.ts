@@ -22,6 +22,7 @@ import {
 import { costOf } from "../src/read/entities.ts";
 import { inlineHeights, READ_LIMITS, readDXFDocument, readDXFWithin } from "../src/read/dxf.ts";
 import { isNumber } from "../src/guards.ts";
+import { TextOnce, textOnce } from "../src/read/groups.ts";
 import { Sha256 } from "../src/sha256.ts";
 import { readProblems } from "./read-agreement.ts";
 import { seedFiles } from "./read-fuzz.ts";
@@ -1776,6 +1777,136 @@ test("readDXF counts a table past the core's limits or a read's, and never lists
       block: "*T1",
     },
   ]);
+});
+
+test("a text's pieces worked out as they arrive give textOnce of the whole, and never take back a character", () => {
+  const alphabet = [
+    "^",
+    " ",
+    "J",
+    "@",
+    "\\",
+    "U",
+    "u",
+    "M",
+    "m",
+    "+",
+    "0",
+    "4",
+    "1",
+    "8",
+    "F",
+    "D",
+    "k",
+    "p",
+    "x",
+    "\u00e9",
+  ];
+
+  let seed = 7;
+
+  const next = (most: number): number => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+
+    return seed % most;
+  };
+
+  for (let round = 0; round < 3000; round++) {
+    const pieces = Array.from({ length: 1 + next(5) }, () =>
+      Array.from({ length: next(9) }, () => alphabet[next(alphabet.length)]!).join(""),
+    );
+
+    const text = new TextOnce();
+    let made = 0;
+
+    for (const piece of pieces) {
+      text.push(piece);
+      assert.ok(text.made >= made && text.made <= text.end().length, JSON.stringify(pieces));
+      made = text.made;
+    }
+
+    assert.equal(text.end(), textOnce(pieces.join("")), JSON.stringify(pieces));
+    assert.equal(text.empty, pieces.join("") === "");
+  }
+});
+
+test("readDXF counts a table's text as it reads it, its escapes worked out wherever its groups split them", async () => {
+  // One item, one row, one column and one cell, and one for each 32 characters of the text.
+  const table = (...pieces: string[]): (readonly [number, string | number])[] => [
+    [0, "ACAD_TABLE"],
+    [8, "0"],
+    [100, "AcDbBlockReference"],
+    [2, "*T1"],
+    [100, "AcDbTable"],
+    [91, 1],
+    [92, 1],
+    [141, 0.3],
+    [142, 1],
+    [171, 1],
+    [301, "CELL_VALUE"],
+    ...pieces.map((piece, i): [number, string] => [i < pieces.length - 1 ? 2 : 1, piece]),
+    [304, "ACVALUE_END"],
+  ];
+
+  const cases = [
+    [["^ ".repeat(8) + "^", " " + "^ ".repeat(7)], "^".repeat(16)],
+    [["^".repeat(15), "J".repeat(16)], "\x1e".repeat(7) + "\n" + "J".repeat(15)],
+    [["\\U+00", "41" + "\\U+0042".repeat(15)], "A" + "B".repeat(15)],
+    [["\\M+1", "8140", "\\U+0041".repeat(15)], "\u3000" + "A".repeat(15)],
+    [["\\U+0041".repeat(31) + "\\U", "+0041"], "A".repeat(32)],
+    [["A".repeat(30), "\\U+00"], "A".repeat(30) + "\\U+00"],
+    [["A".repeat(31), "^"], "A".repeat(31) + "^"],
+  ] as const;
+
+  for (const [pieces, text] of cases) {
+    const least = 4 + Math.floor(text.length / 32);
+
+    for (const budget of [least - 1, least]) {
+      const read = await readDXFWithin(
+        dxf([...section("ENTITIES", table(...pieces)), [0, "EOF"]]),
+        { geometry: true },
+        { ...READ_LIMITS, geometryItems: budget },
+      );
+
+      const kept = read.model.entities?.[0];
+      const what = `${JSON.stringify(pieces)} at ${budget}`;
+      assert.equal(kept !== undefined, budget === least, what);
+
+      if (kept !== undefined)
+        assert.equal(kept.kind === "table" && kept.cells[0]?.text, text, what);
+      else assert.deepEqual(plain(JSON.stringify(read.model.other)), { "past the limit": 1 }, what);
+    }
+  }
+});
+
+test("readDXF counts a table's merged cells against the room left, so a read of its exact cost leaves it out", async () => {
+  // One row and two columns, the second cell merged into the first: it costs 5 and counts 6.
+  const d = createDrawing({ units: "in" });
+  d.tableStyle({ name: "S", textHeight: 1 });
+  d.table({
+    style: "S",
+    at: [0, 0],
+    columns: [4, 4],
+    rows: [[{ text: "A", columnSpan: 2 }, null]],
+  });
+  const text = toDXF(d.build());
+  const whole = await readDXF(text, { geometry: true });
+  const [table] = whole.model.entities ?? [];
+  assert.equal(table?.kind, "table");
+  assert.equal(costOf(table!), 5);
+
+  for (const [budget, kept] of [
+    [5, false],
+    [6, true],
+  ] as const) {
+    const read = await readDXFWithin(
+      text,
+      { geometry: true },
+      { ...READ_LIMITS, geometryItems: budget },
+    );
+
+    assert.equal(read.model.entities?.length === 1, kept, `a budget of ${budget}`);
+  }
 });
 
 test("readDXF gives back a text that holds the leading CAD app's escapes as toDXF wrote it", async () => {

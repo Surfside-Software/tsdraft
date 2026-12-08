@@ -20,14 +20,19 @@ type Type =
   | "alpha"
   | "entity"
   | { readonly fields: Fields }
-  /** A list, of at most `most` items where it gives one, refused from its length alone. */
-  | { readonly list: Type; readonly most?: number }
+  /**
+   * A list, of at most `most` items where it gives one, refused from its length alone, and of one
+   * item for each of the list in the field `asLongAs` beside it where it names one.
+   */
+  | { readonly list: Type; readonly most?: number; readonly asLongAs?: string }
   /** The string `literal`, or a value of the type `or`. */
   | { readonly literal: string; readonly or: Type }
   | { readonly map: Type }
   | { readonly oneOf: readonly (string | boolean)[] }
   /** The fields of one of these, named in a message as `named`. */
-  | { readonly either: readonly Fields[]; readonly named: string };
+  | { readonly either: readonly Fields[]; readonly named: string }
+  /** Null, or a value of the type `orNull`. */
+  | { readonly orNull: Type };
 
 /** Each field and its type. A field whose name ends in `?` may be left out. */
 interface Fields {
@@ -109,6 +114,53 @@ const BASE = {
     fields: { format: "string", name: "string", id: "string", handle: "string", hash: "string" },
   },
 } as const;
+
+/** A color as an entity holds one. */
+const COLOR: Type = { fields: { "color?": "number", "trueColor?": "number" } };
+
+/** What a dimension style sets, each field of it a dimension or a leader may override. */
+const DIMENSION_STYLE: Fields = {
+  "scale?": "number",
+  "textHeight?": "number",
+  "arrowSize?": "number",
+  "textStyle?": "string",
+  "lengthUnits?": "number",
+  "precision?": "number",
+  "lengthFactor?": "number",
+  "suffix?": "string",
+  "textVertical?": "number",
+  "textInside?": "number",
+  "textMove?": "number",
+  "fraction?": "number",
+  "fractionScale?": "number",
+  "dimensionLineweight?": "number",
+  "extensionLineweight?": "number",
+  "arrowheadBlock?": "string",
+  "textFill?": "number",
+  "textFillColor?": "number",
+  "extensionOffset?": "number",
+  "extensionBeyond?": "number",
+  "textGap?": "number",
+  "lineExtension?": "number",
+  "zeros?": "number",
+  "textLevelInside?": "number",
+  "textLevelOutside?": "number",
+  "lineInside?": "number",
+  "rounding?": "number",
+  "alternateUnits?": "number",
+  "tolerances?": "number",
+  "limits?": "number",
+  "tickSize?": "number",
+  "separateArrows?": "number",
+  "lineColor?": "number",
+  "firstArrowheadBlock?": "string",
+  "secondArrowheadBlock?": "string",
+  "lineLinetype?": "string",
+};
+
+const OVERRIDES: Type = { fields: DIMENSION_STYLE };
+
+const SHAFT: Type = { oneOf: ["straight", "curved", "none"] };
 
 const PLACEMENT: Fields = {
   at: "point",
@@ -312,6 +364,7 @@ const ENTITY: EntityFields = {
     style: "string",
     "block?": "string",
     "blockHandle?": "string",
+    "overrides?": OVERRIDES,
   },
   "radial-dimension": {
     ...BASE,
@@ -329,6 +382,7 @@ const ENTITY: EntityFields = {
     style: "string",
     "block?": "string",
     "blockHandle?": "string",
+    "overrides?": OVERRIDES,
   },
   "arc-length-dimension": {
     ...BASE,
@@ -347,6 +401,7 @@ const ENTITY: EntityFields = {
     style: "string",
     "block?": "string",
     "blockHandle?": "string",
+    "overrides?": OVERRIDES,
   },
   "ordinate-dimension": {
     ...BASE,
@@ -363,6 +418,7 @@ const ENTITY: EntityFields = {
     style: "string",
     "block?": "string",
     "blockHandle?": "string",
+    "overrides?": OVERRIDES,
   },
   "angular-dimension": {
     ...BASE,
@@ -382,6 +438,7 @@ const ENTITY: EntityFields = {
     style: "string",
     "block?": "string",
     "blockHandle?": "string",
+    "overrides?": OVERRIDES,
   },
   multileader: {
     ...BASE,
@@ -398,14 +455,23 @@ const ENTITY: EntityFields = {
           direction: "point",
           landing: "number",
           shafts: { list: { list: "point" } },
+          shaftColors: { list: { orNull: COLOR }, asLongAs: "shafts" },
+          "hasDirection?": { oneOf: [true] },
+          "vertical?": { oneOf: [true] },
+          "directionZ?": "number",
         },
       },
     },
-    shaft: { oneOf: ["straight", "curved", "none"] },
+    shaft: SHAFT,
     text: "string",
     textAt: "point",
     textAttachment: "number",
     width: "number",
+    textDirection: "point",
+    lineSpacing: "number",
+    lineSpacingStyle: { oneOf: ["at-least", "exactly"] },
+    "textColor?": COLOR,
+    overallScale: "number",
     "boxHeight?": "number",
     textHeight: "number",
     textStyle: "string",
@@ -421,6 +487,19 @@ const ENTITY: EntityFields = {
         scale: "number",
         rotation: "number",
         "attributes?": { map: "string" },
+        "color?": "number",
+        "trueColor?": "number",
+      },
+    },
+    "stated?": {
+      fields: {
+        "shaft?": SHAFT,
+        "dogleg?": "boolean",
+        "shaftColor?": COLOR,
+        "shaftLinetype?": "string",
+        "shaftLineweight?": "number",
+        "textColor?": COLOR,
+        "blockColor?": COLOR,
       },
     },
   },
@@ -433,6 +512,11 @@ const ENTITY: EntityFields = {
     arrowhead: "boolean",
     "note?": "string",
     "annotation?": "string",
+    "annotationType?": "number",
+    "hook?": "boolean",
+    "hookWithHorizontal?": "boolean",
+    "horizontal?": "point",
+    "overrides?": OVERRIDES,
   },
   solid: {
     ...BASE,
@@ -652,32 +736,7 @@ const DRAWING_READ: Fields = {
         "handle?": "string",
         name: "string",
         annotative: "boolean",
-        "scale?": "number",
-        "textHeight?": "number",
-        "arrowSize?": "number",
-        "textStyle?": "string",
-        "lengthUnits?": "number",
-        "precision?": "number",
-        "lengthFactor?": "number",
-        "suffix?": "string",
-        "textVertical?": "number",
-        "textInside?": "number",
-        "textMove?": "number",
-        "fraction?": "number",
-        "fractionScale?": "number",
-        "dimensionLineweight?": "number",
-        "extensionLineweight?": "number",
-        "arrowheadBlock?": "string",
-        "textFill?": "number",
-        "textFillColor?": "number",
-        "extensionOffset?": "number",
-        "extensionBeyond?": "number",
-        "textGap?": "number",
-        "lineExtension?": "number",
-        "zeros?": "number",
-        "textLevelInside?": "number",
-        "textLevelOutside?": "number",
-        "lineInside?": "number",
+        ...DIMENSION_STYLE,
       },
     },
   },
@@ -696,6 +755,8 @@ const DRAWING_READ: Fields = {
         attachment: "number",
         frame: "boolean",
         direction: "number",
+        "shaft?": SHAFT,
+        "dogleg?": "boolean",
       },
     },
   },
@@ -1034,6 +1095,8 @@ export function checkDrawingRead(value: unknown): string[] {
       }
 
       say(at, `must be ${type.named}`);
+    } else if ("orNull" in type) {
+      if (v !== null) check(v, type.orNull, at);
     } else checkFields(v, type.fields, at);
   };
 
@@ -1058,6 +1121,12 @@ export function checkDrawingRead(value: unknown): string[] {
       }
 
       check(v[field], type, path);
+
+      if (isString(type) || !("list" in type) || type.asLongAs === undefined) continue;
+      const [list, other] = [v[field], v[type.asLongAs]];
+
+      if (Array.isArray(list) && Array.isArray(other) && list.length !== other.length)
+        say(path, `must hold one item for each of ${type.asLongAs}`);
     }
 
     for (const key of Object.keys(v)) {

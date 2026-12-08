@@ -1,10 +1,12 @@
 // A multileader's note changed in place: the note of a leader the builder wrote takes a new value,
 // height or width and sits where the builder puts a leader of the new note, and what a note change
-// cannot make is refused.
+// cannot make is refused. A turned multileader of no note keeps the note's direction a read gives it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  checkEditedCopy,
   createDrawing,
+  dxfEditor,
   editDXF,
   editedRead,
   EditError,
@@ -148,5 +150,49 @@ test("what a note change cannot make is refused, by lintEdit and the writer", as
     );
     assert.match(found[0]!.message, why);
     assert.throws(() => editDXF(new TextEncoder().encode(dxf), edit, read), EditError);
+  }
+});
+
+test("a multileader turned reads back as editedRead says, with a note, an empty one and none", async () => {
+  const d = createDrawing();
+  d.leaderStyle({ name: "C", textHeight: 0.18, arrowSize: 0.18, landing: 0.36, gap: 0.09 });
+  d.leader("PIPE NOTE", { style: "C", at: [2, 2], to: [0, 0] });
+  const written = toDXF(d.build());
+  // A note of no text, its lines up the sheet: one along X reads as no note does.
+
+  const empty = written
+    .replace(/(\r?\n *304\r?\n)PIPE NOTE/, "$1")
+    .replace(/(\r?\n *13\r?\n)1(\r?\n *23\r?\n)0\r?\n/, "$10$21\r\n");
+  // The content's 290, the first after CONTEXT_DATA{, says it holds a note.
+
+  const none = written.replace(/(CONTEXT_DATA\{[\s\S]*?\r?\n *290\r?\n)1/, "$10");
+  assert.ok(empty !== written && none !== written);
+
+  for (const [what, dxf] of [
+    ["a note", written],
+    ["an empty note", empty],
+    ["no note", none],
+  ] as const) {
+    const bytes = new TextEncoder().encode(dxf);
+    const read = await dxfEditor.read(bytes);
+    const [leader] = notes(read.model.entities);
+
+    const edit = editOf(dxf, [
+      { kind: "move", handles: [leader!.handle!], transform: { about: [0, 0], rotate: 90 } },
+    ]);
+
+    const copy = editDXF(bytes, edit, read);
+
+    const failed = (await checkEditedCopy(dxfEditor, bytes, read, edit, copy)).filter(
+      (c) => !c.passed,
+    );
+
+    assert.deepEqual(failed, [], what);
+    const [said] = notes(editedRead(read, edit).model.entities);
+    assert.deepEqual(
+      said!.textDirection,
+      { "a note": [0, 1], "an empty note": [-1, 0], "no note": [1, 0] }[what],
+      what,
+    );
   }
 });

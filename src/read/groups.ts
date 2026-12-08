@@ -369,6 +369,55 @@ export function textOnce(value: string): string {
   return escaped(plain) ? pass(plain, true) : plain;
 }
 
+/** What may yet start a `\U+XXXX` or a `\M+NXXXX` once more of a value arrives. */
+const ESCAPE_BEGUN = /^\\(?:[Uu](?:\+[0-9A-Fa-f]{0,3})?|[Mm](?:\+(?:[1-5][0-9A-Fa-f]{0,3})?)?)?$/;
+
+/**
+ * `textOnce` of a value that arrives in pieces, worked out as each piece arrives. It holds the
+ * text made so far and, of what has arrived, at most a caret that may escape the next character
+ * and 7 characters from a backslash that may yet start an escape.
+ */
+export class TextOnce {
+  #text = "";
+  #held = "";
+  #caret = false;
+  #empty = true;
+
+  push(piece: string): void {
+    if (piece === "") return;
+    this.#empty = false;
+    const value = this.#caret ? `^${piece}` : piece;
+    let at = value.indexOf("^");
+
+    while (at !== -1 && at < value.length - 1) at = value.indexOf("^", at + 2);
+    this.#caret = at === value.length - 1;
+    let plain = this.#held + carets(this.#caret ? value.slice(0, -1) : value);
+    const slash = plain.lastIndexOf("\\");
+
+    if (slash !== -1 && ESCAPE_BEGUN.test(plain.slice(slash))) {
+      this.#held = plain.slice(slash);
+      plain = plain.slice(0, slash);
+    } else this.#held = "";
+
+    this.#text += escaped(plain) ? pass(plain, true) : plain;
+  }
+
+  /** Whether no piece of it held a character. */
+  get empty(): boolean {
+    return this.#empty;
+  }
+
+  /** How many characters it has made, which more pieces never take away. */
+  get made(): number {
+    return this.#text.length;
+  }
+
+  /** The text of every piece so far, as `textOnce` gives it. */
+  end(): string {
+    return this.#text + this.#held + (this.#caret ? "^" : "");
+  }
+}
+
 /**
  * The value of a `TEXT`, an attribute or an attribute definition as the leading CAD app holds it
  * from a DXF: its carets worked out, then a pass of `\U+XXXX`, then a pass of `\U+XXXX` and

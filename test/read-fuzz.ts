@@ -284,7 +284,11 @@ function multileaderRecord(
   roots.forEach((lines, r) => {
     out.push([302, "LEADER{"], [290, 1], [291, 1], [10, 5 - r], [20, 5], [30, 0], [11, 1]);
     out.push([21, 0], [31, 0], [90, 0], [40, 0.36]);
-    lines.forEach((points, l) => out.push([304, "LEADER_LINE{"], ...points, [91, l], [305, "}"]));
+    // Each line's own color, of each kind of top byte and none.
+    lines.forEach((points, l) => {
+      const color = LINE_COLORS[l % LINE_COLORS.length]!;
+      out.push([304, "LEADER_LINE{"], ...points, [91, l], ...color, [305, "}"]);
+    });
     out.push([271, 0], [303, "}"]);
   });
   out.push([272, 9], [273, 9], [301, "}"], [340, "12"], [90, 6816768], [170, options.shaft ?? 1]);
@@ -411,6 +415,29 @@ function leaderFile(): Uint8Array {
       [340, "40"],
     ]),
     ...leaderRecord("51", 5000, []),
+    ...leaderRecord("53", 3, [
+      [73, 0],
+      [74, 1],
+      [75, 1],
+      [211, 0],
+      [221, 1],
+      [340, "40"],
+      [1001, "ACAD"],
+      [1000, "DSTYLE"],
+      [1002, "{"],
+      [1070, 45],
+      [1040, 0.5],
+      [1070, 342],
+      [1005, "0"],
+      [1070, 343],
+      [1005, "1F"],
+      [1070, 345],
+      [1005, "zz"],
+      [1070, 3],
+      [1000, "mm"],
+      [1070, 41],
+      [1002, "}"],
+    ]),
     ...leaderRecord("52", 2, [
       [73, 0],
       [340, "41"],
@@ -428,6 +455,15 @@ function leaderFile(): Uint8Array {
     groups.map(([code, value]) => `${String(code).padStart(3)}\r\n${value}\r\n`).join(""),
   );
 }
+
+/** The groups of a multileader line's own color: an index, a true color, ByBlock, none, another. */
+const LINE_COLORS: readonly Pair[][] = [
+  [[92, -1023410171]],
+  [[92, -1023442944]],
+  [[92, -1056964608]],
+  [],
+  [[92, -939524096]],
+];
 
 const NUMBERS = ["0", "1", "-1", "4294967295", "1e308", "-1e308", "1e999", "NaN", "", "1.#QNAN"];
 const HANDLES = ["0", "FFFFFFFFFFFFFFFF", "DEADBEEF", "1".repeat(17), "zz"];

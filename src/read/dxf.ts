@@ -24,6 +24,8 @@ import {
   readingOf,
   sidesOf,
   type LeaderNames,
+  type OverrideHandle,
+  type Overridden,
   type Later,
   type PendingStart,
 } from "./entities.ts";
@@ -65,6 +67,8 @@ import {
   handleKey,
   READ_FORMAT,
   type DrawingRead,
+  type ReadDimensionStyleOverrides,
+  type ReadMultileaderStated,
   type ReadAttribute,
   type ReadAttributeDefinition,
   type ReadBlock,
@@ -329,8 +333,14 @@ function feeder(
   };
 }
 
-/** Groups no reading needs and that can be long: binary data, and long xdata strings. */
-const DROPPED = new Set([310, 311, 1004]);
+/** Groups no reading needs and that can be long: binary data. */
+const DROPPED = new Set([310, 311]);
+
+/**
+ * An xdata group of binary data, which a record keeps with its value emptied, so that the pairs
+ * of an application's list keep their places.
+ */
+const XDATA_BINARY = 1004;
 
 /**
  * For a group 310 of an OLE frame's data, which the record counts the digits of, as `oleDataOf`
@@ -531,6 +541,9 @@ type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 type DimensionStyleDraft = Mutable<ReadDimensionStyle> & {
   textStyleHandle?: string;
   arrowheadHandle?: string;
+  firstArrowheadHandle?: string;
+  secondArrowheadHandle?: string;
+  linetypeHandle?: string;
 };
 
 /** Fields of a dimension style a DXF leaves out at their default, with their group and default. */
@@ -830,6 +843,15 @@ const LONGEST_NAME = 2049;
 interface Staged {
   starts: PendingStart[];
   leaders: PendingLeader[];
+  overrides: PendingOverrides[];
+}
+
+/** A dimension or a leader whose overrides name records by handle, until the file is read. */
+interface PendingOverrides {
+  readonly entity: Overridden;
+  readonly handles: readonly OverrideHandle[];
+  /** Where it was kept, which its names are charged to. */
+  readonly target?: Target;
 }
 
 /**
@@ -962,9 +984,11 @@ class DxfReader {
    */
   readonly #starts: PendingStart[] = [];
   readonly #leaders: PendingLeader[] = [];
+  readonly #overrides: PendingOverrides[] = [];
   readonly #staged: Staged = {
     starts: [],
     leaders: [],
+    overrides: [],
   };
   /** The images kept, to finish once the definitions are read. */
   readonly #images: ReadImage[] = [];
@@ -1013,6 +1037,7 @@ class DxfReader {
   readonly #later: Later = {
     start: (pending) => this.#staged.starts.push(pending),
     leader: (entity, names) => this.#staged.leaders.push({ entity, ...names }),
+    overrides: (entity, handles) => this.#staged.overrides.push({ entity, handles }),
   };
 
   /**
@@ -1020,12 +1045,16 @@ class DxfReader {
    * else dropped.
    */
   #settle(kept: boolean, target?: Target): PendingStart[] {
-    const { starts, leaders } = this.#staged;
+    const { starts, leaders, overrides } = this.#staged;
     this.#staged.starts = [];
     this.#staged.leaders = [];
+    this.#staged.overrides = [];
 
     if (kept) {
       for (const pending of leaders) this.#leaders.push({ ...pending, ...(target && { target }) });
+
+      for (const pending of overrides)
+        this.#overrides.push({ ...pending, ...(target && { target }) });
 
       return starts;
     }
@@ -1051,8 +1080,10 @@ class DxfReader {
       else if (value === "ENDSEC") this.#section = "";
       else if (value === "EOF") this.#section = "";
       else {
-        this.#rec = { type: value, codes: [], values: [] };
-        this.#keep = this.#keepFor(value);
+        // Some writers name a multileader `MLEADER`.
+        const type = value === "MLEADER" ? "MULTILEADER" : value;
+        this.#rec = { type, codes: [], values: [] };
+        this.#keep = this.#keepFor(type);
       }
 
       return;
@@ -1116,7 +1147,7 @@ class DxfReader {
     }
 
     r.codes.push(code);
-    r.values.push(value);
+    r.values.push(code === XDATA_BINARY ? "" : value);
   }
 
   /** The groups of a record of this kind that a reading needs, here. */
@@ -1338,6 +1369,13 @@ class DxfReader {
           ["fractionScale", 146],
           ["dimensionLineweight", 371],
           ["extensionLineweight", 372],
+          ["rounding", 45],
+          ["alternateUnits", 170],
+          ["tolerances", 71],
+          ["limits", 72],
+          ["tickSize", 142],
+          ["separateArrows", 173],
+          ["lineColor", 176],
         ];
 
         const style: DimensionStyleDraft = { handle, name: recordName, annotative: annotative(r) };
@@ -1361,6 +1399,26 @@ class DxfReader {
         const arrowhead = handleAt(r, 342);
 
         if (arrowhead !== undefined) style.arrowheadHandle = arrowhead;
+        const [first, second, linetype] = [handleAt(r, 343), handleAt(r, 344), handleAt(r, 345)];
+
+        if (first !== undefined) style.firstArrowheadHandle = first;
+
+        if (second !== undefined) style.secondArrowheadHandle = second;
+
+        if (linetype !== undefined) style.linetypeHandle = linetype;
+
+        // A file of R12 names each arrowhead's block in groups 5, 6 and 7, "" for closed filled.
+        if (this.#r12)
+          for (const [field, code] of [
+            ["arrowheadBlock", 5],
+            ["firstArrowheadBlock", 6],
+            ["secondArrowheadBlock", 7],
+          ] as const) {
+            const block = name(r, code);
+
+            if (block !== undefined && block !== "") style[field] = block;
+          }
+
         // DIMTFILL, and DIMTFILLCLR after it, a 70 of its own past the record's flags.
         const fill = r.codes.indexOf(69);
 
@@ -2454,6 +2512,10 @@ class DxfReader {
               attachment: at(174, 1),
               frame: at(292, 0) !== 0,
               direction: at(271, 0),
+              ...(num(r, 173) !== undefined && {
+                shaft: (["none", "straight", "curved"] as const)[at(173, 1)] ?? "straight",
+              }),
+              ...(num(r, 291) !== undefined && { dogleg: at(291, 0) === 1 }),
             },
           });
 
@@ -2689,22 +2751,52 @@ class DxfReader {
       if (key !== undefined && !styleNames.has(key)) styleNames.set(key, style.name);
     }
 
+    const linetypeNames = new Map<string, string>();
+
+    for (const linetype of this.linetypes) {
+      const key = handleKey(linetype.handle);
+
+      if (key !== undefined && !linetypeNames.has(key)) linetypeNames.set(key, linetype.name);
+    }
+
+    const blockName = (handle: string | undefined): string | undefined => {
+      const name = byHandle(this.blockRecords, handle)?.name;
+
+      return name === "" ? undefined : name;
+    };
+
     const dimensionStyles = this.dimensionStyles.map(
-      ({ textStyleHandle, arrowheadHandle, ...style }) => {
+      ({
+        textStyleHandle,
+        arrowheadHandle,
+        firstArrowheadHandle,
+        secondArrowheadHandle,
+        linetypeHandle,
+        ...style
+      }) => {
         const textStyle = byHandle(styleNames, textStyleHandle);
-        const arrowheadBlock = byHandle(this.blockRecords, arrowheadHandle)?.name;
+        const arrowheadBlock = blockName(arrowheadHandle);
+        const firstArrowheadBlock = blockName(firstArrowheadHandle);
+        const secondArrowheadBlock = blockName(secondArrowheadHandle);
+        const lineLinetype = byHandle(linetypeNames, linetypeHandle);
 
         return {
           ...style,
           ...(textStyle !== undefined && { textStyle }),
-          ...(arrowheadBlock !== undefined && arrowheadBlock !== "" && { arrowheadBlock }),
+          ...(arrowheadBlock !== undefined && { arrowheadBlock }),
+          ...(firstArrowheadBlock !== undefined && { firstArrowheadBlock }),
+          ...(secondArrowheadBlock !== undefined && { secondArrowheadBlock }),
+          ...(lineLinetype !== undefined && { lineLinetype }),
         };
       },
     );
 
     this.#startsOfTexts();
-    this.#leaderStyles(styleNames);
+    // The names charged after the whole file, in this order: a table's style, then a multileader's
+    // names, then the names an override gives.
     const tableStyles = this.#tableStyles();
+    this.#leaderStyles(styleNames, linetypeNames);
+    this.#overridesNamed(styleNames, linetypeNames);
     this.#blockHandles();
 
     // Each insert's clip, through its extension dictionary's `ACAD_FILTER` and `SPATIAL`.
@@ -3110,16 +3202,20 @@ class DxfReader {
    * read hold. The names are charged to the budget the leader was kept in, and a leader they do
    * not fit is counted as past the limit and left out.
    */
-  #leaderStyles(styleNames: ReadonlyMap<string, string>): void {
+  #leaderStyles(
+    styleNames: ReadonlyMap<string, string>,
+    linetypeNames: ReadonlyMap<string, string>,
+  ): void {
     const left = new Set<ReadEntity>();
     const targets = new Set<Target>();
     let tags: Map<string, string> | undefined;
 
-    for (const { entity, style, textStyle, block, target } of this.#leaders) {
+    for (const { entity, style, textStyle, block, shaftLinetype, target } of this.#leaders) {
       const named = byHandle(this.leaderStyles, style)?.name;
       const note = byHandle(styleNames, textStyle) ?? "Standard";
       const blockName = byHandle(this.blockRecords, block)?.name ?? "";
-      let cost = nameCost(named) + nameCost(note) - nameCost(entity.textStyle);
+      const linetype = byHandle(linetypeNames, shaftLinetype);
+      let cost = nameCost(named) + nameCost(note) + nameCost(linetype) - nameCost(entity.textStyle);
 
       if (entity.block) cost += nameCost(blockName) - nameCost(entity.block.name);
       const held = entity.block?.attributes;
@@ -3147,16 +3243,73 @@ class DxfReader {
       }
 
       if (target) this.#spend(target, cost);
+
       // SAFETY: the reader made the entity, and finishes it here before the read is given out.
-      const mutable = entity as { style?: string; textStyle: string; block?: object };
+      const mutable = entity as {
+        style?: string;
+        textStyle: string;
+        block?: object;
+        stated?: ReadMultileaderStated;
+      };
 
       if (named !== undefined) mutable.style = named;
       mutable.textStyle = note;
+
+      if (linetype !== undefined) mutable.stated = { ...entity.stated, shaftLinetype: linetype };
 
       if (entity.block) {
         const { attributes: _, ...rest } = entity.block;
         mutable.block = { ...rest, name: blockName, ...(attributes && { attributes }) };
       }
+    }
+
+    for (const target of targets) target.entities = target.entities.filter((e) => !left.has(e));
+  }
+
+  /**
+   * Names what each dimension's or leader's overrides name by handle: a text style, a linetype or a
+   * block, and an arrowhead's block of the null handle as `""`, closed filled. A handle that names
+   * none is left out. The names are charged to the budget the entity was kept in, and one they do
+   * not fit is counted as past the limit and left out.
+   */
+  #overridesNamed(
+    styleNames: ReadonlyMap<string, string>,
+    linetypeNames: ReadonlyMap<string, string>,
+  ): void {
+    const left = new Set<ReadEntity>();
+    const targets = new Set<Target>();
+
+    for (const { entity, handles, target } of this.#overrides) {
+      const named: Record<string, string> = {};
+      let cost = 0;
+
+      for (const [field, held, handle] of handles) {
+        const name =
+          held === "block"
+            ? /^0+$/.test(handle)
+              ? ""
+              : byHandle(this.blockRecords, handle)?.name || undefined
+            : byHandle(held === "linetype" ? linetypeNames : styleNames, handle);
+
+        if (name === undefined) continue;
+        named[field] = name;
+        cost += nameCost(name);
+      }
+
+      if (target && !this.#fits(target, cost)) {
+        add(target.other, "past the limit");
+        left.add(entity);
+        targets.add(target);
+        continue;
+      }
+
+      if (target) this.#spend(target, cost);
+      // SAFETY: the reader made the entity, and finishes it here before the read is given out.
+      const mutable = entity as { overrides?: ReadDimensionStyleOverrides };
+      const overrides = { ...entity.overrides, ...named };
+
+      if (Object.keys(overrides).length > 0) mutable.overrides = overrides;
+      else delete mutable.overrides;
     }
 
     for (const target of targets) target.entities = target.entities.filter((e) => !left.has(e));

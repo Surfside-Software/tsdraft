@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- The readers keep more of a multileader, an old leader and a dimension style. A multileader a
+  file spells `MLEADER` reads as a multileader; before, it was only counted. A multileader has its
+  `overallScale`, its note's `textDirection`, `lineSpacing`, `lineSpacingStyle` and `textColor`,
+  its block's color, and `stated`: what it states after its content, `shaft`, `dogleg`,
+  `shaftColor`, `shaftLinetype`, `shaftLineweight`, `textColor` and `blockColor`. Each root has
+  `shaftColors`, each shaft's own color or `null`, and `hasDirection`, `vertical` and
+  `directionZ`. A leader style has `shaft` and `dogleg`. A dimension style has `rounding`,
+  `alternateUnits`, `tolerances`, `limits`, `tickSize`, `separateArrows`, `lineColor`,
+  `firstArrowheadBlock`, `secondArrowheadBlock` and `lineLinetype`. Each kind of dimension and an
+  old leader has `overrides`, what it sets of its style for itself, by the style's fields, an
+  arrowhead's block of `""` for closed filled; a value of another type than its field's ends the
+  list. A table's style name is now charged to the read's limits before a multileader's names.
+  An old leader has `annotationType`, `hook`,
+  `hookWithHorizontal` and `horizontal`. `readColor` decodes the 32 bits a file holds for a
+  color, signed or not, and gives undefined for a number they cannot hold.
+  `checkDrawingRead` holds a root to one of `shaftColors` for each shaft.
+  `DIMENSION_STYLE_CODES` names the style's field of each group code, and `ReadLeader`,
+  `ReadLeaderRoot`, `ReadColor`, `ReadMultileaderStated` and `ReadDimensionStyleOverrides` are
+  exported. A mark's hash is as before: it does not hold the new fields.
+- Which entities a read keeps at its limit can differ from before, as the readers now charge more
+  to the read's limits: a multileader a file spells `MLEADER`, charged as a multileader where it
+  was charged as an entity not read; what an entity's `overrides` hold as text, the suffix or
+  prefix of group 3, and the names of the text style, the arrowheads' blocks and the dimension
+  line's linetype it gives; and a multileader's shaft linetype. `readDXF` counts a table's cell
+  text, as it reads the table, as the read holds it, with its escapes worked out, where it counted
+  the characters the file holds, so a table whose text the file escapes, such as a caret, can now
+  be kept where it was past the limit. A record now keeps an extended-data group of binary data,
+  group 1004, with its value emptied, and the group counts toward the 1,000,000 groups a record
+  may keep, so a record that holds one and was within a few groups of that many is now left out.
+  A DXF that `readDXF` read whole and that holds none of the charges above and no such record
+  still reads whole, and one that holds any of them can now come to its limit.
 - `placeCallouts` and `drawCallouts` place labels too: a text with no leader, `kind: "label"`,
   near a point or along a path, such as a run's length and slope or a station beside its tick,
   turned along the path or level, never upside down. It keeps the clearances a note keeps, may keep

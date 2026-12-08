@@ -62,7 +62,15 @@ dictionary, image or PDF definition, field, leader style or table style under `m
   `Linetype` holds them, a text's `style` by name and its `height` times its style's fixed height,
   a shape by its `glyph` number and its `file`, `textStyles` and `dimensionStyles`, each
   style with whether it is annotative, and a dimension style with the units it writes lengths
-  in, where its text goes, how it writes a fraction, its lineweights and its arrowheads' block. Two entries of one name are both kept, in the order of the file.
+  in, where its text goes, how it writes a fraction, its lineweights and its arrowheads' block. A
+  dimension style also has `rounding` (`DIMRND`), `alternateUnits` (`DIMALT`), `tolerances`
+  (`DIMTOL`), `limits` (`DIMLIM`), `tickSize` (`DIMTSZ`), `separateArrows` (`DIMSAH`) with
+  `firstArrowheadBlock` and `secondArrowheadBlock` (`DIMBLK1` and `DIMBLK2`), and its dimension
+  line's `lineColor` (`DIMCLRD`, an index as group 62 holds one, 0 ByBlock and 256 ByLayer) and
+  `lineLinetype` (`DIMLTYPE`), each where the record holds it, and a block or linetype by its name
+  where its handle names one. A `lineColor` set to a true color is not settled: `readDXF` reads
+  the index group 176 holds, and a reader of another format may leave it out. A file of R12 names the arrowheads' blocks by name, and an empty name
+  is closed filled, which is left out. Two entries of one name are both kept, in the order of the file.
 - `tableStyles`: each table style the file's dictionary of them, `ACAD_TABLESTYLE`, names, in the
   dictionary's order, by its name there: its `horizontalMargin` and `verticalMargin`, and a cell
   style for its `title`, its `header` and its `data` rows. A cell style has its `textStyle`, its
@@ -158,6 +166,18 @@ leader:
   its text and the words below its line, which the file holds after `\X`, its style and the
   block of its picture. A `\X` after a backslash that escapes it is part of the text, and a text
   of `<>` alone is the measurement, which the read leaves out.
+- Each kind of dimension, and an old `leader`, has `overrides` where it sets fields of its
+  dimension style for itself: the pairs its extended data of `ACAD` holds after `DSTYLE`, each a
+  group code and its value, read as the style's field of that code (`DIMENSION_STYLE_CODES`) and
+  typed as the style's. A field it does not set is the style's. A block, text style or linetype is
+  read by the name of the record its handle names, and left out where it names none; an
+  arrowhead's block by the null handle is `""`, closed filled, in place of the style's block. A
+  code no field of the style names, and a code for a field an earlier code set or tried to set,
+  such as 342 after 5, are not kept. The list ends at its closing brace, even where a code before
+  it has no value, and at a value of another type than its field's, after which each pair may be
+  shifted by a stray group. The names its handles give are charged to the read's limits after the
+  whole file is read, so an entity whose names do not fit is left out then, and counted as past
+  the limit.
 - `radial-dimension`: a radius, a diameter or a jogged radius dimension, its `type`, with its
   center, the point of the circle or arc its line meets, a jogged one's start and jog, the
   middle of its text, `placed` where the file holds the text where it was placed, what it
@@ -191,11 +211,26 @@ leader:
   has `text` `""`, `textAt` at the block, and `block`: its `name`, `at`, `scale`, `rotation` in
   degrees, and `attributes`, the value each of its labels gives, by the tag of the attribute
   definition it fills. A label whose definition the read does not hold is left out, and at most
-  1,000 are read. One whose note or block leaves the plane is counted under `other`.
+  1,000 are read. One whose note or block leaves the plane is counted under `other`. A file may
+  spell it `MLEADER`. Its content's `overallScale`, 1 where the file states none, and its note's
+  `textDirection`, `lineSpacing` and `lineSpacingStyle`, as an `MTEXT`'s, and `textColor`; a
+  block's `color` or `trueColor`. A color is read from the 32 bits the file holds by their top
+  byte, as `readColor` gives it: ByLayer holds neither field, ByBlock `color: 0`, and any top byte
+  but these four leaves the color out. Each root has `shaftColors`, a color for each shaft where its
+  line holds one of its own and `null` where it holds none, `hasDirection` where it states its
+  landing's direction, `vertical` where its landing meets the note at its top or bottom, and
+  `directionZ`, its direction's z, where not 0. `stated` holds what the multileader states after
+  its content, each where the file holds it, whether or not it applies over its style's: `shaft`,
+  `dogleg`, `shaftColor`, `shaftLinetype` by name, `shaftLineweight`, `textColor` and
+  `blockColor`. A leader style in `leaderStyles` has its `shaft` and `dogleg` where it holds them.
 - `leader`: the old leader, with its dimension `style`, its `points` from its tip as the file
   holds them, `shaft`, `straight` or `curved`, whether it draws an `arrowhead`, and `note`, the
   handle of the entity that is its note, where it has one. The leading CAD app leaves group 71 out
-  where it draws an arrowhead, and group 73 where it has no note. One in another plane is counted
+  where it draws an arrowhead, and group 73 where it has no note. Where the file holds them, its
+  `annotationType`, group 73: 0 a paragraph, 1 a tolerance, 2 an insert, 3 none; `hook`, group
+  75, a hook line toward its note; `hookWithHorizontal`, group 74, whether that hook runs along
+  `horizontal` or against it; and `horizontal`, groups 211 and 221, the direction its note runs,
+  1 for a 211 and 0 for a 221 the file leaves out of the pair. One in another plane is counted
   under `other`.
 - `solid`: three or four corners, filled, as a dimension draws an arrowhead, and `trace` for an
   old thick line, a `TRACE`, which CAD programs hold and draw the same way.
@@ -278,7 +313,11 @@ leader:
   groups, which every file holds; the objects of its dictionary, which hold the same content
   again, are not read. A table of more than 1,000 columns or 100,000 cells, the core's
   limits, or of more rows or items than the read may still keep, is counted under `other`, and
-  one whose rows, columns or cells are not as many as it says under `unread.malformed`. One out
+  one whose rows, columns or cells are not as many as it says under `unread.malformed`. Its items
+  are counted as its groups are read: one, one for each row, column and cell, merged cells
+  included, and one for each 32 characters of its cells' text together, as the read holds it,
+  its escapes worked out however its groups split them. So a table whose cost,
+  which leaves merged cells out, fits the room left can still be counted past the limit. One out
   of the plane is counted under `other`.
 - An `mtext` whose text is made of fields holds `fieldText`: its `template`, the text with
   `%<\_FldIdx n>%` where the n-th field shows, and its `parts`, each field's `code`, the `value` it
@@ -362,7 +401,9 @@ What the spaces draw counts against one budget, `GEOMETRY_ITEMS`, 400,000 items,
 against `BLOCK_ITEMS`. An entity is one item, and each of its points, each bulge and pair of
 widths of a polyline's sides, each attribute and tag, and each 32 characters of its names and its
 text one more. What comes past a budget is counted under `past the limit` in its space's or
-block's `other`. A file of more than `CENSUS_LIMIT` layers, linetypes, text styles, dimension
+block's `other`. The names a file gives by handle are charged once the whole file is read, in
+this order: a table's style, then a multileader's style, note style, block, shaft linetype and
+labels, then the names an entity's overrides give. A file of more than `CENSUS_LIMIT` layers, linetypes, text styles, dimension
 styles, block records, blocks, xrefs, spaces or layouts is a `ReadError`. A read of a DXF of more
 than 500 MB that reaches `GEOMETRY_ITEMS` and every census list answers in about 110 MB of JSON,
 within the 128 MB the command takes.
