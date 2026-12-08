@@ -6,6 +6,7 @@ import type {
   ReadEntity,
   ReadHatchLoop,
   ReadLeaderRoot,
+  ReadMultileader,
   ReadTextPlacement,
   ReadViewport,
 } from "../read/model.ts";
@@ -32,6 +33,14 @@ const turned = (
 };
 
 const points = (list: readonly Point[], t: Applied): Point[] => list.map((p) => t.point(p));
+
+/**
+ * True where the read shows a multileader's note: one of text, or of a direction other than the
+ * `[1, 0]` a read gives one with no note, whose file holds no direction for the move to turn. A
+ * note of no text along X reads as no note does.
+ */
+const noted = (e: ReadMultileader): boolean =>
+  e.block === undefined && (e.text !== "" || e.textDirection[0] !== 1 || e.textDirection[1] !== 0);
 
 /** A text's placement moved. */
 function placement<T extends ReadTextPlacement>(e: T, t: Applied): T {
@@ -70,6 +79,7 @@ const loop = (l: ReadHatchLoop, t: Applied): ReadHatchLoop => ({
 });
 
 const root = (r: ReadLeaderRoot, t: Applied): ReadLeaderRoot => ({
+  ...r,
   at: t.point(r.at),
   direction: t.direction(r.direction),
   landing: t.size(r.landing),
@@ -250,6 +260,7 @@ export function movedEntity(e: ReadEntity, t: Applied): ReadEntity {
         roots: e.roots.map((r) => root(r, t)),
         textAt: t.point(e.textAt),
         width: t.size(e.width),
+        textDirection: noted(e) ? t.direction(e.textDirection) : e.textDirection,
         ...(e.boxHeight !== undefined && { boxHeight: t.size(e.boxHeight) }),
         textHeight: t.size(e.textHeight),
         arrowSize: t.size(e.arrowSize),
@@ -263,7 +274,11 @@ export function movedEntity(e: ReadEntity, t: Applied): ReadEntity {
         }),
       };
     case "leader":
-      return { ...e, points: points(e.points, t) };
+      return {
+        ...e,
+        points: points(e.points, t),
+        ...(e.horizontal !== undefined && { horizontal: t.direction(e.horizontal) }),
+      };
     case "solid":
     case "wipeout":
       return { ...e, points: points(e.points, t) };

@@ -8,6 +8,7 @@ import { decipherSat, satEdges } from "./modeler.ts";
 import { oleDataOf, type OleData } from "./ole.ts";
 import { ellipsePoint, splinePoint, SPLINE_DEGREE_MOST } from "../curves.ts";
 import { readAlpha } from "../transparency.ts";
+import { isString } from "../guards.ts";
 import { wholeImageClip } from "../images.ts";
 import { UNDERLAY_CONTRAST_DEFAULT, UNDERLAY_FADE_DEFAULT } from "../underlays.ts";
 import type {
@@ -27,11 +28,23 @@ import type {
   ReadUnderlay,
   ReadPatternLine,
   ReadMtext,
+  ReadColor,
+  ReadDimensionStyleOverrides,
+  ReadLeader,
+  ReadLeaderRoot,
   ReadMultileader,
+  ReadMultileaderStated,
   ReadPolyline,
   ReadTextPlacement,
+  DimensionStyleHeld,
 } from "./model.ts";
-import { canonicalHandle, dimensionTextParts, gradientDegrees } from "./model.ts";
+import {
+  canonicalHandle,
+  DIMENSION_STYLE_CODES,
+  dimensionTextParts,
+  gradientDegrees,
+  readColor,
+} from "./model.ts";
 import {
   facing,
   first,
@@ -243,7 +256,25 @@ export interface LeaderNames {
   readonly textStyle?: string | undefined;
   /** The record of the block that is its content. */
   readonly block?: string | undefined;
+  /** The linetype of its shafts, as it states it after its content. */
+  readonly shaftLinetype?: string | undefined;
 }
+
+/** An entity whose dimension style's overrides name records by handle, until the file is read. */
+export type Overridden =
+  | ReadDimension
+  | ReadRadialDimension
+  | ReadAngularDimension
+  | ReadArcLengthDimension
+  | ReadOrdinateDimension
+  | ReadLeader;
+
+/** An override that names a record by its handle: its field, the kind of record, and the handle. */
+export type OverrideHandle = readonly [
+  field: keyof ReadDimensionStyleOverrides,
+  held: Exclude<DimensionStyleHeld, "number" | "string">,
+  handle: string,
+];
 
 /** What the reader finishes once the whole file is read. */
 export interface Later {
@@ -251,6 +282,8 @@ export interface Later {
   start(pending: PendingStart): void;
   /** A multileader whose styles, block and block's labels are named by handle. */
   leader(entity: ReadMultileader, names: LeaderNames): void;
+  /** A dimension or a leader whose overrides of its style name records by handle. */
+  overrides(entity: Overridden, handles: readonly OverrideHandle[]): void;
 }
 
 /**
@@ -362,13 +395,13 @@ export function readingOf(
       return mtext(r, base);
     case "DIMENSION":
     case "LARGE_RADIAL_DIMENSION":
-      return dimension(r, base, face, r12);
+      return overridden(dimension(r, base, face, r12), r, later);
     case "ARC_DIMENSION":
-      return arcLengthDimension(r, base, face);
+      return overridden(arcLengthDimension(r, base, face), r, later);
     case "MULTILEADER":
       return multileader(r, base, later);
     case "LEADER":
-      return leader(r, base, face);
+      return overridden(leader(r, base, face), r, later);
     case "IMAGE":
       return image(r, base);
     case "PDFUNDERLAY":
@@ -1680,8 +1713,16 @@ function multileader(r: Rec, base: ReadEntityBase, later: Later): Reading {
   const c = r.codes;
   const v = r.values;
   let where: "before" | "context" | "leader" | "line" | "after" = "before";
-  const roots: { shafts: Point[][]; groups: Record<number, string> }[] = [];
+
+  const roots: {
+    shafts: Point[][];
+    colors: (string | undefined)[];
+    groups: Record<number, string>;
+  }[] = [];
+
   let shaft: Point[] = [];
+  // Group 92 of the leader line being read: its own color.
+  let lineColor: string | undefined;
   // The first value of each group of the context and of what follows it, which hold each once,
   // but for the block's labels after the context: groups 330 and 302 of each.
   const context: Record<number, string> = {};
@@ -1708,16 +1749,19 @@ function multileader(r: Rec, base: ReadEntityBase, later: Later): Reading {
     } else if (where === "context" && code === 301 && mark === "}") where = "after";
     else if (where === "context" && code === 302 && mark === "LEADER{") {
       where = "leader";
-      roots.push({ shafts: [], groups: {} });
+      roots.push({ shafts: [], colors: [], groups: {} });
     } else if (where === "leader" && code === 304 && mark === "LEADER_LINE{") {
       where = "line";
       shaft = [];
+      lineColor = undefined;
     } else if (where === "line" && code === 305) {
       where = "leader";
       roots.at(-1)!.shafts.push(shaft);
+      roots.at(-1)!.colors.push(lineColor);
     } else if (where === "leader" && code === 303) where = "context";
     else if (where === "line") {
       if (code === 10 && c[i + 1] === 20) shaft.push([Number(value), Number(v[i + 1])]);
+      else if (code === 92) lineColor ??= value;
     } else if (where === "after" && code === 330) {
       const handle = value.trim();
       // A label of the null handle fills no definition.
@@ -1769,6 +1813,10 @@ function multileader(r: Rec, base: ReadEntityBase, later: Later): Reading {
     attributes[definition] = textTwice(text);
   }
 
+  // A color is held as the 32 bits of group 90 and its neighbours, as a signed number.
+  const color = (held: string | undefined): ReadColor | undefined =>
+    held === undefined ? undefined : readColor(Number(held));
+
   const block = hasBlock
     ? {
         name: "",
@@ -1776,6 +1824,7 @@ function multileader(r: Rec, base: ReadEntityBase, later: Later): Reading {
         scale: number(context, 16, 1),
         rotation: (number(context, 46, 0) * 180) / Math.PI,
         ...(attributes && { attributes }),
+        ...color(context[93]),
       }
     : undefined;
 
@@ -1783,15 +1832,33 @@ function multileader(r: Rec, base: ReadEntityBase, later: Later): Reading {
 
   const east = (): Point => [1, 0];
 
-  const read = roots.map((root) => ({
+  const read = roots.map((root): ReadLeaderRoot => ({
     at: pair(root.groups, 10) ?? [0, 0],
     direction: pair(root.groups, 11) ?? east(),
     landing: number(root.groups, 40, 0),
     shafts: root.shafts,
+    shaftColors: root.colors.map((held) => color(held) ?? null),
+    ...(number(root.groups, 291, 0) === 1 && { hasDirection: true }),
+    ...(number(root.groups, 271, 0) === 1 && { vertical: true }),
+    ...(number(root.groups, 31, 0) !== 0 && { directionZ: number(root.groups, 31, 0) }),
   }));
 
   const [first] = read;
   const masked = hasText && number(context, 292, 0) === 1;
+  const shafts = ["none", "straight", "curved"] as const;
+  const textColor = hasText ? color(context[90]) : undefined;
+  const shaftColor = color(after[91]);
+  const statedTextColor = color(after[92]);
+  const blockColor = color(after[93]);
+
+  const stated: ReadMultileaderStated = {
+    ...(after[170] !== undefined && { shaft: shafts[number(after, 170, 1)] ?? "straight" }),
+    ...(after[291] !== undefined && { dogleg: number(after, 291, 0) === 1 }),
+    ...(shaftColor && { shaftColor }),
+    ...(after[171] !== undefined && { shaftLineweight: number(after, 171, 0) }),
+    ...(statedTextColor && { textColor: statedTextColor }),
+    ...(blockColor && { blockColor }),
+  };
 
   const entity: ReadMultileader = {
     ...base,
@@ -1802,11 +1869,16 @@ function multileader(r: Rec, base: ReadEntityBase, later: Later): Reading {
     landing: first?.landing ?? 0,
     roots: read,
     // Group 170 after the context: 0 no shafts, 1 straight, 2 curved.
-    shaft: (["none", "straight", "curved"] as const)[number(after, 170, 1)] ?? "straight",
+    shaft: shafts[number(after, 170, 1)] ?? "straight",
     text: hasText ? textOnce(context[304] ?? "") : "",
     textAt,
     textAttachment: hasText ? number(context, 171, 1) : 1,
     width: hasText ? number(context, 43, 0) : 0,
+    textDirection: (hasText && pair(context, 13)) || east(),
+    lineSpacing: hasText ? number(context, 45, 1) : 1,
+    lineSpacingStyle: hasText && number(context, 170, 1) === 2 ? "exactly" : "at-least",
+    ...(textColor && { textColor }),
+    overallScale: number(context, 40, 1),
     ...(hasText && number(context, 44, 0) > 0 && { boxHeight: number(context, 44, 0) }),
     textHeight: number(context, 41, 0),
     textStyle: "Standard",
@@ -1830,10 +1902,12 @@ function multileader(r: Rec, base: ReadEntityBase, later: Later): Reading {
       },
     }),
     ...(block && { block }),
+    ...(Object.keys(stated).length > 0 && { stated }),
   };
 
   later.leader(entity, {
     style: after[340],
+    shaftLinetype: after[341],
     // A note names its text style in the context, and the multileader its own after it.
     textStyle: hasText ? context[340] : after[343],
     ...(hasBlock && { block: context[341] ?? after[344] }),
@@ -1857,7 +1931,9 @@ function leader(r: Rec, base: ReadEntityBase, face: Facing): Reading {
   }
 
   const named = handleAt(r, 340);
-  const note = (num(r, 73) ?? 3) === 3 ? undefined : named;
+  const annotationType = num(r, 73);
+  const note = (annotationType ?? 3) === 3 ? undefined : named;
+  const [hook, side, x, y] = [num(r, 75), num(r, 74), num(r, 211), num(r, 221)];
 
   return {
     entity: {
@@ -1869,8 +1945,84 @@ function leader(r: Rec, base: ReadEntityBase, face: Facing): Reading {
       arrowhead: num(r, 71) !== 0,
       ...(note !== undefined && { note }),
       ...(note === undefined && named !== undefined && { annotation: named }),
+      ...(annotationType !== undefined && { annotationType }),
+      ...(hook !== undefined && { hook: hook === 1 }),
+      ...(side !== undefined && { hookWithHorizontal: side === 1 }),
+      // A file that holds one of the two takes the other from the direction along X.
+      ...((x !== undefined || y !== undefined) && { horizontal: [x ?? 1, y ?? 0] }),
     },
   };
+}
+
+/**
+ * A dimension's or a leader's reading with what it sets of its dimension style for itself: the
+ * pairs of its extended data of `ACAD` between the braces after `DSTYLE`, each a group code in a
+ * 1070 and its value in the next group. The list ends at its closing brace, even where a code has
+ * no value, and at a value of another type than its field's, which leaves the pairs after it in
+ * doubt. A value of a code the style's fields do not name is not kept, nor is a code for a field an
+ * earlier code named, such as 342 after 5. A handle is named once the file is read.
+ */
+function overridden(reading: Reading, r: Rec, later: Later): Reading {
+  if (!("entity" in reading)) return reading;
+  const { values, handles } = dimensionOverrides(xdata(r, "ACAD"));
+
+  if (Object.keys(values).length === 0 && handles.length === 0) return reading;
+  // SAFETY: a reading of a dimension's or a leader's record is one of those kinds.
+  const entity = { ...reading.entity, overrides: values } as Overridden;
+
+  if (handles.length > 0) later.overrides(entity, handles);
+
+  return { entity };
+}
+
+/** What an entity overrides of its dimension style: its values, and the records it names. */
+export interface DimensionOverrides {
+  readonly values: ReadDimensionStyleOverrides;
+  readonly handles: readonly OverrideHandle[];
+}
+
+/** The groups that may hold an override's value, by how its field is held. */
+const OVERRIDE_GROUPS: Readonly<Record<DimensionStyleHeld, readonly number[]>> = {
+  number: [1070, 1040],
+  string: [1000],
+  "text style": [1005],
+  block: [1005],
+  linetype: [1005],
+};
+
+/** The overrides of a dimension style that `ACAD`'s extended data holds after `DSTYLE`. */
+export function dimensionOverrides(acad: Rec): DimensionOverrides {
+  const values: Record<string, number | string> = {};
+  const handles: OverrideHandle[] = [];
+  const { codes, values: held } = acad;
+  let i = codes.findIndex((code, k) => code === 1000 && held[k]!.trim() === "DSTYLE");
+
+  if (i < 0 || codes[i + 1] !== 1002 || held[i + 1]!.trim() !== "{") return { values, handles };
+  const seen = new Set<string>();
+
+  for (i += 2; i + 1 < codes.length && codes[i] === 1070 && codes[i + 1] !== 1002; i += 2) {
+    const code = Number(held[i]);
+    const [valueCode, value] = [codes[i + 1]!, held[i + 1]!];
+    const named = Number.isInteger(code) ? DIMENSION_STYLE_CODES.get(code) : undefined;
+
+    if (named === undefined) continue;
+    const [field, kind] = named;
+
+    // A value of another type may be a stray group, after which each pair is in doubt.
+    if (!OVERRIDE_GROUPS[kind].includes(valueCode)) break;
+
+    if (seen.has(field)) continue;
+    seen.add(field);
+
+    if (kind === "number") {
+      const n = Number(value);
+
+      if (value.trim() !== "" && Number.isFinite(n)) values[field] = n;
+    } else if (kind === "string") values[field] = value;
+    else if (HANDLE.test(value.trim())) handles.push([field, kind, canonicalHandle(value.trim())]);
+  }
+
+  return { values, handles };
 }
 
 /** An attribute of an insert from its `ATTRIB` record. */
@@ -1992,6 +2144,15 @@ export const nameCost = (value: string | undefined): number =>
 
 const chars = nameCost;
 
+/** What a dimension's or a leader's overrides cost: their names. */
+function overridesCost(overrides: ReadDimensionStyleOverrides | undefined): number {
+  let cost = 0;
+
+  for (const value of Object.values(overrides ?? {})) if (isString(value)) cost += chars(value);
+
+  return cost;
+}
+
 /** What a text's place costs: one for each point it holds. */
 const placementCost = (p: ReadTextPlacement): number =>
   2 + (p.alignAt === undefined ? 0 : 1) + chars(p.style);
@@ -2059,13 +2220,37 @@ export function costOf(e: ReadEntity): number {
     case "mtext":
       return own + 1 + chars(e.value) + chars(e.style) + (e.columns?.heights?.length ?? 0);
     case "dimension":
-      return own + 4 + chars(e.text) + chars(e.textBelow) + chars(e.style) + chars(e.block);
+      return (
+        own +
+        4 +
+        chars(e.text) +
+        chars(e.textBelow) +
+        chars(e.style) +
+        chars(e.block) +
+        overridesCost(e.overrides)
+      );
     case "radial-dimension":
-      return own + 5 + chars(e.text) + chars(e.textBelow) + chars(e.style) + chars(e.block);
+      return (
+        own +
+        5 +
+        chars(e.text) +
+        chars(e.textBelow) +
+        chars(e.style) +
+        chars(e.block) +
+        overridesCost(e.overrides)
+      );
     case "angular-dimension":
     case "arc-length-dimension":
     case "ordinate-dimension":
-      return own + 6 + chars(e.text) + chars(e.textBelow) + chars(e.style) + chars(e.block);
+      return (
+        own +
+        6 +
+        chars(e.text) +
+        chars(e.textBelow) +
+        chars(e.style) +
+        chars(e.block) +
+        overridesCost(e.overrides)
+      );
     case "multileader": {
       let points = 3;
 
@@ -2087,12 +2272,20 @@ export function costOf(e: ReadEntity): number {
         chars(e.text) +
         chars(e.textStyle) +
         chars(e.style) +
-        chars(e.block?.name)
+        chars(e.block?.name) +
+        chars(e.stated?.shaftLinetype)
       );
     }
 
     case "leader":
-      return own + e.points.length + chars(e.style) + chars(e.note) + chars(e.annotation);
+      return (
+        own +
+        e.points.length +
+        chars(e.style) +
+        chars(e.note) +
+        chars(e.annotation) +
+        overridesCost(e.overrides)
+      );
     case "insert": {
       // An array is drawn once for each of its copies.
       let more = 2 + chars(e.block) + (e.array ? e.array.columns * e.array.rows : 0);

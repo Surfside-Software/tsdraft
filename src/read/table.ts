@@ -3,7 +3,7 @@
 // holds of it, its rows, columns and cells, and not from the objects of its dictionary.
 import type { Point } from "../drawing.ts";
 import { TABLE_CELLS, TABLE_COLUMNS } from "../rules.ts";
-import { textOnce, unescaped } from "./groups.ts";
+import { TextOnce, unescaped } from "./groups.ts";
 import type { ReadTableCell, ReadTableCellStyle, ReadTableStyle } from "./model.ts";
 import { inSubclass, type Rec } from "./records.ts";
 
@@ -44,8 +44,8 @@ interface CellDraft {
   fill?: number;
   noFill: boolean;
   /** Its text, from groups 2 and 1, and the string its value shows, from 303 and 302. */
-  text: string;
-  shown: string;
+  text: TextOnce;
+  shown: TextOnce;
 }
 
 /** Group codes of doubles. */
@@ -75,7 +75,10 @@ export class TableGroups {
   #columns: number[] = [];
   #cells: CellDraft[] = [];
   #cell: CellDraft | undefined;
-  /** What it holds so far, counted as `costOf` counts a table, with every character it holds. */
+  /**
+   * What it holds so far, counted as `costOf` counts a table, with every character its cells' text
+   * reads as, their merged cells' included.
+   */
   #items = 1;
   #characters = 0;
   /** Why it is not read, once that is known: then it holds nothing more. */
@@ -105,7 +108,7 @@ export class TableGroups {
     if (this.#stage === "value") {
       if (code === 1 || code === 2) this.#text(cell, "text", value);
       // The string its value shows, which a cell whose value holds no text gives.
-      else if ((code === 302 || code === 303) && cell.text === "") this.#text(cell, "shown", value);
+      else if ((code === 302 || code === 303) && cell.text.empty) this.#text(cell, "shown", value);
       else if (code === 304) this.#stage = "cell";
 
       return;
@@ -255,6 +258,10 @@ export class TableGroups {
   }
 
   #startCell(value: string): void {
+    this.#endCell();
+
+    if (this.#refused) return;
+
     const most = Math.min(
       TABLE_CELLS,
       this.#rowCount === undefined || this.#columnCount === undefined
@@ -278,8 +285,21 @@ export class TableGroups {
   }
 
   #text(cell: CellDraft, field: "text" | "shown", value: string): void {
-    cell[field] += value;
-    this.#spend(0, value.length);
+    const made = cell[field].made;
+    cell[field].push(value);
+    this.#spend(0, cell[field].made - made);
+  }
+
+  /** Counts what the cell's text holds back for the pieces that never come. */
+  #endCell(): void {
+    const cell = this.#cell;
+
+    if (cell === undefined) return;
+
+    this.#spend(
+      0,
+      cell.text.end().length - cell.text.made + cell.shown.end().length - cell.shown.made,
+    );
   }
 
   #spend(items: number, characters: number): void {
@@ -296,6 +316,8 @@ export class TableGroups {
 
   /** What the table reads as, with each cell's block named from its record's handle. */
   end(blockName: (record: string) => string | undefined): TableReading {
+    if (!this.#refused) this.#endCell();
+
     if (this.#refused) return this.#refused;
 
     if (this.#broken) return { malformed: "ACAD_TABLE with a number that is not finite" };
@@ -314,14 +336,14 @@ export class TableGroups {
     const cells: ReadTableCell[] = [];
     this.#cells.forEach((c, i) => {
       if (c.merged) return;
-      const text = c.text !== "" ? c.text : c.shown;
+      const text = (c.text.empty ? c.shown : c.text).end();
       const block = c.block && c.blockRecord !== undefined ? blockName(c.blockRecord) : undefined;
       cells.push({
         row: Math.floor(i / columns),
         column: i % columns,
         rowSpan: c.rowSpan,
         columnSpan: c.columnSpan,
-        ...(!c.block && text !== "" && { text: textOnce(text) }),
+        ...(!c.block && text !== "" && { text }),
         ...(block !== undefined && { block }),
         ...(block !== undefined &&
           !c.fit && { blockScale: Number.isFinite(c.blockScale) ? c.blockScale! : 1 }),
@@ -373,8 +395,8 @@ function draft(type: string): CellDraft {
     columnSpan: 1,
     rowSpan: 1,
     noFill: false,
-    text: "",
-    shown: "",
+    text: new TextOnce(),
+    shown: new TextOnce(),
   };
 }
 

@@ -373,6 +373,10 @@ export interface ReadLeaderStyle {
   readonly frame: boolean;
   /** 1 when it attaches its note above or below the landing, 0 at its side. */
   readonly direction: number;
+  /** How it draws shafts, group 173: straight, as a curve through their points, or not at all. */
+  readonly shaft?: "straight" | "curved" | "none";
+  /** Group 291: true when it draws a landing. */
+  readonly dogleg?: boolean;
 }
 
 export interface ReadDimensionStyle {
@@ -434,7 +438,91 @@ export interface ReadDimensionStyle {
   readonly textLevelOutside?: number;
   /** `DIMTOFL`: 1 draws the dimension line between the extension lines whatever fits. */
   readonly lineInside?: number;
+  /** `DIMRND`: what each length it writes is rounded to, or 0 for none. */
+  readonly rounding?: number;
+  /** `DIMALT`: 1 writes each length in alternate units too. */
+  readonly alternateUnits?: number;
+  /** `DIMTOL`: 1 writes tolerances after each measurement. */
+  readonly tolerances?: number;
+  /** `DIMLIM`: 1 writes each measurement as its limits. */
+  readonly limits?: number;
+  /** `DIMTSZ`: the size of a tick drawn in place of each arrowhead, or 0 for arrowheads. */
+  readonly tickSize?: number;
+  /** `DIMSAH`: 1 draws its two arrowheads with `firstArrowheadBlock` and `secondArrowheadBlock`. */
+  readonly separateArrows?: number;
+  /** `DIMCLRD`, the color of its dimension line as group 62 holds one: 0 ByBlock, 256 ByLayer. */
+  readonly lineColor?: number;
+  /** The block `DIMBLK1` draws the first arrowhead with. Missing for closed filled. */
+  readonly firstArrowheadBlock?: string;
+  /** The block `DIMBLK2` draws the second arrowhead with. Missing for closed filled. */
+  readonly secondArrowheadBlock?: string;
+  /** The linetype `DIMLTYPE` names for its dimension line. */
+  readonly lineLinetype?: string;
 }
+
+/**
+ * What a dimension or a leader sets of its dimension style for itself, in its extended data after
+ * `DSTYLE`: each field the style holds, where the entity states it. A field it does not state is
+ * the style's. An arrowhead's block of `""` sets closed filled in place of the style's block.
+ */
+export type ReadDimensionStyleOverrides = Partial<
+  Omit<ReadDimensionStyle, "handle" | "name" | "annotative">
+>;
+
+/** How an entity's extended data holds the value of a field of its dimension style. */
+export type DimensionStyleHeld = "number" | "string" | "text style" | "block" | "linetype";
+
+/**
+ * The field of a dimension style each group code names, as a dimension style's record and an
+ * entity's overrides after `DSTYLE` hold it, and how its value is held: a number, a string, or a
+ * handle of a text style, a block or a linetype. Codes 5, 6 and 7 name an arrowhead's block by its
+ * name, as a file of R12 does, and 342, 343 and 344 by its handle: in overrides that hold both, the
+ * first sets the field.
+ */
+export const DIMENSION_STYLE_CODES: ReadonlyMap<
+  number,
+  readonly [field: keyof ReadDimensionStyleOverrides, held: DimensionStyleHeld]
+> = new Map([
+  [3, ["suffix", "string"]],
+  [5, ["arrowheadBlock", "string"]],
+  [6, ["firstArrowheadBlock", "string"]],
+  [7, ["secondArrowheadBlock", "string"]],
+  [40, ["scale", "number"]],
+  [41, ["arrowSize", "number"]],
+  [42, ["extensionOffset", "number"]],
+  [44, ["extensionBeyond", "number"]],
+  [45, ["rounding", "number"]],
+  [46, ["lineExtension", "number"]],
+  [69, ["textFill", "number"]],
+  [70, ["textFillColor", "number"]],
+  [71, ["tolerances", "number"]],
+  [72, ["limits", "number"]],
+  [73, ["textLevelInside", "number"]],
+  [74, ["textLevelOutside", "number"]],
+  [77, ["textVertical", "number"]],
+  [78, ["zeros", "number"]],
+  [140, ["textHeight", "number"]],
+  [142, ["tickSize", "number"]],
+  [144, ["lengthFactor", "number"]],
+  [146, ["fractionScale", "number"]],
+  [147, ["textGap", "number"]],
+  [170, ["alternateUnits", "number"]],
+  [172, ["lineInside", "number"]],
+  [173, ["separateArrows", "number"]],
+  [174, ["textInside", "number"]],
+  [176, ["lineColor", "number"]],
+  [271, ["precision", "number"]],
+  [276, ["fraction", "number"]],
+  [277, ["lengthUnits", "number"]],
+  [279, ["textMove", "number"]],
+  [340, ["textStyle", "text style"]],
+  [342, ["arrowheadBlock", "block"]],
+  [343, ["firstArrowheadBlock", "block"]],
+  [344, ["secondArrowheadBlock", "block"]],
+  [345, ["lineLinetype", "linetype"]],
+  [371, ["dimensionLineweight", "number"]],
+  [372, ["extensionLineweight", "number"]],
+]);
 
 /** An attribute definition of a block, placed as a text is. */
 export interface ReadAttributeDefinition extends ReadTextPlacement {
@@ -510,6 +598,35 @@ export interface ReadEntityBase {
   readonly linetypeScale?: number;
   /** The mark an edit of tsdraft's gave the entity when it added it. */
   readonly mark?: ReadMark;
+}
+
+/**
+ * A color as an entity holds one: `color` an index, 0 for ByBlock, or `trueColor`, and neither for
+ * ByLayer.
+ */
+export type ReadColor = Pick<ReadEntityBase, "color" | "trueColor">;
+
+/**
+ * A color from the 32 bits a file holds for one, signed or not, by their top byte: 0xC0 ByLayer,
+ * 0xC1 ByBlock, 0xC2 a true color in the low 24 bits, 0xC3 an index in the low 8. Undefined for
+ * any other, which is none of these, and for a number that is not a whole one from -2^31 to
+ * 2^32 - 1, which 32 bits cannot hold.
+ */
+export function readColor(bits: number): ReadColor | undefined {
+  if (!Number.isInteger(bits) || bits < -(2 ** 31) || bits > 2 ** 32 - 1) return undefined;
+
+  switch (bits >>> 24) {
+    case 0xc0:
+      return {};
+    case 0xc1:
+      return { color: 0 };
+    case 0xc2:
+      return { trueColor: bits & 0xffffff };
+    case 0xc3:
+      return { color: bits & 0xff };
+    default:
+      return undefined;
+  }
 }
 
 /**
@@ -796,6 +913,8 @@ export interface ReadDimension extends ReadEntityBase {
   readonly block?: string;
   /** The handle of that block's record. */
   readonly blockHandle?: string;
+  /** What it sets of its dimension style for itself. */
+  readonly overrides?: ReadDimensionStyleOverrides;
 }
 
 /** A radius, a diameter or a jogged radius dimension. */
@@ -820,6 +939,7 @@ export interface ReadRadialDimension extends ReadEntityBase {
   readonly style: string;
   readonly block?: string;
   readonly blockHandle?: string;
+  readonly overrides?: ReadDimensionStyleOverrides;
 }
 
 /**
@@ -849,6 +969,7 @@ export interface ReadAngularDimension extends ReadEntityBase {
   readonly style: string;
   readonly block?: string;
   readonly blockHandle?: string;
+  readonly overrides?: ReadDimensionStyleOverrides;
 }
 
 /**
@@ -873,6 +994,7 @@ export interface ReadOrdinateDimension extends ReadEntityBase {
   readonly style: string;
   readonly block?: string;
   readonly blockHandle?: string;
+  readonly overrides?: ReadDimensionStyleOverrides;
 }
 
 /**
@@ -900,6 +1022,7 @@ export interface ReadArcLengthDimension extends ReadEntityBase {
   readonly style: string;
   readonly block?: string;
   readonly blockHandle?: string;
+  readonly overrides?: ReadDimensionStyleOverrides;
 }
 
 /** One root of a multileader: where some of its shafts meet, and the landing from there. */
@@ -912,6 +1035,38 @@ export interface ReadLeaderRoot {
   readonly landing: number;
   /** Each shaft: its tip, then each point it bends at on its way to `at`. */
   readonly shafts: readonly (readonly Point[])[];
+  /**
+   * The color of each of `shafts`, where the shaft holds one of its own, and null where it holds
+   * none, as group 92 of each leader line.
+   */
+  readonly shaftColors: readonly (ReadColor | null)[];
+  /** Group 291 of the root: true when it states its landing's direction. */
+  readonly hasDirection?: true;
+  /** Group 271 of the root: true when its landing meets the note at its top or bottom. */
+  readonly vertical?: true;
+  /** The z of its landing's direction, group 31. Left out at 0. */
+  readonly directionZ?: number;
+}
+
+/**
+ * What a multileader states after its content, each where the file holds it, whether or not it
+ * applies in place of its style's: the file's override flags are not read.
+ */
+export interface ReadMultileaderStated {
+  /** Group 170. */
+  readonly shaft?: "straight" | "curved" | "none";
+  /** Group 291: true when it draws a landing. */
+  readonly dogleg?: boolean;
+  /** Group 91: the color of its shafts. */
+  readonly shaftColor?: ReadColor;
+  /** Group 341: the linetype of its shafts, by name. */
+  readonly shaftLinetype?: string;
+  /** Group 171: the lineweight of its shafts, as group 370 holds one. */
+  readonly shaftLineweight?: number;
+  /** Group 92: the color of its note. */
+  readonly textColor?: ReadColor;
+  /** Group 93: the color of its block. */
+  readonly blockColor?: ReadColor;
 }
 
 /**
@@ -943,6 +1098,15 @@ export interface ReadMultileader extends ReadEntityBase {
   readonly textAttachment: number;
   /** The width the note wraps at, or 0 when it does not wrap. */
   readonly width: number;
+  /** The direction of the note's lines, one unit long: `[1, 0]` where the file states none. */
+  readonly textDirection: Point;
+  /** The factor of the note's line spacing, 1 where the file states none. */
+  readonly lineSpacing: number;
+  readonly lineSpacingStyle: "at-least" | "exactly";
+  /** The color of the note, for one with a note, where the file holds one. */
+  readonly textColor?: ReadColor;
+  /** The scale of its content, which its sizes are drawn at: 1 where the file states none. */
+  readonly overallScale: number;
   /**
    * The height of the note's box as the file stores it, when above 0. The leading CAD app sizes the
    * note's mask by it, though it can be taller than the note.
@@ -982,7 +1146,12 @@ export interface ReadMultileader extends ReadEntityBase {
     /** Degrees counterclockwise. */
     readonly rotation: number;
     readonly attributes?: Readonly<Record<string, string>>;
+    /** The color of the block, where the file holds one. */
+    readonly color?: number;
+    readonly trueColor?: number;
   };
+  /** What it states after its content, where it states any. */
+  readonly stated?: ReadMultileaderStated;
 }
 
 /** The old leader: a line of points from its arrowhead, its note an entity of its own. */
@@ -1003,6 +1172,16 @@ export interface ReadLeader extends ReadEntityBase {
    * it with a text named there all the same.
    */
   readonly annotation?: string;
+  /** Group 73: what its note is, 0 a paragraph, 1 a tolerance, 2 an insert, 3 none. */
+  readonly annotationType?: number;
+  /** Group 75: true where it draws a hook line from its last point toward its note. */
+  readonly hook?: boolean;
+  /** Group 74: true where its hook runs along `horizontal`, false where it runs against it. */
+  readonly hookWithHorizontal?: boolean;
+  /** Groups 211 and 221: the direction its note runs, in the world's coordinates. */
+  readonly horizontal?: Point;
+  /** What it sets of its dimension style for itself. */
+  readonly overrides?: ReadDimensionStyleOverrides;
 }
 
 /** A cell of a table, as its file holds it: what it holds and what it changes of its cell style. */

@@ -6,7 +6,7 @@
 import { written } from "../format.ts";
 import { isNumber, type Json } from "../guards.ts";
 import { MARK_APP } from "../read/mark.ts";
-import type { ReadEntity, ReadMark } from "../read/model.ts";
+import type { ReadEntity, ReadMark, ReadMultileader } from "../read/model.ts";
 import { sha256Text } from "../sha256.ts";
 import { canonicalHandle } from "./model.ts";
 
@@ -211,6 +211,19 @@ function plain(value: Json, depth = 0): string {
   return JSON.stringify(value);
 }
 
+/** The fields of a multileader's block that `keys` names, where it holds them. */
+function only(record: NonNullable<ReadMultileader["block"]>, keys: readonly string[]): Json {
+  const source = new Map(Object.entries(record));
+
+  return Object.fromEntries(
+    keys.flatMap((k) => {
+      const value = source.get(k);
+
+      return value === undefined ? [] : [[k, value] as const];
+    }),
+  );
+}
+
 /** The fields of an entity the mark's hash holds, by the list of its kind. */
 function marked(e: ReadEntity): Json {
   const source = new Map(Object.entries(e));
@@ -242,6 +255,16 @@ function marked(e: ReadEntity): Json {
 
         return Object.fromEntries([...fields, ["point", a.alignAt ?? a.at]]);
       });
+    // A multileader's root and block as format 1 held them, before reads kept more of either.
+    else if (key === "roots" && e.kind === "multileader")
+      value = e.roots.map((r) => ({
+        at: r.at,
+        direction: r.direction,
+        landing: r.landing,
+        shafts: r.shafts,
+      }));
+    else if (key === "block" && e.kind === "multileader" && e.block)
+      value = only(e.block, ["name", "at", "scale", "rotation", "attributes"]);
 
     if (value !== undefined) out.set(key, value);
   }
