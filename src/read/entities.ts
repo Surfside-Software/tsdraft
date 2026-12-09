@@ -361,8 +361,10 @@ function readingOfKind(
     case "LINE":
       return { entity: { ...base, kind: "line", from: point(r, 10), to: point(r, 11) } };
     case "POINT": {
-      // Group 50 is the angle the figure is turned clockwise by.
-      const rotation = degrees(-(num(r, 50) ?? 0));
+      // Group 50 is the angle the figure is turned clockwise by in its own coordinates, which turn
+      // the other way seen from below.
+      const turn = num(r, 50) ?? 0;
+      const rotation = degrees(face === -1 ? turn : -turn);
 
       return {
         entity:

@@ -288,7 +288,8 @@ leader:
   the angle.
 - `wipeout`: its `points` in the world's coordinates, without the first again at the end.
 - `point`: its `at`, and its `rotation`, the turn of its figure counterclockwise from 0 up to 360,
-  which the file holds the other way round in group 50.
+  which the file holds the other way round in group 50, in the point's own coordinates: one seen
+  from below holds it as it is.
 - `ellipse`: its `center` and `majorAxis`, which the file holds in the world's coordinates, its
   `ratio`, and for an arc its `startParameter` and `endParameter` in degrees, as `Ellipse` holds
   them. One the file holds seen from below runs its parameters the other way round, and is read as

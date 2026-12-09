@@ -231,8 +231,6 @@ export function verticesFacingOf(polyline: readonly HeldGroup[]): 1 | -1 | 0 {
 
 interface Mover {
   readonly t: Applied;
-  /** True for an embedded paragraph seen from below, whose direction turns the other way. */
-  below?: boolean;
   /** -1 for an entity seen from below, whose own X runs the world's -X. */
   readonly face: 1 | -1;
   readonly out: Splice[];
@@ -272,8 +270,7 @@ function setVector(
   const v: Point =
     zeroIsX && held[0] === 0 && held[1] === 0 && m.t.rotate % 360 !== 0 ? [1, 0] : held;
 
-  const flip = (u: Point): Point => (zeroIsX && m.below ? [u[0], -u[1]] : u);
-  const turn = (u: Point): Point => flip(scaled ? m.t.vector(flip(u)) : m.t.direction(flip(u)));
+  const turn = (u: Point): Point => (scaled ? m.t.vector(u) : m.t.direction(u));
   const q = world ? turn(v) : ownToWorld(m, turn(ownToWorld(m, v)));
 
   if (q[0] !== held[0]) m.out.push(numberAs(gx, q[0]));
@@ -429,8 +426,6 @@ export function moveRecord(
   const seen = new Set<string>();
   const last = new Map<string, HeldGroup>();
   const embeddedLast = new Map<number, HeldGroup>();
-  const from = groups.findIndex((g) => g.code === 101);
-  m.below = from >= 0 && groups.slice(from).some((g) => g.code === 230 && Number(g.value) < 0);
   let subclass = "";
   let embedded = false;
   let skip = 0;
@@ -464,8 +459,7 @@ export function moveRecord(
   if (kind === "SPLINE" && t.scale !== 1) splineKnots(m, groups);
   const end = groups[0]?.eol ?? "\r\n";
 
-  // An embedded paragraph that leaves out its direction runs along X: a turn writes one. One seen
-  // from below holds its direction so.
+  // An embedded paragraph that leaves out its direction runs along X: a turn writes one.
   if (
     embeddedLast.size > 0 &&
     !embeddedLast.has(11) &&
@@ -476,11 +470,10 @@ export function moveRecord(
 
     if (anchor !== undefined) {
       const [x, y] = t.direction([1, 0]);
-      const yy = m.below ? -y : y;
       m.out.push({
         from: anchor.end,
         to: anchor.end,
-        text: ` 11${end}${shortest(x)}${end} 21${end}${shortest(yy)}${end} 31${end}0${end}`,
+        text: ` 11${end}${shortest(x)}${end} 21${end}${shortest(y)}${end} 31${end}0${end}`,
       });
     }
   }

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A point whose extrusion is 0, 0, -1 reads its figure's turn as its group 50, which it holds in
+  its own coordinates, where it read the turn the other way. A turn or a mirror of such a point
+  changes group 50 in those coordinates, as CAD programs do. An insert that mirrors its block
+  turns its paragraph attributes' direction as it turns any other: `editedRead` turned it the
+  other way, and the DXF editor wrote it so.
 - `tsdraft write` and `render --dxf` hold a copy to more. Two writes into one folder at once each
   keep their copy in `.tsdraft-write.json`, where one could drop the other's, which a later write
   then refused. A link at a copy's path or at the record's is not the write's to replace, and a
