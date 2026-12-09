@@ -20,6 +20,9 @@ import {
   type JsonObject,
 } from "./guards.ts";
 import { lookup, OWN_FOLDER, type ReaderPackage } from "./readers.ts";
+import { READ_TIMEOUT } from "./read-timeout.ts";
+
+export { READ_TIMEOUT };
 
 const childPath = realpathSync.native(
   fileURLToPath(
@@ -138,9 +141,6 @@ const size = (bytes: number): string =>
 
 /** How the reason starts when the reader could not be loaded, before it read anything. */
 export const NOT_LOADED = "the reader could not be loaded: ";
-
-/** How long a read may take by default, in milliseconds. */
-export const READ_TIMEOUT = 120_000;
 
 /**
  * Reads one drawing file with a reader's package, or with the core's `readDXF` when `reader` is

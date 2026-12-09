@@ -1276,6 +1276,14 @@ since the file it was planned on is then the `.bak`.
 | The time until it answers                     | 300 s   |
 | The size of the file it writes                | 1 GB    |
 
+The reads of an edit's xrefs share one deadline inside that time: the edit's end less 30 s, or
+less a quarter of the edit's time when that quarter is more. Each read may take up to 120 s, and
+no longer than is left until the deadline. With `--timeout` of 30 s or less the deadline has
+already passed when the edit starts, so no xref is read, cached or not. A read that would have no
+time, or that runs out of the shared time, is skipped, the result's `warnings` say which xref and
+why, and the edit goes on without that xref's read. An xref whose read instead reaches its own
+120 s limit is left out as before, with no warning.
+
 The process runs under `prlimit --core=1:1 --cpu=<seconds> --` where there is one, as a read's
 does.
 The changed sheets are drawn in one more process, with the same heap and the time of one edit for

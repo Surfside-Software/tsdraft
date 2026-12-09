@@ -34,10 +34,9 @@ import {
 import { editHash } from "./edit-hash.ts";
 import { isFunction, isObject, isString } from "./guards.ts";
 import { locks } from "./locks.ts";
-import { READ_TIMEOUT } from "./read.ts";
 import { cacheFolder, ReadCache } from "./read-cache.ts";
 import { ReaderRefusal, readerOrRefuse, type Readers } from "./readers.ts";
-import { editXrefs, XREFS_NOT_TAKEN } from "./xref-reads.ts";
+import { editXrefs, xrefDeadline, XREF_OUT_OF_TIME, XREFS_NOT_TAKEN } from "./xref-reads.ts";
 import { isFileItself, xrefFile, xrefNotFound, xrefOfItself } from "./xref-file.ts";
 
 /** What the command says to go on: the editor of the source's format, and the readers. */
@@ -46,6 +45,8 @@ export interface GoMessage {
   readonly readers: Readers;
   /** The edit's time limit, which this process's CPU limit is set from. */
   readonly timeoutMs: number;
+  /** When the edit's time limit ends, as `Date.now` gives it. */
+  readonly deadline: number;
 }
 
 /** What the process says, in order: the source, then the result. */
@@ -288,15 +289,21 @@ try {
   // The same marks of fields as the preview's read, which the command reads with `fieldText`.
   const read = await editor.read(bytes, file.source.only, undefined, true);
 
-  // The xrefs as the render reads them, for a function that takes them.
+  // The xrefs as the render reads them, for a function that takes them. Their reads share what
+  // is left of the edit's time, less the reserve the edit and its checks need.
+  const xrefsEnd = xrefDeadline(go.deadline, go.timeoutMs);
+
   const xrefs =
     file.takesXrefs === true
       ? await editXrefs({ layerKey, MOST_OWN_BLOCKS }, source, read, {
           cache: new ReadCache(cacheFolder(go.readers.project)),
           readerOf: (extension) => readerOrRefuse(go.readers, extension),
           ReaderRefusal,
-          // A reading process may not raise the CPU limit it takes from this one.
-          limits: { timeoutMs: Math.min(go.timeoutMs, READ_TIMEOUT) },
+          deadline: xrefsEnd,
+          outOfTime: ({ name, found }) =>
+            warnings.push(
+              `The xref ${JSON.stringify(name)}, ${found}, is skipped: ${XREF_OUT_OF_TIME}`,
+            ),
         })
       : XREFS_NOT_TAKEN;
 

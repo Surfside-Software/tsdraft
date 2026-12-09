@@ -29,6 +29,7 @@ import { pathToFileURL } from "node:url";
 import { createDrawing, readDXF, toDXF } from "tsdraft";
 import { Builder } from "../src/build.ts";
 import type { BuildState } from "../src/state.ts";
+import { timeLimit } from "../../test/time-limit.ts";
 import { inScratch } from "./scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -413,6 +414,77 @@ test("write reads an edit's xrefs cold within a time limit under the default rea
     assert.equal(twoWritten.status, 0, JSON.stringify(twoWritten.job));
     // `write` reads the source and the copy, and the xref only for a function that takes it.
     assert.equal(kept(fresh).includes(bg), false);
+  }));
+
+test("write's xref reads share the edit's deadline, skipping those out of time", () =>
+  inScratch(async (dir) => {
+    const d = createDrawing({ units: "in" });
+    d.xref("ONE", "silent-one.dwg", { attach: true });
+    d.insert("ONE", [0, 0]);
+    d.xref("TWO", "silent-two.dwg", { attach: true });
+    d.insert("TWO", [10, 0]);
+    const bytes = toDXF(d.build());
+    writeFileSync(join(dir, "plan.dxf"), bytes);
+
+    for (const name of ["silent-one.dwg", "silent-two.dwg"])
+      writeFileSync(join(dir, name), randomUUID());
+
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    const file = join(dir, "notes.edit.ts");
+    writeFileSync(
+      file,
+      [
+        `import { editDrawing } from "tsdraft";`,
+        // The reads' deadline is the edit's 200 s less its reserve of a quarter, 150 s. This edit
+        // runs its clock ahead to just before that, so the first hanging read ends in about a
+        // second and the second gets no time. The edit then draws the time on its clock: about
+        // 150 s with the reserve, 170 s with only 30 s of it, and 200 s with none.
+        `const realNow = Date.now;`,
+        `let shift;`,
+        `Date.now = () => {`,
+        `  const now = realNow();`,
+        `  shift ??= performance.timeOrigin + 149_000 - now;`,
+        `  return now + shift;`,
+        `};`,
+        `const at = () => "AT " + Math.round((Date.now() - performance.timeOrigin) / 1000);`,
+        `export default editDrawing({ file: "./plan.dxf", sha256: "${sha}", name: "notes" }, (e, read, xrefs) =>`,
+        `  e.model((d) => {`,
+        `    d.text([0, 0], "XREFS " + Object.keys(xrefs).length, { height: 0.1 });`,
+        `    d.text([0, 1], at(), { height: 0.1 });`,
+        `  }),`,
+        `);`,
+      ].join("\n"),
+    );
+
+    const project = join(dir, "project");
+    const started = Date.now();
+
+    const written = writeCold(
+      project,
+      file,
+      "--reader",
+      join(root, "test/fixtures/read/reader-a"),
+      "--timeout",
+      "200000",
+      "--out",
+      join(dir, "copy"),
+    );
+
+    assert.equal(written.status, 0, JSON.stringify(written.job));
+    assert.ok(Date.now() - started < timeLimit(30_000), `${Date.now() - started} ms`);
+
+    const [result] = written.job.files;
+    assert.equal(result.written, true);
+    assert.deepEqual(result.warnings, [
+      `The xref "ONE", ${join(dir, "silent-one.dwg")}, is skipped: ran out of the edit's time for xref reads`,
+      `The xref "TWO", ${join(dir, "silent-two.dwg")}, is skipped: ran out of the edit's time for xref reads`,
+    ]);
+    const copy = await readDXF(readFileSync(join(dir, "copy", "plan.dxf")), { geometry: true });
+    const texts = (copy.model.entities ?? []).flatMap((e) => (e.kind === "text" ? [e.value] : []));
+    assert.equal(texts[0], "XREFS 0");
+    // The reads stopped at the edit's deadline less its reserve, by the edit's clock.
+    const at = Number(texts[1]?.replace("AT ", ""));
+    assert.ok(at >= 149 && at < 160, texts[1]);
   }));
 
 test("an edit's function with a default among its parameters is told to name all three, in render and in write", () =>

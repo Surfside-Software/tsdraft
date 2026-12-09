@@ -318,8 +318,11 @@ class EditProcess {
    * Says go, with the module of the editor of the source's format and the readers, which read the
    * source's xrefs for an edit that takes them, or stop.
    */
-  say(line: "stop" | GoMessage): void {
-    this.child.stdin!.end(line === "stop" ? "stop\n" : `go ${JSON.stringify(line)}\n`);
+  say(line: "stop" | Omit<GoMessage, "deadline">): void {
+    const go =
+      line === "stop" ? undefined : { ...line, deadline: this.#started + this.#limits.timeoutMs };
+
+    this.child.stdin!.end(line === "stop" ? "stop\n" : `go ${JSON.stringify(go)}\n`);
   }
 
   /** Ends the process and waits until it has. */

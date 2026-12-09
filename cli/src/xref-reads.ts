@@ -6,6 +6,7 @@ import type { DrawingRead, ReadOptions, XrefReads } from "tsdraft";
 import { isString } from "./guards.ts";
 import type { ReadLimits } from "./read.ts";
 import type { ReadCache } from "./read-cache.ts";
+import { READ_TIMEOUT } from "./read-timeout.ts";
 import type { ReaderPackage } from "./readers.ts";
 import { isFileItself, xrefFile } from "./xref-file.ts";
 
@@ -169,11 +170,26 @@ function pastBlocks(read: DrawingRead): string[] {
   return [...out];
 }
 
+/** Why an xref is skipped when its reads reach the deadline they share. */
+export const XREF_OUT_OF_TIME = "ran out of the edit's time for xref reads";
+
+/**
+ * Where the reads of an edit's xrefs end: its own end less the reserve for the edit and its
+ * checks, 30 s or a quarter of its time, whichever is more.
+ */
+export function xrefDeadline(deadline: number, timeoutMs: number): number {
+  return deadline - Math.max(30_000, timeoutMs / 4);
+}
+
 /** What reads the xrefs: the cache, and the reader of an extension, which throws `refusal` for none. */
 export interface XrefReaders {
   readonly cache: Pick<ReadCache, "read">;
   /** The limits of each read, `readDrawingFile`'s by default. */
   readonly limits?: ReadLimits;
+  /** The end the reads share, as `Date.now` gives it: each gets no longer than what is left. */
+  readonly deadline?: number;
+  /** Told of each xref skipped because the shared deadline left its read no time. */
+  readonly outOfTime?: (xref: XrefFound) => void;
   readonly readerOf: (extension: string) => ReaderPackage | null;
   readonly ReaderRefusal: abstract new (message: string) => Error;
 }
@@ -197,7 +213,9 @@ export function editXrefs(
     file,
     read,
     library.layerKey,
-    async ({ found }) => {
+    async (xref) => {
+      const { found } = xref;
+
       if (reads >= XREFS_READ) return undefined;
       seen(found);
       let reader;
@@ -211,11 +229,37 @@ export function editXrefs(
 
       reads++;
 
-      const got = await readShown(
-        library,
-        (options) => readers.cache.read(found, reader, readers.limits, options),
-        { geometry: true },
-      );
+      const read = async (options: ReadOptions) => {
+        let limits = readers.limits;
+        let shared = false;
+
+        if (readers.deadline !== undefined) {
+          const left = readers.deadline - Date.now();
+          const most = limits?.timeoutMs ?? READ_TIMEOUT;
+          const timeoutMs = Math.min(most, left);
+
+          if (timeoutMs <= 0) {
+            readers.outOfTime?.(xref);
+
+            return { skipped: XREF_OUT_OF_TIME };
+          }
+
+          shared = left <= most;
+          limits = { ...limits, timeoutMs };
+        }
+
+        const got = await readers.cache.read(found, reader, limits, options);
+
+        if (shared && "skipped" in got && got.skipped.startsWith("the read took longer than")) {
+          readers.outOfTime?.(xref);
+
+          return { skipped: XREF_OUT_OF_TIME };
+        }
+
+        return got;
+      };
+
+      const got = await readShown(library, read, { geometry: true });
 
       return "read" in got ? { read: got.read } : undefined;
     },

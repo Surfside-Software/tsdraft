@@ -4,8 +4,9 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createDrawing, layerKey, readDXF, toDXF, XREF_DEPTH } from "tsdraft";
-import { walkXrefs, XREFS_DEEP } from "../src/xref-reads.ts";
+import { createDrawing, layerKey, MOST_OWN_BLOCKS, readDXF, toDXF, XREF_DEPTH } from "tsdraft";
+import type { ReadCache } from "../src/read-cache.ts";
+import { editXrefs, walkXrefs, xrefDeadline, XREFS_DEEP } from "../src/xref-reads.ts";
 
 test("a chain of xrefs is read as far down as the pictures and placeCallouts follow one", async () => {
   assert.equal(XREFS_DEEP, XREF_DEPTH);
@@ -50,6 +51,83 @@ test("a chain of xrefs is read as far down as the pictures and placeCallouts fol
     assert.equal(depths.get("X3"), 2);
     assert.equal(depths.has(`X${last}`), false);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("xrefDeadline keeps 30 s or a quarter of the edit's time for the edit and its checks", () => {
+  const deadline = 1_000_000;
+
+  assert.equal(xrefDeadline(deadline, 20_000), deadline - 30_000);
+  assert.equal(xrefDeadline(deadline, 60_000), deadline - 30_000);
+  assert.equal(xrefDeadline(deadline, 120_000), deadline - 30_000);
+  assert.equal(xrefDeadline(deadline, 200_000), deadline - 50_000);
+});
+
+test("editXrefs caps one read at 120 s and skips the reads the shared deadline reaches", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "tsdraft-xref-deadline-")));
+  const realNow = Date.now;
+
+  try {
+    const d = createDrawing({ units: "in" });
+
+    for (const name of ["A", "B", "C"]) {
+      d.xref(name, `${name.toLowerCase()}.dwg`, { attach: true });
+      d.insert(name, [0, 0]);
+      writeFileSync(join(dir, `${name.toLowerCase()}.dxf`), "0\nEOF\n");
+    }
+
+    // The builder names only DWGs, which a test cannot read, so the paths are made the DXFs'.
+    const bytes = toDXF(d.build())
+      .replace("a.dwg", "a.dxf")
+      .replace("b.dwg", "b.dxf")
+      .replace("c.dwg", "c.dxf");
+
+    const host = join(dir, "host.dxf");
+    writeFileSync(host, bytes);
+
+    let now = 1_000_000;
+    Date.now = () => now;
+
+    const timeouts: number[] = [];
+    const outOfTime: string[] = [];
+
+    const cache: Pick<ReadCache, "read"> = {
+      read: async (file, _reader, limits = {}) => {
+        const ms = limits.timeoutMs;
+
+        if (ms === undefined) throw new Error("the read was given no timeout");
+        timeouts.push(ms);
+        now += ms;
+
+        return {
+          file,
+          reader: { name: "test-reader", version: "1.0.0" },
+          skipped: `the read took longer than ${ms / 1000} s, and was ended`,
+        };
+      },
+    };
+
+    class Refusal extends Error {}
+
+    const xrefs = await editXrefs(
+      { layerKey, MOST_OWN_BLOCKS },
+      host,
+      await readDXF(readFileSync(host)),
+      {
+        cache,
+        readerOf: () => null,
+        ReaderRefusal: Refusal,
+        deadline: now + 170_000,
+        outOfTime: ({ name }) => outOfTime.push(name),
+      },
+    );
+
+    assert.deepEqual(timeouts, [120_000, 50_000]);
+    assert.deepEqual(outOfTime, ["B", "C"]);
+    assert.deepEqual(Object.keys(xrefs), []);
+  } finally {
+    Date.now = realNow;
     rmSync(dir, { recursive: true, force: true });
   }
 });
