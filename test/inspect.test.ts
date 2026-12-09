@@ -21,7 +21,7 @@ import {
   type TextWarning,
 } from "../src/inspect.ts";
 import { hasKey, wrong } from "./values.ts";
-import { timeLimit } from "./time-limit.ts";
+import { timeLimit, within } from "./time-limit.ts";
 
 /** Each warning as its rule, its text and what it names beside it. */
 const found = (drawing: Drawing, options?: Parameters<typeof inspectText>[1]) =>
@@ -923,20 +923,14 @@ test("with concerns, only a pair of crossing leaders one of which concerns the c
   ]);
 });
 
-/** The rules of the warnings a drawing gets, and how long `inspectText` took over it. */
-const timed = (drawing: Drawing) => {
-  const started = performance.now();
-  const rules = inspectText(drawing).map((w) => w.rule);
-
-  return { rules, ms: performance.now() - started };
-};
+/** The rules of the warnings a drawing gets, within `inspectText`'s CPU limit. */
+const timed = (drawing: Drawing) => within(1000, () => inspectText(drawing).map((w) => w.rule));
 
 test("texts piled on one spot are checked up to a limit, and it says so once", () => {
   const d = createDrawing();
 
   for (let i = 0; i < 20_000; i++) d.text([0, 0], "SAME PLACE", { height: 1 });
-  const { rules, ms } = timed(d.build());
-  assert.ok(ms < timeLimit(1000), `${ms} ms`);
+  const rules = timed(d.build());
   assert.equal(rules.at(-1), "text-check-capped");
   assert.equal(rules.filter((rule) => rule === "text-check-capped").length, 1);
 });
@@ -956,8 +950,7 @@ test("a contour of a few hundred points with thousands of texts in it is checked
     d.text([(i % 60) * 20 - 600, Math.floor(i / 60) * 2 - 50], "IN", { height: 1 });
   }
 
-  const { rules, ms } = timed(d.build());
-  assert.ok(ms < timeLimit(1000), `${ms} ms`);
+  const rules = timed(d.build());
   assert.deepEqual(rules, []);
 });
 
@@ -976,8 +969,7 @@ test("texts in one outline of many points are checked up to a limit, and it says
     d.text([(i % 70) * 20 - 700, Math.floor(i / 70) * 2 - 70], "IN", { height: 1 });
   }
 
-  const { rules, ms } = timed(d.build());
-  assert.ok(ms < timeLimit(1000), `${ms} ms`);
+  const rules = timed(d.build());
   assert.deepEqual(rules, ["text-check-capped"]);
 });
 
