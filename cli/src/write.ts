@@ -583,7 +583,9 @@ const MOST_RECORDED = 1_000_000;
 
 /**
  * The copies a write made, each path's SHA-256, and the pictures of the changed sheets, each path's
- * SHA-256 and the sheet's file it pictures, by its absolute path.
+ * SHA-256 and the sheet's file it pictures. A sheet is held by its absolute path here and written
+ * to the record by its path from the out folder, so a copied project folder's record names the
+ * copy's own sheets. A record written before this change names it by its absolute path.
  */
 interface Recorded {
   readonly copies: Map<string, string>;
@@ -625,7 +627,10 @@ export function readRecord(out: string): Recorded {
       const sheet = isJsonObject(picture) ? picture["sheet"] : undefined;
 
       if (isSha(sha) && isString(sheet) && within(path)) {
-        record.pictures.set(path, { sha256: sha, sheet });
+        record.pictures.set(path, {
+          sha256: sha,
+          sheet: resolve(realOf(out), sheet),
+        });
       }
     }
   } catch {
@@ -662,7 +667,14 @@ function writeRecord(
   const text = JSON.stringify(
     {
       copies: Object.fromEntries(merged.copies),
-      ...(merged.pictures.size > 0 && { pictures: Object.fromEntries(merged.pictures) }),
+      ...(merged.pictures.size > 0 && {
+        pictures: Object.fromEntries(
+          [...merged.pictures].map(([path, p]): [string, Picture] => [
+            path,
+            { sha256: p.sha256, sheet: relative(realOf(out), p.sheet) },
+          ]),
+        ),
+      }),
     },
     null,
     1,

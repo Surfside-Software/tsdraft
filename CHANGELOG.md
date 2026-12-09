@@ -44,6 +44,9 @@
   `render --dxf` says why an edit that is not the same on each run, as one that reads the time,
   is always refused. `tsdraft write` and `tsdraft shows` refuse a flag of another command, and
   `shows` a second file, with exit code 64, as `render` does.
+- `tsdraft write` records the sheet a picture is of by its path from the out folder, so a project
+  folder copied with its out folder keeps its pictures' names in the copy. A record written before
+  this change, which names the sheet by its absolute path, still reads as before.
 - `tsdraft render` and `tsdraft write` write each picture, the SVG, the PNG and the PDF, to a file
   of its own beside it and rename that over the path, as the JSON and the DXF already were. A write
   that fails partway leaves the file at the path as it was, with no part of the picture and no file

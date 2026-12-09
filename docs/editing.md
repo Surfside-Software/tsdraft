@@ -1230,7 +1230,7 @@ A copy that fails a check is not written, and its JSON says which check and why;
 one of the first four has its source drawn in its place, and its `sheets` check says it was not
 run. Without `--in-place` it never writes a source's own path or a sheet's, by any path to it. It refuses two edits of
 one file in one job. It keeps a record, `.tsdraft-write.json` in the out folder, of each copy and
-picture it wrote and its SHA-256, a picture with the sheet it is of, and replaces a file at a copy's or a picture's path only when the
+picture it wrote and its SHA-256, a picture with the sheet it is of by its path from the out folder, and replaces a file at a copy's or a picture's path only when the
 record names it with the bytes it holds: so a second run replaces its own copies, and never a file
 it did not make, a copy a person changed or a link. A link at the record's path is no record. A write
 saves its entries into the record as it is on the disk then, so another write into the folder keeps

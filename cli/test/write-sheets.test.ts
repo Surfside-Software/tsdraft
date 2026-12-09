@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -16,7 +17,7 @@ import {
 } from "node:fs";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { test } from "node:test";
 import { createDrawing, readDXF, toDXF } from "tsdraft";
 import type { WriteJob } from "../src/write.ts";
@@ -99,7 +100,7 @@ test("write draws a layout an edit changes as a PNG and a PDF, and takes it away
     const record = JSON.parse(readFileSync(join(dir, "out/.tsdraft-write.json"), "utf8"));
     assert.deepEqual(record.pictures["plan.layout-Sheet.png"], {
       sha256: sha256(readFileSync(drawn!.png)),
-      sheet: join(dir, "plan.dxf"),
+      sheet: relative(join(dir, "out"), join(dir, "plan.dxf")),
     });
     assert.equal(record.copies["plan.dxf"], sha256(readFileSync(join(dir, "out/plan.dxf"))));
 
@@ -262,8 +263,14 @@ test("a write names its pictures apart from another job's file of the same name"
       join(dir, "out/plan.layout-Sheet-2.png"),
     );
     const record = JSON.parse(readFileSync(join(dir, "out/.tsdraft-write.json"), "utf8"));
-    assert.equal(record.pictures["plan.layout-Sheet.png"].sheet, join(dir, "a/plan.dxf"));
-    assert.equal(record.pictures["plan.layout-Sheet-2.png"].sheet, join(dir, "b/plan.dxf"));
+    assert.equal(
+      record.pictures["plan.layout-Sheet.png"].sheet,
+      relative(join(dir, "out"), join(dir, "a/plan.dxf")),
+    );
+    assert.equal(
+      record.pictures["plan.layout-Sheet-2.png"].sheet,
+      relative(join(dir, "out"), join(dir, "b/plan.dxf")),
+    );
     // Each job's next write keeps its own name.
     assert.equal(
       sheetsCheck(run(dir, "write", "a.edit.ts").json).sheets![0]!.png,
@@ -290,7 +297,85 @@ test("a write's pictures keep their names once its project folder is moved", () 
       "plan.layout-Sheet.png",
     ]);
     const record = JSON.parse(readFileSync(join(after, "out/.tsdraft-write.json"), "utf8"));
-    assert.equal(record.pictures["plan.layout-Sheet.png"].sheet, join(after, "plan.dxf"));
+    assert.equal(
+      record.pictures["plan.layout-Sheet.png"].sheet,
+      relative(join(after, "out"), join(after, "plan.dxf")),
+    );
+  }));
+
+test("a copied project folder's pictures keep their names in the copy", () =>
+  inScratch(async (dir) => {
+    const job = join(dir, "job");
+    mkdirSync(job);
+    const { plan, tag } = await project(job);
+    writeFileSync(join(job, "rev-1.edit.ts"), editFile(plan, [], `e.erase("${tag}");`));
+    assert.equal(run(job, "write", "rev-1.edit.ts").status, 0);
+    const copy = join(dir, "job-copy");
+    cpSync(job, copy, { recursive: true });
+
+    const { status, json } = run(copy, "write", "rev-1.edit.ts");
+    assert.equal(status, 0, JSON.stringify(json));
+    assert.equal(sheetsCheck(json).sheets![0]!.png, join(copy, "out/plan.layout-Sheet.png"));
+    assert.deepEqual(readdirSync(join(copy, "out")).sort(), [
+      ".tsdraft-write.json",
+      "plan.dxf",
+      "plan.layout-Sheet.pdf",
+      "plan.layout-Sheet.png",
+    ]);
+    const record = JSON.parse(readFileSync(join(copy, "out/.tsdraft-write.json"), "utf8"));
+    assert.equal(
+      record.pictures["plan.layout-Sheet.png"].sheet,
+      relative(join(copy, "out"), join(copy, "plan.dxf")),
+    );
+  }));
+
+test("two jobs whose out folders link to one folder name their pictures apart", () =>
+  inScratch(async (dir) => {
+    const shared = join(dir, "shared");
+    mkdirSync(shared);
+    const jobs = ["j1", "j2"].map((name) => join(dir, name));
+
+    for (const job of jobs) {
+      mkdirSync(job);
+      symlinkSync("../shared", join(job, "out"));
+    }
+
+    const pngs = [];
+
+    for (const job of jobs) {
+      const { plan, tag } = await project(job);
+      writeFileSync(join(job, "rev-1.edit.ts"), editFile(plan, [], `e.erase("${tag}");`));
+      const { status, json } = run(job, "write", "rev-1.edit.ts");
+      assert.equal(status, 0, JSON.stringify(json));
+      pngs.push(relative(join(job, "out"), sheetsCheck(json).sheets![0]!.png));
+    }
+
+    assert.deepEqual(pngs, ["plan.layout-Sheet.png", "plan.layout-Sheet-2.png"]);
+  }));
+
+test("a record that names a sheet by its absolute path still reads", () =>
+  inScratch(async (dir) => {
+    const { plan, tag } = await project(dir);
+    writeFileSync(join(dir, "rev-1.edit.ts"), editFile(plan, [], `e.erase("${tag}");`));
+    mkdirSync(join(dir, "out"));
+    writeFileSync(
+      join(dir, "out/.tsdraft-write.json"),
+      JSON.stringify({
+        copies: {},
+        pictures: {
+          "plan.layout-Sheet.png": {
+            sha256: sha256("a picture of the other job's sheet"),
+            sheet: join(dir, "other/plan.dxf"),
+          },
+        },
+      }),
+    );
+    mkdirSync(join(dir, "other"));
+    writeFileSync(join(dir, "other/plan.dxf"), readFileSync(join(dir, "plan.dxf")));
+
+    const { status, json } = run(dir, "write", "rev-1.edit.ts");
+    assert.equal(status, 0, JSON.stringify(json));
+    assert.equal(sheetsCheck(json).sheets![0]!.png, join(dir, "out/plan.layout-Sheet-2.png"));
   }));
 
 test("a write whose record cannot be written fails the sheets' check and says so", () =>
