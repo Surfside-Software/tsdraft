@@ -114,6 +114,7 @@ interface Child {
   holds: string | null | undefined;
   /** Settles when the warming this child was asked for is over, or the child is. */
   warmed: Promise<void> | undefined;
+  warmTimer?: NodeJS.Timeout;
   /** The files a warmed child holds, with the versions it will compare with the disk. */
   held: readonly FileVersion[];
   /** True once the parent ended it because it cannot build: the build goes to another. */
@@ -326,6 +327,7 @@ export class Builder {
   /** Ends a spare that must not build. */
   #drop(spare: Child): void {
     spare.dropped = true;
+    clearTimeout(spare.warmTimer);
     end(spare.process);
     const at = this.#spares.indexOf(spare);
 
@@ -353,11 +355,9 @@ export class Builder {
         resolve(this.warmed());
       };
 
-      let deadline: NodeJS.Timeout | undefined;
-
       const done = (m?: WorkerMessage) => {
         if (m && m.type !== "warmed") return;
-        clearTimeout(deadline);
+        clearTimeout(spare.warmTimer);
         spare.process.off("message", done);
 
         if (m?.kept === false) return refuse(false);
@@ -373,12 +373,11 @@ export class Builder {
       // at twice it, should this process be gone or unable to end it.
       void spare.ready.then(
         () => {
+          if (spare.dropped) return done();
+
           const request: WarmRequest = { type: "warm", library, deadline: this.#warmDeadline * 2 };
           spare.process.send(request);
-          // A spare dropped since, as ended as it is, is not late: its exit has yet to be seen.
-          deadline = setTimeout(() => {
-            if (!spare.dropped) refuse(true);
-          }, this.#warmDeadline);
+          spare.warmTimer = setTimeout(() => refuse(true), this.#warmDeadline);
         },
         () => done(),
       );
@@ -517,6 +516,7 @@ export class Builder {
 
     if (!this.#running) return;
     this.#running.cancelled = true;
+    clearTimeout(this.#running.warmTimer);
     end(this.#running.process);
     this.#running = undefined;
   }
@@ -528,7 +528,7 @@ export class Builder {
     if (this.#previewer) end(this.#previewer.process);
     this.#previewer = undefined;
 
-    for (const spare of this.#spares.splice(0)) end(spare.process);
+    for (const spare of this.#spares.splice(0)) this.#drop(spare);
   }
 }
 

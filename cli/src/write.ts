@@ -1168,6 +1168,8 @@ export async function writeEdits(
           ...(editor !== undefined && { editor }),
           readers: options.readers,
           timeoutMs: limits.timeoutMs,
+          maxMemoryMb: limits.maxMemoryMb,
+          maxFileBytes: limits.maxFileBytes,
         });
         const answer = await p.next();
 

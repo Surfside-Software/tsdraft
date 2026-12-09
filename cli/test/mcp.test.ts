@@ -789,7 +789,11 @@ test(
   { timeout: 90_000 },
   async () => {
     await inScratch(async (dir) => {
-      writeFileSync(join(dir, "loop.ts"), "for (;;);\n");
+      const started = join(dir, "started");
+      writeFileSync(
+        join(dir, "loop.ts"),
+        `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(started)}, ""); for (;;);`,
+      );
       writeFileSync(join(dir, "sheet.ts"), SHEET);
 
       await withServer(dir, async (server) => {
@@ -802,8 +806,7 @@ test(
           }),
         );
 
-        await server.ask("ping");
-        await settle(1_000);
+        await appeared(started);
         server.write(
           JSON.stringify({
             jsonrpc: "2.0",
@@ -857,22 +860,6 @@ test("the server ends when its input does, and leaves no program running", async
     assert.equal(existsSync(`/proc/${String(pid)}`), false);
   });
 });
-
-/** The processes whose parent is `pid`, by their command lines, from /proc. */
-function childrenOf(pid: number): string[] {
-  return readdirSync("/proc")
-    .filter((entry) => /^\d+$/.test(entry))
-    .flatMap((entry) => {
-      try {
-        const stat = readFileSync(`/proc/${entry}/stat`, "utf8");
-        const parent = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
-
-        return parent === pid ? [readFileSync(`/proc/${entry}/cmdline`, "utf8")] : [];
-      } catch {
-        return [];
-      }
-    });
-}
 
 const settle = async (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -995,26 +982,31 @@ test("programs at once, and one cancelled as it starts, leave one process waitin
     await withServer(dir, async (server) => {
       const pid = server.child.pid!;
 
-      server.write(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          id: "gone",
-          method: "tools/call",
-          params: {
-            name: "execute",
-            arguments: {
-              code: `const fs = await import("node:fs");\nfs.writeFileSync("ran", "");`,
-            },
-          },
-        }),
-      );
+      assert.equal(textOf(await call(server, "execute", { code: "return 0;" })).value, 0);
+      await until(() => programPids(pid).length === 1, "no program process waited");
+      const [cancelled] = programPids(pid);
 
       server.write(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          method: "notifications/cancelled",
-          params: { requestId: "gone" },
-        }),
+        [
+          {
+            jsonrpc: "2.0",
+            id: "gone",
+            method: "tools/call",
+            params: {
+              name: "execute",
+              arguments: {
+                code: `const fs = await import("node:fs");\nfs.writeFileSync("ran", "");`,
+              },
+            },
+          },
+          {
+            jsonrpc: "2.0",
+            method: "notifications/cancelled",
+            params: { requestId: "gone" },
+          },
+        ]
+          .map((message) => JSON.stringify(message))
+          .join("\n"),
       );
 
       const answers = await Promise.all(
@@ -1028,9 +1020,11 @@ test("programs at once, and one cancelled as it starts, leave one process waitin
         [1, 2, 3, 4],
       );
 
-      await settle(500);
-      const programs = childrenOf(pid).filter((command) => command.includes("program."));
-      assert.equal(programs.length, 1, programs.join("\n"));
+      await until(() => programPids(pid).length === 1, "one program process did not remain");
+      assert.ok(
+        cancelled !== undefined && ended(cancelled),
+        "the cancelled process is still alive",
+      );
       assert.equal(existsSync(join(dir, "ran")), false);
     });
   });

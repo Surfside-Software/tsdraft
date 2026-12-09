@@ -47,6 +47,8 @@ export interface GoMessage {
   readonly timeoutMs: number;
   /** When the edit's time limit ends, as `Date.now` gives it. */
   readonly deadline: number;
+  readonly maxMemoryMb: number;
+  readonly maxFileBytes: number;
 }
 
 /** What the process says, in order: the source, then the result. */
@@ -302,6 +304,7 @@ try {
           cache: new ReadCache(cacheFolder(go.readers.project)),
           readerOf: (extension) => readerOrRefuse(go.readers, extension),
           ReaderRefusal,
+          limits: { maxMemoryMb: go.maxMemoryMb, maxFileBytes: go.maxFileBytes },
           deadline: xrefsEnd,
           outOfTime: ({ name, found }) =>
             warnings.push(

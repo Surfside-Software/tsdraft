@@ -523,6 +523,58 @@ return draw(...given);`,
 );
 
 test(
+  "a build retries on the plain spare when its warm-up runs out of time",
+  { timeout: 120_000 },
+  (t) =>
+    inScratch(async (dir) => {
+      const begun = [join(dir, "first"), join(dir, "second")];
+
+      const own = await ownCommand(
+        dir,
+        `if (given[0].layers.some((layer) => layer.name === "C-SETB")) {
+  const { existsSync, writeFileSync } = process.getBuiltinModule("node:fs");
+  const mark = ${JSON.stringify(begun)}.find((file) => !existsSync(file));
+  if (mark) {
+    writeFileSync(mark, "");
+    for (;;) {}
+  }
+}
+return draw(...given);`,
+      );
+
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const schedule = t.mock.method(globalThis, "setTimeout");
+      const builder = new own.Builder({ ...WAITING, timeout: 90_000 });
+
+      try {
+        assert.equal((await builder.build(own.file, root))?.ok, true);
+
+        for (const mark of begun) {
+          await appeared(mark);
+          schedule.mock.resetCalls();
+          const next = builder.build(own.file, root);
+          t.mock.timers.tick(WAITING.warmDeadline);
+          const outcome = await next;
+          assert.equal(outcome?.ok, true);
+          assert.equal(outcome.modules.ahead, 0);
+          assert.equal(
+            schedule.mock.calls.filter(({ arguments: [, ms] }) => ms === 90_000).length,
+            2,
+          );
+        }
+
+        // The library missed twice, so it is not loaded ahead again.
+        await builder.warmed();
+        const last = await builder.build(own.file, root);
+        assert.equal(last?.ok, true);
+        assert.equal(last.modules.ahead, 0);
+      } finally {
+        builder.close();
+      }
+    }),
+);
+
+test(
   "a warm-up with no library that misses its deadline leaves its spare cold until the next build",
   { timeout: 120_000 },
   (t) =>
@@ -646,7 +698,9 @@ export default d.build();
 
       const opens = (...n: number[]) => n.forEach((each) => writeFileSync(`${open}${each}`, ""));
       t.mock.timers.enable({ apis: ["setTimeout"] });
-      const builder = new own.Builder(WAITING);
+      const schedule = t.mock.method(globalThis, "setTimeout");
+      const clear = t.mock.method(globalThis, "clearTimeout");
+      const builder = new own.Builder({ ...WAITING, timeout: 90_000 });
       const outcomes: Outcome[] = [];
 
       try {
@@ -655,7 +709,15 @@ export default d.build();
         await builder.warmed();
         // The second warm-up waits while the other copy is built, which drops its spare. Its
         // deadline then passes before its exit is seen.
+        schedule.mock.resetCalls();
         outcomes.push((await builder.build(other, root))!);
+
+        const deadline = schedule.mock.calls.find(
+          ({ arguments: [, ms] }) => ms === WAITING.warmDeadline,
+        )?.result;
+
+        assert.ok(deadline);
+        assert.ok(clear.mock.calls.some(({ arguments: [timer] }) => timer === deadline));
         t.mock.timers.tick(WAITING.warmDeadline);
         opens(2);
         // The library's first miss.

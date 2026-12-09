@@ -416,6 +416,32 @@ test("write reads an edit's xrefs cold within a time limit under the default rea
     assert.equal(kept(fresh).includes(bg), false);
   }));
 
+test("write skips an xref over its file size limit", () =>
+  inScratch(async (dir) => {
+    const file = await overBackground(dir, "e, read, xrefs", [
+      'd.text([20, 20], xrefs.BG ? "GIVEN" : "SKIPPED", { height: 0.1 });',
+    ]);
+
+    const background = createDrawing({ units: "in" });
+
+    for (let n = 0; n < 400; n++) background.line([n, 0], [n, 1]);
+    const bg = toDXF(background.build());
+    const maxFileBytes = 32_000;
+    assert.ok(Buffer.byteLength(bg) > maxFileBytes);
+    writeFileSync(join(dir, "bg.dxf"), bg);
+
+    const { findReaders } = await import("../src/readers.ts");
+    const { writeEdits } = await import("../src/write.ts");
+    const readers = findReaders({ cwd: dir, inputs: [file] });
+    const out = join(dir, "out");
+    const to = join(out, "copy.dxf");
+    const job = await writeEdits([file], { readers, cwd: dir, out, to, limits: { maxFileBytes } });
+    assert.equal(job.files[0]?.written, true, JSON.stringify(job.files));
+    const copy = await readDXF(readFileSync(to), { geometry: true });
+    const texts = (copy.model.entities ?? []).flatMap((e) => (e.kind === "text" ? [e.value] : []));
+    assert.deepEqual(texts, ["SKIPPED"]);
+  }));
+
 test("write's xref reads share the edit's deadline, skipping those out of time", () =>
   inScratch(async (dir) => {
     const d = createDrawing({ units: "in" });
