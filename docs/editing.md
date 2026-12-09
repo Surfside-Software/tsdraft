@@ -1178,7 +1178,8 @@ defect, `unreadable`.
 
 ## `tsdraft write`
 
-`tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>]` makes the edited copy of
+`tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>] [--reader <package>]
+[--timeout <ms>]` makes the edited copy of
 each file the edit files name, as one job, and prints the job as JSON. `tsdraft render <edit file>
 --dxf <path>` runs the same job for an edit file of a DXF, once its build has no error, and puts the
 copy at the path, listed in the record of the path's folder: [`--dxf`](command.md#commands) says
@@ -1206,8 +1207,9 @@ how. For each edit file:
    read whole by its layouts, and the blocks an edit adds, and those the kept entities draw that
    came past the limit, kept apart. A layout whose two pictures differ is drawn as a PNG, 1600
    pixels wide, and plotted to a PDF, `<name>.layout-<layout>.png` and `.pdf` at its file's path
-   from the root under the out folder, and listed in the check of each edit whose file or sheet it
-   is, with its `file`, `layout`, `png` and `pdf`. A layout the copies cannot draw fails the check,
+   from the root under the out folder, with a number after it where the record holds a picture of
+   another file by that name, such as `A-101.dwg`'s beside `A-101.dxf`'s, and listed in the check
+   of each edit whose file or sheet it is, with its `file`, `layout`, `png` and `pdf`. A layout the copies cannot draw fails the check,
    and so does a sheet an edit names that attaches no xref found as its file, and a copy that holds
    more of model space where a sheet shows it than a read keeps, whose pictures could miss the
    edit. An edit that gives an xref a new path is checked in its bytes alone: this check draws
@@ -1228,7 +1230,8 @@ record names it with the bytes it holds: so a second run replaces its own copies
 it did not make, a copy a person changed or a link. A link at the record's path is no record. A write
 saves its entries into the record as it is on the disk then, so another write into the folder keeps
 its own. A picture no written copy lists is taken away, and so
-is a recorded picture of a layout of the job's files that no longer changes. A machine with no PNG
+is a recorded picture of a layout of the job's files that no longer changes, unless it is reached
+through a link. A machine with no PNG
 renderer writes nothing, and says so at once. It exits 0 when every copy was written and 2 when
 any was not. A `.dwg` needs an installed package that edits it, found as a
 reader is ([Which reader](command.md#which-reader)), or `--reader`. A refusal of a source says

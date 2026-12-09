@@ -806,6 +806,7 @@ test("render --dxf of an edit file writes nothing when the edit it loads again i
     const { status, state } = renderDxf(file, to);
     assert.equal(status, 1);
     assert.match(state.outputs.dxfError ?? "", /another edit now than the one its build previewed/);
+    assert.match(state.outputs.dxfError ?? "", /not the same on each run/);
     assert.equal(existsSync(to), false);
   }));
 
@@ -843,7 +844,7 @@ test("render --dxf of an edit file writes nothing when its source is a link poin
     });
 });
 
-test("render --dxf of an edit file takes no link, nor a record whose copies are not SHA-256s, for a write's", () =>
+test("render --dxf of an edit file takes no link, nor a record whose copies or pictures are not of a write, for a write's", () =>
   inScratch(async (dir) => {
     const { sha, circle } = await plan(dir);
     const file = join(dir, "rev-1.edit.ts");
@@ -856,6 +857,20 @@ test("render --dxf of an edit file takes no link, nor a record whose copies are 
     const hashless = renderDxf(file, to);
     assert.equal(hashless.status, 1);
     assert.match(hashless.state.outputs.dxfError ?? "", noRecord);
+    assert.equal(existsSync(to), false);
+    // Pictures that are not each a SHA-256 and a sheet.
+    writeFileSync(record, JSON.stringify({ copies: {}, pictures: { "plan.png": "a value" } }));
+    const pictureless = renderDxf(file, to);
+    assert.equal(pictureless.status, 1);
+    assert.match(pictureless.state.outputs.dxfError ?? "", noRecord);
+    assert.equal(existsSync(to), false);
+    // A picture with a field a write never gives.
+    const someSha = "a".repeat(64);
+    const extra = { "plan.png": { sha256: someSha, sheet: "plan.dxf", owner: "a project" } };
+    writeFileSync(record, JSON.stringify({ copies: {}, pictures: extra }));
+    const extraField = renderDxf(file, to);
+    assert.equal(extraField.status, 1);
+    assert.match(extraField.state.outputs.dxfError ?? "", noRecord);
     assert.equal(existsSync(to), false);
     // A link at the record's path, to a record of another folder.
     writeFileSync(join(dir, "record.json"), JSON.stringify({ copies: {} }));

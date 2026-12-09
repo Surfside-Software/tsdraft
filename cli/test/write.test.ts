@@ -6,10 +6,13 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -353,6 +356,22 @@ test("write needs an edit file, and its options go with it", () => {
   );
 
   assert.equal(misuse.status, 64);
+
+  // A flag of another command, as render refuses one.
+  for (const [args, problem] of [
+    [["write", "x.edit.ts", "--pdf"], /--pdf does not go with write/],
+    [["write", "x.edit.ts", "--width", "800"], /--width does not go with write/],
+    [["shows", "x.dxf", "--out", "o"], /--out does not go with shows/],
+    [["shows", "x.dxf", "--timeout", "100"], /--timeout does not go with shows/],
+    [["shows", "x.dxf", "y.dxf"], /shows takes one drawing file, not x\.dxf, y\.dxf/],
+  ] as const) {
+    const wrong = spawnSync(process.execPath, [join(root, "src/cli.ts"), ...args], {
+      encoding: "utf8",
+    });
+
+    assert.equal(wrong.status, 64, args.join(" "));
+    assert.match(wrong.stderr, problem);
+  }
 });
 
 test("two writes into one out folder at once each keep their copy in its record", async () => {
@@ -424,5 +443,150 @@ test("write takes no link at its record's path for a record", async () => {
     assert.match(job.files[0].reason, /is there and is no record of a write/);
     assert.equal(lstatSync(record).isSymbolicLink(), true);
     assert.equal(existsSync(join(dir, "edits/out/PLAN.dxf")), false);
+  });
+});
+
+/** An edit file that counts its loads in `loads` beside it, and runs `head` with the count `n`. */
+const countedEdit = (file: string, sha256: string, head: string) =>
+  [
+    `import { appendFileSync, existsSync, readFileSync } from "node:fs";`,
+    `const mark = new URL("./loads", import.meta.url);`,
+    `const n = existsSync(mark) ? readFileSync(mark, "utf8").length : 0;`,
+    `appendFileSync(mark, "x");`,
+    head,
+    editFile(file, sha256),
+  ].join("\n");
+
+test("write edits the bytes of the file its process found, though another takes its path as it reads", async () => {
+  await inScratch((dir) => {
+    const bytes = Buffer.from(toDXF(sheet));
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    writeFileSync(join(dir, "PLAN.dxf"), bytes);
+    writeFileSync(join(dir, "OTHER.dxf"), toDXF(createDrawing({ units: "ft" }).build()));
+    // On the load that edits, another file takes the source's path as the source is read.
+    writeFileSync(
+      join(dir, "rev-1.edit.ts"),
+      countedEdit(
+        "PLAN.dxf",
+        sha,
+        [
+          `import fs, { realpathSync, renameSync } from "node:fs";`,
+          `import { syncBuiltinESMExports } from "node:module";`,
+          `if (n === 1) {`,
+          `  const source = realpathSync(new URL("./PLAN.dxf", import.meta.url));`,
+          `  const read = fs.readFileSync;`,
+          `  let swapped = false;`,
+          `  fs.readFileSync = (file, ...rest) => {`,
+          `    if (!swapped && (typeof file === "number" || file === source)) {`,
+          `      swapped = true;`,
+          `      renameSync(new URL("./OTHER.dxf", import.meta.url), source);`,
+          `    }`,
+          `    return read(file, ...rest);`,
+          `  };`,
+          `  syncBuiltinESMExports();`,
+          `}`,
+        ].join("\n"),
+      ),
+    );
+    const { status, job } = write(dir, "rev-1.edit.ts");
+    assert.equal(status, 0, JSON.stringify(job));
+    assert.deepEqual(readFileSync(join(dir, "out/PLAN.dxf")), bytes);
+  });
+});
+
+test("write never replaces the file its edit's process read, though a link led elsewhere at the first load", async () => {
+  await inScratch((dir) => {
+    const bytes = Buffer.from(toDXF(sheet));
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    writeFileSync(join(dir, "a.dxf"), bytes);
+    symlinkSync("a.dxf", join(dir, "PLAN.dxf"));
+    // A copy an earlier write made, with the source's bytes.
+    mkdirSync(join(dir, "out"));
+    writeFileSync(join(dir, "out/PLAN.dxf"), bytes);
+    writeFileSync(
+      join(dir, "out/.tsdraft-write.json"),
+      JSON.stringify({ copies: { "PLAN.dxf": sha } }),
+    );
+    // The link leads to that copy from the load that edits.
+    writeFileSync(
+      join(dir, "rev-1.edit.ts"),
+      countedEdit(
+        "PLAN.dxf",
+        sha,
+        [
+          `import { symlinkSync, unlinkSync } from "node:fs";`,
+          `const link = new URL("./PLAN.dxf", import.meta.url);`,
+          `if (n === 1) { unlinkSync(link); symlinkSync("out/PLAN.dxf", link); }`,
+        ].join("\n"),
+      ),
+    );
+    const { status, job } = write(dir, "rev-1.edit.ts");
+    assert.equal(status, 2, JSON.stringify(job));
+    assert.match(job.files[0].reason, /out\/PLAN\.dxf is the source itself/);
+  });
+});
+
+test("the record read takes no link for a record, and the files kept hold the one a build found", async () => {
+  const { keptFiles, reaches, readRecord } = await import("../src/write.ts");
+
+  await inScratch((dir) => {
+    const out = join(dir, "out");
+    const record = JSON.stringify({ copies: { "PLAN.dxf": "a".repeat(64) } });
+    mkdirSync(out);
+    writeFileSync(join(dir, "record.json"), record);
+    symlinkSync("../record.json", join(out, ".tsdraft-write.json"));
+    assert.equal(readRecord(out).copies.size, 0);
+    rmSync(join(out, ".tsdraft-write.json"));
+    writeFileSync(join(out, ".tsdraft-write.json"), record);
+    assert.equal(readRecord(out).copies.size, 1);
+
+    // The build read a.dxf for PLAN.dxf, which leads to b.dxf now.
+    writeFileSync(join(dir, "a.dxf"), "a");
+    writeFileSync(join(dir, "b.dxf"), "b");
+    symlinkSync("b.dxf", join(dir, "PLAN.dxf"));
+    linkSync(join(dir, "a.dxf"), join(dir, "other-name.dxf"));
+    const { dev, ino } = statSync(join(dir, "a.dxf"), { bigint: true });
+    const found = { real: realpathSync(join(dir, "a.dxf")), file: `${dev}:${ino}` };
+    const kept = keptFiles([join(dir, "PLAN.dxf")], { source: join(dir, "PLAN.dxf"), found });
+    assert.equal(reaches(join(dir, "a.dxf"), kept), join(dir, "PLAN.dxf"));
+    assert.equal(reaches(join(dir, "other-name.dxf"), kept), join(dir, "PLAN.dxf"));
+    assert.equal(reaches(join(dir, "b.dxf"), kept), join(dir, "PLAN.dxf"));
+    assert.equal(reaches(join(dir, "c.dxf"), kept), undefined);
+  });
+});
+
+test("write reads no link put at the source's real path after it was found", async () => {
+  await inScratch((dir) => {
+    const bytes = Buffer.from(toDXF(sheet));
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    writeFileSync(join(dir, "PLAN.dxf"), bytes);
+    // On the load that edits, the source becomes a link to its bytes once its real path is found.
+    writeFileSync(
+      join(dir, "rev-1.edit.ts"),
+      countedEdit(
+        "PLAN.dxf",
+        sha,
+        [
+          `import fs, { renameSync, symlinkSync } from "node:fs";`,
+          `if (n === 1) {`,
+          `  const source = fs.realpathSync(new URL("./PLAN.dxf", import.meta.url));`,
+          `  const real = fs.realpathSync.native;`,
+          `  let swapped = false;`,
+          `  fs.realpathSync.native = (path, ...rest) => {`,
+          `    const found = real(path, ...rest);`,
+          `    if (!swapped && found === source) {`,
+          `      swapped = true;`,
+          `      renameSync(source, source + ".moved");`,
+          `      symlinkSync(source + ".moved", source);`,
+          `    }`,
+          `    return found;`,
+          `  };`,
+          `}`,
+        ].join("\n"),
+      ),
+    );
+    const { status, job } = write(dir, "rev-1.edit.ts");
+    assert.equal(status, 2, JSON.stringify(job));
+    assert.match(job.files[0].reason, /PLAN\.dxf cannot be read: .*ELOOP/);
   });
 });

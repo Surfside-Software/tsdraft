@@ -249,7 +249,8 @@ programs load no overlay of a referenced drawing. At most 64 reads of xrefs are 
 each place a file is attached at, and at most 16 deep, and past either the JSON says `xrefsCapped`. The JSON gives the file, its reader, `from`, which is
 `memory`, `disk` or `file` for where its read came from, the xrefs followed, `skipped` for an
 xref's file that could not be read, the `entities` and `capped`. It exits 0 with an answer, 1 for
-a file that could not be read or a layout the file does not have, and 64 for wrong usage.
+a file that could not be read or a layout the file does not have, and 64 for wrong usage, such as
+a second file or a flag of another command.
 
 ```sh
 tsdraft shows A-102.dwg --sheet A-102 --xref "FLOOR PLAN=../1_Model/FLOOR PLAN.dwg"
@@ -876,7 +877,7 @@ takes, in order:
 
 ## Writing an edited copy
 
-`tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>] [--reader <package>]` makes
+`tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>] [--reader <package>] [--timeout <ms>]` makes
 the edited copy of the file each edit file names, runs the checks of every job on it, and writes it
 only when they pass. With `--in-place` it writes into the firm's file itself, keeping the file it
 replaces as `<name>.bak`, and writes every file of the job or none. The last check draws each sheet whose picture the job changes as a PNG and a PDF
@@ -884,7 +885,8 @@ beside the copies, and lists them in the check's `sheets`. Each file's `diagnost
 `lintEdit` gives for its edit, errors first, as `render` gives the edit file's: the errors that
 refused it, and the warnings of any edit, which do not change the exit code. [Editing a firm's drawing](editing.md#tsdraft-write) says how, and gives its
 limits. It finds the editor of a file of another format in the package that reads it, by the
-rules below, where that package names an editor too.
+rules below, where that package names an editor too. A flag of another command is wrong usage,
+and exits 64.
 
 ## Reading drawing files
 

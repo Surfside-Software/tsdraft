@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- `tsdraft write` holds its copies and pictures to more. It reads a source through the one open
+  file it takes the file's identity from, and never replaces the file its edit read, though the
+  source's path led elsewhere when the job began. A record whose `pictures` are not each a SHA-256
+  and a sheet is no record, and a write takes away no old picture through a link, nor saves its
+  record over a link made at the record's path as it ran. A sheet whose PDF cannot be written
+  leaves no PNG of it behind, and a picture whose write fails part way is taken away with its
+  record entry, so the next write is not refused. A picture or file written whole keeps the mode
+  of the file it replaces, and one whose name is up to 255 bytes long is written again, where its
+  temporary file's longer name failed. A sheet's
+  pictures take a number after their name, `-2`, where the out folder holds pictures of another
+  file by that name, such as `A-101.dwg` beside `A-101.dxf`, which a write replaced before.
+  `render --dxf` says why an edit that is not the same on each run, as one that reads the time,
+  is always refused. `tsdraft write` and `tsdraft shows` refuse a flag of another command, and
+  `shows` a second file, with exit code 64, as `render` does.
 - `tsdraft render` and `tsdraft write` write each picture, the SVG, the PNG and the PDF, to a file
   of its own beside it and rename that over the path, as the JSON and the DXF already were. A write
   that fails partway leaves the file at the path as it was, with no part of the picture and no file

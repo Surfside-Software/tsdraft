@@ -85,7 +85,7 @@ export function drawSheets(job: SheetsJob): Promise<readonly DrawnSheet[] | stri
 
 /**
  * The stem of a layout's pictures, `<name>.layout-<layout>`, as `tsdraft render` names them, and
- * one not taken yet among `taken`, which holds the stems of the job by their paths in lower case.
+ * one not taken yet among `taken`, which holds the stems taken by their paths in lower case.
  */
 export function sheetStem(
   folder: string,

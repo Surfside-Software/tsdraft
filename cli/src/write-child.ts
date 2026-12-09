@@ -5,7 +5,15 @@
 // the edit, runs the checks of every job on what it made, and answers with the checks and the
 // bytes it wrote. Each message to the command is a length and JSON, on file descriptor 3.
 import { createHash } from "node:crypto";
-import { readFileSync, realpathSync, statSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  writeSync,
+} from "node:fs";
 import { dirname, extname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -225,13 +233,25 @@ function refuse(
 let bytes: Uint8Array;
 
 try {
-  // Read by its real path, so the bytes are of the file named in `found`.
+  // Read by its real path, and through the one descriptor its device and inode come from, so the
+  // bytes are of the file named in `found`. Opened without waiting, as a pipe would hold the open,
+  // and never through a link put at the real path since.
   const real = realpathSync.native(source);
-  const held = statSync(real);
 
-  if (!held.isFile()) refuse(`${file.source.file} is not a file`);
-  bytes = new Uint8Array(readFileSync(real));
-  fileRead = { real, file: `${held.dev}:${held.ino}` };
+  const fd = openSync(
+    real,
+    constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0),
+  );
+
+  try {
+    const held = fstatSync(fd, { bigint: true });
+
+    if (!held.isFile()) refuse(`${file.source.file} is not a file`);
+    bytes = new Uint8Array(readFileSync(fd));
+    fileRead = { real, file: `${held.dev}:${held.ino}` };
+  } finally {
+    closeSync(fd);
+  }
 } catch (error) {
   refuse(`${file.source.file} cannot be read: ${message(error)}`);
 }

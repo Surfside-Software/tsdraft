@@ -2427,7 +2427,7 @@ async function buildEdit(
 
   try {
     const real = realpathSync.native(source);
-    const { dev, ino } = statSync(real);
+    const { dev, ino } = statSync(real, { bigint: true });
     found = { real, file: `${dev}:${ino}` };
   } catch (error) {
     return failed(

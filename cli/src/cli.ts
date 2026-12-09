@@ -33,7 +33,7 @@ const HELP = `Usage:
   tsdraft shows <drawing file> [--sheet <layout> | --layout <layout>]
                 [--near <x,y> [--within <d>]] [--xref <name>=<file>]... [--reader <package>]
   tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>]
-                [--reader <package>]
+                [--reader <package>] [--timeout <ms>]
   tsdraft mcp
   tsdraft feedback --kind <kind> --subject <subject> [--expected <text>]
                    [--actual <text>] [--workaround <text>]
@@ -232,6 +232,23 @@ interface Printed {
   failure: Error | undefined;
   readonly keep: (error: Error) => void;
 }
+
+/** The flags of render, dev and shows that write takes none of. */
+const WRITE_NOT = [
+  "width",
+  "port",
+  "draw-no-plot",
+  "pdf",
+  "view",
+  "layout",
+  "sheet",
+  "near",
+  "within",
+  "xref",
+] as const;
+
+/** The flags of render, dev and write that shows takes none of. */
+const SHOWS_NOT = ["out", "width", "port", "timeout", "draw-no-plot", "pdf", "view"] as const;
 
 /** The exit code for a command used wrongly, as in sysexits.h. */
 const USAGE = 64;
@@ -439,6 +456,11 @@ async function main(): Promise<number | undefined> {
     const edits = positionals.slice(1);
 
     if (edits.length === 0) usage("Give an edit file.");
+
+    for (const flag of WRITE_NOT) {
+      if (values[flag] !== undefined) usage(`--${flag} does not go with write.`);
+    }
+
     const { findReaders, ReaderRefusal } = await import("./readers.ts");
     const { writeEdits } = await import("./write.ts");
     let readers;
@@ -480,6 +502,14 @@ async function main(): Promise<number | undefined> {
   if (!target) usage("Give a drawing file.");
 
   if (command === "shows") {
+    if (positionals.length > 2) {
+      usage(`shows takes one drawing file, not ${positionals.slice(1).join(", ")}.`);
+    }
+
+    for (const flag of SHOWS_NOT) {
+      if (values[flag] !== undefined) usage(`--${flag} does not go with shows.`);
+    }
+
     if (values.sheet !== undefined && values.layout !== undefined) {
       usage("--sheet asks about a whole sheet, and --layout about its paper alone: give one.");
     }
