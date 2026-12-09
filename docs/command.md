@@ -85,7 +85,8 @@ file holds it. A build of such a file may take as long as its read, at least 150
 drawing file: they draw the file it edits as it will plot after the edit, model space and each
 layout, as they draw a DXF, from the read the file will hold, `editedRead`'s. The file is read
 through [the read cache](#the-read-cache), with the edit's `only`, and drawn at its own pens, with
-the xrefs, images and pages found beside it. A file of another format needs its reader, not its
+the xrefs, images and pages found beside it. An edit's function that names a third parameter is
+given those reads of the xrefs, in `write` too. A file of another format needs its reader, not its
 editor. The edit of a model file draws through each sheet its `sheets` names as well, with the
 edited read in place of the sheet's xref of the file: each such entry of `outputs.layouts` is named
 `<sheet's file name>/<layout>` and gives the sheet's `file`, and `--view` with `--layout` takes

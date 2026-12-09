@@ -32,7 +32,7 @@ import { editorFor, noReader, ReaderRefusal, type Readers } from "./readers.ts";
 import { locks } from "./locks.ts";
 import { drawSheets, sheetStem } from "./sheets.ts";
 import { XREF_JOB, XREF_NOT_DRAWN } from "./xref-file.ts";
-import type { WriteMessage } from "./write-child.ts";
+import type { GoMessage, WriteMessage } from "./write-child.ts";
 
 const childPath = realpathSync.native(
   fileURLToPath(
@@ -312,11 +312,12 @@ class EditProcess {
     return this.#messages.shift();
   }
 
-  /** Says go, with the module of the editor of the source's format, or stop. */
-  say(line: "stop" | { readonly editor: string | undefined }): void {
-    this.child.stdin!.end(
-      line === "stop" ? "stop\n" : `go${line.editor ? ` ${line.editor}` : ""}\n`,
-    );
+  /**
+   * Says go, with the module of the editor of the source's format and the readers, which read the
+   * source's xrefs for an edit that takes them, or stop.
+   */
+  say(line: "stop" | GoMessage): void {
+    this.child.stdin!.end(line === "stop" ? "stop\n" : `go ${JSON.stringify(line)}\n`);
   }
 
   /** Ends the process and waits until it has. */
@@ -1080,7 +1081,11 @@ export async function writeEdits(
           return;
         }
 
-        p.say({ editor });
+        p.say({
+          ...(editor !== undefined && { editor }),
+          readers: options.readers,
+          timeoutMs: limits.timeoutMs,
+        });
         const answer = await p.next();
 
         if (!answer || answer.message.kind === "source") {

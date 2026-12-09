@@ -53,6 +53,14 @@ test("an edit with no statements writes a DXF of the 2018 format back byte for b
   }
 });
 
+test("an edit file takes the xrefs only when its function names a third parameter", () => {
+  const source = { file: "firm.dxf", sha256: "0".repeat(64), name: "rev-1" };
+
+  assert.equal(editDrawing(source).takesXrefs, undefined);
+  assert.equal(editDrawing(source, (_e, _read) => {}).takesXrefs, undefined);
+  assert.equal(editDrawing(source, (_e, _read, _xrefs) => {}).takesXrefs, true);
+});
+
 test("an edit refuses a stale hash, another format, a binary DXF and additions without a read", () => {
   const bytes = bytesOf(toDXF(sheet));
 

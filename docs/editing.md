@@ -40,11 +40,13 @@ export default editDrawing({
   clear of the file's and its own, as [Text](text.md#clear-on-paper-under-a-plot-scale) says.
 
 A second argument, `(e, read) => { ... }`, states the edit. `read` is the file's read with
-geometry, read only when the function first uses it. The function may run more than once, such as
-once to find what it reads and once with the read, so it must give the same edit each time and
-change nothing outside it.
+geometry, read only when the function first uses it. A function that names a third parameter,
+`(e, read, xrefs) => { ... }`, is also given the reads of the file's xrefs the render draws, which
+`drawCallouts` takes as they are ([Callouts placed clear](#callouts-placed-clear)). The function
+may run more than once, such as once to find what it reads and once with the read, so it must give
+the same edit each time and change nothing outside it.
 
-`editDrawing` returns an `EditFile`, `{ source, build }`, and `build(read)` gives the `Edit`: a
+`editDrawing` returns an `EditFile`, `{ source, build }`, and `build(read, xrefs)` gives the `Edit`: a
 value that goes through JSON as a `Drawing` does, so a process or a service can take one with the
 file's bytes. `checkEdit(value)` says what is wrong with a value meant as one, as
 `checkDrawingRead` does for a read, and stays bounded on any value. `EDIT_FORMAT` is 0, and like
@@ -782,6 +784,28 @@ would place against nothing there: one it inserts, itself or in a block, and one
 xref given, whose read goes under its host's, `{ CHILD: { read, xrefs: { SUB: read } } }`. An xref's
 overlays are not shown inside it, and need none. Where an xref's file cannot be found, give the read
 of an empty drawing under its name, and the notes are placed as if it drew nothing there.
+
+In an edit, take the xrefs from the function's third parameter, and pass them on. They are the
+reads the render and `tsdraft dev` draw the sheet with, found beside the file and read through
+[the read cache](command.md#the-read-cache), and `tsdraft write` gives the same. A background DWG
+then needs no reader in the edit file, and a save to an xref's file builds the edit again:
+
+```ts
+export default editDrawing(
+  { file: "../1_Model/FLOOR PLAN.dwg", sha256: "9c1f…", name: "e-2", ratio: 48 },
+  (e, read, xrefs) =>
+    e.model((d) =>
+      d.layer("E-ANNO", () => {
+        drawCallouts(d, read, callouts, { xrefs });
+      }),
+    ),
+);
+```
+
+An xref whose file is not found, or not read, as one with no reader installed for it, is left out of
+them, so `drawCallouts` throws for it as for any xref with no read. The xrefs are read only for a
+function that names all three parameters, with no defaults: in one with a default or a rest
+parameter among them, a look into `xrefs` throws, and says so.
 `placeCallouts(read, callouts, { ratio, drawing, standard })`
 gives the places alone:
 `drawing` is what the notes keep clear of besides the file and what defines the styles they name,

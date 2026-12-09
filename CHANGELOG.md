@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- An edit's function that names a third parameter, `(e, read, xrefs)`, is given the reads of the
+  file's xrefs that `render`, `dev` and `write` draw, ready for `drawCallouts(d, read, callouts,
+  { xrefs })`, so an edit over a DWG background needs no reader of its own. An xref whose file is
+  not found or not read is left out, and `drawCallouts` refuses it. A function of two parameters
+  reads nothing more, and in one with a default or a rest parameter among its first three, a look
+  into `xrefs` throws, saying to name all three with no defaults. `EditFile.build` takes the xrefs
+  as its second argument.
 - A point whose extrusion is 0, 0, -1 reads its figure's turn as its group 50, which it holds in
   its own coordinates, where it read the turn the other way. A turn or a mirror of such a point
   changes group 50 in those coordinates, as CAD programs do. An insert that mirrors its block

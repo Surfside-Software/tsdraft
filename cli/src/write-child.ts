@@ -15,7 +15,9 @@ import {
   dxfEditor,
   editedRead,
   EditError,
+  layerKey,
   lintEdit,
+  MOST_OWN_BLOCKS,
   type EditDiagnostic,
   type EditFile,
   type EditorModule,
@@ -24,7 +26,19 @@ import {
 import { editHash } from "./edit-hash.ts";
 import { isFunction, isObject, isString } from "./guards.ts";
 import { locks } from "./locks.ts";
+import { READ_TIMEOUT } from "./read.ts";
+import { cacheFolder, ReadCache } from "./read-cache.ts";
+import { ReaderRefusal, readerOrRefuse, type Readers } from "./readers.ts";
+import { editXrefs, XREFS_NOT_TAKEN } from "./xref-reads.ts";
 import { isFileItself, xrefFile, xrefNotFound, xrefOfItself } from "./xref-file.ts";
+
+/** What the command says to go on: the editor of the source's format, and the readers. */
+export interface GoMessage {
+  readonly editor?: string;
+  readonly readers: Readers;
+  /** The edit's time limit, which this process's CPU limit is set from. */
+  readonly timeoutMs: number;
+}
 
 /** What the process says, in order: the source, then the result. */
 export type WriteMessage =
@@ -170,12 +184,12 @@ send({
 });
 
 // The command says `go`, with the module of the editor of the source's format where there is one.
-const go = await new Promise<{ editor: string | undefined } | undefined>((settle) => {
+const go = await new Promise<GoMessage | undefined>((settle) => {
   const lines = createInterface({ input: process.stdin });
   lines.once("line", (line) => {
-    const [word, ...rest] = line.trim().split(" ");
     // Settled before the close, which `close()` emits at once.
-    settle(word === "go" ? { editor: rest.length > 0 ? rest.join(" ") : undefined } : undefined);
+    // SAFETY: the command writes the line, as `JSON.stringify` of a `GoMessage`.
+    settle(line.startsWith("go ") ? (JSON.parse(line.slice(3)) as GoMessage) : undefined);
     lines.close();
   });
   lines.once("close", () => settle(undefined));
@@ -253,7 +267,20 @@ let warned: readonly EditDiagnostic[] = [];
 try {
   // The same marks of fields as the preview's read, which the command reads with `fieldText`.
   const read = await editor.read(bytes, file.source.only, undefined, true);
-  const edit = file.build(read);
+
+  // The xrefs as the render reads them, for a function that takes them.
+  const xrefs =
+    file.takesXrefs === true
+      ? await editXrefs({ layerKey, MOST_OWN_BLOCKS }, source, read, {
+          cache: new ReadCache(cacheFolder(go.readers.project)),
+          readerOf: (extension) => readerOrRefuse(go.readers, extension),
+          ReaderRefusal,
+          // A reading process may not raise the CPU limit it takes from this one.
+          limits: { timeoutMs: Math.min(go.timeoutMs, READ_TIMEOUT) },
+        })
+      : XREFS_NOT_TAKEN;
+
+  const edit = file.build(read, xrefs);
   const xref = edit.statements.some((s) => s.kind === "xref");
   holdsXref = xref;
   const plan = editHash(edit);

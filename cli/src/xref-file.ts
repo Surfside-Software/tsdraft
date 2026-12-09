@@ -5,8 +5,15 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 
-/** The file an xref of `from` finds by `path`, or undefined when there is none. */
-export function xrefFile(from: string, path: string): string | undefined {
+/**
+ * The file an xref of `from` finds by `path`, or undefined when there is none. `passed` is told
+ * each place looked before it, every place when there is none, so a watcher sees one appear.
+ */
+export function xrefFile(
+  from: string,
+  path: string,
+  passed: (at: string) => void = () => {},
+): string | undefined {
   const forward = path.replaceAll("\\", "/");
   const drive = /^[A-Za-z]:/.test(forward);
   // A drive's path with no folder, `C:plan.dwg`, names the file after the drive's colon.
@@ -15,7 +22,12 @@ export function xrefFile(from: string, path: string): string | undefined {
   return [
     ...(isAbsolute(forward) || drive ? [] : [join(dirname(from), forward)]),
     join(dirname(from), name),
-  ].find((at) => existsSync(at) && statSync(at).isFile());
+  ].find((at) => {
+    if (existsSync(at) && statSync(at).isFile()) return true;
+    passed(at);
+
+    return false;
+  });
 }
 
 /** A path as the file system resolves it, through every link, or as given where it resolves to none. */

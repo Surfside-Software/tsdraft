@@ -139,6 +139,9 @@ const size = (bytes: number): string =>
 /** How the reason starts when the reader could not be loaded, before it read anything. */
 export const NOT_LOADED = "the reader could not be loaded: ";
 
+/** How long a read may take by default, in milliseconds. */
+export const READ_TIMEOUT = 120_000;
+
 /**
  * Reads one drawing file with a reader's package, or with the core's `readDXF` when `reader` is
  * `null`, as `readerFor` gives for a DXF, within the limits. Never throws: a file that breaks a limit, makes the reader throw,
@@ -157,7 +160,7 @@ export function readDrawingFile(
   const {
     maxFileBytes = 1024 * MB,
     maxMemoryMb = 2048,
-    timeoutMs = 120_000,
+    timeoutMs = READ_TIMEOUT,
     maxAnswerBytes = 128 * MB,
   } = limits;
 

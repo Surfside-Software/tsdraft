@@ -16,6 +16,7 @@ import { isFunction, isNumber, isRecord, isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
 import { plotRatioProblem } from "../paper.ts";
 import { canonicalHandle, type DrawingRead, type ReadPart } from "../read/model.ts";
+import type { XrefReads } from "../read/picture.ts";
 import type { Standard } from "../standard/document.ts";
 import { editedRead } from "./edited.ts";
 import { recordEditSpace } from "./spaces.ts";
@@ -319,8 +320,13 @@ export type EditDrawing = DrawingBuilder<"R2018", number, undefined, string, str
 /** What `editDrawing` returns, which the command recognizes as an edit file's default export. */
 export interface EditFile {
   readonly source: EditSource;
-  /** The edit, given the file's read, which the function is handed when it first reads it. */
-  build(read: DrawingRead | (() => DrawingRead)): Edit;
+  /** Present when the function names a third parameter: only then does the command read the xrefs. */
+  readonly takesXrefs?: true;
+  /**
+   * The edit, given the file's read, which the function is handed when it first reads it, and
+   * the reads of its xrefs, none by default.
+   */
+  build(read: DrawingRead | (() => DrawingRead), xrefs?: XrefReads): Edit;
 }
 
 /** Thrown by a writer for an edit it cannot make, naming the statement where there is one. */
@@ -337,15 +343,19 @@ export class EditError extends Error {
 /**
  * An edit of a firm's file: `source` names the file, by its path from the edit file and the
  * SHA-256 of the bytes it was planned on, and `edit` states what changes. `read` is the file's
- * read with geometry, read only when the function first uses it.
+ * read with geometry, read only when the function first uses it. `xrefs` is what the render
+ * draws for the file's xrefs, the reads `drawCallouts` takes, read only for a function that names
+ * it: an xref whose file the render could not find or read is not there, so `drawCallouts`
+ * refuses it.
  */
 export function editDrawing(
   source: EditSource,
-  edit: (e: EditBuilder, read: DrawingRead) => void = () => {},
+  edit: (e: EditBuilder, read: DrawingRead, xrefs: XrefReads) => void = () => {},
 ): EditFile {
   return {
     source,
-    build(read) {
+    ...(edit.length >= 3 && { takesXrefs: true }),
+    build(read, xrefs = {}) {
       const statements: EditStatement[] = [];
       const calls: (HeldCall | undefined)[] = [];
 
@@ -599,7 +609,7 @@ export function editDrawing(
         },
       };
 
-      edit(builder, isFunction(read) ? lazy(loadedRead) : read);
+      edit(builder, isFunction(read) ? lazy(loadedRead) : read, xrefs);
       kit.finish(
         () =>
           statements.length === 0
