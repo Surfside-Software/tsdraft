@@ -2,12 +2,15 @@
 // edit, a second picture of what the edit changes, and each statement with its call and its box.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
+  closeSync,
+  constants,
   existsSync,
   mkdirSync,
   readdirSync,
   lstatSync,
+  openSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -18,10 +21,13 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import fs, { chmodSync } from "node:fs";
+import { open } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { createDrawing, readDXF, toDXF } from "tsdraft";
+import { Builder } from "../src/build.ts";
 import type { BuildState } from "../src/state.ts";
 import { inScratch } from "./scratch.ts";
 
@@ -338,13 +344,19 @@ async function overBackground(dir: string, params = "e, read, xrefs", body = PLA
   return file;
 }
 
-/** Runs `tsdraft write` with a read cache of its own in `cache`, and gives its exit code and JSON. */
-function writeCold(cache: string, ...args: string[]) {
+/**
+ * Runs `tsdraft write` in a new project, `project`, whose read cache starts empty, and gives its exit
+ * code and JSON.
+ */
+function writeCold(project: string, ...args: string[]) {
+  mkdirSync(join(project, "node_modules"), { recursive: true });
+  writeFileSync(join(project, "package.json"), '{ "dependencies": { "tsdraft": "*" } }');
+  symlinkSync(join(root, ".."), join(project, "node_modules", "tsdraft"), "dir");
+
   const done = spawnSync(process.execPath, [join(root, "src/cli.ts"), "write", ...args], {
+    cwd: project,
     encoding: "utf8",
     timeout: 120_000,
-    // A scratch folder is in no project, so its reads are kept in the user's cache folder.
-    env: { ...process.env, XDG_CACHE_HOME: cache },
   });
 
   return { status: done.status, job: JSON.parse(done.stdout) };
@@ -380,9 +392,9 @@ test("write reads an edit's xrefs cold within a time limit under the default rea
       .update(readFileSync(join(dir, "bg.dxf")))
       .digest("hex");
 
-    /** The SHA-256 of each file whose read the cache in `cache` keeps. */
-    const kept = (cache: string) => {
-      const reads = join(cache, "tsdraft", "reads");
+    /** The SHA-256 of each file whose read the cache of `project` keeps. */
+    const kept = (project: string) => {
+      const reads = join(project, "node_modules", ".cache", "tsdraft", "reads");
 
       return readdirSync(reads)
         .filter((name) => name.endsWith(".json"))
@@ -1257,4 +1269,103 @@ test("render warns of a dimension an edit adds that measures blank paper, and ne
       [["to", [112, 0]]],
     );
     assert.ok(warned[0]!.handle);
+  }));
+
+// Its own limit bounds the wait for the read, which the mocked clock would not.
+test(
+  "an edit's build that reads its source has as long as the build of a drawing file read",
+  { timeout: 120_000 },
+  (t) =>
+    inScratch(async (dir) => {
+      // A reader whose read waits until the test closes the pipe `held`, once.
+      const core = JSON.stringify(pathToFileURL(join(root, "../dist/index.js")).href);
+      const reader = join(dir, "held-reader");
+      const [held, opened] = [join(reader, "held"), join(reader, "opened")];
+      mkdirSync(reader);
+      writeFileSync(
+        join(reader, "package.json"),
+        JSON.stringify({
+          name: "held-reader",
+          type: "module",
+          tsdraft: { readers: { ".dwg": "./read.js" } },
+        }),
+      );
+      writeFileSync(
+        join(reader, "read.js"),
+        `import { existsSync, readFileSync } from "node:fs";\nimport { readDXF } from ${core};\n` +
+          `export const readDrawingFile = (chunks, _name, options) => {\n` +
+          `  if (!existsSync(${JSON.stringify(opened)})) readFileSync(${JSON.stringify(held)});\n` +
+          `  return readDXF(chunks, options);\n};\n`,
+      );
+
+      if (spawnSync("mkfifo", [held]).status !== 0) return t.skip("needs mkfifo, to hold the read");
+
+      // An open for writing that no read met would hold the test's process open after a timeout.
+      t.after(() => {
+        try {
+          closeSync(openSync(held, constants.O_RDONLY | constants.O_NONBLOCK));
+        } catch {
+          // Gone with its folder.
+        }
+      });
+
+      // Its own bytes, so that no read kept from another run is found for it.
+      const d = createDrawing({ units: "ft" });
+      d.text([0, 0], randomUUID(), { height: 1 });
+      const bytes = toDXF(d.build());
+      writeFileSync(join(dir, "plan.dwg"), bytes);
+      const sha = createHash("sha256").update(bytes).digest("hex");
+      const file = join(dir, "rev-1.edit.ts");
+      writeFileSync(
+        file,
+        editFile(sha, `e.model((m) => m.text([5, 5], "NOTE", { height: 1 }));`).replace(
+          "./plan.dxf",
+          "./plan.dwg",
+        ),
+      );
+
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const builder = new Builder({ timeout: 10_000, warm: false, reader });
+
+      try {
+        const building = builder.build(file, dir);
+        // The pipe opens once the read has begun, which the build said before it began.
+        const pipe = await open(held, "w");
+        await new Promise((resolve) => setImmediate(resolve));
+        t.mock.timers.tick(10_000);
+        writeFileSync(opened, "");
+        await pipe.close();
+        const outcome = await building;
+        assert.equal(outcome!.ok, true, JSON.stringify(outcome!.error));
+      } finally {
+        builder.close();
+      }
+    }),
+);
+
+test("an edit's function that never returns is ended at --timeout once the reads are done", () =>
+  inScratch(async (dir) => {
+    const { sha } = await plan(dir);
+    const file = join(dir, "loop.edit.ts");
+    writeFileSync(file, editFile(sha, "for (;;);"));
+    const builder = new Builder({ timeout: 2_000, warm: false });
+    // Far short of the read's limit, and far past the build's own on a busy machine.
+    const late = new AbortController();
+
+    try {
+      const outcome = await Promise.race([
+        builder.build(file, dir),
+        delay(60_000, undefined, { signal: late.signal }).then(
+          () => undefined,
+          () => undefined,
+        ),
+      ]);
+
+      assert.ok(outcome, "the build was not ended within 60 s");
+      assert.equal(outcome.error?.name, "Timeout", JSON.stringify(outcome.error));
+      assert.match(outcome.error.message, /longer than 2000 ms to build/);
+    } finally {
+      late.abort();
+      builder.close();
+    }
   }));

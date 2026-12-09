@@ -598,6 +598,94 @@ test(
     }),
 );
 
+test(
+  "a spare dropped as it warms up is not late, so a library that then misses once is tried again",
+  { timeout: 120_000 },
+  (t) =>
+    inScratch(async (dir) => {
+      // The first time each process draws the warm-up's sheet, it adds a line to `begun`, then
+      // waits for the file `open<n>`, n its count of lines.
+      const [begun, open] = [join(dir, "begun"), join(dir, "open")];
+
+      const own = await ownCommand(
+        dir,
+        `const { appendFileSync, existsSync, readFileSync } = process.getBuiltinModule("node:fs");
+if (given[0].layers.some((layer) => layer.name === "C-SETB")) {
+  globalThis.gate ??= (appendFileSync(${JSON.stringify(begun)}, "\\n"), readFileSync(${JSON.stringify(begun)}, "utf8").length);
+  while (!existsSync(${JSON.stringify(open)} + globalThis.gate));
+}
+return draw(...given);`,
+      );
+
+      /** Settles once `n` warm-ups have begun. */
+      const begunBy = (n: number) =>
+        new Promise<void>((resolve) => {
+          const check = () => {
+            if (existsSync(begun) && readFileSync(begun, "utf8").length >= n) {
+              watcher.close();
+              resolve();
+            }
+          };
+
+          const watcher = watch(dir, check);
+          check();
+        });
+
+      // A drawing of another copy of the library, built once a second warm-up has begun.
+      const other = join(dir, "other.ts");
+      writeFileSync(
+        other,
+        `import { createDrawing } from ${JSON.stringify(pathToFileURL(join(built, "index.js")).href)};
+const fs = process.getBuiltinModule("node:fs");
+while (!fs.existsSync(${JSON.stringify(begun)}) || fs.readFileSync(${JSON.stringify(begun)}, "utf8").length < 2);
+const d = createDrawing({ units: "ft" });
+d.layer("A", { color: 1 }, () => d.line([0, 0], [1, 1]));
+export default d.build();
+`,
+      );
+
+      const opens = (...n: number[]) => n.forEach((each) => writeFileSync(`${open}${each}`, ""));
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const builder = new own.Builder(WAITING);
+      const outcomes: Outcome[] = [];
+
+      try {
+        opens(1);
+        outcomes.push((await builder.build(own.file, root))!);
+        await builder.warmed();
+        // The second warm-up waits while the other copy is built, which drops its spare. Its
+        // deadline then passes before its exit is seen.
+        outcomes.push((await builder.build(other, root))!);
+        t.mock.timers.tick(WAITING.warmDeadline);
+        opens(2);
+        // The library's first miss.
+        outcomes.push((await builder.build(own.file, root))!);
+        await begunBy(3);
+        t.mock.timers.tick(WAITING.warmDeadline);
+        opens(3, 4);
+        await builder.warmed();
+        outcomes.push((await builder.build(own.file, root))!);
+        await builder.warmed();
+        outcomes.push((await builder.build(own.file, root))!);
+      } finally {
+        opens(1, 2, 3, 4, 5, 6);
+        builder.close();
+      }
+
+      assert.deepEqual(
+        outcomes.map((o) => [o.ok, o.library === null]),
+        [
+          [true, false],
+          [true, true],
+          [true, false],
+          [true, false],
+          [true, false],
+        ],
+      );
+      assert.ok(outcomes[4]!.modules.ahead > 0);
+    }),
+);
+
 const prlimit = spawnSync("prlimit", ["--version"]).status === 0;
 
 test(

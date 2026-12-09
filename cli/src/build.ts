@@ -375,7 +375,10 @@ export class Builder {
         () => {
           const request: WarmRequest = { type: "warm", library, deadline: this.#warmDeadline * 2 };
           spare.process.send(request);
-          deadline = setTimeout(() => refuse(true), this.#warmDeadline);
+          // A spare dropped since, as ended as it is, is not late: its exit has yet to be seen.
+          deadline = setTimeout(() => {
+            if (!spare.dropped) refuse(true);
+          }, this.#warmDeadline);
         },
         () => done(),
       );
@@ -640,15 +643,33 @@ function run(
     let doneAt: number | undefined;
     let timedOut = false;
     let sent = false;
+    const armed = now();
+    /**
+     * An edit file's reads of its source and xrefs, each said once: while they run they have a read's
+     * time limit, and the time they took is not the drawing file's.
+     */
+    let reads: { readonly from: number; readonly limit: number; done: boolean } | undefined;
 
-    const timer = setTimeout(() => {
+    const expire = () => {
       timedOut = true;
       end(proc);
-    }, timeout);
+    };
+
+    let timer = setTimeout(expire, timeout);
 
     proc.on("message", (m: WorkerMessage) => {
       if (m.type === "file") files.push(m.file);
-      else if (m.type === "stale") {
+      else if (m.type === "reading" && reads === undefined) {
+        clearTimeout(timer);
+        const from = now();
+        reads = { from, limit: Math.max(READ_TIMEOUT, timeout - (from - armed)), done: false };
+        timer = setTimeout(expire, reads.limit);
+      } else if (m.type === "read" && reads?.done === false) {
+        clearTimeout(timer);
+        reads.done = true;
+        // What the drawing file had left of its own time when the reads began.
+        timer = setTimeout(expire, timeout - (reads.from - armed));
+      } else if (m.type === "stale") {
         // No need to wait for it to leave: another child takes the build now.
         clearTimeout(timer);
         resolve("stale");
@@ -674,7 +695,9 @@ function run(
           ? failure(
               request.file,
               "Timeout",
-              `The drawing file took longer than ${timeout} ms to build. Look for a loop that never ends`,
+              reads?.done === false
+                ? `The edit's file and its xrefs took longer than ${Math.round(reads.limit)} ms to read`
+                : `The drawing file took longer than ${timeout} ms to build. Look for a loop that never ends`,
               files,
             )
           : failure(

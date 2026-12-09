@@ -19,10 +19,13 @@ export function xrefFile(
   // A drive's path with no folder, `C:plan.dwg`, names the file after the drive's colon.
   const name = forward.slice(Math.max(forward.lastIndexOf("/"), drive ? 1 : -1) + 1);
 
-  return [
+  // A bare name finds the same place both ways, which is looked at once.
+  const places = new Set([
     ...(isAbsolute(forward) || drive ? [] : [join(dirname(from), forward)]),
     join(dirname(from), name),
-  ].find((at) => {
+  ]);
+
+  return [...places].find((at) => {
     if (existsSync(at) && statSync(at).isFile()) return true;
     passed(at);
 

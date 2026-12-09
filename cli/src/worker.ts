@@ -229,6 +229,9 @@ export type WorkerMessage =
   | { readonly type: "ready"; readonly at: number }
   | { readonly type: "warmed"; readonly kept: boolean; readonly held: readonly FileVersion[] }
   | { readonly type: "stale" }
+  /** An edit file reads its source and xrefs, which have a read's time limit, until `read`. */
+  | { readonly type: "reading" }
+  | { readonly type: "read" }
   | { readonly type: "file"; readonly file: FileVersion }
   | { readonly type: "done"; readonly result: WorkerResult }
   | { readonly type: "previewed"; readonly id: number; readonly result: WorkerResult }
@@ -2403,6 +2406,7 @@ async function buildEdit(
     return failed(
       atExport(file, `The edit names ${editFile.source.file}, which is not a DXF or a DWG`),
     );
+  process.send!({ type: "reading" } satisfies WorkerMessage);
   const readers = await readersOf(source, named, cwd);
   let reader;
 
@@ -2447,6 +2451,7 @@ async function buildEdit(
         ? await xrefsOfSource(source, kept.read(), readers)
         : XREFS_NOT_TAKEN;
 
+    process.send!({ type: "read" } satisfies WorkerMessage);
     edit = editFile.build(() => kept.read(), xrefs);
   } catch (thrown) {
     timings.load = now() - started;

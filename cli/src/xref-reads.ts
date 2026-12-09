@@ -7,7 +7,7 @@ import { isString } from "./guards.ts";
 import type { ReadLimits } from "./read.ts";
 import type { ReadCache } from "./read-cache.ts";
 import type { ReaderPackage } from "./readers.ts";
-import { xrefFile } from "./xref-file.ts";
+import { isFileItself, xrefFile } from "./xref-file.ts";
 
 /** The most xrefs of a read file whose drawings a build reads. */
 export const XREFS_READ = 32;
@@ -82,7 +82,10 @@ export async function walkXrefs<T extends { readonly read: DrawingRead }>(
         if (named.has(key)) continue;
         const found = xrefFile(from, xref.path, passed);
 
-        if (found === undefined || !/\.(dxf|dwg)$/i.test(found) || found === file) continue;
+        if (found === undefined || !/\.(dxf|dwg)$/i.test(found) || isFileItself(found, file)) {
+          continue;
+        }
+
         const got = await readOne({ name: xref.name, key, found, depth });
 
         if (got === undefined) continue;

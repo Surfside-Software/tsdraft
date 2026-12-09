@@ -124,8 +124,14 @@ export async function serve(): Promise<void> {
   // stdout is the protocol's. Whatever else would print there goes to stderr.
   const write = process.stdout.write.bind(process.stdout);
   process.stdout.write = process.stderr.write.bind(process.stderr);
+  /** Ends the children with the server, however it ends: none has started before it is set. */
+  let end = (): void => {};
+
   // A client that has gone has closed the pipe: the server goes too.
-  endOnFailedStdout((code) => process.exit(code));
+  endOnFailedStdout((code) => {
+    end();
+    process.exit(code);
+  });
 
   const send = (message: Reply): void => {
     write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
@@ -332,8 +338,7 @@ export async function serve(): Promise<void> {
     );
   });
 
-  // The children end with the server, however it ends.
-  const end = () => {
+  end = () => {
     programs.close();
     builds.close();
   };

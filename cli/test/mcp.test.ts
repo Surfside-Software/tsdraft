@@ -6,15 +6,17 @@ import { createHash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
+  type FSWatcher,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  watch,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -874,6 +876,43 @@ function childrenOf(pid: number): string[] {
 
 const settle = async (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Settles once `holds` does, looked at every 20 ms, or fails saying `what` never came. A busy
+ * machine is slow, so the deadline is far beyond what any run takes.
+ */
+async function until(holds: () => boolean, what: string, ms = 30_000): Promise<void> {
+  for (const deadline = Date.now() + ms; !holds(); await settle(20)) {
+    if (Date.now() > deadline) assert.fail(`${what} within ${ms} ms`);
+  }
+}
+
+/** Settles once `path` is there, as its folder's watcher says, or fails after `ms`. */
+async function appeared(path: string, ms = 30_000): Promise<void> {
+  let watcher: FSWatcher | undefined;
+  let timer: NodeJS.Timeout | undefined;
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      watcher = watch(dirname(path), () => existsSync(path) && resolve());
+      timer = setTimeout(() => reject(new Error(`${path} did not appear within ${ms} ms`)), ms);
+
+      if (existsSync(path)) resolve();
+    });
+  } finally {
+    watcher?.close();
+    clearTimeout(timer);
+  }
+}
+
+/** Whether the process `pid` has ended: gone, or a zombie nothing has reaped yet. */
+function ended(pid: number | string): boolean {
+  try {
+    return readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]?.[0] === "Z";
+  } catch {
+    return true;
+  }
+}
+
 test("the server refuses an envelope that is not JSON-RPC 2.0", async () => {
   await inScratch(async (dir) => {
     await withServer(dir, async (server) => {
@@ -1005,19 +1044,14 @@ test("a waiting process that died is not given the next program", async (t) => {
       assert.equal(textOf(await call(server, "execute", { code: "return 1;" })).value, 1);
       // The server starts the spare before it answers, but the spare's command line is set only
       // once its exec is done, which a busy machine can hold up past the answer.
-      let spare = programPids(server.child.pid!);
-
-      for (let i = 0; i < 100 && spare.length === 0; i++) {
-        await settle(50);
-        spare = programPids(server.child.pid!);
-      }
-
+      await until(() => programPids(server.child.pid!).length > 0, "no process waited");
+      const spare = programPids(server.child.pid!);
       assert.equal(spare.length, 1);
       process.kill(spare[0]!, "SIGKILL");
 
       // Gone from /proc once the server has reaped it, which is when it learns of the exit. Its
       // command line goes earlier, when it is a zombie the server has not yet seen.
-      for (let i = 0; i < 50 && existsSync(`/proc/${spare[0]}`); i++) await settle(100);
+      await until(() => !existsSync(`/proc/${spare[0]}`), "the server never reaped it");
       const after = await call(server, "execute", { code: "return 2;", timeout: 20_000 });
       assert.equal(textOf(after).value, 2);
     });
@@ -1171,24 +1205,59 @@ setInterval(() => {}, 1000);
 
     const file = join(dir, "pids");
 
-    for (let i = 0; i < 100 && !existsSync(file); i++) await settle(100);
+    await appeared(file);
     pids = readFileSync(file, "utf8").split(" ");
     assert.equal(pids.length, 2);
     child.kill("SIGTERM");
     await new Promise((resolve) => child.once("exit", resolve));
 
     // A process that has ended may stay as a zombie where nothing reaps it, as in a container.
-    const alive = () =>
-      pids.filter((pid) => {
-        try {
-          return readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]?.[0] !== "Z";
-        } catch {
-          return false;
-        }
-      });
+    await until(() => pids.every(ended), "the compiler and what it started did not end");
+  });
+});
 
-    for (let i = 0; i < 30 && alive().length > 0; i++) await settle(100);
-    assert.deepEqual(alive(), []);
+test("a client that closes the server's output ends the server and its programs", async (t) => {
+  if (!existsSync("/proc/self/stat")) return t.skip("no /proc to look for the process in");
+
+  await inScratch(async (dir) => {
+    const child = spawn(process.execPath, [cli, "mcp"], {
+      cwd: dir,
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    let pid = 0;
+
+    // Nothing this test started outlives it, whatever fails.
+    t.after(() => {
+      child.kill("SIGKILL");
+
+      if (pid > 0 && !ended(pid)) process.kill(pid, "SIGKILL");
+    });
+
+    const write = (message: JsonObject) =>
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+
+    write({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
+    write({
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "execute",
+        arguments: {
+          // A program the server leaves to its own watch on its parent marks that it saw it go.
+          code: `const fs = await import("node:fs");\nconst parent = process.ppid;\nfs.writeFileSync("pid.tmp", String(process.pid));\nfs.renameSync("pid.tmp", "pid");\nwhile (process.ppid === parent);\nfs.writeFileSync("outlived", "");`,
+        },
+      },
+    });
+
+    await appeared(join(dir, "pid"));
+    pid = Number(readFileSync(join(dir, "pid"), "utf8"));
+    child.stdout.destroy();
+    write({ id: 3, method: "ping" });
+    await exited;
+    await until(() => ended(pid), "the program did not end");
+    assert.equal(existsSync(join(dir, "outlived")), false);
   });
 });
 

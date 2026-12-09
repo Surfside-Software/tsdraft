@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- An edit file's build reads the DXF or DWG it edits, and its xrefs, with as long as the build of
+  that file has, at least 150 s, where `--timeout`'s 10 s ended a first read of a large file as a
+  loop that never ends. The edit's own code still has `--timeout`, counted without the reads. An xref whose path leads through a link to the file that holds it is not drawn in
+  it, as one named by that file's own path is not. `tsdraft mcp` ends the programs it runs before
+  it exits when its client closes its output, as it does on a signal.
 - `tsdraft write` holds its copies and pictures to more. It reads a source through the one open
   file it takes the file's identity from, and never replaces the file its edit read, though the
   source's path led elsewhere when the job began. A record whose `pictures` are not each a SHA-256
