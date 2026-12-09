@@ -626,10 +626,17 @@ export function readRecord(out: string): Recorded {
 
     for (const [path, picture] of Object.entries(isJsonObject(pictures) ? pictures : {})) {
       if (++n > MOST_RECORDED) return { copies: new Map(), pictures: new Map() };
-      const sha = isJsonObject(picture) ? picture["sha256"] : undefined;
-      const sheet = isJsonObject(picture) ? picture["sheet"] : undefined;
 
-      if (isSha(sha) && isString(sheet) && within(path)) {
+      if (
+        !within(path) ||
+        !isJsonObject(picture) ||
+        !Object.keys(picture).every((key) => key === "sha256" || key === "sheet")
+      )
+        continue;
+
+      const { sha256: sha, sheet } = picture;
+
+      if (isSha(sha) && isString(sheet)) {
         record.pictures.set(path, {
           sha256: sha,
           sheet: resolve(realOf(out), sheet),

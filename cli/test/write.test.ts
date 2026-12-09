@@ -526,6 +526,29 @@ test("write never replaces the file its edit's process read, though a link led e
   });
 });
 
+test("readRecord keeps only picture entries with a hash and a sheet", async () => {
+  const { readRecord } = await import("../src/write.ts");
+
+  await inScratch((dir) => {
+    const picture = { sha256: "a".repeat(64), sheet: "plan.dxf" };
+    writeFileSync(
+      join(dir, ".tsdraft-write.json"),
+      JSON.stringify({
+        copies: {},
+        pictures: {
+          "valid.png": picture,
+          "extra.png": { ...picture, extra: true },
+          "missing.png": { sha256: picture.sha256 },
+        },
+      }),
+    );
+    assert.deepEqual(
+      [...readRecord(dir).pictures],
+      [["valid.png", { ...picture, sheet: join(dir, picture.sheet) }]],
+    );
+  });
+});
+
 test("the record read takes no link for a record, and the files kept hold the one a build found", async () => {
   const { keptFiles, reaches, readRecord } = await import("../src/write.ts");
 
