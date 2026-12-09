@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `tsdraft write` and `render --dxf` hold a copy to more. Two writes into one folder at once each
+  keep their copy in `.tsdraft-write.json`, where one could drop the other's, which a later write
+  then refused. A link at a copy's path or at the record's is not the write's to replace, and a
+  record whose `copies` are not each a SHA-256 is no record. `render --dxf` writes only the edit
+  its build previewed, of the file its build read: an edit file that gives another edit when it is
+  loaded again, or whose source now leads to another file, is refused with "build it again". A
+  copy that would land on the source names `--out <another folder>`, in write's refusal and in the
+  `tsdraft write` command `render --dxf` gives for a DWG.
+
 - `placeCallouts` and `drawCallouts` refuse an xref the sheet shows with no read given wherever
   the render draws one: inserted in a block, or attached inside a given xref's read, whose read
   goes under its host's, `{ CHILD: { read, xrefs: { SUB: read } } }`. An xref's overlays are not

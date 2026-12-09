@@ -2,10 +2,11 @@
 // source's path from the job's root, written only once the checks of every job pass; a stale hash
 // refused, a lock beside the source a warning, and the source never written.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -252,7 +253,10 @@ test("write never replaces the source through a link to its folder, and edits ma
     writeFileSync(join(dir, "job/edits/e.edit.ts"), editFile("../1_Model/PLAN.dxf", sha));
     const linked = write(join(dir, "job/edits"), "e.edit.ts", "--out", join(dir, "link"));
     assert.equal(linked.status, 2);
-    assert.match(linked.job.files[0].reason, /is the source itself/);
+    assert.match(
+      linked.job.files[0].reason,
+      /is the source itself, which a write never replaces: give --out <another folder>/,
+    );
     assert.equal(statSync(source).ino, before);
     assert.deepEqual(readFileSync(source), bytes);
     // A copy that would land on another source of the job.
@@ -349,4 +353,76 @@ test("write needs an edit file, and its options go with it", () => {
   );
 
   assert.equal(misuse.status, 64);
+});
+
+test("two writes into one out folder at once each keep their copy in its record", async () => {
+  await inScratch(async (dir) => {
+    const bytes = Buffer.from(toDXF(sheet));
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    const edits = join(dir, "job/edits");
+    mkdirSync(edits, { recursive: true });
+    writeFileSync(join(dir, "job/A.dxf"), bytes);
+    writeFileSync(join(dir, "job/B.dxf"), bytes);
+    // A's write reads the record, then waits to build its copy until B's write is done.
+    const waiting = join(dir, "waiting");
+    const go = join(dir, "go");
+    writeFileSync(
+      join(edits, "a.edit.ts"),
+      [
+        `import { existsSync, writeFileSync } from "node:fs";`,
+        `const mark = new URL("./loaded", import.meta.url);`,
+        `if (existsSync(mark)) {`,
+        `  writeFileSync(${JSON.stringify(waiting)}, "");`,
+        `  while (!existsSync(${JSON.stringify(go)})) await new Promise((r) => setTimeout(r, 50));`,
+        `}`,
+        `writeFileSync(mark, "");`,
+        editFile("../A.dxf", sha, "a"),
+      ].join("\n"),
+    );
+    writeFileSync(join(edits, "b.edit.ts"), editFile("../B.dxf", sha, "b"));
+
+    const a = spawn(process.execPath, [join(root, "src/cli.ts"), "write", "a.edit.ts"], {
+      cwd: edits,
+    });
+
+    let stdout = "";
+    a.stdout.setEncoding("utf8").on("data", (text: string) => (stdout += text));
+    const ended = new Promise<number | null>((done) => a.once("exit", done));
+
+    try {
+      const started = Date.now();
+
+      while (!existsSync(waiting) && Date.now() - started < 60_000)
+        await new Promise((r) => setTimeout(r, 50));
+      assert.equal(existsSync(waiting), true);
+      assert.equal(write(edits, "b.edit.ts").status, 0);
+      writeFileSync(go, "");
+      assert.equal(await ended, 0, stdout);
+    } finally {
+      a.kill("SIGKILL");
+    }
+
+    const record = JSON.parse(readFileSync(join(edits, "out/.tsdraft-write.json"), "utf8"));
+    assert.deepEqual(Object.keys(record.copies).sort(), ["A.dxf", "B.dxf"]);
+    // B's copy is still the write's to replace.
+    assert.equal(write(edits, "b.edit.ts").status, 0);
+  });
+});
+
+test("write takes no link at its record's path for a record", async () => {
+  await inScratch((dir) => {
+    const bytes = Buffer.from(toDXF(sheet));
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    mkdirSync(join(dir, "edits/out"), { recursive: true });
+    writeFileSync(join(dir, "PLAN.dxf"), bytes);
+    writeFileSync(join(dir, "edits/rev-1.edit.ts"), editFile("../PLAN.dxf", sha));
+    writeFileSync(join(dir, "record.json"), JSON.stringify({ copies: {} }));
+    const record = join(dir, "edits/out/.tsdraft-write.json");
+    symlinkSync("../../record.json", record);
+    const { status, job } = write(join(dir, "edits"), "rev-1.edit.ts");
+    assert.equal(status, 2);
+    assert.match(job.files[0].reason, /is there and is no record of a write/);
+    assert.equal(lstatSync(record).isSymbolicLink(), true);
+    assert.equal(existsSync(join(dir, "edits/out/PLAN.dxf")), false);
+  });
 });

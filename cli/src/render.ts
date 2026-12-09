@@ -16,6 +16,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { type Builder, projectRoot, round, toState } from "./build.ts";
 import { CHECK_TIMEOUT, check } from "./check.ts";
 import { faces, pdfFonts, pngFonts } from "./fonts.ts";
+import { editHash } from "./edit-hash.ts";
 import { isString } from "./guards.ts";
 import { PngTooLarge, RendererCrashed } from "./png-errors.ts";
 import { pngUnavailable, startRenderer, toPNG } from "./png.ts";
@@ -27,6 +28,7 @@ import type {
   TypescriptCheck,
   ViewOutput,
 } from "./state.ts";
+import type { EditPlan } from "./worker.ts";
 
 export interface RenderOptions {
   /** Builds the file. It must have been made with `view` when `view` is given. */
@@ -246,7 +248,7 @@ async function rendered(
   }
 
   // An edit file's DXF is its edited copy, which `tsdraft write`'s own code makes once it built.
-  const edit = options.dxf !== undefined && outcome.ok ? outcome.edit : undefined;
+  const edit = options.dxf !== undefined && outcome.ok ? outcome.plan : undefined;
   const dxfGiven = options.dxf !== undefined && outcome.ok && !edit ? outcome.dxf : undefined;
 
   if (options.dxf !== undefined) {
@@ -501,12 +503,7 @@ async function rendered(
             dxf: null,
             error: `The render's own outputs failed, so the edited copy is not written: ${failed.message}`,
           }
-        : await writeCopy(
-            file,
-            { source: edit.source, sha256: edit.sha256, sheets: outcome.plan?.sheets ?? [] },
-            resolve(options.dxf),
-            options,
-          );
+        : await writeCopy(file, edit, resolve(options.dxf), options);
 
     outputs.dxf = written.dxf;
     outputs.dxfError = written.error;
@@ -621,29 +618,32 @@ async function rendered(
 
 /**
  * Writes the edited copy of an edit file's source to `to` with `tsdraft write`'s own code: the
- * same checks, refusals and bytes, of the source and the SHA-256 the build previewed. Its pictures
+ * same checks, refusals and bytes, of the source, the file and the edit the build previewed. Its pictures
  * of the changed sheets and their record go to a folder of their own, removed after, or should the
  * command end first; the render's pictures of changes show the edit. A copy is in its source's
  * format, so the copy of a DWG is left to `tsdraft write`. Never throws: a failure is the error.
  */
 async function writeCopy(
   file: string,
-  edit: { readonly source: string; readonly sha256: string; readonly sheets: readonly string[] },
+  plan: EditPlan,
   to: string,
   options: RenderOptions,
 ): Promise<{ dxf: string | null; error: string | null }> {
   const { reader, signal } = options;
 
-  if (!/\.dxf$/i.test(edit.source)) {
-    // Without --out the copy goes to an out folder beside the edit file, never onto the source.
+  if (!/\.dxf$/i.test(plan.source)) {
+    const { copyOnSource } = await import("./write.ts");
+
+    // Without --out the copy goes to an out folder beside the edit file, unless that is the source.
     const command = ["npx tsdraft write", file]
       .concat(reader === undefined ? [] : ["--reader", reader])
       .map((word, i) => (i === 0 ? word : shellWord(word)))
+      .concat(copyOnSource(file, plan.source, plan.sheets) ? ["--out <another folder>"] : [])
       .join(" ");
 
     return {
       dxf: null,
-      error: `The edit's source, ${edit.source}, is no DXF, and an edited copy is in its source's format, so it is not written as DXF: write it with \`${command}\``,
+      error: `The edit's source, ${plan.source}, is no DXF, and an edited copy is in its source's format, so it is not written as DXF: write it with \`${command}\``,
     };
   }
 
@@ -675,7 +675,13 @@ async function writeCopy(
       cwd: process.cwd(),
       out,
       to,
-      expect: edit,
+      expect: {
+        source: plan.source,
+        sha256: plan.edit.sha256,
+        sheets: plan.sheets,
+        found: plan.found,
+        plan: editHash(plan.edit),
+      },
       signal,
     });
 

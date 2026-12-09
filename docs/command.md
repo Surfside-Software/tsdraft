@@ -158,20 +158,22 @@ build's, or 1 when the file cannot be written. Without the flag both fields are 
 For an edit file of a DXF, `--dxf <path>` writes the edited copy to the path, made by
 [`tsdraft write`](#writing-an-edited-copy)'s own code once the build reported no error and the
 render wrote its other outputs: the same checks, the same refusals and the same bytes as the copy
-`tsdraft write <edit file>` writes, of the source and SHA-256 the build drew. Its pictures of the
+`tsdraft write <edit file>` writes, of the source file, the SHA-256 and the edit the build drew. Its pictures of the
 changed sheets are drawn for the check and not kept; the picture of changes shows the edit. As
 `tsdraft write` does, it replaces a file at the path only when `.tsdraft-write.json` in the path's
 folder lists it with the bytes it holds, and lists the copy there: so a render replaces its own
 copy and one `tsdraft write --out` made in that folder, and the other way round, but never another
-file, a copy a person changed, a file it cannot read, the source, or a sheet the edit names, and
-never a file at the record's path that is no record. A render that replaces a copy `tsdraft write`
+file, a copy a person changed, a link, a file it cannot read, the source, or a sheet the edit
+names, and never a file at the record's path that is no record, such as a link. A render that replaces a copy `tsdraft write`
 made leaves write's pictures in that folder as they were. When write refuses, as for those, or an
-edit file that names another source or SHA-256 than the build drew on any of its loads,
+edit file that names another source or SHA-256 than the build drew on any of its loads, gives
+another edit, or names a source that no longer leads to the file the build read,
 `outputs.dxfError` is its reason and the run exits 1. The path is left as it was whenever no copy
 is written. A copy written whose record cannot be saved is left at the path, and `outputs.dxfError`
 says so: no later write replaces it. A copy
 is in its source's format, so the edit of a DWG writes no DXF: `outputs.dxfError` gives the
-`tsdraft write` command that writes its copy to an out folder beside the edit file. `tsdraft write`
+`tsdraft write` command that writes its copy to an out folder beside the edit file, with
+`--out <another folder>` when that folder's copy would be the source itself. `tsdraft write`
 also writes the copies of many edits as one job, and into the firm's file with `--in-place`.
 
 With `--brief`, `render` prints the brief that [the MCP server](#the-mcp-server)'s `render`

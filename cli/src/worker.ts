@@ -136,6 +136,8 @@ export interface EditPlan {
   readonly source: string;
   /** The sheets the edit names, which show the file through an xref, by their absolute paths. */
   readonly sheets: readonly string[];
+  /** The file the build read for the source: its real path, and its device and inode. */
+  readonly found: { readonly real: string; readonly file: string };
   readonly edit: Edit;
   /** The call in the edit file that made each statement, its `file` an absolute path. */
   readonly calls: readonly (CallSite | null)[];
@@ -2451,6 +2453,21 @@ async function buildEdit(
   );
 
   if ("skipped" in kept) return failed(atExport(file, `${source} was not read: ${kept.skipped}`));
+  let found: EditPlan["found"];
+
+  try {
+    const real = realpathSync.native(source);
+    const { dev, ino } = statSync(real);
+    found = { real, file: `${dev}:${ino}` };
+  } catch (error) {
+    return failed(
+      atExport(
+        file,
+        `${source} was not read: ${error instanceof Error ? error.message : String(error)}`,
+      ),
+    );
+  }
+
   let edit: Edit;
 
   try {
@@ -2479,6 +2496,7 @@ async function buildEdit(
     plan: {
       source,
       sheets: (editFile.source.sheets ?? []).map((sheet) => resolve(dirname(file), sheet)),
+      found,
       edit: JSON.parse(JSON.stringify(edit)) as Edit,
       calls,
     },

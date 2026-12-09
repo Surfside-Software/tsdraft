@@ -1201,7 +1201,9 @@ run. Without `--in-place` it never writes a source's own path or a sheet's, by a
 one file in one job. It keeps a record, `.tsdraft-write.json` in the out folder, of each copy and
 picture it wrote and its SHA-256, a picture with the sheet it is of, and replaces a file at a copy's or a picture's path only when the
 record names it with the bytes it holds: so a second run replaces its own copies, and never a file
-it did not make or a copy a person changed. A picture no written copy lists is taken away, and so
+it did not make, a copy a person changed or a link. A link at the record's path is no record. A write
+saves its entries into the record as it is on the disk then, so another write into the folder keeps
+its own. A picture no written copy lists is taken away, and so
 is a recorded picture of a layout of the job's files that no longer changes. A machine with no PNG
 renderer writes nothing, and says so at once. It exits 0 when every copy was written and 2 when
 any was not. A `.dwg` needs an installed package that edits it, found as a

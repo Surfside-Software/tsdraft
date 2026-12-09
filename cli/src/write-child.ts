@@ -5,7 +5,7 @@
 // the edit, runs the checks of every job on what it made, and answers with the checks and the
 // bytes it wrote. Each message to the command is a length and JSON, on file descriptor 3.
 import { createHash } from "node:crypto";
-import { readFileSync, statSync, writeSync } from "node:fs";
+import { readFileSync, realpathSync, statSync, writeSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -21,6 +21,7 @@ import {
   type EditorModule,
   type FileEditor,
 } from "tsdraft";
+import { editHash } from "./edit-hash.ts";
 import { isFunction, isObject, isString } from "./guards.ts";
 import { locks } from "./locks.ts";
 import { isFileItself, xrefFile, xrefNotFound, xrefOfItself } from "./xref-file.ts";
@@ -36,6 +37,10 @@ export type WriteMessage =
     }
   | {
       readonly kind: "done";
+      /** The edit's `editHash`. */
+      readonly plan: string;
+      /** The file read for the source: its real path, and its device and inode. */
+      readonly found: Found;
       readonly warnings: readonly string[];
       readonly checks: Awaited<ReturnType<typeof checkEditedCopy>>;
       readonly sha256: string;
@@ -55,6 +60,10 @@ export type WriteMessage =
       readonly refusedBy?: "sha256";
       /** Whether the edit holds `e.xref`, once it is built. */
       readonly xref?: boolean;
+      /** The edit's `editHash`, once it is built. */
+      readonly plan?: string;
+      /** The file read for the source, once it is read. */
+      readonly found?: Found;
       /**
        * What `lintEdit` gives for the edit: errors first when its errors are why it is refused, and
        * its warnings when the writer refuses the copy after lint passes.
@@ -67,6 +76,12 @@ export type WriteMessage =
       /** Whether the edit holds `e.xref`, once it is built. */
       readonly xref?: boolean;
     };
+
+/** A file by its real path, and by its device and inode as `dev:ino`. */
+interface Found {
+  readonly real: string;
+  readonly file: string;
+}
 
 const ANSWER = 3;
 
@@ -93,6 +108,12 @@ const isNamed = (cause: unknown, name: string): boolean =>
 
 /** Whether the edit holds `e.xref`, once it is built: `write` keeps a job of new paths to those. */
 let holdsXref: boolean | undefined;
+
+/** The edit's `editHash`, once it is built. */
+let planned: string | undefined;
+
+/** The file read for the source, once it is read. */
+let fileRead: Found | undefined;
 
 function fail(error: string): never {
   send({ kind: "error", error, ...(holdsXref !== undefined && { xref: holdsXref }) });
@@ -180,6 +201,8 @@ function refuse(
     reason,
     ...(refusedBy && { refusedBy }),
     ...(holdsXref !== undefined && { xref: holdsXref }),
+    ...(planned !== undefined && { plan: planned }),
+    ...(fileRead !== undefined && { found: fileRead }),
     ...(diagnostics && { diagnostics }),
   });
   process.exit(0);
@@ -188,8 +211,13 @@ function refuse(
 let bytes: Uint8Array;
 
 try {
-  if (!statSync(source).isFile()) refuse(`${file.source.file} is not a file`);
-  bytes = new Uint8Array(readFileSync(source));
+  // Read by its real path, so the bytes are of the file named in `found`.
+  const real = realpathSync.native(source);
+  const held = statSync(real);
+
+  if (!held.isFile()) refuse(`${file.source.file} is not a file`);
+  bytes = new Uint8Array(readFileSync(real));
+  fileRead = { real, file: `${held.dev}:${held.ino}` };
 } catch (error) {
   refuse(`${file.source.file} cannot be read: ${message(error)}`);
 }
@@ -228,6 +256,8 @@ try {
   const edit = file.build(read);
   const xref = edit.statements.some((s) => s.kind === "xref");
   holdsXref = xref;
+  const plan = editHash(edit);
+  planned = plan;
 
   const found = lintEdit(edit, read).map((d) =>
     d.call ? { ...d, call: { ...d.call, file: toPath(d.call.file) } } : d,
@@ -260,6 +290,8 @@ try {
   send(
     {
       kind: "done",
+      plan,
+      found: fileRead,
       warnings,
       checks,
       sha256: createHash("sha256").update(written).digest("hex"),

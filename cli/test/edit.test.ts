@@ -7,8 +7,13 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  lstatSync,
   readFileSync,
+  realpathSync,
   renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
@@ -352,7 +357,7 @@ test("render --dxf of an edit file never replaces a file a write did not make, n
     assert.equal(itself.status, 1);
     assert.match(
       itself.state.outputs.dxfError ?? "",
-      /is the source itself, which a write never replaces/,
+      /is the source itself, which a write never replaces: give --dxf <another path>/,
     );
     assert.deepEqual(readFileSync(source), before);
   }));
@@ -526,14 +531,24 @@ test("a write to a path of its own keeps its copy when the record beside it cann
     try {
       const { findReaders } = await import("../src/readers.ts");
       const { writeEdits } = await import("../src/write.ts");
+      const { editHash } = await import("../src/edit-hash.ts");
       const readers = findReaders({ cwd: dir, inputs: [file] });
+      const { default: edited } = await import(pathToFileURL(file).href);
+      const source = realpathSync(join(dir, "plan.dxf"));
+      const { dev, ino } = statSync(source);
 
       const job = await writeEdits([file], {
         readers,
         cwd: dir,
         out: join(dir, "pictures"),
         to,
-        expect: { source: join(dir, "plan.dxf"), sha256: sha, sheets: [] },
+        expect: {
+          source,
+          sha256: sha,
+          sheets: [],
+          found: { real: source, file: `${dev}:${ino}` },
+          plan: editHash(edited.build(await readDXF(readFileSync(source), { geometry: true }))),
+        },
       });
 
       const [result] = job.files;
@@ -577,7 +592,7 @@ test("render --dxf of an edit file writes nothing when the edit names another SH
     assert.equal(existsSync(to), false);
   }));
 
-test("render --dxf of an edit file never replaces a sheet its build named, though a later load names none", () =>
+test("render --dxf of an edit file writes nothing when a later load drops a sheet its build named", () =>
   inScratch(async (dir) => {
     const { sha, circle } = await plan(dir);
     const sheet = createDrawing({ units: "ft" });
@@ -603,9 +618,98 @@ test("render --dxf of an edit file never replaces a sheet its build named, thoug
     assert.equal(status, 1, JSON.stringify(state.outputs));
     assert.match(
       state.outputs.dxfError ?? "",
-      /A-101\.dxf, a file of the job, which a write never replaces/,
+      /another edit now than the one its build previewed: it changed since, so build it again/,
     );
     assert.equal(readFileSync(a101, "utf8"), sheetBytes);
+  }));
+
+test("render --dxf of an edit file writes nothing when the edit it loads again is not the one it previewed", () =>
+  inScratch(async (dir) => {
+    const { sha, circle } = await plan(dir);
+    const file = join(dir, "rev-1.edit.ts");
+    // The build previews a move of 20; the write's loads, as if the file were saved since, one of 40.
+    writeFileSync(
+      file,
+      countedEdit(sha, "", `e.move(["${circle}"], { by: [n === 0 ? 20 : 40, 0] });`),
+    );
+    const to = join(dir, "copy.dxf");
+    const { status, state } = renderDxf(file, to);
+    assert.equal(status, 1);
+    assert.match(state.outputs.dxfError ?? "", /another edit now than the one its build previewed/);
+    assert.equal(existsSync(to), false);
+  }));
+
+test("render --dxf of an edit file writes nothing when its source is a link pointed elsewhere after the build", async () => {
+  // Pointed at b.dxf, the same bytes, on the write's first load, or on the load that reads it to
+  // edit. As if a write had made `to`: only the build's own read keeps it.
+  for (const [load, to] of [
+    [1, "a.dxf"],
+    [2, "b.dxf"],
+  ] as const)
+    await inScratch(async (dir) => {
+      const { sha, circle } = await plan(dir);
+      renameSync(join(dir, "plan.dxf"), join(dir, "a.dxf"));
+      writeFileSync(join(dir, "b.dxf"), readFileSync(join(dir, "a.dxf")));
+      symlinkSync("a.dxf", join(dir, "plan.dxf"));
+      writeFileSync(join(dir, ".tsdraft-write.json"), JSON.stringify({ copies: { [to]: sha } }));
+      const file = join(dir, "rev-1.edit.ts");
+      writeFileSync(
+        file,
+        countedEdit(
+          sha,
+          [
+            `import { symlinkSync, unlinkSync } from "node:fs";`,
+            `const link = new URL("./plan.dxf", import.meta.url);`,
+            `if (n === ${load}) { unlinkSync(link); symlinkSync("b.dxf", link); }`,
+          ].join("\n"),
+          `e.move(["${circle}"], { by: [20, 0] });`,
+        ),
+      );
+      const before = readFileSync(join(dir, to));
+      const { status, state } = renderDxf(file, join(dir, to));
+      assert.equal(status, 1, `load ${load}`);
+      assert.match(state.outputs.dxfError ?? "", /is not the file the build read, .*a\.dxf/);
+      assert.deepEqual(readFileSync(join(dir, to)), before);
+    });
+});
+
+test("render --dxf of an edit file takes no link, nor a record whose copies are not SHA-256s, for a write's", () =>
+  inScratch(async (dir) => {
+    const { sha, circle } = await plan(dir);
+    const file = join(dir, "rev-1.edit.ts");
+    writeFileSync(file, editFile(sha, `e.move(["${circle}"], { by: [20, 0] });`));
+    mkdirSync(join(dir, "copy"));
+    const to = join(dir, "copy", "plan.dxf");
+    const record = join(dir, "copy", ".tsdraft-write.json");
+    const noRecord = /is there and is no record of a write/;
+    writeFileSync(record, JSON.stringify({ copies: { "plan.dxf": "a project's own value" } }));
+    const hashless = renderDxf(file, to);
+    assert.equal(hashless.status, 1);
+    assert.match(hashless.state.outputs.dxfError ?? "", noRecord);
+    assert.equal(existsSync(to), false);
+    // A link at the record's path, to a record of another folder.
+    writeFileSync(join(dir, "record.json"), JSON.stringify({ copies: {} }));
+    rmSync(record);
+    symlinkSync("../record.json", record);
+    const linked = renderDxf(file, to);
+    assert.equal(linked.status, 1);
+    assert.match(linked.state.outputs.dxfError ?? "", noRecord);
+    assert.equal(lstatSync(record).isSymbolicLink(), true);
+    // A link at the copy's path, to a file whose bytes the record names.
+    rmSync(record);
+    const firm = join(dir, "firm.dxf");
+    writeFileSync(firm, "the firm's file");
+    symlinkSync("../firm.dxf", to);
+    const firmSha = createHash("sha256").update("the firm's file").digest("hex");
+    writeFileSync(record, JSON.stringify({ copies: { "plan.dxf": firmSha } }));
+    const copy = renderDxf(file, to);
+    assert.equal(copy.status, 1);
+    assert.match(
+      copy.state.outputs.dxfError ?? "",
+      /plan\.dxf is a link, which a write never replaces/,
+    );
+    assert.equal(lstatSync(to).isSymbolicLink(), true);
+    assert.equal(readFileSync(firm, "utf8"), "the firm's file");
   }));
 
 test("render of a DWG with --dxf says to change it with an edit file and tsdraft write", () =>
@@ -674,6 +778,27 @@ test("render --dxf of an edit file of a DWG names the tsdraft write that writes 
     assert.equal(ran.status, 0, ran.stdout + ran.stderr);
     assert.equal(JSON.parse(ran.stdout).files[0].copy, join(dir, "out", "plan.dwg"));
     assert.ok(existsSync(join(dir, "out", "plan.dwg")));
+
+    // An edit file beside out/plan.dwg that edits it: write's own out folder is the source's.
+    const copied = join(dir, "out", "plan.dwg");
+    const next = join(dir, "rev-2.edit.ts");
+    writeFileSync(
+      next,
+      editFile(
+        createHash("sha256").update(readFileSync(copied)).digest("hex"),
+        `e.move(["${circle}"], { by: [20, 0] });`,
+      )
+        .replace("./plan.dxf", "./out/plan.dwg")
+        .replace(`name: "rev-1"`, `name: "rev-2"`),
+    );
+    const onSource = renderDxf(next, to, "--reader", reader);
+    assert.equal(onSource.state.drawing?.counts.errors, 0);
+    assert.match(
+      onSource.state.outputs.dxfError ?? "",
+      new RegExp(
+        `write it with \`npx tsdraft write ${next} --reader ${reader} --out <another folder>\`$`,
+      ),
+    );
   }));
 
 test("render --dxf of an edit file whose build fails leaves the source as it was, and exits 1", () =>
