@@ -19,7 +19,14 @@ import {
 import { replacement, writesAdditions } from "./replaced.ts";
 import { revisionProblems } from "./revision.ts";
 import { movedEntity, NOT_MOVED, NOT_SCALED } from "./moved.ts";
-import { editReach, indexRead, ownPicture, type Located, type ReadIndex } from "./reach.ts";
+import {
+  editReach,
+  indexRead,
+  partedLeaderNote,
+  ownPicture,
+  type Located,
+  type ReadIndex,
+} from "./reach.ts";
 import { looseTexts, notMirrored } from "./mirror.ts";
 import { planKey, stretchPlan, transformOf } from "./stretch.ts";
 import {
@@ -776,16 +783,6 @@ export function lintEdit(
         message: `Statements ${first} and ${second} both reach ${h}: one statement edits an object once`,
       });
     const locked = new Set(read.layers.filter((l) => l.locked).map((l) => layerKey(l.name)));
-    // An old leader's note, by the note's handle, and the leader that names it.
-    const leaderOf = new Map<string, string>();
-
-    for (const at of index.byHandle.values())
-      if (at.kind === "entity" && at.entity.kind === "leader" && at.entity.note && at.entity.handle)
-        leaderOf.set(canonicalHandle(at.entity.note), canonicalHandle(at.entity.handle));
-
-    const statementOf = (h: string): number | undefined =>
-      reach.erased.get(h) ?? reach.moved.get(h);
-
     const kept = stretchPlan(edit, index).kept;
 
     edit.statements.forEach((s, i) => {
@@ -848,38 +845,23 @@ export function lintEdit(
             message: `${h} is on the locked layer ${JSON.stringify(at.entity.layer)}: the edit ${VERBS[s.kind]} it, and the layer stays locked`,
           });
 
-        // An old leader and its note go together: a note erased or moved alone, or a leader moved alone.
-        const note =
-          at.entity.kind === "leader" && at.entity.note
-            ? canonicalHandle(at.entity.note)
-            : undefined;
+        // An old leader and its note go together: a note erased, moved or copied alone, or a leader moved or copied without it.
+        const parted = partedLeaderNote(index, reach, s.kind, i, h);
 
-        const leader = leaderOf.get(h);
-        const other = note ?? leader;
+        if (parted !== undefined) {
+          const verb = s.kind === "copy" ? "copy" : "move";
 
-        if (other === undefined || !index.byHandle.has(other)) continue;
-        const together = (s.kind === "copy" ? reach.copied.get(other) : statementOf(other)) === i;
-
-        const apart =
-          note !== undefined
-            ? (s.kind === "move" || s.kind === "copy") && !together
-            : s.kind === "erase"
-              ? !reach.erased.has(other)
-              : !together;
-
-        const verb = s.kind === "copy" ? "copy" : "move";
-
-        if (apart)
           report({
             rule: "edit-leader-note",
             severity: "error",
             statement: i,
             handle: h,
             message:
-              note !== undefined
-                ? `${h} is an old leader whose note is ${note}: a ${verb} of it takes the note in the same statement`
-                : `${h} is the note of the old leader ${leader}: ${s.kind === "erase" ? "it is erased only with its leader" : `it ${s.kind === "copy" ? "is copied" : "moves"} with its leader, in the same statement`}`,
+              parted.note !== undefined
+                ? `${h} is an old leader whose note is ${parted.other}: a ${verb} of it takes the note in the same statement`
+                : `${h} is the note of the old leader ${parted.other}: ${s.kind === "erase" ? "it is erased only with its leader" : `it ${s.kind === "copy" ? "is copied" : "moves"} with its leader, in the same statement`}`,
           });
+        }
       }
     });
 

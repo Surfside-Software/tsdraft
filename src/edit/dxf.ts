@@ -122,7 +122,15 @@ export function editDXF(bytes: Uint8Array, edit: Edit, read: DrawingRead): Uint8
       const plan = copyPlan(read, made, file.handseed);
 
       // What a copy takes that the read does not show is numbered after the additions' records.
-      const copied = copiedRecords(bytes, doc, plan, record?.handseed ?? plan.next, patched);
+      const copied = copiedRecords(
+        bytes,
+        doc,
+        plan,
+        record?.handseed ?? plan.next,
+        patched,
+        erased,
+      );
+
       const encoder = new TextEncoder();
       const base = new Map(patched);
 

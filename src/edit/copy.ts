@@ -14,7 +14,14 @@ import { handleProblem } from "./lint.ts";
 import { canonicalHandle, checkEdit, EditError, type Edit } from "./model.ts";
 import { movedEntity } from "./moved.ts";
 import { replacement } from "./replaced.ts";
-import { editReach, indexRead, ownPicture, type EditSpace, type ReadIndex } from "./reach.ts";
+import {
+  editReach,
+  indexRead,
+  partedLeaderNote,
+  ownPicture,
+  type EditSpace,
+  type ReadIndex,
+} from "./reach.ts";
 import { inkOf } from "./mirror.ts";
 import { applied, type Applied } from "./transform.ts";
 
@@ -243,7 +250,8 @@ interface Named {
  * `capped` is false.
  */
 function namedCopies(read: DrawingRead, edit: Edit, index: ReadIndex, capped: boolean): Named[][] {
-  const twice = new Set(editReach(edit, index).twice.map(([h]) => h));
+  const reach = editReach(edit, index);
+  const twice = new Set(reach.twice.map(([h]) => h));
   // An earlier addition this edit replaces goes, so no copy is made of it.
   const replaced = replacement(read, edit);
   const going = new Set([...replaced.erase, ...replaced.reuse.values()]);
@@ -265,7 +273,8 @@ function namedCopies(read: DrawingRead, edit: Edit, index: ReadIndex, capped: bo
         counts.get(h)! > 1 ||
         twice.has(h) ||
         going.has(h) ||
-        handleProblem(read, index, edit, i, h, capped)?.severity === "error"
+        handleProblem(read, index, edit, i, h, capped)?.severity === "error" ||
+        partedLeaderNote(index, reach, "copy", i, h) !== undefined
       )
         continue;
       list.push({ statement: i, handle: h, entity: at.entity });
