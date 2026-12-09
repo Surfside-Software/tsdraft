@@ -35,12 +35,14 @@ function isNamed(node: ESTree.Node, name: string): boolean {
   return inner.type === "Identifier" && inner.name === name;
 }
 
-/** `performance.now()`, `Date.now()`, `process.hrtime()` or `process.hrtime.bigint()`. */
+/** `cpuMs()`, `performance.now()`, `Date.now()`, `process.hrtime()` or `process.hrtime.bigint()`. */
 function isClockCall(node: ESTree.Node): boolean {
   const call = unwrapped(node);
 
   if (call.type !== "CallExpression") return false;
   const callee = unwrapped(call.callee);
+
+  if (isNamed(callee, "cpuMs")) return true;
 
   if (callee.type !== "MemberExpression") return false;
   const method = memberName(callee);

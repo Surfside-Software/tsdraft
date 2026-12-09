@@ -747,13 +747,21 @@ test("render --dxf of an edit file never replaces a project's own file at the re
 
 test("render --dxf of an edit file never replaces a file at the path it cannot read", (t) =>
   inScratch(async (dir) => {
-    if (process.getuid?.() === 0) return t.skip("root reads any file");
-    const { sha, circle } = await plan(dir);
-    const file = join(dir, "rev-1.edit.ts");
-    writeFileSync(file, editFile(sha, `e.move(["${circle}"], { by: [20, 0] });`));
     const to = join(dir, "other.dxf");
     writeFileSync(to, "the firm's other file");
     chmodSync(to, 0o200);
+
+    try {
+      readFileSync(to);
+
+      return t.skip("this process can read a write-only file");
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "EACCES")) throw error;
+    }
+
+    const { sha, circle } = await plan(dir);
+    const file = join(dir, "rev-1.edit.ts");
+    writeFileSync(file, editFile(sha, `e.move(["${circle}"], { by: [20, 0] });`));
     const { status, state } = renderDxf(file, to);
     chmodSync(to, 0o600);
     assert.equal(status, 1);
