@@ -1952,6 +1952,80 @@ test("readDXF counts an entity the file marks invisible, in a block and in a spa
   });
 });
 
+test("an image dictionary's own entries win over root dictionary keys", async () => {
+  const read = await readDXF(
+    dxf([
+      ...section(
+        "OBJECTS",
+        [
+          [0, "DICTIONARY"],
+          [5, "1"],
+          [3, "ACAD_IMAGE_DICT"],
+          [350, "10"],
+        ],
+        [
+          [0, "DICTIONARY"],
+          [5, "10"],
+          [3, "ACAD_IMAGE_DICT"],
+          [350, "20"],
+        ],
+        [
+          [0, "IMAGEDEF"],
+          [5, "20"],
+          [100, "AcDbRasterImageDef"],
+          [1, "image.png"],
+          [10, 1],
+          [20, 1],
+        ],
+      ),
+      [0, "EOF"],
+    ]),
+  );
+
+  assert.deepEqual(
+    read.images.map((i) => [i.name, i.path]),
+    [["ACAD_IMAGE_DICT", "image.png"]],
+  );
+});
+
+test("an LTYPE whose handle or name another has is counted, and both records read", async () => {
+  const linetype = (handle: string): (readonly [number, string | number])[] => [
+    [0, "LTYPE"],
+    [5, handle],
+    [2, "DASHED"],
+    [70, 0],
+    [3, ""],
+    [72, 65],
+    [73, 2],
+    [40, 2],
+    [49, 1],
+    [49, -1],
+  ];
+
+  const read = await readDXF(
+    dxf([
+      ...section(
+        "TABLES",
+        [
+          [0, "TABLE"],
+          [2, "LTYPE"],
+        ],
+        linetype("10"),
+        linetype("10"),
+        linetype("20"),
+        [[0, "ENDTAB"]],
+      ),
+      [0, "EOF"],
+    ]),
+  );
+
+  assert.equal(read.linetypes.length, 3);
+  assert.deepEqual(plain(JSON.stringify(read.unread.malformed)), {
+    "LTYPE of a handle another has": 1,
+    "LTYPE with a name another has": 2,
+  });
+});
+
 test("checkDrawingRead takes no hole or getter for a value", async () => {
   const read = dataOf(await readDXF(fieldsFile()));
   const census = recordAt(read.model, "census");

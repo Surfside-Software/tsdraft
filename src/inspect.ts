@@ -2959,6 +2959,7 @@ function boxWithin(text: PlacedText, box: Box): boolean {
   const reach = TOLERANCE * text.height;
 
   return (
+    meets(text.box, box) &&
     text.box[0] >= box[0] - reach &&
     text.box[1] >= box[1] - reach &&
     text.box[2] <= box[2] + reach &&

@@ -95,7 +95,7 @@ test("an inline linetype's marks compare by their fields, and their offsets are 
           marks: [{ ...reordered.marks![0]!, height: 0.2 }],
         },
       }),
-    /another pattern or description/,
+    /another pattern, description or marks/,
   );
 
   const offset: [number, number] = [-0.035, -0.05];

@@ -301,6 +301,64 @@ test("a table's widths and heights are checked added up, in the builder and in l
   );
 });
 
+test("a table's style-driven row heights and turned corners cannot pass 1e100", () => {
+  const d = createDrawing({ units: "in" });
+  d.tableStyle({ name: "TALL", textHeight: 6e99 });
+  const table = { style: "TALL", at: [0, 0], columns: [4], rows: [["A"]] } as const;
+  assert.throws(() => d.table(table), /row heights, added up, must be under 1e100/);
+
+  const turned = createDrawing({ units: "in" });
+  turned.tableStyle({ name: "S", textHeight: 1 });
+  assert.throws(
+    () =>
+      turned.table({
+        style: "S",
+        at: [0, 0],
+        rotation: 45,
+        columns: [9e99],
+        rows: [["A"]],
+        rowHeights: [9e99],
+      }),
+    /corners, as turned, must stay under 1e100/,
+  );
+
+  for (const rotation of [296, 1e308]) {
+    assert.throws(
+      () =>
+        turned.table({
+          style: "S",
+          at: [0, 0],
+          rotation,
+          columns: [9e99],
+          rows: [["A"]],
+          rowHeights: [9e99],
+        }),
+      /corners, as turned, must stay under 1e100/,
+      String(rotation),
+    );
+  }
+
+  const built = createDrawing({ units: "in" });
+  built.tableStyle({ name: "S", textHeight: 1 });
+  built.table({ style: "S", at: [0, 0], columns: [4], rows: [["A"]] });
+  const drawing = built.build();
+
+  const tall: Drawing = {
+    ...drawing,
+    tableStyles: [{ name: "S", textHeight: 6e99 }],
+  };
+
+  assert.deepEqual(
+    lint(tall).map((p) => [p.rule, p.message]),
+    [
+      [
+        "table",
+        "table #0: A table's row heights, added up, must be under 1e100, because the leading CAD app reads only two exponent digits from DXF",
+      ],
+    ],
+  );
+});
+
 test("a table takes no color of its own, from the builder or from lint", () => {
   const d = createDrawing({ units: "in" });
   d.tableStyle({ name: "S", textHeight: 1 });

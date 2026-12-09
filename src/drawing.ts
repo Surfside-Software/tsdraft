@@ -7102,7 +7102,7 @@ export class DrawingBuilder<
       );
     }
 
-    const problem = tableProblem(o, (name) => this.#blocks.has(layerKey(name)));
+    const problem = tableProblem(o, (name) => this.#blocks.has(layerKey(name)), style);
 
     if (problem) refuse("table", problem);
     // The table has passed `tableProblem`, so it is the object given, with every field of a table.
@@ -8916,7 +8916,7 @@ export class DrawingBuilder<
       if (!same) {
         refuse(
           "linetype",
-          `${label}: the drawing has a linetype of this name with another pattern or description. Pass the definition the drawing has, or change it with linetype()`,
+          `${label}: the drawing has a linetype of this name with another pattern, description or marks. Pass the definition the drawing has, or change it with linetype()`,
         );
       }
 

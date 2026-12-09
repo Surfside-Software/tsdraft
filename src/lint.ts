@@ -1954,7 +1954,11 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
       add("undefined-table-style", "error", `Table style ${shown(name)} is not defined`);
     }
 
-    const problem = tableProblem(table, (block) => blocks.has(layerKey(block)));
+    const problem = tableProblem(
+      table,
+      (block) => blocks.has(layerKey(block)),
+      isString(name) ? tableStyles.get(layerKey(name)) : undefined,
+    );
 
     if (problem) add("table", "error", problem);
     const style = isString(name) ? tableStyles.get(layerKey(name)) : undefined;

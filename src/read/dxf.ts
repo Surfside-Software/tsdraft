@@ -18,6 +18,7 @@ import {
   imageInWorld,
   underlayInWorld,
   MAX_TAGS,
+  MTEXT_CHARACTERS,
   mtextValue,
   nameCost,
   oleFrameCorners,
@@ -881,6 +882,9 @@ class DxfReader {
   readonly header: Record<string, string> = map();
   readonly layers: ReadLayer[] = [];
   readonly linetypes: ReadLinetype[] = [];
+  /** The keys of the linetype handles and names read. */
+  readonly #linetypeHandles = new Set<string>();
+  readonly #linetypeNames = new Set<string>();
   /** The marks of each linetype that has them, by its index, whose styles are named last. */
   readonly #marked: [number, PendingMark[]][] = [];
   /** Each style's name and file, by `handleKey`, for the marks of linetypes. */
@@ -1322,6 +1326,19 @@ class DxfReader {
         };
 
         this.#listRoom(this.linetypes.length, "linetypes");
+        const key = handleKey(handle);
+
+        if (key !== undefined) {
+          if (this.#linetypeHandles.has(key))
+            add(this.unread.malformed, "LTYPE of a handle another has");
+          else this.#linetypeHandles.add(key);
+        }
+
+        const nameKey = layerKey(recordName);
+
+        if (this.#linetypeNames.has(nameKey))
+          add(this.unread.malformed, "LTYPE with a name another has");
+        else this.#linetypeNames.add(nameKey);
         this.linetypes.push(linetype);
 
         if (marks.length > 0) this.#marked.push([this.linetypes.length - 1, marks]);
@@ -1920,7 +1937,13 @@ class DxfReader {
           return;
         }
 
-        const { text, paragraph } = attributeParts(r);
+        const { text, paragraph, malformed } = attributeParts(r);
+
+        if (malformed === true) {
+          add(this.unread.malformed, `ATTDEF of more than ${MTEXT_CHARACTERS} characters`);
+
+          return;
+        }
 
         if (paragraph === null) {
           add(block.other, "ATTDEF of paragraph text in 3D");
@@ -2193,8 +2216,14 @@ class DxfReader {
         owner.cost += 1 + Math.floor(tag.length / 32);
       }
 
-      const { text, paragraph } = attributeParts(r);
-      owner.insert.tags[tag] = paragraph ? paragraph.value !== "" : (first(text, 1) ?? "") !== "";
+      const { text, paragraph, malformed } = attributeParts(r);
+
+      owner.insert.tags[tag] =
+        malformed === true
+          ? false
+          : paragraph
+            ? paragraph.value !== ""
+            : (first(text, 1) ?? "") !== "";
     }
 
     const target = this.#target();
@@ -2388,21 +2417,10 @@ class DxfReader {
           } else if (handle === this.#editDictionary) {
             if (this.#editEntries.length < this.#limits.census)
               this.#editEntries.push([unescaped(key), value.toUpperCase()]);
-          } else if (key === MARK_APP && handle === this.#rootDictionary)
-            this.#editDictionary ??= entry;
-          else if (key === "ACAD_MLEADERSTYLE") this.#leaderStyleDictionary ??= entry;
-          else if (key === "ACAD_TABLESTYLE") this.#tableStyleDictionary ??= entry;
-          else if (key === "ACAD_IMAGE_DICT") this.#imageDictionary ??= entry;
-          else if (key === "ACAD_PDFDEFINITIONS") this.#underlayDictionary ??= entry;
-          else if (handle === this.#variableDictionary && key === "PDFFRAME")
-            this.#pdfFrameVariable ??= entry;
-          else if (handle === this.#underlayDictionary) {
+          } else if (handle === this.#underlayDictionary) {
             if (key.length <= LONGEST_NAME && this.#underlayEntries.length < this.#limits.census)
               this.#underlayEntries.push([unescaped(key), value]);
-          } else if (key === "AcDbVariableDictionary") this.#variableDictionary ??= entry;
-          else if (handle === this.#variableDictionary && key === "WIPEOUTFRAME")
-            this.#wipeoutFrameVariable ??= entry;
-          else if (handle === this.#imageDictionary) {
+          } else if (handle === this.#imageDictionary) {
             if (key.length <= LONGEST_NAME && this.#imageEntries.length < this.#limits.census)
               this.#imageEntries.push([unescaped(key), value]);
           } else if (styles) {
@@ -2412,7 +2430,23 @@ class DxfReader {
               this.leaderStyles.size < this.#limits.census
             )
               this.leaderStyles.set(entry, { handle: value, name: unescaped(key) });
-          } else if (
+          } else if (handle === this.#rootDictionary && key === MARK_APP)
+            this.#editDictionary ??= entry;
+          else if (handle === this.#rootDictionary && key === "ACAD_MLEADERSTYLE")
+            this.#leaderStyleDictionary ??= entry;
+          else if (handle === this.#rootDictionary && key === "ACAD_TABLESTYLE")
+            this.#tableStyleDictionary ??= entry;
+          else if (handle === this.#rootDictionary && key === "ACAD_IMAGE_DICT")
+            this.#imageDictionary ??= entry;
+          else if (handle === this.#rootDictionary && key === "ACAD_PDFDEFINITIONS")
+            this.#underlayDictionary ??= entry;
+          else if (handle === this.#variableDictionary && key === "PDFFRAME")
+            this.#pdfFrameVariable ??= entry;
+          else if (handle === this.#rootDictionary && key === "AcDbVariableDictionary")
+            this.#variableDictionary ??= entry;
+          else if (handle === this.#variableDictionary && key === "WIPEOUTFRAME")
+            this.#wipeoutFrameVariable ??= entry;
+          else if (
             key === "ACAD_FIELD" ||
             key === "TEXT" ||
             key === "ACAD_FILTER" ||

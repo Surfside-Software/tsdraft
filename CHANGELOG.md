@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- `readDXF` caps an attribute's paragraph text and a solid's modeler text at 1,048,576
+  characters, as it already caps an MTEXT. It settles a streamed header's encoding as the
+  header's lines arrive, so nothing after `ENDSEC` can decide it. A linetype table entry whose
+  handle or name another entry has is counted as malformed, and entries of the image, PDF and style
+  dictionaries are read as those dictionaries' own before keys of the root dictionary. A table
+  whose rows' style-driven heights add up to 1e100 or more is refused, as is one whose turned
+  corners reach it. A text wholly off a layout's paper warns even when it is narrow enough to
+  fit within the edge tolerance, and a linetype conflict message names marks beside the pattern
+  and description.
+
 - An edit's leader in a curved leader style the file holds is written curved; before, it was
   written straight and drawn straight in the preview. Under a standard, a leader in the firm's own
   style of the file refuses a view the builder did not declare, or any view on a sheet, as a

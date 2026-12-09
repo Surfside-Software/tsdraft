@@ -38,7 +38,8 @@ does not read again what it made:
   So `\U+005CU+00B0` is held as `°`, and `\U+005CU+005CU+00B0` as `\U+00B0`.
 - The value of an `MTEXT`, a dimension's text, and a multileader's note and its block's labels go
   through one pass of both. An `MTEXT` of more than 1,048,576 characters is counted under
-  `malformed` instead.
+  `malformed` instead, and so is an attribute or attribute definition whose paragraph text passes
+  the same cap.
 - A name, such as a layer's, and an xref's path go through one pass of `\U+XXXX`.
 
 tsdraft's own DXF escapes what the leading CAD app would decode, so a read of it gives every text as
@@ -344,7 +345,8 @@ leader:
   and a seam, where a face meets itself, are left out, as CAD programs show neither. A solid with
   no body has no edges. `edgesUnread` counts the edges on a curve the reader does not follow, and
   `dataUnread` says the reader does not read the data at all, which a file of 2013 or later keeps
-  apart from the entity. `satEdges` and `sabEdges` read the data's text and binary forms, and
+  apart from the entity. Modeler text of more than 1,048,576 characters is counted under
+  `malformed` instead. `satEdges` and `sabEdges` read the data's text and binary forms, and
   `decipherSat` the cipher a file before 2013 keeps the text in.
   `edgesInPlan` turns one into the lines, circles, arcs, ellipses and splines it shows from above,
   with its pen, for a drawing that `toSVG` and `toPDF` draw: a circle seen at an angle is an

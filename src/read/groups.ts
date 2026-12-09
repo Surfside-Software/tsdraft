@@ -92,16 +92,18 @@ export function encodingOf(version: string | undefined, codepage: string | undef
 /** How many bytes may wait for the header to name the encoding. */
 const HEADER_WAIT = 16 * 1024 * 1024;
 
-/**
- * The overlap kept between streamed chunks while the header is found: enough for a group value of
- * the most a DXF line holds, and the lines around it.
- */
-const HEADER_OVERLAP = 4096;
-
 const BINARY = "AutoCAD Binary DXF";
 
 /** The longest line read. A DXF's lines are short: a string value holds at most 2,049. */
 const MAX_LINE = 1 << 20;
+
+/**
+ * The longest header-scan line. The scan holds one Latin-1 character per byte, so it allows the
+ * most bytes a `MAX_LINE`-character line can take in any code page the reader decodes: GB18030's
+ * four-byte sequences, which `ANSI_936` reads, give one character each, and UTF-8 and the
+ * double-byte pages take fewer. The decoded read then applies `MAX_LINE` in characters.
+ */
+const HEADER_SCAN_LINE = 4 * MAX_LINE;
 
 /** What a read of the whole input gives once it ends: its SHA-256 and its length in bytes. */
 export interface ReadEnd {
@@ -120,8 +122,10 @@ export class GroupReader {
   #bytes = 0;
   #waiting: Uint8Array[] | undefined = [];
   #starts = "";
-  #overlap = "";
-  #pending = "";
+  #scanCarry = "";
+  #scanLines = 0;
+  #scanCode: string | undefined;
+  #scanAfter: "version" | "codepage" | undefined;
   #headerEnded = false;
   #decoder: Decoder | undefined;
   #carry = "";
@@ -157,13 +161,7 @@ export class GroupReader {
         );
       }
 
-      this.#pending += text;
-
-      if (
-        this.#pending.length >= Math.min(HEADER_OVERLAP, this.#overlap.length) ||
-        this.#bytes >= HEADER_WAIT
-      )
-        this.#findHeader();
+      this.#scanHeader(text);
 
       if (!this.#headerSaid() && this.#bytes < HEADER_WAIT) return;
       this.#start();
@@ -179,7 +177,7 @@ export class GroupReader {
         );
       }
 
-      this.#findHeader();
+      if (this.#scanCarry !== "") this.#scanLine(this.#scanCarry);
       this.#start();
     }
 
@@ -196,18 +194,69 @@ export class GroupReader {
     return { sha256: this.#hash.digest(), bytes: this.#bytes };
   }
 
-  /** Search the text arrived since the last search, with the overlap before it. */
-  #findHeader(): void {
-    // Search the new text with enough of the text before it for a match across their boundary: a
-    // group value of the most a DXF line holds, and the lines around it. Only the overlap is
-    // searched again, however small the chunks were.
-    const text = this.#overlap + this.#pending;
+  /** Scans the header once as it arrives, a line at a time, before its encoding is known. */
+  #scanHeader(text: string): void {
+    // Text with no line end only grows the line it is in, so the line is split once.
+    if (!text.includes("\n")) {
+      this.#scanCarry += text;
 
-    this.version ??= /\$ACADVER\r?\n *1\r?\n([^\r\n]*)\r?\n/.exec(text)?.[1]?.trim();
-    this.codepage ??= /\$DWGCODEPAGE\r?\n *3\r?\n([^\r\n]*)\r?\n/.exec(text)?.[1]?.trim();
-    this.#headerEnded ||= /\n *0\r?\nENDSEC\r?\n/.test(text);
-    this.#overlap = text.slice(-HEADER_OVERLAP);
-    this.#pending = "";
+      if (this.#scanCarry.length > HEADER_SCAN_LINE) this.#tooLong(this.#scanLines + 1);
+
+      return;
+    }
+
+    const lines = (this.#scanCarry + text).split("\n");
+    this.#scanCarry = lines.pop()!;
+
+    for (const line of lines) {
+      if (this.#headerEnded) break;
+      this.#scanLine(line);
+    }
+
+    if (!this.#headerEnded && this.#scanCarry.length > HEADER_SCAN_LINE)
+      this.#tooLong(this.#scanLines + 1);
+  }
+
+  /** Reads one header line as ASCII: a group code line, then its value. */
+  #scanLine(line: string): void {
+    if (this.#headerEnded) return;
+    this.#scanLines++;
+
+    if (line.length > HEADER_SCAN_LINE) this.#tooLong(this.#scanLines);
+
+    if (line.endsWith("\r")) line = line.slice(0, -1);
+
+    if (this.#scanCode === undefined) {
+      this.#scanCode = line;
+
+      return;
+    }
+
+    const code = this.#scanCode;
+    this.#scanCode = undefined;
+
+    if (!/^\s*-?\d{1,6}\s*$/.test(code)) return;
+    const group = Number(code);
+    const value = line.trim();
+
+    if (group === 0 && (value === "ENDSEC" || value === "EOF")) {
+      this.#headerEnded = true;
+
+      return;
+    }
+
+    if (this.#scanAfter !== undefined) {
+      if (this.#scanAfter === "version" && group === 1) this.version ??= value;
+
+      if (this.#scanAfter === "codepage" && group === 3) this.codepage ??= value;
+      this.#scanAfter = undefined;
+
+      return;
+    }
+
+    if (group === 9 && value === "$ACADVER") this.#scanAfter = "version";
+
+    if (group === 9 && value === "$DWGCODEPAGE") this.#scanAfter = "codepage";
   }
 
   /** True once the header has given its version and code page, or has ended without them. */
@@ -220,8 +269,10 @@ export class GroupReader {
     this.#decoder = decoderOf(this.encoding);
     const waiting = this.#waiting!;
     this.#waiting = undefined;
-    this.#overlap = "";
-    this.#pending = "";
+    this.#scanCarry = "";
+    this.#scanLines = 0;
+    this.#scanCode = undefined;
+    this.#scanAfter = undefined;
 
     for (const chunk of waiting) this.#text(this.#decoder.decode(chunk, { stream: true }));
   }

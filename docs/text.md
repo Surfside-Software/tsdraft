@@ -153,9 +153,9 @@ forbids, so `lint` does not report them and `toDXF` writes the file all the same
 
 The boundary of a text is the smallest closed polyline around its point: the border of a
 sheet, the outline of a room, the cell of a table drawn as a rectangle. Four separate lines
-bound nothing. A text may pass its boundary, or the paper, by a tenth of its height, measured
-square to its baseline at the top and bottom, and along the baseline at the start and end. A
-leader's shaft runs from its arrowhead's tip through its bends to where it meets its landing or
+bound nothing. A text that reaches its boundary, or the paper, may pass it by a tenth of its
+height, measured square to its baseline at the top and bottom, and along the baseline at the
+start and end; one wholly outside warns however narrow it is. A leader's shaft runs from its arrowhead's tip through its bends to where it meets its landing or
 note, for a leader that `leader()` draws and for one a file read holds alike. It passes through
 a text when it reaches more than a tenth of the text's height inside the text's box, unless it
 points at that text: its tip is within a tenth of the text's height of the box of the whole

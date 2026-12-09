@@ -291,7 +291,11 @@ export function tablePicture(
   measures: TableMeasures,
 ): TablePicture {
   // A table or a style the rules refuse draws nothing, so no walk reads what it cannot bound.
-  if (tableProblem(table) !== undefined || tableStyleProblem(style) !== undefined) return NOTHING;
+  if (
+    tableProblem(table, () => undefined, style) !== undefined ||
+    tableStyleProblem(style) !== undefined
+  )
+    return NOTHING;
   const [hm, vm] = tableMargins(style);
   const rows = tableRows(table);
   const cells = gridCells(table);

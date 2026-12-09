@@ -108,6 +108,9 @@ export const MAX_TAGS = 1000;
 /** The most characters an MTEXT's value holds. */
 export const MTEXT_CHARACTERS = 1 << 20;
 
+/** The most characters a solid's modeler text holds. */
+export const SAT_CHARACTERS = 1 << 20;
+
 /**
  * A color of a book as DXF group 430 holds it, the book's name and the color's with a `$` between
  * them, or undefined for none.
@@ -505,15 +508,29 @@ function modeler(r: Rec, base: ReadEntityBase): Reading {
   // A long line is held as groups 3, its first parts, and then a group 1, its end.
   const lines: string[] = [];
   let start = "";
+  let length = 0;
+  let past = false;
 
   for (let i = 0; i < s.codes.length && s.codes[i] !== 1001; i++) {
     const code = s.codes[i];
 
-    if (code === 3) start += decipherSat(carets(s.values[i]!));
-    else if (code === 1) {
-      lines.push(start + decipherSat(carets(s.values[i]!)));
+    if (code !== 3 && code !== 1) continue;
+    const piece = decipherSat(carets(s.values[i]!));
+    length += piece.length;
+    past ||= length > SAT_CHARACTERS;
+
+    if (past) continue;
+
+    if (code === 3) start += piece;
+    else {
+      lines.push(start + piece);
       start = "";
+      length++;
     }
+  }
+
+  if (past || length > SAT_CHARACTERS) {
+    return { malformed: `${r.type} of more than ${SAT_CHARACTERS} characters of modeler text` };
   }
 
   if (lines.length === 0) {
@@ -2104,7 +2121,10 @@ export function attributeOf(
   const face = facing(r);
 
   if (face === 0) return { other: "ATTRIB in 3D" };
-  const { text, paragraph } = attributeParts(r);
+  const { text, paragraph, malformed } = attributeParts(r);
+
+  if (malformed === true)
+    return { malformed: `ATTRIB of more than ${MTEXT_CHARACTERS} characters` };
 
   if (paragraph === null) return { other: "ATTRIB of paragraph text in 3D" };
   const value = paragraph ? paragraph.value : textTwice(first(text, 1) ?? "");
@@ -2132,6 +2152,8 @@ export interface AttributeParts {
     | { readonly paragraph: ReadAttributeParagraph; readonly value: string }
     | undefined
     | null;
+  /** True when the paragraph value passes `MTEXT_CHARACTERS`. */
+  readonly malformed?: true;
 }
 
 /**
@@ -2175,10 +2197,18 @@ export function attributeParts(r: Rec): AttributeParts {
   }
 
   let value = "";
+  let length = 0;
+  let past = false;
 
   for (let i = 0; i < after.codes.length; i++) {
-    if (after.codes[i] === 3 || after.codes[i] === 1) value += after.values[i];
+    if (after.codes[i] !== 3 && after.codes[i] !== 1) continue;
+    length += after.values[i]!.length;
+    past ||= length > MTEXT_CHARACTERS;
+
+    if (!past) value += after.values[i];
   }
+
+  if (past) return { text, paragraph: undefined, malformed: true };
 
   const dx = num(after, 11);
   const dy = num(after, 21);

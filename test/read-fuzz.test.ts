@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MTEXT_CHARACTERS } from "../src/read/entities.ts";
+import { MTEXT_CHARACTERS, SAT_CHARACTERS } from "../src/read/entities.ts";
 import { READ_LIMITS, readDXFWithin } from "../src/read/dxf.ts";
 import { GroupReader } from "../src/read/groups.ts";
 import { fuzz, seedFiles } from "./read-fuzz.ts";
 import { timeLimit, within } from "./time-limit.ts";
+
+async function* chunks(bytes: Uint8Array, size: number): AsyncGenerator<Uint8Array> {
+  for (let i = 0; i < bytes.length; i += size) yield bytes.subarray(i, i + size);
+}
 
 test("readDXF gives a sound read or a ReadError for each bent file, within its time", async () => {
   const files = seedFiles();
@@ -138,6 +142,151 @@ test("a streamed header search finds its fields in linear time", () => {
   assert.equal(waiting.version, undefined);
   assert.equal(groups, 0);
   assert.ok(performance.now() - started < timeLimit(1_500));
+});
+
+test("a header's end settles the encoding before later bytes in one input", async () => {
+  const lines = [
+    "  0",
+    "SECTION",
+    "  2",
+    "HEADER",
+    "  9",
+    "$ACADVER",
+    "  1",
+    "AC1015",
+    "  0",
+    "ENDSEC",
+    "  0",
+    "SECTION",
+    "  2",
+    "HEADER",
+    "  9",
+    "$DWGCODEPAGE",
+    "  3",
+    "ANSI_1251",
+    "  0",
+    "ENDSEC",
+    "  0",
+    "SECTION",
+    "  2",
+    "ENTITIES",
+    "  0",
+    "TEXT",
+    "  8",
+    "0",
+    " 10",
+    "0",
+    " 20",
+    "0",
+    " 40",
+    "1",
+    "  1",
+    "@",
+    "  0",
+    "ENDSEC",
+    "  0",
+    "EOF",
+    "",
+  ];
+
+  const bytes = new TextEncoder().encode(lines.join("\n"));
+  bytes[bytes.indexOf(0x40)] = 0xc0;
+
+  for (const input of [bytes, chunks(bytes, 7)] as const) {
+    const read = await readDXFWithin(input, { geometry: true }, READ_LIMITS);
+    const [text] = read.model.entities!;
+
+    assert.ok(text && text.kind === "text");
+    assert.equal(text.value, "À");
+  }
+});
+
+test("a multibyte header line under the character cap reads as text, bytes and chunks", async () => {
+  const project = "中".repeat(400_000);
+
+  const file = [
+    "  0",
+    "SECTION",
+    "  2",
+    "HEADER",
+    "  9",
+    "$ACADVER",
+    "  1",
+    "AC1032",
+    "  9",
+    "$PROJECTNAME",
+    "  1",
+    project,
+    "  9",
+    "$DWGCODEPAGE",
+    "  3",
+    "ANSI_1252",
+    "  0",
+    "ENDSEC",
+    "  0",
+    "EOF",
+    "",
+  ].join("\n");
+
+  const bytes = new TextEncoder().encode(file);
+  assert.equal(bytes.length > 1_048_576, true);
+
+  for (const input of [file, bytes, chunks(bytes, 64 * 1024)] as const) {
+    const read = await readDXFWithin(input, {}, READ_LIMITS);
+
+    assert.equal(read.bytes, bytes.length);
+  }
+
+  // GB18030, which ANSI_936 reads, gives one character for each four-byte sequence.
+  const head = new TextEncoder().encode(
+    [
+      "  0",
+      "SECTION",
+      "  2",
+      "HEADER",
+      "  9",
+      "$ACADVER",
+      "  1",
+      "AC1018",
+      "  9",
+      "$DWGCODEPAGE",
+      "  3",
+      "ANSI_936",
+      "  9",
+      "$PROJECTNAME",
+      "  1",
+      "",
+    ].join("\n"),
+  );
+
+  const tail = new TextEncoder().encode(["", "  0", "ENDSEC", "  0", "EOF", ""].join("\n"));
+  const wide = new Uint8Array(head.length + 800_000 * 4 + tail.length);
+
+  wide.set(head);
+
+  for (let at = head.length; at < head.length + 800_000 * 4; at += 4) {
+    wide.set([0x81, 0x30, 0x81, 0x30], at);
+  }
+
+  wide.set(tail, head.length + 800_000 * 4);
+
+  for (const input of [wide, chunks(wide, 64 * 1024)] as const) {
+    const read = await readDXFWithin(input, {}, READ_LIMITS);
+
+    assert.equal(read.bytes, wide.length);
+  }
+});
+
+test("a streamed header scan stays linear on one long line", () => {
+  const piece = new TextEncoder().encode("x".repeat(16));
+  const reader = new GroupReader(() => {});
+  const started = performance.now();
+
+  assert.throws(() => {
+    for (let i = 0; i < (2 * 1024 * 1024) / piece.length; i++) reader.push(piece);
+    reader.end();
+  }, /Line 1 is longer than 1048576 characters/);
+  assert.ok(performance.now() - started < timeLimit(1_000));
 });
 
 test("a header's end settles the encoding before later chunks", () => {
@@ -321,4 +470,92 @@ test("an MTEXT past the reader's text cap is malformed", async () => {
   });
   assert.equal(read.model.census.counts.texts, 1);
   assert.equal(read.model.entities!.length, 0);
+});
+
+test("paragraph attribute text past the reader's cap is malformed", async () => {
+  const half = "x".repeat(MTEXT_CHARACTERS / 2);
+
+  const embedded = [
+    "101",
+    "Embedded Object",
+    " 10",
+    "0",
+    " 20",
+    "0",
+    " 40",
+    "1",
+    " 41",
+    "2",
+    " 71",
+    "1",
+    " 72",
+    "1",
+    "  3",
+    half,
+    "  3",
+    half,
+    "  1",
+    "x",
+    "  7",
+    "Standard",
+  ];
+
+  const lines = ["  0", "SECTION", "  2", "BLOCKS", "  0", "BLOCK", "  2", "B"];
+  lines.push(
+    "  0",
+    "ATTDEF",
+    "  8",
+    "0",
+    " 10",
+    "0",
+    " 20",
+    "0",
+    " 40",
+    "1",
+    "  1",
+    "",
+    "  2",
+    "TAG",
+    ...embedded,
+  );
+  lines.push("  0", "ENDBLK", "  0", "ENDSEC", "  0", "SECTION", "  2", "ENTITIES");
+  lines.push("  0", "INSERT", "  8", "0", "  2", "B", " 66", "1");
+  lines.push(
+    "  0",
+    "ATTRIB",
+    "  8",
+    "0",
+    " 10",
+    "0",
+    " 20",
+    "0",
+    " 40",
+    "1",
+    "  1",
+    "x",
+    "  2",
+    "TAG",
+    ...embedded,
+  );
+  lines.push("  0", "SEQEND", "  0", "ENDSEC", "  0", "EOF", "");
+  const read = await readDXFWithin(lines.join("\n"), { geometry: true }, READ_LIMITS);
+  assert.deepEqual(JSON.parse(JSON.stringify(read.unread.malformed)), {
+    [`ATTDEF of more than ${MTEXT_CHARACTERS} characters`]: 1,
+    [`ATTRIB of more than ${MTEXT_CHARACTERS} characters`]: 1,
+  });
+  const insert = read.model.entities!.find((entity) => entity.kind === "insert");
+
+  assert.ok(insert && insert.kind === "insert");
+  assert.equal(insert.tags.TAG, false);
+});
+
+test("modeler text past the reader's cap is malformed", async () => {
+  const half = "x".repeat(SAT_CHARACTERS / 2);
+  const lines = ["  0", "SECTION", "  2", "ENTITIES", "  0", "3DSOLID", "  8", "0"];
+  lines.push("100", "AcDbModelerGeometry", "  3", half, "  3", half, "  1", "x");
+  lines.push("  0", "ENDSEC", "  0", "EOF", "");
+  const read = await readDXFWithin(lines.join("\n"), { geometry: true }, READ_LIMITS);
+  assert.deepEqual(JSON.parse(JSON.stringify(read.unread.malformed)), {
+    [`3DSOLID of more than ${SAT_CHARACTERS} characters of modeler text`]: 1,
+  });
 });
