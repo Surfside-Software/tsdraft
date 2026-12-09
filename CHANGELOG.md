@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `tsdraft render` and `tsdraft write` write each picture, the SVG, the PNG and the PDF, to a file
+  of its own beside it and rename that over the path, as the JSON and the DXF already were. A write
+  that fails partway leaves the file at the path as it was, with no part of the picture and no file
+  of its own beside it. `render` replaces a link at a picture's path, where before it wrote the
+  picture into the file the link named.
+
 - An edit's function that names a third parameter, `(e, read, xrefs)`, is given the reads of the
   file's xrefs that `render`, `dev` and `write` draw, ready for `drawCallouts(d, read, callouts,
   { xrefs })`, so an edit over a DWG background needs no reader of its own. An xref whose file is

@@ -6,6 +6,7 @@ import {
   chmodSync,
   closeSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -2580,6 +2581,87 @@ export default d.build();
     assert.ok(existsSync(bad!.svg));
     assert.equal(good!.pngError, null);
     assert.ok(existsSync(good!.png!));
+  },
+);
+
+test("render replaces a link at a picture's path, and leaves the file it named as it was", () => {
+  const dir = tempDir();
+  const out = join(dir, "out");
+  const elsewhere = join(dir, "elsewhere");
+  mkdirSync(out);
+  mkdirSync(elsewhere);
+  const library = pathToFileURL(join(root, "../dist/index.js")).href;
+  const file = join(dir, "plan.ts");
+  writeFileSync(
+    file,
+    `import { createDrawing } from ${JSON.stringify(library)};
+const d = createDrawing();
+d.line([0, 0], [10, 10]);
+d.layout("A", { paper: "ANSI A" }, () => d.line([1, 1], [5, 5]));
+export default d.build();
+`,
+  );
+
+  const pictures = [
+    "plan.svg",
+    "plan.png",
+    "plan.pdf",
+    "plan.layout-A.svg",
+    "plan.layout-A.png",
+    "plan.layout-A.pdf",
+  ];
+
+  for (const picture of pictures) {
+    writeFileSync(join(elsewhere, picture), "a file of the user's");
+    symlinkSync(join(elsewhere, picture), join(out, picture));
+  }
+
+  const { state, status } = render(file, "--out", out, "--width", "200", "--pdf");
+  assert.equal(status, 0, JSON.stringify(state.error));
+
+  for (const picture of pictures) {
+    assert.equal(readFileSync(join(elsewhere, picture), "utf8"), "a file of the user's");
+    assert.equal(lstatSync(join(out, picture)).isFile(), true, picture);
+  }
+
+  assert.deepEqual(
+    readdirSync(out).filter((entry) => entry.startsWith(".")),
+    [],
+  );
+});
+
+// The SVG is about 7 kB and the PNG about 27 kB, so a cap of 16 kB on a file's size stops the
+// PNG's write partway. Node ignores the signal the cap raises and gets an error.
+test(
+  "a picture render cannot write whole leaves the file at its path as it was, and no file of its own",
+  { skip: prlimit ? false : "needs prlimit, to cap the size of a file" },
+  () => {
+    const out = tempDir();
+    writeFileSync(join(out, "lot.png"), "an earlier PNG");
+
+    const run = spawnSync(
+      "prlimit",
+      [
+        "--core=1:1",
+        "--fsize=16000",
+        "--",
+        process.execPath,
+        join(root, "src/cli.ts"),
+        "render",
+        join(root, "examples/lot.ts"),
+        "--out",
+        out,
+        "--width",
+        "800",
+      ],
+      { encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" },
+    );
+
+    const state = stateOf(run.stdout);
+    assert.equal(run.status, 1);
+    assert.match(state.error?.message ?? "", /Could not write .*lot\.png/);
+    assert.equal(readFileSync(join(out, "lot.png"), "utf8"), "an earlier PNG");
+    assert.deepEqual(readdirSync(out).sort(), ["lot.png", "lot.svg"]);
   },
 );
 

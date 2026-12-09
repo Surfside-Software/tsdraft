@@ -41,7 +41,14 @@ const editFile = (sha: string, sheets: readonly string[], ...statements: string[
   ].join("\n");
 
 function run(cwd: string, ...args: string[]) {
-  const done = spawnSync(process.execPath, [join(root, "src/cli.ts"), ...args], {
+  return runUnder([], cwd, ...args);
+}
+
+/** Runs the command under `prefix`, such as `prlimit` and its limits. */
+function runUnder(prefix: readonly string[], cwd: string, ...args: string[]) {
+  const [command, ...rest] = [...prefix, process.execPath, join(root, "src/cli.ts"), ...args];
+
+  const done = spawnSync(command!, rest, {
     cwd,
     encoding: "utf8",
     timeout: 120_000,
@@ -200,3 +207,22 @@ test("a sheet an edit names that attaches no xref of its file fails the sheets' 
     assert.equal(status, 2);
     assert.match(sheetsCheck(json).problems.join("\n"), /A-101\.dxf attaches no xref/);
   }));
+
+const prlimit = spawnSync("prlimit", ["--version"]).status === 0;
+
+// The copy is about 7 kB and the sheet's PNG about 16 kB, so a cap of 10 kB on a file's size stops
+// the PNG's write partway. Node ignores the signal the cap raises and gets an error.
+test(
+  "a sheet whose picture cannot be written whole leaves no part of it, and no file of its own",
+  { skip: prlimit ? false : "needs prlimit, to cap the size of a file" },
+  () =>
+    inScratch(async (dir) => {
+      const { plan, tag } = await project(dir);
+      writeFileSync(join(dir, "rev-1.edit.ts"), editFile(plan, [], `e.erase("${tag}");`));
+      const limits = ["prlimit", "--core=1:1", "--fsize=10000", "--"];
+      const { status, json } = runUnder(limits, dir, "write", "rev-1.edit.ts");
+      assert.equal(status, 2);
+      assert.match(sheetsCheck(json).problems.join("\n"), /EFBIG/);
+      assert.deepEqual(readdirSync(join(dir, "out")), [".tsdraft-write.json"]);
+    }),
+);

@@ -33,6 +33,7 @@ import { locks } from "./locks.ts";
 import { drawSheets, sheetStem } from "./sheets.ts";
 import { XREF_JOB, XREF_NOT_DRAWN } from "./xref-file.ts";
 import type { GoMessage, WriteMessage } from "./write-child.ts";
+import { writeWhole } from "./write-whole.ts";
 
 const childPath = realpathSync.native(
   fileURLToPath(
@@ -635,7 +636,6 @@ function writeRecord(
   record: Recorded,
   keys: { readonly copies?: Iterable<string>; readonly pictures?: Iterable<string> },
 ): void {
-  const temporary = join(out, `.${randomUUID()}.tsdraft-write`);
   const merged = readRecord(out);
 
   const take = <T>(from: Map<string, T>, into: Map<string, T>, keys: Iterable<string>): void => {
@@ -659,14 +659,8 @@ function writeRecord(
     1,
   );
 
-  try {
-    mkdirSync(out, { recursive: true });
-    writeFileSync(temporary, `${text}\n`);
-    renameSync(temporary, join(out, RECORD));
-  } catch (error) {
-    rmSync(temporary, { force: true });
-    throw error;
-  }
+  mkdirSync(out, { recursive: true });
+  writeWhole(join(out, RECORD), `${text}\n`);
 
   record.copies.clear();
   take(merged.copies, record.copies, merged.copies.keys());
@@ -1673,7 +1667,7 @@ async function sheetPictures(
         [png, drawnPng.png],
         [pdf, plotted.pdf],
       ] as const) {
-        writeFileSync(path, bytes);
+        writeWhole(path, bytes);
         record.pictures.set(relative(out, path), {
           sha256: createHash("sha256").update(bytes).digest("hex"),
           sheet: sheet.file,

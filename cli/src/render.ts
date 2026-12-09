@@ -1,16 +1,7 @@
 // `tsdraft render`, as a function: builds a drawing file once, writes its pictures and gives the
 // BuildState and the exit code. The command prints it, and `tsdraft mcp` serves it.
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { type Builder, projectRoot, round, toState } from "./build.ts";
@@ -29,6 +20,7 @@ import type {
   ViewOutput,
 } from "./state.ts";
 import type { EditPlan } from "./worker.ts";
+import { writeWhole } from "./write-whole.ts";
 
 export interface RenderOptions {
   /** Builds the file. It must have been made with `view` when `view` is given. */
@@ -196,7 +188,7 @@ async function rendered(
 
     try {
       const { png } = await toPNG(svg, width);
-      writeFileSync(to, png);
+      writeWhole(to, png);
 
       return null;
     } catch (error) {
@@ -271,7 +263,7 @@ async function rendered(
       // A view is the one picture of its run.
       mkdirSync(dir, { recursive: true });
       path = join(dir, `${name}.view.svg`);
-      writeFileSync(path, outcome.view.svg);
+      writeWhole(path, outcome.view.svg);
       const unavailable = pngUnavailable();
 
       const made: ViewOutput = {
@@ -297,7 +289,7 @@ async function rendered(
     } else if (outcome.ok && outcome.svg) {
       mkdirSync(dir, { recursive: true });
       path = join(dir, `${name}.svg`);
-      writeFileSync(path, outcome.svg);
+      writeWhole(path, outcome.svg);
       outputs.svg = path;
       outputs.pngFonts = pngFonts(outcome.fonts, outcome.svg);
       // Without the optional renderer the drawing still built: the JSON says why no PNG.
@@ -322,7 +314,7 @@ async function rendered(
       for (const [i, sheet] of outcome.layouts.entries()) {
         const stem = layoutFile(name, sheet.name, taken);
         path = join(dir, `${stem}.svg`);
-        writeFileSync(path, sheet.svg);
+        writeWhole(path, sheet.svg);
 
         const made: Mutable<LayoutOutput> = {
           name: sheet.name,
@@ -355,7 +347,7 @@ async function rendered(
       if (outcome.changes) {
         const write = async (svg: string, stem: string, key: string) => {
           path = join(dir, `${stem}.svg`);
-          writeFileSync(path, svg);
+          writeWhole(path, svg);
           const svgPath = path;
           let pngError = unavailable === null && !drawn.has(key) ? PNG_SKIPPED : unavailable;
           let png: string | null = null;
@@ -420,7 +412,7 @@ async function rendered(
 
             if (plotted.pdf) {
               path = join(dir, `${sheet.stem}.pdf`);
-              writeFileSync(path, plotted.pdf);
+              writeWhole(path, plotted.pdf);
               made.pdf = path;
               made.pdfMissing = plotted.missing[0] ?? "";
             }
@@ -438,7 +430,7 @@ async function rendered(
 
             if (plotted.pdf) {
               path = join(dir, `${name}.pdf`);
-              writeFileSync(path, plotted.pdf);
+              writeWhole(path, plotted.pdf);
               outputs.pdf = path;
             }
           }
@@ -454,21 +446,11 @@ async function rendered(
     const to = join(dir, `${name}.drawing.json`);
 
     if (given !== undefined && "json" in given) {
-      const temporary = join(dir, `.${name}.drawing.json.${randomUUID().slice(0, 8)}`);
-
       try {
         mkdirSync(dir, { recursive: true });
-        writeFileSync(temporary, given.json);
-        renameSync(temporary, to);
+        writeWhole(to, given.json);
         outputs.drawingJson = to;
       } catch (error) {
-        try {
-          rmSync(temporary, { force: true });
-        } catch {
-          // Where the file could not be written, as in an out folder that is a file, there is
-          // none to remove, and the error that says why is the write's.
-        }
-
         const written = outputError(`Could not write ${to}`, error);
         failed ??= written;
         outputs.drawingJsonError = written.message;
@@ -511,20 +493,11 @@ async function rendered(
     const to = resolve(options.dxf);
 
     if (dxfGiven !== undefined && "text" in dxfGiven) {
-      const temporary = join(dirname(to), `.${basename(to)}.${randomUUID().slice(0, 8)}`);
-
       try {
         mkdirSync(dirname(to), { recursive: true });
-        writeFileSync(temporary, dxfGiven.text);
-        renameSync(temporary, to);
+        writeWhole(to, dxfGiven.text);
         outputs.dxf = to;
       } catch (error) {
-        try {
-          rmSync(temporary, { force: true });
-        } catch {
-          // Where the file could not be written there is none to remove, and the write says why.
-        }
-
         const written = outputError(`Could not write ${to}`, error);
         failed ??= written;
         outputs.dxfError = written.message;

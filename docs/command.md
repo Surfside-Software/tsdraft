@@ -62,7 +62,8 @@ a reader of its log that has gone ends it with exit code 0, and it writes nothin
 any other failed write to stdout ends it with the error on stderr and exit code 1; and a failed
 write to stderr alone leaves it serving.
 Read the pictures at the paths in
-`outputs`. A
+`outputs`. Each is written to a temporary name beside it and then renamed, so it is never found
+half written, and a link at its path is replaced, never written through. A
 picture this run does not write, because the build failed or there is no PNG renderer, is
 removed from the default `out/` folder, so a file there is never from an earlier run. A run with
 `--view` is the exception: it removes only an earlier view, and leaves the whole pictures as they

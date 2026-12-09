@@ -3,7 +3,7 @@
 // this machine, and with feedback on, only its categories leave: `{ id, kind, subject, tsdraft }`.
 // No text, and nothing of the machine, the project or the client, is ever sent.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { request } from "node:http";
 import { basename, extname, join } from "node:path";
 import {
@@ -15,6 +15,7 @@ import {
   stateFolder,
 } from "./feedback-mode.ts";
 import { isNumber, isObject, isString, type JsonObject } from "./guards.ts";
+import { writeWhole } from "./write-whole.ts";
 
 export const KINDS = ["bug", "confusing", "missing_capability", "wrong_docs", "other"] as const;
 
@@ -293,23 +294,11 @@ function reportOf(value: unknown): SavedReport | null {
   }
 }
 
-/** Writes a file whole: to a file of its own beside it, then renamed over it. */
-function writeWhole(file: string, text: string): void {
-  const temporary = `${file}.${randomUUID()}.tmp`;
-
-  try {
-    writeFileSync(temporary, text, { mode: 0o600, flag: "wx" });
-    renameSync(temporary, file);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
-}
-
 function save(report: SavedReport, env: Env): string {
   const folder = feedbackFolder(env);
   const file = join(folder, `${report.id}.json`);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  writeWhole(file, `${JSON.stringify(report, null, 2)}\n`);
+  writeWhole(file, `${JSON.stringify(report, null, 2)}\n`, 0o600);
 
   return file;
 }
@@ -337,7 +326,7 @@ function takeHour(): boolean {
 
   if (times.length >= HOUR_LIMIT) return false;
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  writeWhole(file, JSON.stringify([...times, now]));
+  writeWhole(file, JSON.stringify([...times, now]), 0o600);
 
   return true;
 }
