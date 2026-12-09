@@ -1224,7 +1224,8 @@ how. For each edit file:
 8. It renames each copy that passed all five to the source's path from the job's root, under
    `--out`, `out/` beside the edit files by default. The root is `--root`, or else the deepest
    folder that holds every source of the job and every sheet the edits name, so an edited sheet's
-   relative path to an edited model holds among the copies.
+   relative path to an edited model holds among the copies. If the record names a copy there
+   from another source, the write refuses it; use a different out folder or root.
 
 A copy that fails a check is not written, and its JSON says which check and why; one that fails
 one of the first four has its source drawn in its place, and its `sheets` check says it was not

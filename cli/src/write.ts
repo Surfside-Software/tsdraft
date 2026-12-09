@@ -10,10 +10,13 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   accessSync,
   chmodSync,
+  closeSync,
   constants,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -576,8 +579,8 @@ function nameKey(path: string): string {
 
 /**
  * The record a write keeps in its out folder of each copy it wrote, by its path from the folder,
- * and the SHA-256 it wrote: a write replaces a file at a copy's path only when the record names it
- * with the bytes it holds, so it never replaces a firm's file, or a copy a person changed.
+ * and the SHA-256 it wrote. A write replaces a copy only when the record names the bytes it holds
+ * and, when recorded, the same source.
  */
 const RECORD = ".tsdraft-write.json";
 
@@ -585,31 +588,61 @@ const RECORD = ".tsdraft-write.json";
 const MOST_RECORDED = 1_000_000;
 
 /**
- * The copies a write made, each path's SHA-256, and the pictures of the changed sheets, each path's
- * SHA-256 and the sheet's file it pictures. A sheet is held by its absolute path here and written
- * to the record by its path from the out folder, so a copied project folder's record names the
- * copy's own sheets. A record written before this change names it by its absolute path.
+ * The copies and pictures a write made. A copy's source and a picture's sheet are recorded
+ * relative to the out folder. In memory, sheets are absolute. Older records may list copies by
+ * SHA-256 alone and sheets by absolute path.
  */
 interface Recorded {
-  readonly copies: Map<string, string>;
+  readonly copies: Map<string, string | Copy>;
   readonly pictures: Map<string, Picture>;
+}
+
+interface Copy {
+  readonly sha256: string;
+  readonly source: string;
 }
 
 interface Picture {
   readonly sha256: string;
   readonly sheet: string;
+  readonly legacy?: true;
 }
 
 const isSha = (value: Json | undefined): value is string =>
   isString(value) && /^[0-9a-f]{64}$/.test(value);
 
+const recordedCopy = (value: Json): Copy | undefined => {
+  if (
+    !isJsonObject(value) ||
+    !Object.keys(value).every((key) => key === "sha256" || key === "source")
+  )
+    return undefined;
+  const { sha256, source } = value;
+
+  return isSha(sha256) && isString(source) ? { sha256, source } : undefined;
+};
+
+function readRecordValue(path: string): Json {
+  const fd = openSync(
+    path,
+    constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0),
+  );
+
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(`${path} is not a regular file`);
+
+    return JSON.parse(readFileSync(fd, "utf8"));
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export function readRecord(out: string): Recorded {
   const record: Recorded = { copies: new Map(), pictures: new Map() };
 
   try {
-    // A link at the record's path is no record of the write's, whatever it leads to.
-    if (lstatSync(join(out, RECORD)).isSymbolicLink()) return record;
-    const value: Json = JSON.parse(readFileSync(join(out, RECORD), "utf8"));
+    if (!lstatSync(join(out, RECORD)).isFile()) return record;
+    const value: Json = readRecordValue(join(out, RECORD));
     let n = 0;
 
     const copies = isJsonObject(value) ? value["copies"] : undefined;
@@ -618,10 +651,14 @@ export function readRecord(out: string): Recorded {
     // A path that leads out of the folder is no file of the write's, whatever the record says.
     const within = (path: string) => !isAbsolute(path) && inside(resolve(out, path), out);
 
-    for (const [path, sha] of Object.entries(isJsonObject(copies) ? copies : {})) {
+    for (const [path, copy] of Object.entries(isJsonObject(copies) ? copies : {})) {
       if (++n > MOST_RECORDED) return { copies: new Map(), pictures: new Map() };
 
-      if (isSha(sha) && within(path)) record.copies.set(path, sha);
+      if (!within(path)) continue;
+
+      const decoded = isSha(copy) ? copy : recordedCopy(copy);
+
+      if (decoded !== undefined) record.copies.set(path, decoded);
     }
 
     for (const [path, picture] of Object.entries(isJsonObject(pictures) ? pictures : {})) {
@@ -640,6 +677,7 @@ export function readRecord(out: string): Recorded {
         record.pictures.set(path, {
           sha256: sha,
           sheet: resolve(realOf(out), sheet),
+          ...(isAbsolute(sheet) && { legacy: true }),
         });
       }
     }
@@ -681,7 +719,7 @@ function writeRecord(
         pictures: Object.fromEntries(
           [...merged.pictures].map(([path, p]): [string, Picture] => [
             path,
-            { sha256: p.sha256, sheet: relative(realOf(out), p.sheet) },
+            { sha256: p.sha256, sheet: p.legacy ? p.sheet : relative(realOf(out), p.sheet) },
           ]),
         ),
       }),
@@ -708,8 +746,8 @@ const isErrno = (error: unknown): error is NodeJS.ErrnoException =>
 
 /**
  * Why the file at the record's path in `folder` is not a record a write may replace, or undefined
- * when there is none or it is one: a file, not a link, and with `contents`, an object of `copies`,
- * each a SHA-256, and of `pictures` where it has them, each a SHA-256 and a sheet.
+ * when there is none or it is one: a regular file, and with `contents`, an object of `copies`
+ * and, where it has them, of `pictures`.
  */
 function notRecord(folder: string, contents: boolean): string | undefined {
   const path = join(folder, RECORD);
@@ -717,10 +755,10 @@ function notRecord(folder: string, contents: boolean): string | undefined {
   let value: Json;
 
   try {
-    if (lstatSync(path).isSymbolicLink()) return no;
+    if (!lstatSync(path).isFile()) return no;
 
     if (!contents) return undefined;
-    value = JSON.parse(readFileSync(path, "utf8"));
+    value = readRecordValue(path);
   } catch (error) {
     if (isErrno(error) && error.code === "ENOENT") return undefined;
 
@@ -733,7 +771,7 @@ function notRecord(folder: string, contents: boolean): string | undefined {
   const record =
     isJsonObject(value) &&
     isJsonObject(copies) &&
-    Object.values(copies).every(isSha) &&
+    Object.values(copies).every((copy) => isSha(copy) || recordedCopy(copy) !== undefined) &&
     (pictures === undefined ||
       (isJsonObject(pictures) &&
         Object.values(pictures).every(
@@ -752,7 +790,8 @@ function notRecord(folder: string, contents: boolean): string | undefined {
 function notOurs(
   copy: string,
   out: string,
-  record: ReadonlyMap<string, string>,
+  record: ReadonlyMap<string, string | Copy>,
+  source?: string,
 ): string | undefined {
   let held: Uint8Array;
 
@@ -775,7 +814,13 @@ function notOurs(
   if (written === undefined)
     return `${copy} is a file a write did not make, which a write never replaces`;
 
-  if (createHash("sha256").update(held).digest("hex") !== written)
+  if (!isString(written) && written.source !== source)
+    return `${copy} is a copy of another source, which a write never replaces`;
+
+  if (
+    createHash("sha256").update(held).digest("hex") !==
+    (isString(written) ? written : written.sha256)
+  )
     return `${copy} changed since a write made it, and a write never replaces a change`;
 
   return undefined;
@@ -1210,7 +1255,8 @@ export async function writeEdits(
           // A link at the record's path is no record. A path of its own may share a folder with a
           // project's files, one of them at the record's, so that record's contents are checked too.
           const why =
-            notRecord(copiesAt, options.to !== undefined) ?? notOurs(copy, copiesAt, copies.copies);
+            notRecord(copiesAt, options.to !== undefined) ??
+            notOurs(copy, copiesAt, copies.copies, relative(realOf(copiesAt), source));
 
           if (why !== undefined) throw new Error(why);
         };
@@ -1343,7 +1389,10 @@ export async function writeEdits(
           temporaries.delete(p.temporary);
           const key = relative(copiesAt, p.copy);
           const before = copies.copies.get(key);
-          copies.copies.set(key, p.done.sha256);
+          copies.copies.set(key, {
+            sha256: p.done.sha256,
+            source: relative(realOf(copiesAt), p.source),
+          });
 
           try {
             writeRecord(copiesAt, copies, { copies: [key] });
@@ -1396,6 +1445,28 @@ export async function writeEdits(
   }
 }
 
+/** Whether the folders below out on the way to a picture are directories, not links. */
+function pictureFolder(path: string, out: string): boolean {
+  const parent = dirname(path);
+
+  if (parent === out) return true;
+
+  if (!inside(parent, out)) return false;
+  let folder = out;
+
+  for (const part of relative(out, parent).split(sep)) {
+    folder = join(folder, part);
+
+    try {
+      if (!lstatSync(folder).isDirectory()) return false;
+    } catch (error) {
+      return isErrno(error) && error.code === "ENOENT";
+    }
+  }
+
+  return true;
+}
+
 /**
  * Takes away each picture of a sheet that no copy written lists, as one drawn for a copy that then
  * failed: the out folder shows only what its copies hold. A failed copy's check keeps its problems.
@@ -1416,7 +1487,7 @@ function keepWritten(results: WriteResult[], out: string, record: Recorded): voi
 
       for (const s of c.sheets)
         for (const path of [s.png, s.pdf])
-          if (!kept.has(path)) {
+          if (!kept.has(path) && pictureFolder(path, out)) {
             rmSync(path, { force: true });
             record.pictures.delete(relative(out, path));
             gone.add(relative(out, path));
@@ -1662,16 +1733,27 @@ async function sheetPictures(
   const swept = new Set<string>();
   const shas = new Map([...record.pictures].map(([path, p]) => [path, p.sha256]));
 
-  // A recorded picture of a sheet this write does not draw keeps its name, as another job's file
-  // of the same name, such as `A-101.dwg` beside `A-101.dxf`, has it. One of a sheet no longer on
-  // the disk, as in a project folder moved since, is free to replace.
-  const taken = new Set(
-    [...record.pictures].flatMap(([path, p]) =>
-      files.includes(p.sheet) || !existsSync(p.sheet)
-        ? []
-        : [`${dirname(join(out, path))}/${basename(path, extname(path))}`.toLowerCase()],
-    ),
-  );
+  const taken = new Set<string>();
+
+  for (const [path, p] of record.pictures) {
+    if (files.includes(p.sheet) || (p.legacy && !existsSync(p.sheet))) continue;
+    const at = join(out, path);
+
+    // Keep a stem while its pictures remain, even when their sheet is offline.
+    if (pictureFolder(at, out)) {
+      try {
+        lstatSync(at);
+      } catch (error) {
+        if (isErrno(error) && error.code === "ENOENT") {
+          record.pictures.delete(path);
+          swept.add(path);
+          continue;
+        }
+      }
+    }
+
+    taken.add(`${dirname(at)}/${basename(path, extname(path))}`.toLowerCase());
+  }
 
   for (const sheet of drawn) {
     const at = found.get(sheet.file);
@@ -1701,6 +1783,10 @@ async function sheetPictures(
 
     try {
       for (const path of [png, pdf]) {
+        if (!pictureFolder(path, out))
+          throw new Error(
+            `${folder} is not a folder of the out folder, which a write never writes through`,
+          );
         const notMine = notOurs(path, out, shas);
 
         if (notMine !== undefined) throw new Error(notMine);
@@ -1720,12 +1806,16 @@ async function sheetPictures(
       const plotted = await plot([sheet.svg]);
 
       if (plotted.pdf === null) throw new Error(plotted.error);
-      mkdirSync(folder, { recursive: true });
 
       for (const [path, bytes] of [
         [png, drawnPng.png],
         [pdf, plotted.pdf],
       ] as const) {
+        if (!pictureFolder(path, out))
+          throw new Error(
+            `${folder} is not a folder of the out folder, which a write never writes through`,
+          );
+        mkdirSync(folder, { recursive: true });
         writeWhole(path, bytes);
         record.pictures.set(relative(out, path), {
           sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -1743,7 +1833,7 @@ async function sheetPictures(
         if (!written.delete(key)) continue;
 
         try {
-          rmSync(path, { force: true });
+          if (pictureFolder(path, out)) rmSync(path, { force: true });
         } catch {
           // Left where it is: the record forgets it all the same.
         }
@@ -1765,14 +1855,9 @@ async function sheetPictures(
     if (written.has(path) || !drawnFiles.has(sheet)) continue;
     const at = join(out, path);
 
-    // Only a file that holds what was recorded, at its recorded folder of the out folder by its
-    // real path: never one through a link, at its own name or at any folder's on the way.
-    if (realOf(dirname(at)) !== join(realOf(out), dirname(path))) continue;
-
-    if (notOurs(at, out, shas) !== undefined) continue;
-
     try {
-      rmSync(at, { force: true });
+      if (pictureFolder(at, out) && notOurs(at, out, shas) === undefined && pictureFolder(at, out))
+        rmSync(at, { force: true });
     } catch {
       // Left where it is: the record forgets it all the same.
     }
@@ -1789,7 +1874,9 @@ async function sheetPictures(
 
     // A picture the record does not hold is one no later write may replace: it goes.
     for (const path of written) {
-      rmSync(join(out, path), { force: true });
+      const at = join(out, path);
+
+      if (pictureFolder(at, out)) rmSync(at, { force: true });
       record.pictures.delete(path);
     }
 

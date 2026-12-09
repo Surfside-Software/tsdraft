@@ -15,8 +15,11 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import sheet from "../../examples/site-plan.ts";
@@ -613,3 +616,107 @@ test("write reads no link put at the source's real path after it was found", asy
     assert.match(job.files[0].reason, /PLAN\.dxf cannot be read: .*ELOOP/);
   });
 });
+
+test("write does not read a source through an ancestor link put at its real path", async () => {
+  await inScratch((dir) => {
+    const bytes = Buffer.from(toDXF(sheet));
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    mkdirSync(join(dir, "job"));
+    writeFileSync(join(dir, "job/PLAN.dxf"), bytes);
+    writeFileSync(
+      join(dir, "rev-1.edit.ts"),
+      countedEdit(
+        "job/PLAN.dxf",
+        sha,
+        [
+          `import fs, { renameSync, symlinkSync } from "node:fs";`,
+          `import { syncBuiltinESMExports } from "node:module";`,
+          `if (n === 1) {`,
+          `  const source = fs.realpathSync(new URL("./job/PLAN.dxf", import.meta.url));`,
+          `  const folder = new URL("./job", import.meta.url);`,
+          `  const open = fs.openSync;`,
+          `  fs.openSync = (path, ...args) => {`,
+          `    if (path === source) {`,
+          `      renameSync(folder, new URL("./moved", import.meta.url));`,
+          `      symlinkSync("moved", folder, "dir");`,
+          `    }`,
+          `    return open(path, ...args);`,
+          `  };`,
+          `  syncBuiltinESMExports();`,
+          `}`,
+        ].join("\n"),
+      ),
+    );
+    const { status, job } = write(dir, "rev-1.edit.ts");
+    assert.equal(status, 2, JSON.stringify(job));
+    assert.match(job.files[0].reason, /changed path while it was opened/);
+  });
+});
+
+const mkfifo = spawnSync("mkfifo", ["--version"]).status === 0;
+
+test("write and render --dxf refuse a FIFO at the record's path", { skip: !mkfifo }, async () => {
+  await inScratch((dir) => {
+    const bytes = Buffer.from(toDXF(sheet));
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    writeFileSync(join(dir, "PLAN.dxf"), bytes);
+    writeFileSync(join(dir, "rev-1.edit.ts"), editFile("PLAN.dxf", sha));
+    mkdirSync(join(dir, "out"));
+    const record = join(dir, "out/.tsdraft-write.json");
+    assert.equal(spawnSync("mkfifo", [record]).status, 0);
+
+    for (const [command, rest, code] of [
+      ["write", [], 2],
+      ["render", ["--dxf", "out/copy.dxf"], 1],
+    ] as const) {
+      const result = spawnSync(
+        process.execPath,
+        [join(root, "src/cli.ts"), command, "rev-1.edit.ts", ...rest],
+        { cwd: dir, encoding: "utf8", timeout: timeLimit(5_000), killSignal: "SIGKILL" },
+      );
+
+      assert.ifError(result.error);
+      assert.equal(result.status, code, result.stdout || result.stderr);
+      assert.match(result.stdout, /is there and is no record of a write/);
+      assert.equal(lstatSync(record).isFIFO(), true);
+    }
+  });
+});
+
+test(
+  "readRecord does not follow a link swapped in after lstat",
+  { skip: !fs.constants.O_NOFOLLOW },
+  async (t) => {
+    const { readRecord } = await import("../src/write.ts");
+
+    await inScratch((dir) => {
+      const path = join(dir, ".tsdraft-write.json");
+      const record = JSON.stringify({ copies: { "PLAN.dxf": "a".repeat(64) } });
+      writeFileSync(path, record);
+      writeFileSync(join(dir, "other.json"), record);
+
+      const lstat = fs.lstatSync;
+
+      const swap = t.mock.method(fs, "lstatSync", (file: fs.PathLike) => {
+        const found = lstat(file);
+
+        if (file === path) {
+          unlinkSync(path);
+          symlinkSync("other.json", path);
+        }
+
+        return found;
+      });
+
+      syncBuiltinESMExports();
+
+      try {
+        assert.equal(readRecord(dir).copies.size, 0);
+        assert.equal(lstat(path).isSymbolicLink(), true);
+      } finally {
+        swap.mock.restore();
+        syncBuiltinESMExports();
+      }
+    });
+  },
+);

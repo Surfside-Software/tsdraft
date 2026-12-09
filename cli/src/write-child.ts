@@ -248,6 +248,9 @@ try {
     const held = fstatSync(fd, { bigint: true });
 
     if (!held.isFile()) refuse(`${file.source.file} is not a file`);
+
+    if (realpathSync.native(real) !== real)
+      refuse(`${file.source.file} changed path while it was opened`);
     bytes = new Uint8Array(readFileSync(fd));
     fileRead = { real, file: `${held.dev}:${held.ino}` };
   } finally {
