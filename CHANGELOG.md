@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- An edit's leader in a curved leader style the file holds is written curved; before, it was
+  written straight and drawn straight in the preview. Under a standard, a leader in the firm's own
+  style of the file refuses a view the builder did not declare, or any view on a sheet, as a
+  leader in any other style does; before, the view was dropped without a word. `placeCallouts`
+  and `drawCallouts` need no read for an xref model space inserts on a frozen layer, or on a layer
+  that does not plot unless `drawNoPlot` is given, since the render draws none of it; refuse an
+  xref given as `null` as one not given; cut a long xref name to 255 characters in the refusal,
+  and say so; and refuse a
+  file's leader style that draws no leader lines as `bad-input`. A copy whose block's sort table
+  names its block twice writes one table, and a copy counts the sort tables of a block record
+  whose handle is its group 105 against what a read keeps, as a read does. The command reads a
+  read file's xrefs down a chain as far as the pictures follow one, 16 drawings, where it read
+  only the file's own xrefs and theirs.
 - An edit file's build reads the DXF or DWG it edits, and its xrefs, with as long as the build of
   that file has, at least 150 s, where `--timeout`'s 10 s ended a first read of a large file as a
   loop that never ends. The edit's own code still has `--timeout`, counted without the reads. An xref whose path leads through a link to the file that holds it is not drawn in

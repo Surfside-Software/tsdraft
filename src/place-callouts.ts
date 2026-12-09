@@ -43,7 +43,7 @@ import { inspectReadTextWith, readTextFrame, type ReadTextOptions } from "./insp
 import { layerAuditKey, layerKey } from "./layers.ts";
 import { fromPaper, plotRatioProblem, type PaperScale } from "./paper.ts";
 import type { DrawingRead, ReadMultileader } from "./read/model.ts";
-import { UNITS, type XrefReads } from "./read/picture.ts";
+import { drawnName, UNITS, type XrefReads } from "./read/picture.ts";
 import { LEADER_SIDES, XREF_DEPTH } from "./rules.ts";
 import type { Standard } from "./standard/document.ts";
 
@@ -847,10 +847,17 @@ const XREFS_FOLLOWED = 256;
  * through, as the render loads them: shown by an insert of it in model space, or in a block
  * inserted there however deep, and inside each xref given, by the reads given for its own
  * attachments, `XREF_DEPTH` drawings down. An xref's overlays are not loaded inside it, so they
- * are not followed. Each read given is followed once, which also cuts a cycle, and at most
- * `XREFS_FOLLOWED` of them.
+ * are not followed, and in model space an insert on a frozen layer, or on one that does not plot
+ * unless `drawNoPlot`, draws nothing, so it is not either. Inside an xref the render judges a
+ * layer by its host's state of it and layer 0 by the host insert's, so every insert there is
+ * followed. A value given that is no object is no read.
+ * Each read given is followed once, which also cuts a cycle, and at most `XREFS_FOLLOWED` of them.
  */
-function xrefsMissing(read: DrawingRead, xrefs: XrefReads | undefined): string[][] {
+function xrefsMissing(
+  read: DrawingRead,
+  xrefs: XrefReads | undefined,
+  drawNoPlot: boolean | undefined,
+): string[][] {
   const missing: string[][] = [];
   const followed = new Set<object>();
 
@@ -884,24 +891,47 @@ function xrefsMissing(read: DrawingRead, xrefs: XrefReads | undefined): string[]
         blocks.set(layerKey(b["name"]), b["entities"]);
     }
 
-    // The xrefs shown, in the order first met, through each block once.
+    // The layers on which an insert draws nothing, as the render judges them: the host's alone,
+    // by the name its picture holds, and the last row of a name, as `byName` takes it.
+    const frozen = new Set<string>();
+    const layers: unknown = path.length === 0 ? of.layers : undefined;
+    const keyOf = (name: string): string => layerKey(drawnName(name));
+
+    for (const l of Array.isArray(layers) ? layers : []) {
+      if (!isRecord(l) || !isString(l["name"])) continue;
+
+      if (l["frozen"] === true || (drawNoPlot !== true && l["plot"] === false))
+        frozen.add(keyOf(l["name"]));
+      else frozen.delete(keyOf(l["name"]));
+    }
+
+    // The xrefs shown, in the order first met, through each block once. An insert on layer 0 in
+    // a block is on its own insert's layer, which is not frozen, or the block would not be walked.
     const shown = new Set<string>();
     const walked = new Set<string>();
-    const lists: unknown[] = [entities];
+
+    const lists: { readonly list: unknown; readonly top: boolean }[] = [
+      { list: entities, top: true },
+    ];
 
     while (lists.length > 0) {
-      const list = lists.pop();
+      const { list, top } = lists.pop()!;
 
       if (!Array.isArray(list)) continue;
 
       for (const e of list) {
         if (!isRecord(e) || e["kind"] !== "insert" || !isString(e["block"])) continue;
+        const layer = e["layer"];
+
+        // Layer 0 in a block is its insert's, as the render's `layerOf` in `eachDrawn` takes it:
+        // keep the two matched.
+        if (isString(layer) && (top || layer !== "0") && frozen.has(keyOf(layer))) continue;
         const key = layerKey(e["block"]);
 
         if (names.has(key)) shown.add(key);
         else if (!walked.has(key)) {
           walked.add(key);
-          lists.push(blocks.get(key));
+          lists.push({ list: blocks.get(key), top: false });
         }
       }
     }
@@ -912,12 +942,13 @@ function xrefsMissing(read: DrawingRead, xrefs: XrefReads | undefined): string[]
       const name = names.get(key)!;
       const x = byName.get(key);
 
-      if (x === undefined) {
+      // The render draws nothing for a value that is no object, such as null.
+      if (!isObjectOrArray(x)) {
         missing.push([...path, name]);
         continue;
       }
 
-      if (!isObjectOrArray(x) || followed.has(x) || followed.size >= XREFS_FOLLOWED) continue;
+      if (followed.has(x) || followed.size >= XREFS_FOLLOWED) continue;
       followed.add(x);
 
       // SAFETY: an xref given with no `read` of its own is given as its read alone, as the
@@ -1011,16 +1042,32 @@ function place(
   const finest = step / 8;
 
   // With no read of an xref the sheet shows, the notes would be placed against nothing there.
-  const missing = xrefsMissing(read, options.xrefs);
+  const missing = xrefsMissing(read, options.xrefs, options.drawNoPlot);
 
   if (missing.length > 0) {
+    // A name cut to its first 255 characters, so that a long one keeps the message short.
+    let cut = false;
+
+    const quoted = (name: string): string => {
+      let kept = "";
+      let n = 0;
+
+      // By code points, so that no pair of surrogates is split.
+      for (const c of name) {
+        if (n++ === 255) {
+          cut = true;
+
+          return JSON.stringify(`${kept}…`);
+        }
+
+        kept += c;
+      }
+
+      return JSON.stringify(name);
+    };
+
     // Each from the xref missing out to the one model space inserts.
-    const shown = missing.map((path) =>
-      [...path]
-        .reverse()
-        .map((p) => JSON.stringify(p))
-        .join(" inside "),
-    );
+    const shown = missing.map((path) => [...path].reverse().map(quoted).join(" inside "));
 
     const nested = missing.find((path) => path.length > 1);
 
@@ -1030,13 +1077,13 @@ function place(
         : `the read of one inside another under its host's, xrefs: ${nested.reduceRight(
             (inner, name) =>
               inner === ""
-                ? `{ ${JSON.stringify(name)}: read }`
-                : `{ ${JSON.stringify(name)}: { read, xrefs: ${inner} } }`,
+                ? `{ ${quoted(name)}: read }`
+                : `{ ${quoted(name)}: { read, xrefs: ${inner} } }`,
             "",
           )}`;
 
     throw new RangeError(
-      `xrefs: model space shows the xref ${shown.join(", ")}, and no read of it was given: pass ${way}, as inspectReadText takes them. Where its file cannot be found, give under its name the read of an empty drawing, await readDXF(toDXF(createDrawing({ units: "in" }).build()), { geometry: true }), and the notes are placed as if it drew nothing`,
+      `xrefs: model space shows the xref ${shown.join(", ")}, and no read of it was given: pass ${way}, as inspectReadText takes them. Where its file cannot be found, give under its name the read of an empty drawing, await readDXF(toDXF(createDrawing({ units: "in" }).build()), { geometry: true }), and the notes are placed as if it drew nothing${cut ? `. A name longer than 255 characters is cut here, at "…": give its read under its full name` : ""}`,
     );
   }
 
@@ -1265,10 +1312,15 @@ function place(
       const sides: LeaderSide[] =
         style?.direction === "vertical" ? ["above", "below"] : ["right", "left"];
 
-      if ((leader.shaft ?? style?.shaft ?? fileShafts.get(layerKey(leader.style))) === "curved") {
+      const shaft = leader.shaft ?? style?.shaft ?? fileShafts.get(layerKey(leader.style));
+
+      if (shaft === "curved" || shaft === "none") {
         unplaced(index, id, {
           code: "bad-input",
-          reason: "its leader style draws curved leaders, which the search does not measure",
+          reason:
+            shaft === "curved"
+              ? "its leader style draws curved leaders, which the search does not measure"
+              : "its leader style draws no leader lines, which the search would place as if it drew them",
         });
 
         continue;

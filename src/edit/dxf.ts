@@ -17,7 +17,6 @@ import {
   withHandseedIn,
 } from "./dxf-additions.ts";
 import { EditError, editToMake, type Edit } from "./model.ts";
-import { indexRead } from "./reach.ts";
 import { copies, copyPlan } from "./copy.ts";
 import { copiedRecords } from "./dxf-copy.ts";
 import { xrefPathsHeld } from "./xref.ts";

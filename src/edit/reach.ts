@@ -321,8 +321,8 @@ function leaderOf(index: ReadIndex): ReadonlyMap<string, string> {
 
 /** The other half of an old leader and its note a statement parts. */
 export interface PartedLeaderNote {
-  /** The note's handle where the handle is the leader's, or undefined where it is the note's. */
-  readonly note?: string;
+  /** True where the handle is the leader's, and `other` its note; false where it is the note's. */
+  readonly isLeader: boolean;
   /** The other half's handle. */
   readonly other: string;
 }
@@ -365,5 +365,5 @@ export function partedLeaderNote(
 
   if (!apart) return undefined;
 
-  return { ...(note !== undefined && { note }), other };
+  return { isLeader: note !== undefined, other };
 }

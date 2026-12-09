@@ -591,6 +591,7 @@ export function copiedRecords(
       let inData = false;
       let inMark = false;
       let subclass = "";
+      let sorted = false;
       // The group 102 that opens a list, held until an item of it is written; a list whose every
       // item is left out is left out whole.
       let opened: string | undefined;
@@ -636,12 +637,14 @@ export function copiedRecords(
           out += line;
         };
 
-        // A copied block's sort table is written anew, after the block it orders.
+        // A copied block's sort table is written anew, after the block it orders: its first 330,
+        // which the reader takes for the table's block, as a malformed table may hold more.
         if (k0 === "SORTENTSTABLE" && subclass === "AcDbSortentsTable" && !inData) {
           if (g.code === 331 || g.code === 5) continue;
 
           if (g.code === 330) {
-            emit(lineOf(g, newOf(t, v) ?? v) + sortedAnew(t, k, v));
+            emit(lineOf(g, newOf(t, v) ?? v) + (sorted ? "" : sortedAnew(t, k, v)));
+            sorted = true;
             continue;
           }
         }
@@ -777,7 +780,14 @@ export function copiedRecords(
 
     for (let i = 0; i < doc.count; i++) {
       if (erased.has(i) || section(i) !== "TABLES" || kind(i) !== "BLOCK_RECORD") continue;
-      const handle = handleKey(doc.handle(i));
+
+      // Its group 5, or its 105 where it has none, as the reader takes a table record's handle.
+      const handle = handleKey(
+        doc.handle(i) ??
+          groups(i)
+            .find((g) => g.code === 105)
+            ?.value.trim(),
+      );
 
       if (handle !== undefined) blockRecords.add(handle);
     }

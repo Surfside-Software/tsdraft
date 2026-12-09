@@ -444,6 +444,61 @@ test("a copy whose sort table would take the file's sort entries past what a rea
   assert.throws(() => editDXF(bytes, edit, read), /sort tables of 400001 entries/);
 });
 
+test("a copy counts the sort table of a block record whose handle is its group 105, as a read does", async () => {
+  const d = createDrawing({ units: "ft" });
+  d.block("ANON", {}, () => {
+    d.circle([0, 0], 5);
+    d.circle([0, 0], 6);
+  });
+  d.block("OTHER", {}, () => d.circle([0, 0], 1));
+
+  d.insert("ANON", [20, 0]);
+  const sorted = swapped(toDXF(d.build()).replaceAll("ANON", "*U8"), "*U8");
+  const records = recordsOf(new TextDecoder().decode(sorted));
+
+  const other = records.find((r) => valueOf(r, 0) === "BLOCK_RECORD" && valueOf(r, 2) === "OTHER")!;
+
+  const owner = valueOf(other, 5)!;
+  other.find(([c]) => c === 5)![0] = 105;
+  // The filler is OTHER's: the entries the read keeps but the source's two and one more.
+  const entries = "331\r\n1\r\n5\r\n1\r\n".repeat(GEOMETRY_ITEMS - 3);
+  const bytes = withSortTable(bytesOf(textOf(records)), entries, owner);
+  const read = await dxfEditor.read(bytes);
+
+  const edit = editOf(bytes, {
+    statements: [copy([read.model.entities![0]!.handle!], { by: [10, 0] })],
+  });
+
+  assert.throws(() => editDXF(bytes, edit, read), /sort tables of 400001 entries/);
+});
+
+test("a copy of a block whose sort table names its block twice writes and counts one table", async () => {
+  const d = createDrawing({ units: "ft" });
+  d.block("ANON", {}, () => {
+    d.circle([0, 0], 5);
+    d.circle([0, 0], 6);
+  });
+
+  d.insert("ANON", [20, 0]);
+  const sorted = swapped(toDXF(d.build()).replaceAll("ANON", "*U8"), "*U8");
+  const records = recordsOf(new TextDecoder().decode(sorted));
+  const table = records.find((r) => valueOf(r, 0) === "SORTENTSTABLE")!;
+  const block = table.findIndex(([c, v]) => c === 100 && v === "AcDbSortentsTable") + 1;
+  table.splice(block + 1, 0, [...table[block]!]);
+  // At the limit once the copy's two entries are in: its table's two, and filler.
+  const entries = "331\r\n1\r\n5\r\n1\r\n".repeat(GEOMETRY_ITEMS - 4);
+  const bytes = withSortTable(bytesOf(textOf(records)), entries);
+  const read = await dxfEditor.read(bytes);
+
+  const edit = editOf(bytes, {
+    statements: [copy([read.model.entities![0]!.handle!], { by: [10, 0] })],
+  });
+
+  const back = await dxfEditor.read(editDXF(bytes, edit, read));
+
+  assert.equal(back.blocks.find((b) => b.name === "*U9")?.drawOrder?.length, 2);
+});
+
 test("a copy at the sort-entry limit counts the entries the same edit erases", async () => {
   const d = createDrawing({ units: "ft" });
   d.line([0, 0], [10, 0]);

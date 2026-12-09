@@ -856,10 +856,9 @@ export function lintEdit(
             severity: "error",
             statement: i,
             handle: h,
-            message:
-              parted.note !== undefined
-                ? `${h} is an old leader whose note is ${parted.other}: a ${verb} of it takes the note in the same statement`
-                : `${h} is the note of the old leader ${parted.other}: ${s.kind === "erase" ? "it is erased only with its leader" : `it ${s.kind === "copy" ? "is copied" : "moves"} with its leader, in the same statement`}`,
+            message: parted.isLeader
+              ? `${h} is an old leader whose note is ${parted.other}: a ${verb} of it takes the note in the same statement`
+              : `${h} is the note of the old leader ${parted.other}: ${s.kind === "erase" ? "it is erased only with its leader" : `it ${s.kind === "copy" ? "is copied" : "moves"} with its leader, in the same statement`}`,
           });
         }
       }

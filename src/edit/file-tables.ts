@@ -192,6 +192,7 @@ function leaderStyleOf(s: ReadLeaderStyle, name: string): LeaderStyle | string {
     gap: s.gap,
     ...(attachment !== undefined && { attachment }),
     ...(s.direction === 1 && { direction: "vertical" as const }),
+    ...(s.shaft === "curved" && { shaft: "curved" as const }),
     ...(s.frame && { frame: true }),
     ...(s.scale !== 1 && s.scale > 0 && { scale: s.scale }),
   };

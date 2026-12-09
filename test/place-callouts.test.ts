@@ -898,6 +898,255 @@ test("a missing xref is named from itself out to model space, and xrefs that hol
   );
 });
 
+test("an xref inserted on a frozen layer needs no read, as the render draws none of it, and one on an off layer does", async () => {
+  const callouts: Callout[] = [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }];
+
+  const on = async (state: { frozen?: boolean; off?: boolean; plot?: boolean }, wrap = false) =>
+    (
+      await inchFile((d) => {
+        d.xref("ARCH", "arch.dwg");
+        d.layer("X-REF", { color: 7, ...state });
+
+        if (wrap) d.block("WRAP", {}, () => d.insert("ARCH", [0, 0]));
+        d.layer("X-REF", () => d.insert(wrap ? "WRAP" : "ARCH", [0, 0]));
+      })
+    ).read;
+
+  for (const read of [await on({ frozen: true }), await on({ frozen: true }, true)])
+    assert.equal(placeCallouts(read, callouts, { ratio: 1 })[0]!.placed, true);
+
+  const noPlot = await on({ plot: false });
+
+  assert.equal(placeCallouts(noPlot, callouts, { ratio: 1 })[0]!.placed, true);
+  assert.throws(
+    () => placeCallouts(noPlot, callouts, { ratio: 1, drawNoPlot: true }),
+    /xref "ARCH"/,
+  );
+  const off = await on({ off: true });
+
+  assert.throws(() => placeCallouts(off, callouts, { ratio: 1 }), /xref "ARCH"/);
+
+  // On layer 0 in a block, an insert is on its own insert's layer, which is not frozen.
+  const wrapped = await on({}, true);
+
+  const zero: DrawingRead = {
+    ...wrapped,
+    layers: wrapped.layers.map((l) => (l.name === "0" ? { ...l, frozen: true } : l)),
+  };
+
+  assert.ok(wrapped.blocks.find((b) => b.name === "WRAP")?.entities[0]?.layer === "0");
+  assert.throws(() => placeCallouts(zero, callouts, { ratio: 1 }), /xref "ARCH"/);
+});
+
+test("of a layer the file holds twice, the last row says whether an xref inserted on it is drawn, as the render takes it", async () => {
+  const callouts: Callout[] = [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }];
+
+  const { read } = await inchFile((d) => {
+    d.xref("ARCH", "arch.dwg");
+    d.layer("X-REF", { color: 7 });
+    d.layer("X-REF", () => d.insert("ARCH", [0, 0]));
+  });
+
+  const row = read.layers.find((l) => l.name === "X-REF")!;
+  const others = read.layers.filter((l) => l !== row);
+
+  // A frozen row, then a thawed one of the same name, or of it in other capitals: drawn.
+  for (const name of ["X-REF", "x-ref"]) {
+    const twice: DrawingRead = {
+      ...read,
+      layers: [...others, { ...row, frozen: true }, { ...row, name }],
+    };
+
+    assert.throws(() => placeCallouts(twice, callouts, { ratio: 1 }), /xref "ARCH", and no read/);
+  }
+
+  // A thawed row, then a frozen one: not drawn.
+  const frozenLast: DrawingRead = { ...read, layers: [...others, row, { ...row, frozen: true }] };
+
+  assert.equal(placeCallouts(frozenLast, callouts, { ratio: 1 })[0]!.placed, true);
+});
+
+test("inside an xref, an insert on a layer its own file freezes still needs a read, as the render judges the layer by the host", async () => {
+  const callouts: Callout[] = [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }];
+
+  const host = await inchFile((d) => {
+    d.xref("CHILD", "child.dwg");
+    d.insert("CHILD", [0, 0]);
+  });
+
+  const child = await inchFile((d) => {
+    d.xref("SUB", "sub.dwg", { attach: true });
+    d.layer("A", { color: 7 });
+    d.insert("SUB", [0, 0]);
+    d.layer("A", () => d.insert("SUB", [1, 0]));
+  });
+
+  const frozen = (read: DrawingRead, name: string): DrawingRead => ({
+    ...read,
+    layers: read.layers.map((l) => (l.name === name ? { ...l, frozen: true } : l)),
+  });
+
+  // A: on CHILD's layer 0, which draws on the host insert's layer. B: on CHILD's layer A, which
+  // the host holds thawed as CHILD|A. Each insert alone, so each case stands by itself.
+  const only = (read: DrawingRead, layer: string): DrawingRead => ({
+    ...read,
+    model: { ...read.model, entities: read.model.entities!.filter((e) => e.layer === layer) },
+  });
+
+  const thawed: DrawingRead = {
+    ...host.read,
+    layers: [...host.read.layers, { ...host.read.layers[0]!, name: "CHILD|A", xref: true }],
+  };
+
+  for (const [hostRead, childRead] of [
+    [host.read, frozen(only(child.read, "0"), "0")],
+    [thawed, frozen(only(child.read, "A"), "A")],
+  ] as const) {
+    assert.throws(
+      () => placeCallouts(hostRead, callouts, { ratio: 1, xrefs: { CHILD: childRead } }),
+      /xref "SUB" inside "CHILD"/,
+    );
+  }
+});
+
+test("an xref given as null is refused as not given, and a long name is cut in the refusal", async () => {
+  const callouts: Callout[] = [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }];
+  const long = "A".repeat(5000);
+
+  const { read } = await inchFile((d) => {
+    d.xref("ARCH", "arch.dwg");
+    d.insert("ARCH", [0, 0]);
+  });
+
+  const given: XrefReads = JSON.parse('{ "ARCH": null }');
+
+  assert.throws(() => placeCallouts(read, callouts, { ratio: 1, xrefs: given }), /xref "ARCH"/);
+  const renamed: DrawingRead = { ...read, xrefs: read.xrefs.map((x) => ({ ...x, name: long })) };
+
+  const model = {
+    ...read.model,
+    entities: read.model.entities!.map((e) => (e.kind === "insert" ? { ...e, block: long } : e)),
+  };
+
+  assert.throws(
+    () => placeCallouts({ ...renamed, model }, callouts, { ratio: 1 }),
+    (e: Error) =>
+      e.message.includes(`"${"A".repeat(255)}…"`) &&
+      e.message.includes("cut here") &&
+      e.message.length < 2000,
+  );
+
+  // Cut by code points: a pair of surrogates at the cut is kept whole.
+  const astral = `${"A".repeat(254)}😀${"B".repeat(10)}`;
+
+  const named = (name: string): DrawingRead => ({
+    ...read,
+    xrefs: read.xrefs.map((x) => ({ ...x, name })),
+    model: {
+      ...read.model,
+      entities: read.model.entities!.map((e) => (e.kind === "insert" ? { ...e, block: name } : e)),
+    },
+  });
+
+  assert.throws(
+    () => placeCallouts(named(astral), callouts, { ratio: 1 }),
+    (e: Error) => e.message.includes(`"${"A".repeat(254)}😀…"`),
+  );
+});
+
+test("a leader style the file holds that draws no leader lines is refused", async () => {
+  const file = await inchFile(() => {});
+
+  const read: DrawingRead = {
+    ...file.read,
+    leaderStyles: (file.read.leaderStyles ?? []).map((s) =>
+      s.name === "N" ? { ...s, shaft: "none" } : s,
+    ),
+  };
+
+  let placements: CalloutPlacement[] = [];
+
+  editDrawing({ file: "f.dxf", sha256: read.sha256, name: "e", ratio: 1 }, (e) =>
+    e.model((d) => {
+      placements = drawCallouts(d, read, [
+        { id: "a", text: "NOTE", to: [0, 0], style: "N", reachInches: 0.5 },
+      ]);
+    }),
+  ).build(read);
+
+  assert.match(placements[0]!.placed ? "" : placements[0]!.reason, /no leader lines/);
+});
+
+test("an edit's leader in a curved leader style the file holds is written curved", async () => {
+  const { bytes, read } = await inchFile((d) =>
+    d.leaderStyle({
+      name: "CURVED",
+      textHeight: 0.1,
+      arrowSize: 0.05,
+      landing: 0.1,
+      gap: 0.05,
+      shaft: "curved",
+    }),
+  );
+
+  const edit = editDrawing({ file: "f.dxf", sha256: read.sha256, name: "e", ratio: 1 }, (e) =>
+    e.model((d) => {
+      d.leader("NOTE", {
+        style: "CURVED",
+        at: [2, 2],
+        to: [
+          [0, 0],
+          [1, 0.5],
+        ],
+      });
+    }),
+  ).build(read);
+
+  const after = await readDXF(editDXF(bytes, edit, read), { geometry: true });
+  const leader = after.model.entities!.find((e) => e.kind === "multileader");
+
+  assert.equal(leader?.kind === "multileader" && leader.shaft, "curved");
+});
+
+test("under a standard, the firm's own leader style refuses a view its builder did not declare", async () => {
+  const d0 = createDrawing({ units: "in" });
+  d0.leaderStyle({ name: "FILE-NOTES", textHeight: 4.5, arrowSize: 4, landing: 4, gap: 2 });
+  d0.line([0, 100], [10, 100]);
+  const read = await readDXF(toDXF(d0.build()), { geometry: true });
+
+  const standard = defineStandard({
+    id: "firm",
+    version: "1",
+    extends: BUILT_IN_STANDARD,
+    leaderStyles: {
+      "custom-note": {
+        role: "note",
+        styleName: "FILE-NOTES",
+        arrowSize: 0.1,
+        landing: 0.1,
+        gap: 0.05,
+      },
+    },
+  });
+
+  const foreign = createDrawing({ standard, units: "in" }).view("plan", { scale: "1-4in-1ft" });
+
+  const draw = (own: boolean) =>
+    editDrawing({ file: "f.dxf", sha256: read.sha256, name: "e", standard, ratio: 48 }, (e) =>
+      e.model((d) =>
+        d.layer("C-ANNO-TEXT", () => {
+          // SAFETY: an edit's builder takes the standard's scale ids at run time.
+          const view = own ? d.view("plan", { scale: "1-4in-1ft" as never }) : foreign;
+          // SAFETY: an edit's builder takes a standard's view at run time, and checks it there.
+          d.leader("NOTE", { style: "custom-note", view: view as never, at: [10, 10], to: [0, 0] });
+        }),
+      ),
+    ).build(read);
+
+  assert.throws(() => draw(false), /The view "plan" is not a view of this drawing/);
+  assert.doesNotThrow(() => draw(true));
+});
+
 test("a curved leader style the file holds is refused", async () => {
   const { read } = await inchFile((d) =>
     d.leaderStyle({

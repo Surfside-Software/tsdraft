@@ -7421,8 +7421,15 @@ export class DrawingBuilder<
     if (entry.styleName !== undefined) {
       const firm = this.#aliased("leaderStyles", entry.styleName);
 
-      if (isString(firm) && this.#file?.leaderStyles.has(layerKey(firm)))
+      if (isString(firm) && this.#file?.leaderStyles.has(layerKey(firm))) {
+        // Its sizes are the file's, so it needs no view, but a view given is held to the rules.
+        if (view !== undefined) {
+          if (this.#sheet) refuse("leader-style", DRAWN.leaderViewOnPaper);
+          this.#declared(view, "leader-style");
+        }
+
         return this.#leaderStyles.get(layerKey(firm))!;
+      }
 
       if (layerKey(entry.styleName) === "standard")
         refuse("leader-style-outside-standard", standardInEdit("leader style", styleId));

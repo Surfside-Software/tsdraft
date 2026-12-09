@@ -12,6 +12,13 @@ import { isFileItself, xrefFile } from "./xref-file.ts";
 /** The most xrefs of a read file whose drawings a build reads. */
 export const XREFS_READ = 32;
 
+/**
+ * The most drawings down a chain of xrefs is read, the host's own xrefs the first: the library's
+ * `XREF_DEPTH`, how far the pictures and `placeCallouts` follow one. The worker loads no copy of
+ * the library for itself, so it is held here too.
+ */
+export const XREFS_DEEP = 16;
+
 /** What an edit's function of fewer than three parameters, by `length`, is told of the xrefs. */
 const NOT_TAKEN =
   "xrefs: name all three parameters of the edit function, with no defaults, to be given the xrefs";
@@ -46,7 +53,7 @@ export interface XrefFound {
   readonly key: string;
   /** The file its path finds. */
   readonly found: string;
-  /** 0 for one of the host's own, 1 for one an xref of the host holds. */
+  /** 0 for one of the host's own, 1 for one an xref of the host holds, and so on down. */
   readonly depth: number;
 }
 
@@ -72,7 +79,7 @@ export async function walkXrefs<T extends { readonly read: DrawingRead }>(
     { list: read.xrefs, from: file },
   ];
 
-  for (let depth = 0; depth < 2 && level.length > 0; depth++) {
+  for (let depth = 0; depth < XREFS_DEEP && level.length > 0; depth++) {
     const next: typeof level = [];
 
     for (const { list, from } of level) {

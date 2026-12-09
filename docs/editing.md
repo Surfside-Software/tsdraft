@@ -760,7 +760,8 @@ as many at less cost, stands, since a longer reach for all can place fewer. A pl
 lengthened says so by `reachInches`. Without it, such a callout comes back `no-room`. Each note
 and landing is measured, and each placement checked, as an edit writes the multileader and the
 render reads it again, in the file's own text styles. A curved leader style, the edit's, the
-standard's or the file's, is refused, since the search does not measure the curve. The same input
+standard's or the file's, is refused, since the search does not measure the curve, and so is a
+style of the file's that draws no leader lines. The same input
 gives the same places, and
 the work is bounded, with no callout taking more than its share: about 15 callouts over a sheet of
 400 entities take a few tenths of a second, and up to three times as long where `tryLongerReaches`
@@ -782,12 +783,16 @@ A callout that is not placed is not drawn, and says why, by `code`:
 `inspectReadText` takes them; both throw for an xref model space shows with no read given, which
 would place against nothing there: one it inserts, itself or in a block, and one attached inside an
 xref given, whose read goes under its host's, `{ CHILD: { read, xrefs: { SUB: read } } }`. An xref's
-overlays are not shown inside it, and need none. Where an xref's file cannot be found, give the read
+overlays are not shown inside it, and need none, nor does one model space inserts on a frozen
+layer, or on a layer that does not plot unless `drawNoPlot` is given, which draws nothing. Inside
+an xref, the render judges a layer by the host's state of it, so there each needs one. A value given that is
+no object, such as `null`, is no read. Where an xref's file cannot be found, give the read
 of an empty drawing under its name, and the notes are placed as if it drew nothing there.
 
 In an edit, take the xrefs from the function's third parameter, and pass them on. They are the
 reads the render and `tsdraft dev` draw the sheet with, found beside the file and read through
-[the read cache](command.md#the-read-cache), and `tsdraft write` gives the same. A background DWG
+[the read cache](command.md#the-read-cache), each xref's attachments in turn, down to 16
+drawings, as the pictures follow them, and at most 32 reads, and `tsdraft write` gives the same. A background DWG
 then needs no reader in the edit file, and a save to an xref's file builds the edit again:
 
 ```ts
