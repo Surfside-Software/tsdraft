@@ -69,7 +69,10 @@ const tables = section(
     [142, 0.1],
     [170, 1],
     [173, 1],
+    [175, 1],
     [176, 5],
+    [280, 2],
+    [289, 1],
     [342, "B1"],
     [343, "B1"],
     [344, "B2"],
@@ -250,6 +253,9 @@ test("a dimension style keeps its rounding, units, tolerances, ticks, arrowheads
 
   assert.deepEqual(
     style && {
+      fitOrder: style.fitOrder,
+      textJustification: style.textJustification,
+      suppressOutsideLines: style.suppressOutsideLines,
       rounding: style.rounding,
       alternateUnits: style.alternateUnits,
       tolerances: style.tolerances,
@@ -263,6 +269,9 @@ test("a dimension style keeps its rounding, units, tolerances, ticks, arrowheads
       lineLinetype: style.lineLinetype,
     },
     {
+      fitOrder: 1,
+      textJustification: 2,
+      suppressOutsideLines: 1,
       rounding: 0.25,
       alternateUnits: 1,
       tolerances: 1,

@@ -66,8 +66,9 @@ style, edit record or spatial filter under `malformed`.
   a shape by its `glyph` number and its `file`, `textStyles` and `dimensionStyles`, each
   style with whether it is annotative, and a dimension style with the units it writes lengths
   in, where its text goes, how it writes a fraction, its lineweights and its arrowheads' block. A
-  dimension style also has `rounding` (`DIMRND`), `alternateUnits` (`DIMALT`), `tolerances`
-  (`DIMTOL`), `limits` (`DIMLIM`), `tickSize` (`DIMTSZ`), `separateArrows` (`DIMSAH`) with
+  dimension style also has `fitOrder` (`DIMATFIT`), `textJustification` (`DIMJUST`),
+  `suppressOutsideLines` (`DIMSOXD`), `rounding` (`DIMRND`), `alternateUnits` (`DIMALT`),
+  `tolerances` (`DIMTOL`), `limits` (`DIMLIM`), `tickSize` (`DIMTSZ`), `separateArrows` (`DIMSAH`) with
   `firstArrowheadBlock` and `secondArrowheadBlock` (`DIMBLK1` and `DIMBLK2`), and its dimension
   line's `lineColor` (`DIMCLRD`, an index as group 62 holds one, 0 ByBlock and 256 ByLayer) and
   `lineLinetype` (`DIMLTYPE`), each where the record holds it, and a block or linetype by its name

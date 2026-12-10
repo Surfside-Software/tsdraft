@@ -408,6 +408,12 @@ export interface ReadDimensionStyle {
   readonly textInside?: number;
   /** `DIMTMOVE`: 1 hangs a text that does not fit on a leader. */
   readonly textMove?: number;
+  /** `DIMATFIT`: what moves out first if the text and arrows do not both fit. */
+  readonly fitOrder?: number;
+  /** `DIMJUST`: 0 centers the text between the extension lines. */
+  readonly textJustification?: number;
+  /** `DIMSOXD`: 1 suppresses dimension lines outside the extension lines. */
+  readonly suppressOutsideLines?: number;
   /** `DIMFRAC`: 0 stacks a fraction across a bar, 1 diagonally, and 2 writes it on the line. */
   readonly fraction?: number;
   /** `DIMTFAC`: the height of a stacked fraction as a share of the text's. */

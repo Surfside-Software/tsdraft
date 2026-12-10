@@ -660,7 +660,15 @@ are refused, since tsdraft would work out where they go from another font's widt
 An entity takes its own `linetypeScale`, group 48, and a dimension its own `scale`, `DIMSCALE`,
 which the writers write as the dimension's override of its style's, the extended data `ACAD`,
 `DSTYLE`. A dimension style's `lineExtension`, `DIMDLE`, is how far a tick's dimension line runs
-past each extension line; it defaults to the arrow size.
+past each extension line; it defaults to the arrow size. A linear or aligned dimension in a
+file style with `DIMTIX` 0, `DIMTMOVE` 1, `DIMTOFL` 1 and `DIMATFIT` 3 moves its text out on a
+leader when the width of the text and two gaps exceed the space between the extension lines.
+The leader is not drawn for centered text with closed filled arrows, arrows at least twice the
+text height, `DIMSOXD` 1, or a nonlevel dimension with `DIMTOH` 1. In these cases and other
+`DIMTIX` 0 combinations, the edit keeps text inside and `lintEdit` warns when it does not fit.
+`lintEdit` refuses additions in styles that ask for noncentered horizontal text placement
+(`DIMJUST` other than 0) or vertical text placement other than centered or above
+(`DIMTAD` other than 0 or 1).
 
 Each addition's handle is counted from the file's `$HANDSEED`, in a fixed order: the spaces'
 entities first, then the blocks they need, then the table records, then the objects, so the same

@@ -558,6 +558,9 @@ const DIMENSION_DEFAULTS: readonly (readonly [DimensionNumber, number, number])[
   ["textLevelInside", 73, 1],
   ["textLevelOutside", 74, 1],
   ["lineInside", 172, 0],
+  ["fitOrder", 289, 3],
+  ["textJustification", 280, 0],
+  ["suppressOutsideLines", 175, 0],
 ];
 
 /** The fields of a dimension style that hold a number. */

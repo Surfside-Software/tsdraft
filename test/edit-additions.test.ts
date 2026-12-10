@@ -40,9 +40,11 @@ const geometry = (bytes: Uint8Array): Promise<DrawingRead> => readDXF(bytes, { g
 async function edited(bytes: Uint8Array, name: string, draw: (e: EditBuilder) => void) {
   const read = await geometry(bytes);
   const edit = editDrawing({ file: "firm.dxf", sha256: read.sha256, name }, draw).build(read);
-  const errors = lintEdit(edit, read).filter((d) => d.severity === "error");
+  const diagnostics = lintEdit(edit, read);
+  const errors = diagnostics.filter((d) => d.severity === "error");
+  const warnings = diagnostics.filter((d) => d.severity === "warning");
 
-  if (errors.length > 0) return { errors, read, edit, out: undefined };
+  if (errors.length > 0) return { errors, warnings, read, edit, out: undefined };
   const out = editDXF(bytes, edit, read);
 
   const failed = (await checkEditedCopy(dxfEditor, bytes, read, edit, out)).filter(
@@ -51,7 +53,7 @@ async function edited(bytes: Uint8Array, name: string, draw: (e: EditBuilder) =>
 
   assert.deepEqual(failed, []);
 
-  return { errors, read, edit, out };
+  return { errors, warnings, read, edit, out };
 }
 
 const added = (read: DrawingRead) =>
@@ -681,4 +683,179 @@ test("a mark is five strings of its format, and a record's addition an id and a 
     ]),
     [{ id: "a", handle: "1A3" }],
   );
+});
+
+test("an edit follows the file style's text fit, warns on unsupported fit and refuses unsupported placement", async () => {
+  const d = createDrawing({ units: "in" });
+  d.layer("DIM");
+  d.dimensionStyle({
+    name: "DIMS",
+    textHeight: 1,
+    arrowhead: "architectural-tick",
+    arrowSize: 0.25,
+    extensionOffset: 0.25,
+    extensionBeyond: 0.25,
+    textGap: 0.25,
+    precision: 0,
+    textFit: "leader",
+  });
+
+  const source = toDXF(d.build());
+
+  const draw = (length: number, style = source) =>
+    edited(new TextEncoder().encode(style), "fit", (e) =>
+      e.model((m) =>
+        m.layer("DIM", () =>
+          m.linearDimension([0, 0], [length, 0], [0, 4], {
+            style: "DIMS",
+            text: "WIDE",
+            id: "span",
+          }),
+        ),
+      ),
+    );
+
+  const short = 4;
+  const long = 8;
+
+  for (const [length, style, leader] of [
+    [short, source, true],
+    [long, source, false],
+    [short, source.replace("\r\n174\r\n0\r\n", "\r\n174\r\n1\r\n"), false],
+  ] as const) {
+    const { errors, warnings, out } = await draw(length, style);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(warnings, []);
+    assert.ok(out);
+    const back = await geometry(out);
+    const dim = added(back).find((e) => e.kind === "dimension");
+    assert.equal(dim?.style, "DIMS");
+    const picture = back.blocks.find((b) => b.name === dim?.block);
+    assert.ok(picture);
+    assert.equal(
+      picture.entities.some(
+        (e) => e.kind === "line" && e.from[0] === length / 2 && e.from[1] === 4 && e.to[1] > 4,
+      ),
+      leader,
+    );
+
+    if (!leader) assert.deepEqual(dim?.textAt, [length / 2, 4.75]);
+  }
+
+  for (const [style, setting] of [
+    [source.replace("\r\n279\r\n1\r\n", "\r\n279\r\n0\r\n"), "DIMTMOVE 0"],
+    [source.replace("\r\n279\r\n1\r\n", "\r\n279\r\n2\r\n"), "DIMTMOVE 2"],
+    [source.replace("\r\n172\r\n1\r\n", "\r\n172\r\n0\r\n"), "DIMTOFL 0"],
+    [source.replace("\r\n174\r\n0\r\n", "\r\n174\r\n0\r\n175\r\n1\r\n"), "DIMSOXD 1"],
+    [source.replace("\r\n279\r\n1\r\n", "\r\n279\r\n1\r\n289\r\n2\r\n"), "DIMATFIT 2"],
+  ]) {
+    const { errors, warnings, out } = await draw(short, style);
+    assert.deepEqual(errors, []);
+    assert.equal(warnings.length, 1);
+    assert.match(
+      warnings[0]?.message ?? "",
+      new RegExp(`The addition span.*does not fit.*${setting}.*draws the text inside`),
+    );
+    assert.ok(out);
+    const back = await geometry(out);
+    assert.deepEqual(added(back).find((e) => e.kind === "dimension")?.textAt, [short / 2, 4.75]);
+
+    const longer = await draw(long, style);
+    assert.deepEqual(longer.errors, []);
+    assert.deepEqual(longer.warnings, []);
+  }
+
+  for (const style of [
+    source.replace("\r\n77\r\n1\r\n", "\r\n77\r\n0\r\n").replace(/\r\n342\r\n[^\r]+\r\n/, "\r\n"),
+    source.replace("\r\n41\r\n0.25\r\n", "\r\n41\r\n2\r\n"),
+  ]) {
+    const actual = await draw(20, style);
+    const inside = await draw(20, style.replace("\r\n174\r\n0\r\n", "\r\n174\r\n1\r\n"));
+
+    assert.deepEqual(actual.errors, []);
+    assert.deepEqual(actual.warnings, []);
+    assert.ok(actual.out && inside.out);
+    const back = await geometry(actual.out);
+    const reference = await geometry(inside.out);
+
+    assert.deepEqual(added(back), added(reference));
+    assert.deepEqual(back.blocks, reference.blocks);
+  }
+
+  for (const file of [source, source.replace("\r\n74\r\n0\r\n", "\r\n")]) {
+    const { errors, warnings, out } = await edited(new TextEncoder().encode(file), "fit", (e) =>
+      e.model((m) =>
+        m.layer("DIM", () => {
+          m.linearDimension([0, 0], [short, 0], [0, 4], {
+            style: "DIMS",
+            text: "WIDE",
+            id: "level",
+          });
+          m.linearDimension([0, 0], [0, short], [6, 0], {
+            style: "DIMS",
+            text: "WIDE",
+            along: "y",
+            id: "upright",
+          });
+        }),
+      ),
+    );
+
+    assert.deepEqual(errors, []);
+    assert.ok(out);
+    const back = await geometry(out);
+    const upright = added(back).find((e) => e.kind === "dimension" && e.mark?.id === "upright");
+    const level = added(back).find((e) => e.kind === "dimension" && e.mark?.id === "level");
+
+    assert.ok(level?.kind === "dimension" && upright?.kind === "dimension");
+    assert.notEqual(level.textAt[0], short / 2);
+
+    if (file === source) {
+      assert.deepEqual(warnings, []);
+      assert.notEqual(upright.textAt[1], short / 2);
+    } else {
+      assert.equal(warnings.length, 1);
+      assert.match(
+        warnings[0]?.message ?? "",
+        /The addition upright.*DIMTOH 1.*draws the text inside/,
+      );
+      assert.equal(warnings[0]?.handle, upright.handle);
+      assert.equal(upright.textAt[1], short / 2);
+    }
+  }
+
+  const withoutLeader = new TextEncoder().encode(
+    source.replace("\r\n279\r\n1\r\n", "\r\n279\r\n2\r\n"),
+  );
+
+  for (const reach of [1, 8]) {
+    const { errors, warnings, out } = await edited(withoutLeader, "fit", (e) =>
+      e.model((m) =>
+        m.layer("DIM", () => {
+          const opts = { style: "DIMS", text: "WIDE" };
+          m.angularDimension([0, 0], [4, 0], [0, 4], [reach, reach], opts);
+          m.arcLengthDimension([0, 0], 4, 0, 90, [reach, reach], opts);
+        }),
+      ),
+    );
+
+    assert.deepEqual(errors, []);
+    assert.ok(out);
+    assert.equal(warnings.length, reach === 1 ? 2 : 0);
+
+    for (const warning of warnings)
+      assert.match(warning.message, /does not fit.*DIMTMOVE 2.*draws the text inside/);
+  }
+
+  for (const [style, setting] of [
+    [source.replace("\r\n279\r\n1\r\n", "\r\n279\r\n1\r\n280\r\n2\r\n"), "DIMJUST 2"],
+    [source.replace("\r\n77\r\n1\r\n", "\r\n77\r\n4\r\n"), "DIMTAD 4"],
+  ]) {
+    const { errors } = await draw(long, style);
+    assert.match(
+      errors[0]?.message ?? "",
+      new RegExp(`The addition span.*asks for.*${setting}.*does not draw`),
+    );
+    assert.ok(errors[0]?.handle);
+  }
 });
