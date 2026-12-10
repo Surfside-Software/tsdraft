@@ -1100,6 +1100,10 @@ its box in model space and on each sheet, and `lintEdit`'s diagnostics come with
 with the call of its statement. A statement `lintEdit` gives an error for is left out of the
 pictures, as `editedRead` leaves it out. A file whose SHA-256 is not the edit's is drawn as it is.
 
+On a layout, `inspectReadText` with `handles` reports `text-over-linework` when a named text
+lies over or within 1/32 in of linework drawn on the layout itself. This uses the layout's
+paper units, not the edit's model-space ratio, and does not check what a viewport shows.
+
 `dev` keeps the read of the file and its pictures in a process of its own, as fragments, one for
 each entity, and joins them after each save, leaving out what the edit erases and drawing again
 only what it moves, so a save is drawn in a time in proportion to the picture, not to the read.

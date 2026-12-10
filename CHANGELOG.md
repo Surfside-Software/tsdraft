@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `inspectReadText` with `handles` warns when a layout's text lies over or within 1/32 in of
+  linework drawn on that layout.
 - Under a standard, several viewports can show the same view. One may take the view's id;
   the others give their own `id`. A plan split across sheets can use one view and draw shared
   annotation once.
