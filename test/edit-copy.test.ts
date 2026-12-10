@@ -472,6 +472,123 @@ test("a copy counts the sort table of a block record whose handle is its group 1
   assert.throws(() => editDXF(bytes, edit, read), /sort tables of 400001 entries/);
 });
 
+test("a copy falls back to a block record's group 105 when its first group 5 is invalid", async () => {
+  const d = createDrawing({ units: "ft" });
+  d.block("ANON", {}, () => {
+    d.circle([0, 0], 5);
+    d.circle([0, 0], 6);
+  });
+  d.block("OTHER", {}, () => d.circle([0, 0], 1));
+
+  d.insert("ANON", [20, 0]);
+  const sorted = swapped(toDXF(d.build()).replaceAll("ANON", "*U8"), "*U8");
+  const records = recordsOf(new TextDecoder().decode(sorted));
+
+  const other = records.find((r) => valueOf(r, 0) === "BLOCK_RECORD" && valueOf(r, 2) === "OTHER")!;
+
+  const at = other.findIndex(([c]) => c === 5);
+  const owner = other[at]![1];
+  other[at]![1] = "not-a-handle";
+  other.splice(at + 1, 0, [105, owner], [5, "FFFFE"]);
+  // The filler is OTHER's: the entries the read keeps but the source's two and one more.
+  const entries = "331\r\n1\r\n5\r\n1\r\n".repeat(GEOMETRY_ITEMS - 3);
+  const bytes = withSortTable(bytesOf(textOf(records)), entries, owner);
+  const read = await dxfEditor.read(bytes);
+
+  const edit = editOf(bytes, {
+    statements: [copy([read.model.entities![0]!.handle!], { by: [10, 0] })],
+  });
+
+  assert.throws(() => editDXF(bytes, edit, read), /sort tables of 400001 entries/);
+});
+
+test("a copy counts a block record's first raw group 5 inside 102 braces, as a read does", async () => {
+  const d = createDrawing({ units: "ft" });
+  d.block("ANON", {}, () => {
+    d.circle([0, 0], 5);
+    d.circle([0, 0], 6);
+  });
+  d.block("OTHER", {}, () => d.circle([0, 0], 1));
+
+  d.insert("ANON", [20, 0]);
+  const sorted = swapped(toDXF(d.build()).replaceAll("ANON", "*U8"), "*U8");
+  const records = recordsOf(new TextDecoder().decode(sorted));
+
+  const other = records.find((r) => valueOf(r, 0) === "BLOCK_RECORD" && valueOf(r, 2) === "OTHER")!;
+
+  const at = other.findIndex(([c]) => c === 5);
+  const owner = other[at]![1];
+  other[at]![1] = "FFFFE";
+  other.splice(at, 0, [102, "{X"], [5, owner], [102, "}"]);
+  const entries = "331\r\n1\r\n5\r\n1\r\n".repeat(GEOMETRY_ITEMS - 3);
+  const bytes = withSortTable(bytesOf(textOf(records)), entries, owner);
+  const read = await dxfEditor.read(bytes);
+
+  const edit = editOf(bytes, {
+    statements: [copy([read.model.entities![0]!.handle!], { by: [10, 0] })],
+  });
+
+  assert.throws(() => editDXF(bytes, edit, read), /sort tables of 400001 entries/);
+});
+
+test("a copy uses a block record's group 105 when its first raw group 5 leads with white space", async () => {
+  const d = createDrawing({ units: "ft" });
+  d.block("ANON", {}, () => {
+    d.circle([0, 0], 5);
+    d.circle([0, 0], 6);
+  });
+  d.block("OTHER", {}, () => d.circle([0, 0], 1));
+
+  d.insert("ANON", [20, 0]);
+  const sorted = swapped(toDXF(d.build()).replaceAll("ANON", "*U8"), "*U8");
+  const records = recordsOf(new TextDecoder().decode(sorted));
+
+  const other = records.find((r) => valueOf(r, 0) === "BLOCK_RECORD" && valueOf(r, 2) === "OTHER")!;
+
+  const at = other.findIndex(([c]) => c === 5);
+  const owner = other[at]![1];
+  other[at]![1] = " FFFFE";
+  other.splice(at + 1, 0, [105, owner]);
+  const entries = "331\r\n1\r\n5\r\n1\r\n".repeat(GEOMETRY_ITEMS - 3);
+  const bytes = withSortTable(bytesOf(textOf(records)), entries, owner);
+  const read = await dxfEditor.read(bytes);
+
+  const edit = editOf(bytes, {
+    statements: [copy([read.model.entities![0]!.handle!], { by: [10, 0] })],
+  });
+
+  assert.throws(() => editDXF(bytes, edit, read), /sort tables of 400001 entries/);
+});
+
+test("a copy writes past a sort table whose subclass value ends in white space, as a read does", async () => {
+  const d = createDrawing({ units: "ft" });
+  d.block("ANON", {}, () => {
+    d.circle([0, 0], 5);
+    d.circle([0, 0], 6);
+  });
+
+  d.insert("ANON", [20, 0]);
+  const sorted = swapped(toDXF(d.build()).replaceAll("ANON", "*U8"), "*U8");
+  const records = recordsOf(new TextDecoder().decode(sorted));
+  const table = records.find((r) => valueOf(r, 0) === "SORTENTSTABLE")!;
+  table.find(([c, v]) => c === 100 && v === "AcDbSortentsTable")![1] = "AcDbSortentsTable ";
+  const entries = "331\r\n1\r\n5\r\n1\r\n".repeat(GEOMETRY_ITEMS - 3);
+  const bytes = withSortTable(bytesOf(textOf(records)), entries);
+  const read = await dxfEditor.read(bytes);
+
+  const edit = editOf(bytes, {
+    statements: [copy([read.model.entities![0]!.handle!], { by: [10, 0] })],
+  });
+
+  const written = editDXF(bytes, edit, read);
+
+  const failed = (await checkEditedCopy(dxfEditor, bytes, read, edit, written)).filter(
+    (c) => !c.passed,
+  );
+
+  assert.deepEqual(failed, []);
+});
+
 test("a copy of a block whose sort table names its block twice writes and counts one table", async () => {
   const d = createDrawing({ units: "ft" });
   d.block("ANON", {}, () => {

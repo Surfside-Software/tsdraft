@@ -781,13 +781,10 @@ export function copiedRecords(
     for (let i = 0; i < doc.count; i++) {
       if (erased.has(i) || section(i) !== "TABLES" || kind(i) !== "BLOCK_RECORD") continue;
 
-      // Its group 5, or its 105 where it has none, as the reader takes a table record's handle.
-      const handle = handleKey(
-        doc.handle(i) ??
-          groups(i)
-            .find((g) => g.code === 105)
-            ?.value.trim(),
-      );
+      // Its first raw group 5, or its 105 where that is no handle, as the reader takes a table
+      // record's handle.
+      const raw = (c: number) => groups(i).find((g) => g.code === c)?.value;
+      const handle = handleKey(raw(5)) ?? handleKey(raw(105));
 
       if (handle !== undefined) blockRecords.add(handle);
     }
