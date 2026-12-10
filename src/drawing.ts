@@ -1851,6 +1851,8 @@ export interface FileDefinitions {
   readonly tableStyles: readonly TableStyle[];
   readonly blocks: readonly Block[];
   readonly aliases: ReadonlyMap<string, string>;
+  /** Why a style of the file is not among these, by its table and `layerKey`. */
+  readonly undrawn?: ReadonlyMap<string, string>;
 }
 
 interface FileKeys {
@@ -1862,6 +1864,7 @@ interface FileKeys {
   readonly tableStyles: Set<string>;
   readonly blocks: Set<string>;
   readonly aliases: Map<string, string>;
+  readonly undrawn: ReadonlyMap<string, string> | undefined;
 }
 
 /**
@@ -3891,6 +3894,7 @@ export class DrawingBuilder<
       tableStyles: new Set(),
       blocks: new Set(),
       aliases: new Map(file.aliases),
+      undrawn: file.undrawn,
     };
 
     const take = <T extends { readonly name: string }>(
@@ -3935,11 +3939,14 @@ export class DrawingBuilder<
 
   /** Refuses a definition of a name the file holds, which an addition uses as the file has it. */
   #notTheFiles(
-    table: Exclude<keyof FileKeys, "aliases">,
+    table: Exclude<keyof FileKeys, "aliases" | "undrawn">,
     what: string,
     name: string | undefined,
   ): void {
-    if (this.#file !== undefined && name !== undefined && this.#file[table].has(layerKey(name)))
+    if (this.#file === undefined || name === undefined) return;
+    const key = layerKey(name);
+
+    if (this.#file[table].has(key) || this.#file.undrawn?.has(`${table}:${key}`))
       refuse(
         "file-definition",
         `${what} ${JSON.stringify(name)} is the file's: an addition uses it as the file defines it, and the edit defines none of its name`,
@@ -6605,6 +6612,19 @@ export class DrawingBuilder<
       style = this.#dimensionStyles.get(layerKey(name));
 
       if (!style) {
+        const given = options?.style;
+
+        const undrawn = isString(given)
+          ? this.#file?.undrawn?.get(`dimensionStyles:${layerKey(given)}`)
+          : undefined;
+
+        if (undrawn !== undefined) {
+          refuse(
+            "undefined-dimension-style",
+            `Dimension style ${JSON.stringify(given)} is the file's, but tsdraft cannot draw one in it: ${undrawn}. Give another style, or define one under a name the file does not hold`,
+          );
+        }
+
         const absent = undefinedDimensionStyleProblem(name);
         refuse(
           "undefined-dimension-style",
@@ -7304,6 +7324,17 @@ export class DrawingBuilder<
       const found = this.#leaderStyles.get(layerKey(named));
 
       if (!found) {
+        const undrawn = isString(o.style)
+          ? this.#file?.undrawn?.get(`leaderStyles:${layerKey(o.style)}`)
+          : undefined;
+
+        if (undrawn !== undefined) {
+          refuse(
+            "undefined-leader-style",
+            `Leader style ${JSON.stringify(o.style)} is the file's, but tsdraft cannot draw one in it: ${undrawn}. Give another style tsdraft can draw, or define one under a name the file does not hold`,
+          );
+        }
+
         const absent = undefinedLeaderStyleProblem(named);
         refuse(
           "undefined-leader-style",
@@ -7430,6 +7461,14 @@ export class DrawingBuilder<
 
         return this.#leaderStyles.get(layerKey(firm))!;
       }
+
+      const undrawn = this.#file?.undrawn?.get(`leaderStyles:${layerKey(entry.styleName)}`);
+
+      if (undrawn !== undefined)
+        refuse(
+          "undefined-leader-style",
+          `Leader style ${JSON.stringify(entry.styleName)} is the file's, but tsdraft cannot draw one in it: ${undrawn}. Give another style tsdraft can draw, or define one under a name the file does not hold`,
+        );
 
       if (layerKey(entry.styleName) === "standard")
         refuse("leader-style-outside-standard", standardInEdit("leader style", styleId));

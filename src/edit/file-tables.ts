@@ -180,6 +180,9 @@ function leaderStyleOf(s: ReadLeaderStyle, name: string): LeaderStyle | string {
   if (arrowhead === undefined)
     return `its arrowhead, the block ${JSON.stringify(s.arrowheadBlock)}, is not one tsdraft draws`;
   const attachment = LEADER_ATTACHMENTS[s.attachment];
+  const shaft = s.shaft;
+
+  if (shaft === "none") return "it draws no leader lines";
 
   return {
     name,
@@ -192,7 +195,7 @@ function leaderStyleOf(s: ReadLeaderStyle, name: string): LeaderStyle | string {
     gap: s.gap,
     ...(attachment !== undefined && { attachment }),
     ...(s.direction === 1 && { direction: "vertical" as const }),
-    ...(s.shaft === "curved" && { shaft: "curved" as const }),
+    ...(shaft === "curved" && { shaft }),
     ...(s.frame && { frame: true }),
     ...(s.scale !== 1 && s.scale > 0 && { scale: s.scale }),
   };

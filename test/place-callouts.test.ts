@@ -898,6 +898,39 @@ test("a missing xref is named from itself out to model space, and xrefs that hol
   );
 });
 
+test("an empty object is no read of an xref", async () => {
+  const callouts: Callout[] = [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }];
+
+  const { read } = await inchFile((d) => {
+    d.xref("ARCH", "arch.dwg");
+    d.insert("ARCH", [0, 0]);
+  });
+
+  assert.throws(
+    // SAFETY: the wrong shape is the case under test, as JavaScript can give it.
+    () => placeCallouts(read, callouts, { ratio: 1, xrefs: { ARCH: {} as never } }),
+    /xref "ARCH", and no read/,
+  );
+});
+
+test("the missing-xref refusal names the first few and counts the rest", async () => {
+  const callouts: Callout[] = [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }];
+
+  const { read } = await inchFile((d) => {
+    for (const name of ["A", "B", "C", "D"]) {
+      d.xref(name, `${name.toLowerCase()}.dwg`);
+      d.insert(name, [0, 0]);
+    }
+  });
+
+  assert.throws(
+    () => placeCallouts(read, callouts, { ratio: 1 }),
+    (e: Error) =>
+      e.message.includes('xref "A", "B", "C", and 1 more, and no read') &&
+      !e.message.includes('"D"'),
+  );
+});
+
 test("an xref inserted on a frozen layer needs no read, as the render draws none of it, and one on an off layer does", async () => {
   const callouts: Callout[] = [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }];
 
@@ -964,6 +997,43 @@ test("of a layer the file holds twice, the last row says whether an xref inserte
   const frozenLast: DrawingRead = { ...read, layers: [...others, row, { ...row, frozen: true }] };
 
   assert.equal(placeCallouts(frozenLast, callouts, { ratio: 1 })[0]!.placed, true);
+});
+
+test("frozen layers whose long names key alike are judged by the last row, as the picture keys them", async () => {
+  const callouts: Callout[] = [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }];
+
+  const { read: before } = await inchFile((d) => {
+    d.xref("ARCH", "arch.dwg");
+    d.layer("X-REF", { color: 7 });
+    d.layer("X-REF", () => d.insert("ARCH", [0, 0]));
+  });
+
+  const outer = `X-${"A".repeat(1024)}`;
+  const inner = "Z".repeat(1024);
+  const thawed = `${outer}T${inner}`;
+  const frozen = `${outer}F${inner}`;
+  const row = before.layers.find((l) => l.name === "X-REF")!;
+
+  const read: DrawingRead = {
+    ...before,
+    layers: [
+      ...before.layers.filter((l) => l !== row),
+      { ...row, name: thawed },
+      { ...row, name: frozen, frozen: true },
+    ],
+    model: {
+      ...before.model,
+      entities: (before.model.entities ?? []).map((e) =>
+        e.kind === "insert" && e.layer === "X-REF" ? { ...e, layer: thawed } : e,
+      ),
+    },
+  };
+
+  assert.ok(thawed.length > 2049);
+  assert.equal(thawed.length, frozen.length);
+  assert.equal(thawed.slice(0, 64), frozen.slice(0, 64));
+  assert.equal(thawed.slice(-64), frozen.slice(-64));
+  assert.equal(placeCallouts(read, callouts, { ratio: 1 })[0]!.placed, true);
 });
 
 test("inside an xref, an insert on a layer its own file freezes still needs a read, as the render judges the layer by the host", async () => {
@@ -1054,6 +1124,45 @@ test("an xref given as null is refused as not given, and a long name is cut in t
   );
 });
 
+test("a style of the file tsdraft cannot draw says why, not that it is not defined", async () => {
+  const file = await inchFile(() => {});
+
+  const read: DrawingRead = {
+    ...file.read,
+    dimensionStyles: file.read.dimensionStyles.map((s, k) =>
+      k === 0 ? { ...s, name: "D", arrowheadBlock: "NOPE" } : s,
+    ),
+    leaderStyles: (file.read.leaderStyles ?? []).map((s) =>
+      s.name === "N" ? { ...s, arrowheadBlock: "NOPE" } : s,
+    ),
+  };
+
+  assert.throws(
+    () =>
+      editDrawing({ file: "f.dxf", sha256: read.sha256, name: "e", ratio: 1 }, (e) =>
+        e.model((d) => {
+          d.linearDimension([0, 0], [1, 0], [0, -1], { style: "D" });
+          d.leader("NOTE", { style: "N", at: [2, 2], to: [0, 0] });
+        }),
+      ).build(read),
+    (e: Error) =>
+      e.message.includes('Dimension style "D" is the file\'s, but tsdraft cannot draw one in it') &&
+      e.message.includes("its arrowhead") &&
+      e.message.includes("under a name the file does not hold"),
+  );
+  assert.throws(
+    () =>
+      editDrawing({ file: "f.dxf", sha256: read.sha256, name: "e", ratio: 1 }, (e) =>
+        e.model((d) => d.leader("NOTE", { style: "N", at: [2, 2], to: [0, 0] })),
+      ).build(read),
+    (e: Error) =>
+      e.message.includes('Leader style "N" is the file\'s, but tsdraft cannot draw one in it') &&
+      e.message.includes("its arrowhead") &&
+      e.message.includes("Give another style tsdraft can draw") &&
+      e.message.includes("under a name the file does not hold"),
+  );
+});
+
 test("a leader style the file holds that draws no leader lines is refused", async () => {
   const file = await inchFile(() => {});
 
@@ -1075,6 +1184,87 @@ test("a leader style the file holds that draws no leader lines is refused", asyn
   ).build(read);
 
   assert.match(placements[0]!.placed ? "" : placements[0]!.reason, /no leader lines/);
+});
+
+test("d.leader refuses a DXF's leader style that draws no leader lines", async () => {
+  const d = createDrawing({ units: "in" });
+  d.leaderStyle({
+    name: "N",
+    textHeight: 0.1,
+    arrowSize: 0.05,
+    landing: 0.1,
+    gap: 0.05,
+    shaft: "curved",
+  });
+
+  const read = await readDXF(toDXF(d.build()).replace("\r\n173\r\n2\r\n", "\r\n173\r\n0\r\n"), {
+    geometry: true,
+  });
+
+  assert.equal(read.leaderStyles?.find((s) => s.name === "N")?.shaft, "none");
+  assert.throws(
+    () =>
+      editDrawing({ file: "f.dxf", sha256: read.sha256, name: "e", ratio: 1 }, (e) =>
+        e.model((d) => d.leader("NOTE", { style: "N", at: [2, 2], to: [0, 0] })),
+      ).build(read),
+    /draws no leader lines.*Give another style tsdraft can draw/,
+  );
+});
+
+test("an edit cannot define a leader style under the name of the file's no-shaft style", async () => {
+  const file = await inchFile(() => {});
+
+  const read: DrawingRead = {
+    ...file.read,
+    leaderStyles:
+      file.read.leaderStyles?.map((s) => (s.name === "N" ? { ...s, shaft: "none" } : s)) ?? [],
+  };
+
+  for (const name of ["N", "n"]) {
+    assert.throws(
+      () =>
+        editDrawing({ file: "f.dxf", sha256: read.sha256, name: "e", ratio: 1 }, (e) =>
+          e.model((d) => {
+            d.leaderStyle({ name, textHeight: 0.1, arrowSize: 0.05, landing: 0.1, gap: 0.05 });
+            d.leader("NOTE", { style: name, at: [2, 2], to: [0, 0] });
+          }),
+        ).build(read),
+      /the edit defines none of its name/,
+    );
+  }
+});
+
+test("under a standard, an undrawn file leader style says why it cannot be drawn", async () => {
+  const file = await inchFile(() => {});
+
+  const read: DrawingRead = {
+    ...file.read,
+    leaderStyles:
+      file.read.leaderStyles?.map((s) => (s.name === "N" ? { ...s, shaft: "none" } : s)) ?? [],
+  };
+
+  const standard = defineStandard({
+    id: "firm",
+    version: "1",
+    extends: BUILT_IN_STANDARD,
+    leaderStyles: {
+      "custom-note": {
+        role: "note",
+        styleName: "N",
+        arrowSize: 0.1,
+        landing: 0.1,
+        gap: 0.05,
+      },
+    },
+  });
+
+  assert.throws(
+    () =>
+      editDrawing({ file: "f.dxf", sha256: read.sha256, name: "e", standard, ratio: 1 }, (e) =>
+        e.model((d) => d.leader("NOTE", { style: "custom-note", at: [2, 2], to: [0, 0] })),
+      ).build(read),
+    /Leader style "N" is the file's.*draws no leader lines/,
+  );
 });
 
 test("an edit's leader in a curved leader style the file holds is written curved", async () => {
@@ -1196,6 +1386,23 @@ test("a curved Standard leader style the file holds is refused under the name th
   ).build(read);
 
   assert.match(placements[0]!.placed ? "" : placements[0]!.reason, /curved leaders/);
+});
+
+test("layer 0 frozen gives the preview's real reason, not that the note draws no text", async () => {
+  const { read: before } = await inchFile((d) => d.line([40, 40], [41, 40]));
+
+  const read: DrawingRead = {
+    ...before,
+    layers: before.layers.map((l) => (l.name === "0" ? { ...l, frozen: true } : l)),
+  };
+
+  const [p] = placeCallouts(read, [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }], {
+    ratio: 1,
+  });
+
+  assert.equal(p!.placed, false);
+  assert.match(p!.placed ? "" : p!.reason, /layer "0" is frozen/);
+  assert.doesNotMatch(p!.placed ? "" : p!.reason, /draws no text/);
 });
 
 test("drawCallouts refuses a view its builder did not declare as bad-input, and declares none", async () => {

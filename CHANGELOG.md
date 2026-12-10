@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- An edit refuses a leader in a file style that draws no leader lines. A multileader read
+  with its shaft set to `none` no longer previews a landing. Refusals for file-held dimension
+  and leader styles that cannot be drawn explain why and suggest a different style.
+  `placeCallouts` and `drawCallouts` no longer accept an empty object as an xref read, and a
+  missing-xref refusal names at most three xrefs and counts the rest. If the file freezes layer
+  `0`, the result says why the measurement preview cannot be written.
 - `tsdraft write` plots changed layouts whose paper names are not in `PAPERS`, using the
   read paper's units and medium rotation.
 - `e.viewport(handle, { corner, width, height })` resizes or moves a viewport's frame on its paper,

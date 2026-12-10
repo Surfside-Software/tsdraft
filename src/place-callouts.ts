@@ -942,8 +942,13 @@ function xrefsMissing(
       const name = names.get(key)!;
       const x = byName.get(key);
 
-      // The render draws nothing for a value that is no object, such as null.
-      if (!isObjectOrArray(x)) {
+      // The render draws nothing for a value that is no read, such as null or an empty object.
+      const wrapped =
+        isObjectOrArray(x) && "read" in x && isObjectOrArray(x.read) && "format" in x.read;
+
+      const direct = isObjectOrArray(x) && "format" in x;
+
+      if (!isObjectOrArray(x) || (!wrapped && !direct)) {
         missing.push([...path, name]);
         continue;
       }
@@ -952,11 +957,10 @@ function xrefsMissing(
       followed.add(x);
 
       // SAFETY: an xref given with no `read` of its own is given as its read alone, as the
-      // picture takes it.
-      const { read: below, xrefs: inside } =
-        "read" in x && isObjectOrArray(x.read) && "format" in x.read
-          ? x
-          : { read: x as DrawingRead, xrefs: undefined };
+      // picture takes it; `wrapped` and `direct` have found one of the two shapes.
+      const { read: below, xrefs: inside } = wrapped
+        ? x
+        : { read: x as DrawingRead, xrefs: undefined };
 
       queue.push({ read: below, xrefs: inside, path: [...path, name] });
     }
@@ -1066,8 +1070,15 @@ function place(
       return JSON.stringify(name);
     };
 
-    // Each from the xref missing out to the one model space inserts.
-    const shown = missing.map((path) => [...path].reverse().map(quoted).join(" inside "));
+    // Each from the xref missing out to the one model space inserts, the first few alone.
+    const listed = missing
+      .slice(0, 3)
+      .map((path) => [...path].reverse().map(quoted).join(" inside "));
+
+    const shown =
+      missing.length > 3
+        ? `${listed.join(", ")}, and ${missing.length - 3} more`
+        : listed.join(", ");
 
     const nested = missing.find((path) => path.length > 1);
 
@@ -1083,7 +1094,7 @@ function place(
           )}`;
 
     throw new RangeError(
-      `xrefs: model space shows the xref ${shown.join(", ")}, and no read of it was given: pass ${way}, as inspectReadText takes them. Where its file cannot be found, give under its name the read of an empty drawing, await readDXF(toDXF(createDrawing({ units: "in" }).build()), { geometry: true }), and the notes are placed as if it drew nothing${cut ? `. A name longer than 255 characters is cut here, at "…": give its read under its full name` : ""}`,
+      `xrefs: model space shows the xref ${shown}, and no read of it was given: pass ${way}, as inspectReadText takes them. Where its file cannot be found, give under its name the read of an empty drawing, await readDXF(toDXF(createDrawing({ units: "in" }).build()), { geometry: true }), and the notes are placed as if it drew nothing${cut ? `. A name longer than 255 characters is cut here, at "…": give its read under its full name` : ""}`,
     );
   }
 
@@ -1167,6 +1178,16 @@ function place(
       ? undefined
       : { read: after, handles: handles.map((h) => h!) };
   };
+
+  // The last row of layer 0 says whether it is frozen, as the table does. A preview writes layer
+  // 0 as the current layer, so it cannot hold it frozen even when the file's current layer is another.
+  let zeroFrozen = false;
+
+  for (const layer of read.layers)
+    if (layerKey(layer.name) === "0") zeroFrozen = layer.frozen === true;
+
+  const zeroFrozenReason =
+    'layer "0" is frozen in the file, and the preview cannot be written: tsdraft writes layer "0" as the current layer, which is never frozen';
 
   const inspected = {
     ...(options.xrefs !== undefined && { xrefs: options.xrefs }),
@@ -1579,8 +1600,9 @@ function place(
               }
             : {
                 code: "bad-input",
-                reason:
-                  "it draws no text as an edit writes it: it has no character to draw, or the writers refuse its style",
+                reason: zeroFrozen
+                  ? zeroFrozenReason
+                  : "it draws no text as an edit writes it: it has no character to draw, or the writers refuse its style",
               },
         );
 
@@ -1637,8 +1659,9 @@ function place(
       if (templates.length === 0) {
         unplaced(m.index, m.callout.id, {
           code: "bad-input",
-          reason:
-            "its note draws no text as an edit writes it in its style: it has no character to draw, or the writers refuse it there",
+          reason: zeroFrozen
+            ? zeroFrozenReason
+            : "its note draws no text as an edit writes it in its style: it has no character to draw, or the writers refuse it there",
         });
 
         return [];
