@@ -8,7 +8,7 @@ import { isFunction, isNumber, isRecord, isString } from "../guards.ts";
 import type { Box } from "../inspect.ts";
 import { layerKey, layoutNameKey } from "../layers.ts";
 import { measureText } from "../measure.ts";
-import { arcPoint, sideArc } from "../polylines.ts";
+import { arcPoint, CLOUD_BULGE, sideArc } from "../polylines.ts";
 import {
   canonicalHandle,
   type DrawingRead,
@@ -67,8 +67,8 @@ export interface CloudTarget {
 }
 
 /**
- * Finds a cloud's outline. The default is a rectangle `offset` outside the box, kept inside the
- * sheet; a route that keeps clear of text can take its place.
+ * Finds a cloud's outline. The default starts with a rectangle `offset` outside the box and
+ * nudges it to clear text if it can do so within the sheet.
  */
 export type CloudRoute = (target: CloudTarget) => readonly Point[];
 
@@ -239,6 +239,13 @@ const viewportBox = (v: {
   v.center[1] + v.height / 2,
 ];
 
+type TextBox = readonly [box: Box, owner: string | undefined];
+
+interface ModelBoxes {
+  readonly byHandle: ReadonlyMap<string, Box>;
+  readonly texts: readonly TextBox[];
+}
+
 /** What a sheet draws, by handle: its paper's entities, and model space's through each viewport. */
 interface SheetBoxes {
   readonly layout: ReadLayout;
@@ -246,12 +253,13 @@ interface SheetBoxes {
   readonly paper: ReadonlyMap<string, Box>;
   /** On the paper, through each viewport by its place, clipped to it, by the same handles. */
   readonly shown: ReadonlyMap<string, ReadonlyMap<number, Box>>;
+  readonly texts: readonly TextBox[];
   /** The box of all its paper draws. */
   readonly extent?: Box;
 }
 
 const sheetsKept = new WeakMap<DrawingRead, Map<string, SheetBoxes | undefined>>();
-const modelKept = new WeakMap<DrawingRead, ReadonlyMap<string, Box>>();
+const modelKept = new WeakMap<DrawingRead, ModelBoxes>();
 
 /** The handles a shown entity is filed by: its own, of its file, and the one at the top of its space. */
 function handlesOf(e: {
@@ -273,17 +281,24 @@ function addTo(map: Map<string, Box>, keys: readonly string[], box: Box): void {
   for (const k of new Set(keys)) map.set(k, union(map.get(k), box));
 }
 
-/** Model space's boxes by handle, worked out once for each read. */
-function modelBoxes(read: DrawingRead): ReadonlyMap<string, Box> {
+/** Model space's boxes, worked out once for each read. */
+function modelBoxes(read: DrawingRead): ModelBoxes {
   const held = modelKept.get(read);
 
   if (held) return held;
-  const out = new Map<string, Box>();
+  const byHandle = new Map<string, Box>();
+  const texts: TextBox[] = [];
 
-  for (const e of spaceShows(read)?.entities ?? []) addTo(out, handlesOf(e), e.box);
-  modelKept.set(read, out);
+  for (const e of spaceShows(read)?.entities ?? []) {
+    addTo(byHandle, handlesOf(e), e.box);
 
-  return out;
+    if (e.text?.trim() && finiteBox(e.box)) texts.push([e.box, e.through[0] ?? e.handle]);
+  }
+
+  const made = { byHandle, texts };
+  modelKept.set(read, made);
+
+  return made;
 }
 
 /** The layout of a read by name, as the leading CAD app compares layout names. */
@@ -525,6 +540,7 @@ function sheetBoxes(read: DrawingRead, name: string): SheetBoxes | undefined {
   if (layout !== undefined) {
     const paper = new Map<string, Box>();
     const shown = new Map<string, Map<number, Box>>();
+    const texts: TextBox[] = [];
     let extent: Box | undefined;
     const index = indexRead(read);
     const outlines = layout.viewports.map((v) => clipOutline(v, layout));
@@ -535,6 +551,8 @@ function sheetBoxes(read: DrawingRead, name: string): SheetBoxes | undefined {
       if (e.viewport === undefined) {
         addTo(paper, handlesOf(e), e.box);
         extent = union(extent, e.box);
+
+        if (e.text?.trim()) texts.push([e.box, e.through[0] ?? e.handle]);
         continue;
       }
 
@@ -558,6 +576,8 @@ function sheetBoxes(read: DrawingRead, name: string): SheetBoxes | undefined {
 
       if (box === undefined) continue;
 
+      if (e.text?.trim()) texts.push([box, e.through[0] ?? e.handle]);
+
       for (const h of new Set(handlesOf(e))) {
         let by = shown.get(h);
 
@@ -567,7 +587,7 @@ function sheetBoxes(read: DrawingRead, name: string): SheetBoxes | undefined {
     }
 
     for (const v of layout.viewports) extent = union(extent, viewportBox(v));
-    made = { layout, paper, shown, ...(extent && { extent }) };
+    made = { layout, paper, shown, texts, ...(extent && { extent }) };
   }
 
   byName.set(key, made);
@@ -632,13 +652,89 @@ function modelScale(read: DrawingRead, box: Box | undefined): ModelScale {
   return { scale: dimscale * perPlotted, plotted };
 }
 
-/** The default route: a rectangle `offset` outside the box, kept inside the sheet. */
+/** A route that does not make room for text: a rectangle `offset` outside the box, kept inside the sheet. */
 export const rectangleRoute: CloudRoute = ({ box, offset, bounds }) => {
   const out = grow(box, offset);
   const kept = bounds === undefined ? out : clip(out, bounds);
 
   return kept === undefined ? [] : corners(kept);
 };
+
+const holds = (a: Box, b: Box): boolean =>
+  a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3];
+
+const textBoxes = (read: DrawingRead, layout: string | undefined): readonly TextBox[] =>
+  layout === undefined ? modelBoxes(read).texts : (sheetBoxes(read, layout)?.texts ?? []);
+
+const arcBands = ([x0, y0, x1, y1]: Box, bowX: number, bowY: number): readonly Box[] => [
+  [x0 - bowY, y0, x0, y1],
+  [x0, y0 - bowX, x1, y0],
+  [x1, y0, x1 + bowY, y1],
+  [x0, y1, x1, y1 + bowX],
+];
+
+const defaultRoute: CloudRoute = (target) => {
+  const { offset, bounds, arc, layout, read } = target;
+  const original = rectangleRoute(target);
+  const initial = boxOf(original);
+
+  if (initial === undefined) return original;
+  const texts = textBoxes(read, layout);
+
+  // The number of chords on a side is rounded. Their bow is half the chord times the bulge.
+  const bow = (length: number) =>
+    ((length / Math.max(1, Math.round(length / arc))) * CLOUD_BULGE) / 2;
+
+  const bands = (b: Box) => arcBands(b, bow(b[2] - b[0]), bow(b[3] - b[1]));
+  const next: [number, number, number, number] = [...initial];
+
+  for (const [i, side] of bands(initial).entries()) {
+    for (const [text] of texts) {
+      if (!overlap(side, text)) continue;
+      const height = text[3] - text[1];
+      const outward = i < 2 ? -1 : 1;
+      const edge = text[i]! + outward * Math.min(offset, height / 2);
+      const shift = outward * (edge - initial[i]!);
+
+      if (shift > Math.min(2 * height, arc / 2)) return original;
+
+      if (outward * (edge - next[i]!) > 0) next[i] = edge;
+    }
+  }
+
+  if (
+    bounds !== undefined &&
+    next.some((n, i) => n !== initial[i] && (i < 2 ? n <= bounds[i]! : n >= bounds[i]!))
+  )
+    return original;
+
+  if (bands(next).some((side) => texts.some(([text]) => overlap(side, text)))) return original;
+
+  return corners(next);
+};
+
+/** A cloud's rectangular chord outline, if it follows the four sides of its box. */
+function cloudRectangle(points: readonly Point[]): Box | undefined {
+  const box = boxOf(points);
+
+  if (box === undefined) return undefined;
+  const [left, bottom, right, top] = box;
+
+  for (const [i, [x, y]] of points.entries()) {
+    const [u, v] = points[(i + 1) % points.length]!;
+
+    if (!(x === u && (x === left || x === right)) && !(y === v && (y === bottom || y === top)))
+      return undefined;
+  }
+
+  return box;
+}
+
+function refuseWholeSheet(fail: (message: string) => never, layout: string, extent: Box): never {
+  return fail(
+    `cloud: the cloud would go around the whole of the sheet ${JSON.stringify(layout)}, ${named(extent)}, which marks nothing: cloud what changed`,
+  );
+}
 
 /** One cloud to draw: its space, the box it goes around and its sizes. */
 interface CloudPlan {
@@ -841,16 +937,8 @@ export function cloudPlans(
     const bounds = s.extent === undefined ? undefined : grow(s.extent, -INSET * arc);
     const out = grow(box, offset);
 
-    if (
-      s.extent !== undefined &&
-      out[0] <= s.extent[0] &&
-      out[1] <= s.extent[1] &&
-      out[2] >= s.extent[2] &&
-      out[3] >= s.extent[3]
-    )
-      fail(
-        `cloud: the cloud would go around the whole of the sheet ${JSON.stringify(s.layout.name)}, ${named(s.extent)}, which marks nothing: cloud what changed`,
-      );
+    if (s.extent !== undefined && holds(out, s.extent))
+      refuseWholeSheet(fail, s.layout.name, s.extent);
 
     return {
       layout: s.layout.name,
@@ -880,7 +968,7 @@ export function cloudPlans(
     let box: Box | undefined;
 
     for (const h of model) {
-      const b = boxed(h, (r) => modelBoxes(r).get(h));
+      const b = boxed(h, (r) => modelBoxes(r).byHandle.get(h));
 
       if (b === undefined)
         return fail(
@@ -1498,6 +1586,18 @@ export function revisionKit(c: RevisionContext): RevisionKit {
         c.fail(`cloud: ${error instanceof Error ? error.message : "refused"}`);
       }
 
+      if (plan.layout !== undefined) {
+        const extent = sheetBoxes(after, plan.layout)?.extent;
+
+        if (extent !== undefined) {
+          const limit = plan.bounds ?? extent;
+          const rectangle = cloudRectangle(outline);
+
+          if (rectangle === undefined ? encloses(outline, limit) : holds(rectangle, limit))
+            refuseWholeSheet(c.fail, plan.layout, extent);
+        }
+      }
+
       made.push({
         ...(plan.layout !== undefined && { layout: plan.layout }),
         outline,
@@ -1591,7 +1691,7 @@ export function revisionKit(c: RevisionContext): RevisionKit {
         drawCloud(
           a.id,
           cloudPlans(c.read(), a.ask, a.options, c.fail, now, both),
-          a.options.route ?? rectangleRoute,
+          a.options.route ?? defaultRoute,
           now,
         );
       else drawDelta(a.at, a.options, now, ++deltas);
@@ -1859,12 +1959,11 @@ function gridRow(
   );
 
   const last = rows.length === 0 ? -1 : rows[rows.length - 1]!;
-  const byHand = "write the row with e.row, after the row it goes below";
+  const upward = heading >= 0 && last >= 0 && last < heading;
 
-  if (heading >= 0 && last >= 0 && last < heading)
-    return c.fail(
-      `row: the grid's rows grow up from its heading, which this version does not fill yet: ${byHand}`,
-    );
+  const byHand = upward
+    ? "write the row by hand"
+    : "write the row with e.row, after the row it goes below";
 
   if (
     heading >= 0 &&
@@ -1874,23 +1973,29 @@ function gridRow(
     return c.fail(
       `row: the grid has empty rows above its heading and no filled row, so whether its rows grow up or down is not clear: ${byHand}`,
     );
-  const template = Math.max(last, heading);
+  const template = upward ? rows[0]! : Math.max(last, heading);
 
   if (template < 0)
     return c.fail("row: the grid has no heading and no filled row to take the row's place from");
 
-  for (let r = template + 1; r < rowsOf; r++)
+  const step = upward ? -1 : 1;
+  const next = template + step;
+
+  for (let r = next; r >= 0 && r < rowsOf; r += step)
     if (used(r) && !band(r))
       return c.fail(
-        `row: row ${r} of the grid, below its last numbered row, holds text but no number, as a description carried on from the row above may: ${byHand}`,
+        `row: row ${r} of the grid, ${upward ? "above" : "below"} its last numbered row, holds text but no number, as a description carried on from the row ${upward ? "below" : "above"} may: ${byHand}`,
       );
   once(
     `grid ${grid.layout === undefined ? "" : layoutNameKey(grid.layout)} ${schedule.columns[0]} ${schedule.rows[0]}`,
     "this grid",
   );
-  const next = template + 1;
-  // A footer just below is moved down by a new row; a drawn empty row is filled.
-  const blank = next < rowsOf && spanning(next).length > 0 && !band(next);
+  const blank = next >= 0 && next < rowsOf && spanning(next).length > 0 && !band(next);
+
+  if (upward && !blank)
+    return c.fail(
+      "row: the grid grows up from its heading and has no drawn empty row just above its top filled row",
+    );
 
   /** Refuses a field given whose cell in `row` spans another row, or another field's column. */
   const separate = (row: number): void => {
@@ -1923,7 +2028,7 @@ function gridRow(
 
   if (blank) {
     separate(next);
-    // A row drawn and left empty: the template row's texts, copied down into it with the values,
+    // A row drawn and left empty: the template row's texts, copied into it with the values,
     // at the same place in a row as tall, and in the middle of a shorter one.
     const top = schedule.rows[next]! - schedule.rows[template]!;
     const height = schedule.rows[next]! - schedule.rows[next + 1]!;
@@ -2086,7 +2191,8 @@ const MOST_JUDGED = 20_000;
  * where it was and where it is after the edit. Only the clouds the revision's kit draws count. A
  * cloud on a layer that is off, frozen or does not plot once the edit is made encloses nothing, and
  * a cloud in model space encloses nothing through a viewport that freezes its layer. The
- * statements of the revision's own row are not judged.
+ * statements of the revision's own row are not judged. A rectangular cloud warns if its arcs
+ * cross a text box.
  */
 export function revisionProblems(edit: Edit, read: DrawingRead): EditDiagnostic[] {
   const revision = edit.revision;
@@ -2104,22 +2210,64 @@ export function revisionProblems(edit: Edit, read: DrawingRead): EditDiagnostic[
   const additions = edit.additions;
 
   const ids = cloudIds(revision.number);
+  const deltaIds = `rev-${slugOf(revision.number)}-delta-`;
+
+  const kitHandles = new Set(
+    after.edits
+      ?.find((record) => record.name === edit.name)
+      ?.additions.filter(({ id }) => id.startsWith(ids) || id.startsWith(deltaIds))
+      .map(({ handle }) => canonicalHandle(handle)),
+  );
 
   /** A cloud the revision's kit drew, on a layer the edit leaves shown. */
   const counts = (e: Entity): e is Extract<Entity, { kind: "polyline" }> =>
     isCloud(e) && isString(e.id) && e.id.startsWith(ids) && !hidden.has(layerKey(e.layer ?? "0"));
 
-  for (const e of additions?.model ?? [])
-    if (counts(e)) clouds.push({ space: "", points: e.points, layer: layerKey(e.layer ?? "0") });
+  const out: EditDiagnostic[] = [];
+
+  const keep = (e: Extract<Entity, { kind: "polyline" }>, layout?: string): void => {
+    clouds.push({
+      space: layout === undefined ? "" : layoutNameKey(layout),
+      points: e.points,
+      layer: layerKey(e.layer ?? "0"),
+    });
+    const rectangle = cloudRectangle(e.points);
+
+    if (rectangle === undefined) return;
+    let bowX = 0;
+    let bowY = 0;
+
+    for (const [i, [x, y]] of e.points.entries()) {
+      const [u, v] = e.points[(i + 1) % e.points.length]!;
+      const halfBulge = Math.abs(e.bulges?.[i] ?? 0) / 2;
+      bowX = Math.max(bowX, Math.abs(u - x) * halfBulge);
+      bowY = Math.max(bowY, Math.abs(v - y) * halfBulge);
+    }
+
+    const bands = arcBands(rectangle, bowX, bowY);
+
+    if (
+      textBoxes(after, layout).some(([text, owner]) => {
+        if (!bands.some((side) => overlap(side, text))) return false;
+
+        if (owner === undefined) return true;
+        const handle = canonicalHandle(owner);
+        const at = indexRead(after).byHandle.get(handle);
+
+        return !kitHandles.has(at?.kind === "attribute" ? at.insert : handle);
+      })
+    )
+      out.push({
+        rule: "edit-revision-cloud",
+        severity: "warning",
+        message: `Revision cloud ${e.id} crosses text ${layout === undefined ? "in model space" : `on sheet ${JSON.stringify(layout)}`}: move or resize the window, or accept the crossing`,
+      });
+  };
+
+  for (const e of additions?.model ?? []) if (counts(e)) keep(e);
 
   for (const [name, list] of Object.entries(additions?.layouts ?? {}))
-    for (const e of list)
-      if (counts(e))
-        clouds.push({
-          space: layoutNameKey(name),
-          points: e.points,
-          layer: layerKey(e.layer ?? "0"),
-        });
+    for (const e of list) if (counts(e)) keep(e, name);
 
   const enclosed = (space: string, b: Box): boolean =>
     clouds.some((cl) => cl.space === space && encloses(cl.points, b));
@@ -2153,8 +2301,7 @@ export function revisionProblems(edit: Edit, read: DrawingRead): EditDiagnostic[
   for (const c of copyPlanOf(read, edit)?.copies ?? [])
     copies.set(`${c.statement} ${canonicalHandle(c.of)}`, canonicalHandle(c.handle));
 
-  const [models, modelsAfter] = [modelBoxes(read), modelBoxes(after)];
-  const out: EditDiagnostic[] = [];
+  const [models, modelsAfter] = [modelBoxes(read).byHandle, modelBoxes(after).byHandle];
   let judged = 0;
 
   /** The boxes of a handle on a sheet of a read, by `"paper"` and by each viewport's place. */

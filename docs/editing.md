@@ -1035,17 +1035,21 @@ export default editDrawing({ file: "./M-101.dwg", sha256: "9c1f…", name: "rev-
   first viewport that shows it, or else by `$DIMSCALE`. On a sheet the cloud stays inside what the
   paper draws, its border among it, and one that would go around the whole sheet is refused.
 - The cloud is one closed polyline of arcs that each turn 110 degrees and bulge out, as the leading
-  CAD app's `REVCLOUD` draws one, on the revision layer. `route` takes the place of the rectangle a
-  cloud follows, so a later version can route it clear of text.
+  CAD app's `REVCLOUD` draws one, on the revision layer. The default route nudges its rectangle
+  outward to clear text, including model text shown through a sheet's viewports. If a small
+  nudge cannot clear the text within the sheet bounds, the original rectangle stays and
+  `lintEdit` warns that it crosses text. Pass `route: rectangleRoute` to skip the nudge, or give
+  your own route.
 - `rev.delta(at, options)`, or `e.delta`, inserts the firm's delta block with the revision's number
   in its attribute, on the revision layer: at a point, with `layout` or `model: true`, or at
   `{ cloud }`, just outside the upper right corner of a cloud the edit draws. Its scale is that of
   the block's inserts already in the space, or else 1 on a sheet and the cloud's scale in model
   space. A file with no delta block is refused, and tsdraft draws no stand-in.
 - `rev.row(where)` writes the revision's row in one of two forms. `{ grid: { window, layout } }` is
-  a grid of closed cells, as `e.row` reads one: the row goes into the drawn empty row below the last
-  filled one, its texts copied from the row above, or is added below the last filled one with
-  `e.row`. The columns are found from the headings, such as `NO.`, `DATE`, `DESCRIPTION` and `BY`,
+  a grid of closed cells, as `e.row` reads one: the row goes into the drawn empty row beside the last
+  filled one, below it in a downward grid or above it when the numbered rows are above the heading.
+  Without a drawn empty row, a downward grid adds one with `e.row`. The columns are found from the
+  headings, such as `NO.`, `DATE`, `DESCRIPTION` and `BY`,
   or given as `columns`. A row holds text when any cell that spans it does, merged ones among
   them. `{ titleBlock: handle }` or `{ layout }` is a title block whose attributes hold the rows,
   such as `REV1`, `DATE1`, `DESC1` and `BY1`: the row after the last numbered one is set with
@@ -1074,9 +1078,9 @@ a cloud around no handle, handles on two layouts, a handle the sheet does not sh
 area or no space, a cloud that would have too many arcs or go around the whole sheet, a revision
 layer or a delta block it cannot find or tell apart, a revision layer on a file read in part, the
 deltas on a layer apart from the one named for revisions, a delta's number or a row's field with
-two tags that could hold it, a grid whose rows grow up from its heading or whose heading has empty
-rows above it and none filled, a row below the last numbered one that holds text, as a
-description carried on may, a field whose cell spans more than its row or another field's
+two tags that could hold it, an upward grid with no drawn empty row above its top filled row,
+a grid with empty rows above its heading and none filled, a row past the last numbered one
+that holds text but no number, as a description carried on may, a field whose cell spans more than its row or another field's
 column, a second row in one grid or title block, a title block whose revision rows are all
 filled, and an argument of the wrong shape.
 

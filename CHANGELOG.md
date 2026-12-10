@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `rev.row` fills a drawn empty row above the top filled row when a revision grid grows upward.
+  Revision clouds nudge their outlines clear of text, including text shown through a sheet's
+  viewports. If a small nudge cannot clear the text, the original rectangle stays and
+  `lintEdit` warns. Pass `route: rectangleRoute` to keep a fixed rectangle.
 - `inspectReadText` with `handles` warns when a layout's text lies over or within 1/32 in of
   linework drawn on that layout.
 - Under a standard, several viewports can show the same view. One may take the view's id;
