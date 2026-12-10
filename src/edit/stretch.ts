@@ -283,7 +283,7 @@ export function stretchedEntity(e: ReadEntity, w: Window, by: Point): Stretched 
         };
       const loops: ReadHatchLoop[] = [];
 
-      for (const l of e.loops) {
+      for (const { edges: _edges, ...l } of e.loops) {
         const run = stretchedRun(l.points, l.bulges, true, w, by);
 
         if (run === undefined) return { kind: "refused", why: "a side would come to nothing" };

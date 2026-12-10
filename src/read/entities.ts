@@ -13,6 +13,7 @@ import { wholeImageClip } from "../images.ts";
 import { UNDERLAY_CONTRAST_DEFAULT, UNDERLAY_FADE_DEFAULT } from "../underlays.ts";
 import type {
   ReadAttribute,
+  Point3,
   ReadAttributeParagraph,
   ReadDimension,
   ReadEdge,
@@ -720,6 +721,8 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
   const loops: ReadHatchLoop[] = [];
   const mirror = (p: Point): Point => placed(p, face);
   const associative = num(s, 71) === 1;
+  const elevation = face * (num(s, 30) ?? 0);
+  const world = (p: Point): Point3 => [...mirror(p), elevation];
 
   for (let loop = 0; loop < count && i < codes.length; loop++) {
     const flags = take(92);
@@ -727,6 +730,8 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
     if (flags === undefined) return { malformed: "HATCH whose loops do not follow its count" };
     const points: Point[] = [];
     const bulges: number[] = [];
+
+    const edges: ReadEdge[] = [];
 
     if ((flags & 2) !== 0) {
       const bulged = take(72) === 1;
@@ -748,8 +753,8 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
 
         if (type === 1) {
           const [x0, y0] = [take(10) ?? 0, take(20) ?? 0];
-          take(11);
-          take(21);
+          const end: Point = [take(11) ?? 0, take(21) ?? 0];
+          edges.push({ kind: "line", from: world([x0, y0]), to: world(end) });
           points.push(mirror([x0, y0]));
           bulges.push(0);
         } else if (type === 2) {
@@ -772,6 +777,16 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
             ]);
 
           const sign = face === -1 ? -1 : 1;
+          const whole = start === end || Math.abs(Math.abs(end - start) - 360) <= 1e-9;
+          edges.push({
+            kind: "ellipse",
+            center: world([cx, cy]),
+            majorAxis: [sign * radius, 0, 0],
+            normal: [0, 0, ccw ? face : -face],
+            ratio: 1,
+            startParameter: start,
+            endParameter: whole ? start + 360 : end,
+          });
 
           // A whole circle is two halves, since one side cannot end where it starts.
           if (Math.abs(sweep) >= 360 - 1e-9) {
@@ -791,6 +806,29 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
           let sweep = (((end - start) % turn) + turn) % turn;
 
           if (sweep === 0 && end !== start) sweep = turn;
+
+          const parameter = (a: number) => {
+            const r = ((a % turn) * Math.PI) / 180;
+            const t = (Math.atan2(Math.sin(r), ratio * Math.cos(r)) * 180) / Math.PI;
+
+            return t + turn * Math.round((a - t) / turn);
+          };
+
+          const startParameter = parameter(start);
+
+          edges.push({
+            kind: "ellipse",
+            center: world([cx, cy]),
+            majorAxis: [...mirror(major), 0],
+            normal: [0, 0, ccw ? face : -face],
+            ratio,
+            startParameter,
+            endParameter:
+              Math.abs(Math.abs(end - start) - turn) <= 1e-9
+                ? startParameter + turn
+                : parameter(end),
+          });
+
           const steps = Math.max(1, Math.ceil((HATCH_ELLIPSE_STEPS * sweep) / turn));
           const sign = ccw ? 1 : -1;
           const from = ccw ? start : -start;
@@ -849,6 +887,14 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
                 "HATCH with a spline edge whose knots do not match its degree and control points",
             };
 
+          edges.push({
+            kind: "spline",
+            degree,
+            knots,
+            controlPoints: controlPoints.map(world),
+            ...(rational && { weights }),
+          });
+
           for (const point of curve) {
             points.push(mirror(point));
             bulges.push(0);
@@ -868,6 +914,7 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
       ...(bulges.some((b) => b !== 0) && { bulges: bulges.map((b) => b + 0) }),
       flags,
       ...(associative && boundaries.length > 0 && { boundaries }),
+      ...((flags & 2) === 0 && { edges }),
     });
   }
 
@@ -2403,7 +2450,11 @@ export function costOf(e: ReadEntity): number {
     case "hatch": {
       let points = 0;
 
-      for (const loop of e.loops) points += 1 + loop.points.length + (loop.bulges?.length ?? 0);
+      for (const loop of e.loops) {
+        points += 1 + loop.points.length + (loop.bulges?.length ?? 0);
+
+        for (const edge of loop.edges ?? []) points += edgeCost(edge);
+      }
 
       for (const line of e.patternLines ?? []) points += 3 + (line.dashes?.length ?? 0);
 

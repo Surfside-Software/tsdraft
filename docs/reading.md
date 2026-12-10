@@ -269,8 +269,11 @@ leader:
   and arcs is read as points and bulges, a whole circle as two half circles. CAD programs fill a
   hatch of style `normal` by the parity of all its loops, one of style `outer` by the parity of
   those marked external or outermost, and one of style `ignore` by the external ones. An ellipse
-  or spline edge is read as the straight sides CAD programs plot it as. A hatch out of the plane
-  is counted under `other`. One that
+  or spline edge also reads as straight sides in `points`. A non-polyline loop holds `edges`
+  separately, in file order and direction, as lines, ellipses (including circular arcs) and
+  splines in world coordinates. A whole circular or elliptical edge keeps its start parameter
+  and an end a turn past it. These edges count against the block and geometry budgets in addition
+  to the points and bulges. A hatch out of the plane is counted under `other`. One that
   is not solid holds its `patternType`, 0 for user-defined lines, named `_U`, 1 for a pattern CAD
   programs ship and 2 for one of a file, its `patternAngle`, its `patternScale`, which is the
   spacing of user-defined lines, `crossed` for user-defined lines crossed by as many more, and

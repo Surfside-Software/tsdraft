@@ -72,7 +72,7 @@ function attribute(a: ReadAttribute, t: Applied): ReadAttribute {
       };
 }
 
-const loop = (l: ReadHatchLoop, t: Applied): ReadHatchLoop => ({
+const loop = ({ edges: _edges, ...l }: ReadHatchLoop, t: Applied): ReadHatchLoop => ({
   ...l,
   points: points(l.points, t),
 });

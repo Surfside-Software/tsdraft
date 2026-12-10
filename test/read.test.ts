@@ -19,6 +19,7 @@ import {
   type DrawingRead,
   type ReadEntity,
 } from "../src/index.ts";
+import { markHash } from "../src/edit/marks.ts";
 import { costOf } from "../src/read/entities.ts";
 import { inlineHeights, READ_LIMITS, readDXFDocument, readDXFWithin } from "../src/read/dxf.ts";
 import { isNumber } from "../src/guards.ts";
@@ -2724,7 +2725,7 @@ test("A DXF comes back byte for byte from its document", async () => {
   assert.equal(document.names[document.sections[layer]!], "TABLES");
 });
 
-test("readDXF reads hatch ellipse and spline edges as straight sides", async () => {
+test("readDXF reads hatch ellipse and spline edges as stated and as straight sides", async () => {
   const hatch = (edge: readonly (readonly [number, string | number])[]) => [
     [0, "HATCH"] as const,
     [5, "10"] as const,
@@ -2733,7 +2734,7 @@ test("readDXF reads hatch ellipse and spline edges as straight sides", async () 
     [100, "AcDbHatch"] as const,
     [10, 0] as const,
     [20, 0] as const,
-    [30, 0] as const,
+    [30, 3] as const,
     [210, 0] as const,
     [220, 0] as const,
     [230, 1] as const,
@@ -2781,13 +2782,23 @@ test("readDXF reads hatch ellipse and spline edges as straight sides", async () 
     [97, 0] as const,
   ];
 
+  // Groups 50 and 51 are polar angles: 45 on a ratio of 0.5 is the parameter atan(2).
+  const partial = ellipse.map(([g, v]) => (g === 51 ? ([51, 45] as const) : ([g, v] as const)));
+
   const read = await readDXF(
-    dxf([...section("ENTITIES", hatch(ellipse), hatch(spline)), [0, "EOF"]]),
+    dxf([...section("ENTITIES", hatch(ellipse), hatch(spline), hatch(partial)), [0, "EOF"]]),
     { geometry: true },
   );
 
   assert.deepEqual(plain(JSON.stringify(read.model.other)), {});
-  const [ellipseHatch, splineHatch] = read.model.entities ?? [];
+  const [ellipseHatch, splineHatch, partialHatch] = read.model.entities ?? [];
+
+  const partialEdge =
+    partialHatch?.kind === "hatch" ? partialHatch.loops[0]?.edges?.[0] : undefined;
+
+  assert.ok(partialEdge?.kind === "ellipse");
+  assert.equal(partialEdge.startParameter, 0);
+  assert.ok(Math.abs((partialEdge.endParameter ?? NaN) - (Math.atan(2) * 180) / Math.PI) < 1e-9);
   assert.ok(ellipseHatch?.kind === "hatch" && splineHatch?.kind === "hatch");
   assert.equal(ellipseHatch.loops[0]?.points.length, 64);
   assert.deepEqual(ellipseHatch.loops[0]?.points[0], [12, 10]);
@@ -2797,6 +2808,87 @@ test("readDXF reads hatch ellipse and spline edges as straight sides", async () 
   assert.deepEqual(splineHatch.loops[0]?.points[0], [0, 0]);
   assert.equal(ellipseHatch.loops[0]?.bulges, undefined);
   assert.equal(splineHatch.loops[0]?.bulges, undefined);
+  const loop = ellipseHatch.loops[0]!;
+  assert.deepEqual(loop.edges, [
+    {
+      kind: "ellipse",
+      center: [10, 10, 3],
+      majorAxis: [2, 0, 0],
+      normal: [0, 0, 1],
+      ratio: 0.5,
+      startParameter: 0,
+      endParameter: 360,
+    },
+  ]);
+  assert.deepEqual(splineHatch.loops[0]?.edges, [
+    {
+      kind: "spline",
+      degree: 3,
+      knots: [0, 0, 0, 0, 1, 1, 1, 1],
+      controlPoints: [
+        [0, 0, 3],
+        [1, 0, 3],
+        [1, 1, 3],
+        [2, 1, 3],
+      ],
+    },
+  ]);
+  const { edges: _edges, ...olderLoop } = loop;
+  const older = { ...ellipseHatch, loops: [olderLoop] };
+  assert.equal(markHash(ellipseHatch), markHash(older));
+  assert.equal(costOf(ellipseHatch) - costOf(older), 4);
+});
+
+test("readDXF keeps the order and direction of hatch edges seen from below", async () => {
+  const read = await readDXF(
+    dxf([
+      ...section("ENTITIES", [
+        [0, "HATCH"],
+        [100, "AcDbHatch"],
+        [10, 0],
+        [20, 0],
+        [30, 7],
+        [210, 0],
+        [220, 0],
+        [230, -1],
+        [70, 1],
+        [91, 1],
+        [92, 1],
+        [93, 2],
+        [72, 1],
+        [10, 1],
+        [20, 2],
+        [11, 3],
+        [21, 4],
+        [72, 2],
+        [10, 4],
+        [20, 5],
+        [40, 2],
+        [50, 30],
+        [51, 120],
+        [73, 0],
+        [97, 0],
+        [75, 0],
+      ]),
+      [0, "EOF"],
+    ]),
+    { geometry: true },
+  );
+
+  const hatch = read.model.entities?.[0];
+  assert.ok(hatch?.kind === "hatch");
+  assert.deepEqual(hatch.loops[0]?.edges, [
+    { kind: "line", from: [-1, 2, -7], to: [-3, 4, -7] },
+    {
+      kind: "ellipse",
+      center: [-4, 5, -7],
+      majorAxis: [-2, 0, 0],
+      normal: [0, 0, 1],
+      ratio: 1,
+      startParameter: 30,
+      endParameter: 120,
+    },
+  ]);
 });
 
 test("a hatch with a group that is not a number is counted, not read as NaN", async () => {
