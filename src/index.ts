@@ -639,6 +639,8 @@ export {
   type Stretched,
 } from "./edit/stretch.ts";
 
+export { uprightTurns } from "./edit/upright.ts";
+
 export { xrefOf, xrefPathsHeld } from "./edit/xref.ts";
 
 export { dxfStructure, type StructureDefect, type StructureReport } from "./edit/structure.ts";

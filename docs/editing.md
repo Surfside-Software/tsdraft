@@ -97,6 +97,19 @@ of what an associative dimension or hatch names, or of the dimension or hatch, a
 other; an erasure of what an associative dimension names, the dimension kept; a reference to what
 goes that no rule takes out; a dynamic block's definition; and a handle the file holds twice.
 
+### Upright labels
+
+`uprightTurns(read, { viewport, twist })` finds model text and paragraphs that the viewport,
+named by its handle, shows at angles greater than 90° through 270°, counterclockwise from the
+sheet's +X. Within 1e-9° of either boundary, it leaves upward text alone and turns downward
+text. It skips mirrored text and text in blocks or attributes. It finds labels only in the same
+file as the viewport: a sheet showing the model through an xref returns `[]` for those labels.
+
+Omit `twist` to use the file's twist, or give the new twist in degrees if the edit changes it.
+For each returned `{ handle, transform }`, call `e.move([handle], transform)` to turn the label
+180° about its box center (the first column's width and the layout height for a paragraph).
+If two viewports show the same text at conflicting angles, you can make it upright in only one.
+
 ## Copy
 
 ```ts

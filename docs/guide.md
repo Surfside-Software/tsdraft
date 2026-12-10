@@ -237,7 +237,9 @@ Write and edit the drawing file with your own file tools, then:
 
 2. Look at the pictures. Each sheet that holds something comes before model space. The brief
    says whether the drawing breaks a rule; only the picture shows whether it is the drawing you
-   meant.
+   meant. On a sheet, look for text the viewport frame cuts, upside-down labels (see
+   [`uprightTurns`](editing.md#upright-labels)), and additions that clash with what the viewport
+   shows.
 3. Look closer. A whole ARCH D sheet at 1600 pixels draws 3/32" text 4 pixels high, too small to
    read. Build again with `view` (`--view x0,y0,x1,y1`), the rectangle from its lower-left to its
    upper-right corner, a diagnostic's `bounds` a little larger, and `layout` (`--layout`) for a
@@ -268,15 +270,15 @@ Without MCP, `npx tsdraft render plan.ts` with no `--brief` prints the whole bui
 
 ## Check each change
 
-| The change                 | Check it with                                                                      | What the check does not establish                                   |
-| -------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| A new call or new options  | `check`                                                                            | That the value is the one you meant                                 |
-| Any edit                   | The brief: `code`, then each diagnostic                                            | That the drawing is the one meant: a clean build is only valid      |
-| Geometry, sizes, positions | The brief's `extents`, and the picture                                             | A measurement: read it from the code or with `execute`, not by eye  |
-| Text, notes, a title block | The `text-` warnings, then a `view` of each at full size                           | That the wording is right                                           |
-| A sheet                    | The sheet's picture, not model space's; each viewport's `shows` in the whole build | That linetypes look right in model space: judge dashes on the sheet |
-| What the drawing holds     | `execute` (MCP) or the whole JSON: inserts, attributes, dimensions, layouts        |                                                                     |
-| The DXF you hand over      | Writing it: `toDXF` refuses a drawing with lint errors                             | How a CAD program draws it beyond the rules tsdraft holds           |
+| The change                 | Check it with                                                                     | What the check does not establish                                   |
+| -------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| A new call or new options  | `check`                                                                           | That the value is the one you meant                                 |
+| Any edit                   | The brief: `code`, then each diagnostic                                           | That the drawing is the one meant: a clean build is only valid      |
+| Geometry, sizes, positions | The brief's `extents`, and the picture                                            | A measurement: read it from the code or with `execute`, not by eye  |
+| Text, notes, a title block | The `text-` warnings, then a `view` of each at full size                          | That the wording is right                                           |
+| A sheet                    | The sheet's picture (step 2 above) and each viewport's `shows` in the whole build | That linetypes look right in model space: judge dashes on the sheet |
+| What the drawing holds     | `execute` (MCP) or the whole JSON: inserts, attributes, dimensions, layouts       |                                                                     |
+| The DXF you hand over      | Writing it: `toDXF` refuses a drawing with lint errors                            | How a CAD program draws it beyond the rules tsdraft holds           |
 
 A `text-` warning is about a text as it plots: it lies over another text, a leader passes
 through it, it runs past the border, cell or room it starts in, or it runs off the paper. Fit it

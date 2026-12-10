@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `uprightTurns` plans half turns for upside-down labels in a viewport of a read drawing. The
+  guide lists sheet checks for cut text, upside-down labels and additions over viewport content.
 - An edit refuses a leader in a file style that draws no leader lines. A multileader read
   with its shaft set to `none` no longer previews a landing. Refusals for file-held dimension
   and leader styles that cannot be drawn explain why and suggest a different style.
