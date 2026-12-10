@@ -1227,8 +1227,10 @@ how. For each edit file:
    pixels wide, and plotted to a PDF, `<name>.layout-<layout>.png` and `.pdf` at its file's path
    from the root under the out folder, with a number after it where the record holds a picture of
    another file by that name, such as `A-101.dwg`'s beside `A-101.dxf`'s, and listed in the check
-   of each edit whose file or sheet it is, with its `file`, `layout`, `png` and `pdf`. A layout the copies cannot draw fails the check,
-   and so does a sheet an edit names that attaches no xref found as its file, and a copy that holds
+   of each edit whose file or sheet it is, with its `file`, `layout`, `png` and `pdf`. If a paper
+   name is not in `PAPERS`, the PDF uses the read paper's units and medium rotation. A layout the
+   copies cannot draw fails the check, and so does a sheet an edit names that attaches no xref
+   found as its file, and a copy that holds
    more of model space where a sheet shows it than a read keeps, whose pictures could miss the
    edit. An edit that gives an xref a new path is checked in its bytes alone: this check draws
    nothing for it and passes, and its `diagnostics` give the warning `edit-xref`. Where one edit of

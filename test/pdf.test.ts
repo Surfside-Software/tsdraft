@@ -92,6 +92,24 @@ test("svgToPDF refuses what toSVG does not draw of a layout", () => {
   }
 });
 
+test("svgToPDF refuses a page with either side outside 3 to 14,400 points", () => {
+  const sheet = toSVG(exampleSheet, { layout: exampleSheet.layouts![0]!.name });
+
+  for (const dimensions of ["0.01 420", "297 6000"]) {
+    const picture = sheet
+      .replace(/viewBox="[^"]*"/, `viewBox="0 0 ${dimensions}"`)
+      .replace(
+        /data-paper="[^"]*"/,
+        'data-paper="Custom" data-paper-units="mm" data-medium-rotation="0"',
+      );
+
+    assert.throws(
+      () => svgToPDF([picture]),
+      /page with a width or height outside 3 to 14,400 points/,
+    );
+  }
+});
+
 test("a gradient is a shading painted inside its loops, and a gradient toSVG does not draw is refused", () => {
   const d = createDrawing({ units: "in" });
   d.layout("G", { paper: "ANSI B" }, () =>

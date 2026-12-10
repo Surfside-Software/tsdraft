@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `tsdraft write` plots changed layouts whose paper names are not in `PAPERS`, using the
+  read paper's units and medium rotation.
 - `e.viewport(handle, { corner, width, height })` resizes or moves a viewport's frame on its paper,
   in both the DXF and the DWG editor. The view keeps its center and its ratio, and a viewport an
   entity clips is refused a new frame. An edit refuses `d.layout` inside `e.model` and

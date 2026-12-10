@@ -2574,7 +2574,8 @@ export function svgWithin(
     const layout = findLayout(drawing, options.layout);
     // SAFETY: only the picture of a read sets `READ_PAPER`, as the layout's paper; no caller can
     // name it.
-    const paper = layout && ((layout as ReadPaperLayout)[READ_PAPER] ?? paperInfo(layout.paper));
+    const readPaper = layout && (layout as ReadPaperLayout)[READ_PAPER];
+    const paper = readPaper ?? (layout && paperInfo(layout.paper));
 
     if (!layout || !paper) {
       throw new RangeError(`The drawing has no layout named ${JSON.stringify(options.layout)}`);
@@ -2836,8 +2837,13 @@ export function svgWithin(
     if (paperRun === undefined) for (const element of onSheet) parts.push(element);
     else parts.push({ ...paperRun, open: "\n    ", between: "\n    " });
 
+    const readMedium =
+      readPaper && readPaper !== paperInfo(layout.paper)
+        ? ` data-paper-units="${readPaper.units}" data-medium-rotation="${readPaper.medium.rotation}"`
+        : "";
+
     const head = [
-      `<svg xmlns="http://www.w3.org/2000/svg" data-picture="${SHEET_PICTURE}" viewBox="${frame.join(" ")}" data-layout="${esc(layout.name)}" data-paper="${esc(layout.paper)}">`,
+      `<svg xmlns="http://www.w3.org/2000/svg" data-picture="${SHEET_PICTURE}" viewBox="${frame.join(" ")}" data-layout="${esc(layout.name)}" data-paper="${esc(layout.paper)}"${readMedium}>`,
       `  <rect x="0" y="${fmt(-paper.height)}" width="${fmt(paper.width)}" height="${fmt(paper.height)}" fill="#ffffff" data-paper-sheet=""/>`,
       `  <g transform="scale(1 -1)" fill="none" stroke-width="${fmt(base * perHundredth)}" stroke-linecap="round" stroke-linejoin="round">`,
     ];

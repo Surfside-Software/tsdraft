@@ -119,6 +119,38 @@ test("write draws a layout an edit changes as a PNG and a PDF, and takes it away
     assert.equal(after.pictures, undefined);
   }));
 
+// ANSI B is a key of the plotter's papers that is not turned there, so its read turn must win.
+for (const [media, units, sides, page] of [
+  ["ISO_A3_(297.00_x_420.00_MM)", "1", "297\r\n45\r\n420", "841\\.89 1190\\.551"],
+  ["ARCH E", "1", "297\r\n45\r\n420", "841\\.89 1190\\.551"],
+  ["ANSI B", "0", "279.4\r\n45\r\n431.8", "792 1224"],
+] as const) {
+  test(`write plots a read layout on ${media} in ${units === "1" ? "millimetres" : "inches"} with its medium turned`, () =>
+    inScratch(async (dir) => {
+      const d = createDrawing({ units: "mm" });
+      d.layout("Sheet", { paper: "ARCH E" }, () => d.line([1, 1], [2, 1]));
+
+      const plan = toDXF(d.build())
+        .replace("ARCH_full_bleed_E_(36.00_x_48.00_Inches)", media)
+        .replace("\r\n44\r\n914.400024\r\n45\r\n1219.199951\r\n", `\r\n44\r\n${sides}\r\n`)
+        .replace(
+          "\r\n72\r\n0\r\n73\r\n1\r\n74\r\n5\r\n",
+          `\r\n72\r\n${units}\r\n73\r\n1\r\n74\r\n5\r\n`,
+        );
+
+      writeFileSync(join(dir, "plan.dxf"), plan);
+      const read = await readDXF(plan, { geometry: true });
+      const tag = read.layouts[0]!.entities!.find((e) => e.kind === "line")!.handle!;
+      writeFileSync(join(dir, "rev-1.edit.ts"), editFile(sha256(plan), [], `e.erase("${tag}");`));
+
+      const { status, json } = run(dir, "write", "rev-1.edit.ts");
+      assert.equal(status, 0, JSON.stringify(json));
+      const [sheet] = sheetsCheck(json).sheets!;
+      const pdf = readFileSync(sheet!.pdf, "latin1");
+      assert.match(pdf, new RegExp(`/MediaBox \\[0 0 ${page}\\] /Rotate 270\\b`));
+    }));
+}
+
 test("write draws two files when their multiplied sheets deadline reaches Node's cap", () =>
   inScratch(async (dir) => {
     const { plan } = await project(dir);

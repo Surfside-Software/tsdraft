@@ -14,6 +14,7 @@ import { SHEET_PICTURE, toSVG, type SvgOptions } from "./svg.ts";
 import { fromBase64, plotDecodes, pngPixels, rasterInfo, uncompressed } from "./raster.ts";
 import { readTrueType, type TrueType } from "./truetype.ts";
 import { isObjectOrArray, isString } from "./guards.ts";
+import { isPaperUnit } from "./units.ts";
 
 export interface PdfOptions {
   /** The layouts to plot, in this order. Defaults to every layout, in the drawing's order. */
@@ -1753,8 +1754,8 @@ class PdfWriter {
       if (tag === "svg") {
         const box = (element.viewBox ?? "").trim().split(/\s+/).map(numeral);
 
-        const info =
-          element["data-paper"] === undefined ? undefined : paperInfo(element["data-paper"]);
+        const name = element["data-paper"];
+        const info = name === undefined ? undefined : paperInfo(name);
 
         if (element["data-picture"] !== String(SHEET_PICTURE)) {
           throw refuse(
@@ -1763,11 +1764,16 @@ class PdfWriter {
           );
         }
 
+        const units = element["data-paper-units"] ?? info?.units;
+        const rotation = element["data-medium-rotation"] ?? (info && String(info.medium.rotation));
+
         if (
           stack.length > 0 ||
           paper ||
           element["data-layout"] === undefined ||
-          !info ||
+          name === undefined ||
+          !isPaperUnit(units) ||
+          (rotation !== "0" && rotation !== "1") ||
           box.length !== 4 ||
           !box.every(Number.isFinite) ||
           !(box[2]! > 0 && box[3]! > 0)
@@ -1778,14 +1784,24 @@ class PdfWriter {
         // Paper units to points, with Y turned up and the picture's top-left corner at the
         // page's top-left corner. A paper the plotter holds upright is its medium, turned a
         // quarter turn for a viewer to show it as the layout is.
-        const k = info.units === "in" ? 72 : 72 / 25.4;
+        const k = units === "in" ? 72 : 72 / 25.4;
         // Four numbers, as the view box was read.
         const [x, y, w, h] = [box[0]!, box[1]!, box[2]!, box[3]!];
-        const upright = info.medium.rotation === 1;
+        const upright = rotation === "1";
+        const size: [number, number] = upright ? [h * k, w * k] : [w * k, h * k];
+
+        // Judged as the page writes them, so 5080 mm is the 14,400 points that 200 inches is.
+        if (size.some((length) => Number(num(length)) < 3 || Number(num(length)) > 14_400)) {
+          throw refuse(
+            "a page with a width or height outside 3 to 14,400 points",
+            `picture ${page}`,
+          );
+        }
+
         paper = {
-          name: element["data-paper"]!,
+          name,
           layout: element["data-layout"],
-          size: upright ? [h * k, w * k] : [w * k, h * k],
+          size,
           rotate: upright,
         };
         const flat: Matrix = [k, 0, 0, -k, -x * k, (y + h) * k];
