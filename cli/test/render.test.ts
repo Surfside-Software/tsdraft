@@ -1273,6 +1273,7 @@ test("a drawing with a layout gets a picture of its sheet, and the state says wh
           // On the layer VIEW, named in another case: its border does not plot.
           {
             id: "plan",
+            view: "plan",
             layer: "view",
             corner: [1, 1],
             width: 34,
@@ -1322,6 +1323,7 @@ test("a drawing with a layout gets a picture of its sheet, and the state says wh
       viewports: [
         {
           id: "plan",
+          view: "plan",
           layer: "view",
           border: false,
           rectangle: { min: [1, 1], max: [35, 23] },

@@ -117,6 +117,8 @@ export default d.build();
 - Size every text height, symbol, gap and the linetype scale in model space with `fromPaper` from
   one `view`, never as a bare number of drawing units, so annotation keeps its plotted size when
   the scale changes. On a layout, lengths are on the paper already.
+- Under a standard, one view can be shown by several viewports, such as a plan split across
+  sheets. Annotation drawn for the view shows in each of them.
 - Never guess how long a text is: `measureText({ value, height, font }).length` gives the length it
   plots at. A capital of `txt.shx`, the font of the `Standard` style, is far wider than most screen
   fonts, so a note sized by eye runs long. A note of more than one line is one `d.paragraph`,

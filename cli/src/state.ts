@@ -560,6 +560,8 @@ export interface DimensionSummary {
 export interface ViewportSummary {
   /** The viewport's id, or `null`. */
   readonly id: string | null;
+  /** Under a standard, the id of the view the viewport shows, when it has one. */
+  readonly view?: string;
   /** The layer of its border. */
   readonly layer: string;
   /** Whether the border plots: its layer is on, thawed and set to plot. The view plots either way. */

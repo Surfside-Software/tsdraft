@@ -570,7 +570,8 @@ any depth. One with an error is not drawn, its `shown` is false, and each error 
 and of `drawing.extents`. `drawing.layouts` gives each layout: its `name`, its `paper`, its `paperUnits`, `width` and
 `height`, its `plotStyle`, how many `entities` are on its sheet, and each viewport, with its
 `id`, its `layer`, whether its `border` plots, its `rectangle` on the sheet, its `ratio`, the
-`center` of its view and `shows`, the box of model space it frames. What lies outside `shows`
+`center` of its view and `shows`, the box of model space it frames. Under a standard, a viewport
+that shows a view also has `view`, the view's id. What lies outside `shows`
 is cut off, so compare it with `drawing.extents`. A layout's `inserts` lists each insert on
 its sheet as `drawing.inserts` lists those of model space, with `entity` as its index among
 the sheet's entities, `at` on the sheet in paper units, and the value it shows for each

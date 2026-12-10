@@ -4125,6 +4125,7 @@ function layoutSummaries(library: Library, drawing: Drawing): LayoutSummary[] {
           return [
             {
               id: viewport.id ?? null,
+              ...(viewport.view !== undefined && { view: viewport.view }),
               layer: viewport.layer,
               border: borders.includes(`data-viewport-border="${index}"`),
               rectangle: box.rectangle,
