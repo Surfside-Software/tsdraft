@@ -20,6 +20,7 @@ import {
   type EntityChanges,
   type FileEditor,
   type ReadPart,
+  type ViewportChanges,
 } from "../src/index.ts";
 import { READ_LIMITS, readDXFWithin } from "../src/read/dxf.ts";
 import { costOf } from "../src/read/entities.ts";
@@ -427,6 +428,105 @@ test("a viewport's frozen layers are the ones it freezes after the edit", async 
 
   assert.deepEqual(await frozen([], ["A"]), ["B"]);
   assert.deepEqual(await frozen(["C"], []), ["A", "B", "C"]);
+});
+
+/** A sheet of one viewport, 7 by 10 in on the paper, of a 7 by 10 ft view about [5, 2.5]. */
+async function viewportSheet() {
+  const d = createDrawing({ units: "ft" });
+  d.layer("VIEW", { color: 4, plot: false });
+  d.layout("S", { paper: "ARCH B" }, (page) =>
+    d.layer("VIEW", () => {
+      page.viewport([1, 1], 7, 10, { center: [5, 2.5], ratio: 12 });
+      d.rect([1, 1], 7, 10);
+    }),
+  );
+  const text = toDXF(d.build());
+  const read = await readDXF(new TextEncoder().encode(text), { geometry: true });
+
+  return {
+    text,
+    viewport: read.layouts[0]!.viewports[0]!,
+    outline: read.layouts[0]!.entities![0]!,
+  };
+}
+
+test("a viewport's frame is resized and moved about the view it shows, within what the read keeps", async () => {
+  const { text, viewport } = await viewportSheet();
+  const bytes = new TextEncoder().encode(text);
+  const read = await readDXF(bytes, { geometry: true });
+  const changes = { corner: [2, 0.5], width: 9, height: 8 } as const;
+  const edit = editOf(bytes, [{ kind: "viewport", handle: viewport.handle!, changes }]);
+  assert.deepEqual(lintEdit(edit, read), []);
+  const out = editDXF(bytes, edit, read);
+  assert.deepEqual(
+    (await checkEditedCopy(dxfEditor, bytes, read, edit, out)).filter((c) => !c.passed),
+    [],
+  );
+  const back = (await readDXF(out, { geometry: true })).layouts[0]!.viewports[0]!;
+  assert.deepEqual([back.center, back.width, back.height], [[6.5, 4.5], 9, 8]);
+  assert.deepEqual(back.viewCenter, viewport.viewCenter);
+  assert.ok(Math.abs(back.ratio - viewport.ratio) < 1e-12);
+
+  const part = await readDXF(bytes, {
+    geometry: true,
+    only: {
+      areas: [
+        [
+          [1, -3],
+          [9, 8],
+        ],
+      ],
+    },
+  });
+
+  const resized = (c: ViewportChanges): string[] =>
+    lintEdit(editOf(bytes, [{ kind: "viewport", handle: viewport.handle!, changes: c }]), part).map(
+      (x) => x.message,
+    );
+
+  assert.deepEqual(resized({ width: 6, height: 9 }), []);
+  assert.deepEqual(resized({ width: 9 }), [
+    `${viewport.handle} would show model space the edit's read leaves out: name the new view's area in the edit's only`,
+  ]);
+});
+
+test("a viewport clipped by an entity, or whose frame has no height, is refused a new frame", async () => {
+  const { text, viewport, outline } = await viewportSheet();
+  const h = viewport.handle!;
+
+  const patched = (from: string, to: string): Uint8Array => {
+    assert.ok(text.includes(from));
+
+    return new TextEncoder().encode(text.replace(from, to));
+  };
+
+  const refusals = async (bytes: Uint8Array, changes: ViewportChanges): Promise<string[]> => {
+    const read = await readDXF(bytes, { geometry: true });
+    const edit = editOf(bytes, [{ kind: "viewport", handle: h, changes }]);
+    const found = lintEdit(edit, read).map((x) => x.message);
+    assert.throws(() => editDXF(bytes, edit, read), { name: "EditError", message: found[0] });
+
+    return found;
+  };
+
+  // Bit 16 of group 90 clips the viewport by the entity group 340 names.
+  const clipped = patched(
+    "\r\n90\r\n49248\r\n",
+    `\r\n90\r\n${49248 | 0x10000}\r\n340\r\n${outline.handle}\r\n`,
+  );
+
+  assert.deepEqual(await refusals(clipped, { width: 9 }), [
+    `${h} is clipped by ${outline.handle}, whose outline would not change with the frame, so its frame is not resized or moved`,
+  ]);
+
+  for (const height of ["0", "-10"]) {
+    const flat = patched("\r\n41\r\n10\r\n68\r\n", `\r\n41\r\n${height}\r\n68\r\n`);
+
+    for (const changes of [{ width: 5 }, { corner: [2, 2] }, { height: 5 }] as const)
+      assert.deepEqual(await refusals(flat, changes), [
+        `${h}'s frame or view has no height, so it has no scale to keep, and its frame is not resized or moved`,
+      ]);
+  }
 });
 
 test("an aligned or fit text whose two points are one takes no size", () => {

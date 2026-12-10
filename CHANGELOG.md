@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `e.viewport(handle, { corner, width, height })` resizes or moves a viewport's frame on its paper,
+  in both the DXF and the DWG editor. The view keeps its center and its ratio, and a viewport an
+  entity clips is refused a new frame. An edit refuses `d.layout` inside `e.model` and
+  `sheet.viewport` inside `e.layout`, and says to draw such a sheet as a new drawing that attaches
+  the file as an xref. Before, `d.layout` passed `lintEdit` and the layout was dropped from the
+  copy with everything drawn on it, and `sheet.viewport` was not a function.
 - `rev.row` fills a drawn empty row above the top filled row when a revision grid grows upward.
   Revision clouds nudge their outlines clear of text, including text shown through a sheet's
   viewports. If a small nudge cannot clear the text, the original rectangle stays and

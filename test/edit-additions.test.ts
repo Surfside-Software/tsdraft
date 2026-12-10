@@ -148,6 +148,39 @@ test("a name the file holds is the file's: another definition of it is refused",
     );
 });
 
+test("a layout or a viewport an edit would add is refused, with the way to draw the sheet", async () => {
+  const read = await geometry(firmFile());
+
+  const advice =
+    "Make the sheet a new drawing that attaches this file as an xref: d.xref and d.insert at [0, 0], then d.layout with its viewports";
+
+  const cases: [(e: EditBuilder) => void, string][] = [
+    [
+      (e) =>
+        e.model((d) =>
+          d.layout("NEW", { paper: "ARCH B" }, () =>
+            d.layer("A-NOTE", () => d.line([1, 1], [5, 5])),
+          ),
+        ),
+      `layout: an edit adds no layout. ${advice}`,
+    ],
+    [
+      (e) =>
+        e.layout("Layout1", (sheet) =>
+          // @ts-expect-error: the first parameter's type is the refusal.
+          sheet.viewport([1, 1], 4, 4, { center: [0, 0], ratio: 1 }),
+        ),
+      `viewport: an edit adds no viewport. ${advice}`,
+    ],
+  ];
+
+  for (const [draw, message] of cases)
+    assert.throws(
+      () => editDrawing({ file: "firm.dxf", sha256: read.sha256, name: "rev-1" }, draw).build(read),
+      { name: "EditError", message },
+    );
+});
+
 test("a later edit of the same name writes an unchanged addition over itself, erases one it drops, and stops at one a person changed", async () => {
   const first = await edited(firmFile(), "rev-1", (e) =>
     e.model((d) =>

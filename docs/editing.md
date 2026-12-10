@@ -459,11 +459,15 @@ xref layer's linetype is one the host holds, its own or the xref's, such as `SUR
 `e.viewport(handle, changes)` re-aims a viewport: `center` is the point of model space at its
 middle, `ratio` its scale in paper units to drawing units, `twist` its view turned in degrees.
 `on` turns it on or off, and `freeze` and `thaw` list layers to freeze in it alone and to thaw.
+`corner`, `width` and `height` resize or move its frame on the paper, in paper units: `corner` is
+the new lower-left corner, and the frame keeps its own where one is not given. The view keeps its
+center and its ratio, so a larger frame shows more of model space around the same point.
 
 `lintEdit` refuses besides: a change of a kind that holds no text or no width, a `from` found
 nowhere or more than once, a layer, linetype or attribute tag the file lacks, a change of an
-entity of a block the file inserts more than once, and a viewport re-aimed out of what the read
-with `only` keeps. A change on a locked layer is made with the warning `edit-locked-layer`, and
+entity of a block the file inserts more than once, a viewport re-aimed or resized out of what the
+read with `only` keeps, and a new frame for a viewport an entity clips, whose outline would stay as
+it is. A change on a locked layer is made with the warning `edit-locked-layer`, and
 one of a block inserted once with `edit-block-definition`.
 
 ## A new path for an xref
@@ -632,7 +636,8 @@ file named with no options is the file's; one named with other properties is ref
 file lacks is defined by the edit. The file's own `Standard` multileader, dimension and table styles
 are named `Standard`. Under a standard, a text role's and a leader style's `styleName` names the
 firm's style: in an edit of a file that holds it, the addition draws in it, and a new drawing that
-draws to a `styleName` of `Standard` is refused. Every addition names its layer.
+draws to a `styleName` of `Standard` is refused. Every addition names its layer, and none is a
+layout or a viewport.
 
 A style of the file whose font tsdraft does not hold, such as a firm's Firm Serif, takes a
 text justified left and a paragraph of one column, which the leading CAD app lays out itself; a
