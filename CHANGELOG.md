@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Under a standard, several viewports can show the same view. One may take the view's id;
+  the others give their own `id`. A plan split across sheets can use one view and draw shared
+  annotation once.
+
 - `readDXF` caps an attribute's paragraph text and a solid's modeler text at 1,048,576
   characters, as it already caps an MTEXT. It settles a streamed header's encoding as the
   header's lines arrive, so nothing after `ENDSEC` can decide it. A linetype table entry whose

@@ -779,6 +779,7 @@ export const full: Required<Drawing> & {
           ratio: 12,
           frozenLayers: ["WALL"],
           twist: 30,
+          view: "view",
         },
       ],
       // One of each kind of entity on the sheet, each with an id of its own.
