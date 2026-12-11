@@ -9,6 +9,7 @@
 // module loaded ahead only when every file loaded ahead, every link on the way to one and
 // every package.json above one is on disk as it was read. Otherwise the process answers
 // `stale` and the parent builds in one that loaded nothing.
+import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createRequire, isBuiltin, registerHooks } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -226,14 +227,14 @@ export interface WarmRequest {
  * `stale` answers a build this process must not run.
  */
 export type WorkerMessage =
-  | { readonly type: "ready"; readonly at: number }
+  | { readonly type: "ready"; readonly at: number; readonly key: string }
   | { readonly type: "warmed"; readonly kept: boolean; readonly held: readonly FileVersion[] }
-  | { readonly type: "stale" }
+  | { readonly type: "stale"; readonly key: string }
   /** An edit file reads its source and xrefs, which have a read's time limit, until `read`. */
-  | { readonly type: "reading" }
-  | { readonly type: "read" }
-  | { readonly type: "file"; readonly file: FileVersion }
-  | { readonly type: "done"; readonly result: WorkerResult }
+  | { readonly type: "reading"; readonly key: string }
+  | { readonly type: "read"; readonly key: string }
+  | { readonly type: "file"; readonly key: string; readonly file: FileVersion }
+  | { readonly type: "done"; readonly key: string; readonly result: WorkerResult }
   | { readonly type: "previewed"; readonly id: number; readonly result: WorkerResult }
   | { readonly type: "sheeted"; readonly id: number; readonly sheets: readonly DrawnSheet[] }
   | {
@@ -500,6 +501,29 @@ const [writeOut, writeErr] = [process.stdout.write, process.stderr.write];
 /** The streams themselves, which a drawing may replace, end or cork. */
 const [stdout, stderr] = [process.stdout, process.stderr];
 
+// The IPC send primitive, captured before the drawing file can replace it or `process.send`.
+// SAFETY: a child forked with IPC has Node's private `_send`, which `process.send` itself calls,
+// so this depends on Node internals. Once the channel has closed, `_send` throws Node's internal
+// assertion rather than returning false as `process.send` does.
+const sendProcess = (
+  process as NodeJS.Process & {
+    _send: (
+      message: WorkerMessage,
+      handle: undefined,
+      options: { readonly swallowErrors: boolean },
+      callback?: () => void,
+    ) => boolean;
+  }
+)._send.bind(process);
+
+/** The key of this process's protocol, which user code never sees sent. */
+const key = randomUUID();
+
+/** Sends the worker's own protocol message, whatever the drawing file does to `process`. */
+function say(message: WorkerMessage, callback?: () => void): void {
+  sendProcess(message, undefined, { swallowErrors: false }, callback);
+}
+
 // Deep enough that a drawing calling helpers several levels down still has its own frame.
 Error.stackTraceLimit = 100;
 
@@ -586,7 +610,7 @@ function track(path: string, version: string | null): void {
 
   if (versions.has(version)) return;
   versions.add(version);
-  process.send!({ type: "file", file: [path, version] } satisfies WorkerMessage);
+  say({ type: "file", key, file: [path, version] });
 }
 
 /** Notes every package.json above a path, and above the file it leads to, before Node reads one. */
@@ -778,7 +802,7 @@ process.on(
           })),
         );
 
-        process.send!({ type: "sheeted", id: message.id, sheets } satisfies WorkerMessage);
+        say({ type: "sheeted", id: message.id, sheets });
       });
 
       return;
@@ -795,7 +819,7 @@ process.on(
           // Drawn as the edited pictures were, which did not throw: none is given.
         }
 
-        process.send!({ type: "changed", id: message.id, changes } satisfies WorkerMessage);
+        say({ type: "changed", id: message.id, changes });
       });
 
       return;
@@ -813,7 +837,7 @@ process.on(
           ),
         );
 
-        process.send!({ type: "previewed", id: message.id, result } satisfies WorkerMessage);
+        say({ type: "previewed", id: message.id, result });
       });
 
       return;
@@ -832,13 +856,13 @@ process.on(
       building = true;
 
       if (stale()) {
-        process.send!({ type: "stale" } satisfies WorkerMessage, leave);
+        say({ type: "stale", key }, leave);
 
         return;
       }
 
       void build(message).then((result) => {
-        process.send!({ type: "done", result } satisfies WorkerMessage, leave);
+        say({ type: "done", key, result }, leave);
       });
     });
   },
@@ -857,7 +881,7 @@ function endSelf(): void {
 
 process.once("disconnect", endSelf);
 
-process.send!({ type: "ready", at: now() } satisfies WorkerMessage);
+say({ type: "ready", at: now(), key });
 
 /**
  * Ends this process once all it wrote has left it: a build's log is whole. It then ends at
@@ -981,7 +1005,7 @@ async function warm(library: string | null, deadline: number): Promise<void> {
     ...(ahead.size === 0 ? [] : scopes),
   ];
 
-  process.send!({ type: "warmed", kept: closed, held } satisfies WorkerMessage);
+  say({ type: "warmed", kept: closed, held });
 }
 
 /** A file a reader reads, which the command draws as the leading CAD app shows it. */
@@ -2406,7 +2430,7 @@ async function buildEdit(
     return failed(
       atExport(file, `The edit names ${editFile.source.file}, which is not a DXF or a DWG`),
     );
-  process.send!({ type: "reading" } satisfies WorkerMessage);
+  say({ type: "reading", key });
   const readers = await readersOf(source, named, cwd);
   let reader;
 
@@ -2451,7 +2475,7 @@ async function buildEdit(
         ? await xrefsOfSource(source, kept.read(), readers)
         : XREFS_NOT_TAKEN;
 
-    process.send!({ type: "read" } satisfies WorkerMessage);
+    say({ type: "read", key });
     edit = editFile.build(() => kept.read(), xrefs);
   } catch (thrown) {
     timings.load = now() - started;

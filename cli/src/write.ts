@@ -187,15 +187,15 @@ class EditProcess {
       (text: string) => (this.#stderr = (this.#stderr + text).slice(-4_000)),
     );
     this.child.stdin!.on("error", () => {});
-    this.child.once("error", (error) => this.#end(`it could not start: ${error.message}`));
+    this.child.once("error", (error) => this.#end(`could not start: ${error.message}`));
     this.child.once("close", (code, signal) => {
       const last = this.#stderr.trim().split("\n").at(-1)?.slice(0, 300);
       this.#end(
         /heap out of memory/.test(this.#stderr)
-          ? `it ran out of memory, over its heap of ${limits.maxMemoryMb} MB`
+          ? `ran out of memory, over its heap of ${limits.maxMemoryMb} MB`
           : signal === "SIGXCPU"
-            ? "it used its limit of CPU time"
-            : `it ended ${signal ? `with ${signal}` : `with exit code ${code}`}${last ? `: ${last}` : ""}`,
+            ? "used its limit of CPU time"
+            : `ended ${signal ? `with ${signal}` : `with exit code ${code}`}${last ? `: ${last}` : ""}`,
       );
     });
   }
@@ -239,7 +239,7 @@ class EditProcess {
         this.#length = Buffer.concat(this.#head, 4).readUInt32BE(0);
 
         if (this.#length > MOST_MESSAGE) {
-          this.#stop("its answer holds a message past its limit");
+          this.#stop("sent a message past its limit");
 
           return;
         }
@@ -256,7 +256,7 @@ class EditProcess {
         // SAFETY: the process is the command's own write-child.ts, which sends only a WriteMessage.
         message = JSON.parse(whole.subarray(4).toString("utf8")) as WriteMessage;
       } catch {
-        this.#stop("its answer is not JSON");
+        this.#stop("gave an answer that is not JSON");
 
         return;
       }
@@ -273,7 +273,7 @@ class EditProcess {
           message.bytes <= this.#limits.maxFileBytes
         )
       ) {
-        this.#stop(`the file it wrote is over the limit of ${this.#limits.maxFileBytes / MB} MB`);
+        this.#stop(`wrote a file over the limit of ${this.#limits.maxFileBytes / MB} MB`);
 
         return;
       }
@@ -302,7 +302,7 @@ class EditProcess {
     const ms = this.#limits.timeoutMs;
 
     const timer = setTimeout(
-      () => this.#stop(`it took longer than ${ms / 1000} s, and was ended`),
+      () => this.#stop(`took longer than ${ms / 1000} s, and was ended`),
       Math.max(0, this.#started + ms - Date.now()),
     );
 

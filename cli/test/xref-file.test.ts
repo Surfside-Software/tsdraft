@@ -1,11 +1,19 @@
 // Where the command finds the file an xref's path names.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createDrawing, readDXF, toDXF } from "tsdraft";
-import { xrefFile } from "../src/xref-file.ts";
+import { isFileItself, xrefFile } from "../src/xref-file.ts";
 import { walkXrefs } from "../src/xref-reads.ts";
 
 test("a relative path is found from the host's folder, and any other path by its file name there", () => {
@@ -31,6 +39,21 @@ test("a relative path is found from the host's folder, and any other path by its
       assert.equal(xrefFile(host, path), join(dir, "sheets/new.dwg"), path);
 
     assert.equal(xrefFile(host, "C:plan.dwg"), undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a hard link to the host is the host", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "tsdraft-xref-file-")));
+
+  try {
+    const host = join(dir, "plan.dxf");
+    writeFileSync(host, "");
+    const linked = join(dir, "linked.dxf");
+    linkSync(host, linked);
+
+    assert.equal(isFileItself(linked, host), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

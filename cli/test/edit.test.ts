@@ -1443,6 +1443,38 @@ test(
         await pipe.close();
         const outcome = await building;
         assert.equal(outcome!.ok, true, JSON.stringify(outcome!.error));
+
+        // With a longer --timeout, the reads have it all: what the edit file took to load is not theirs.
+        rmSync(opened);
+        const second = createDrawing({ units: "ft" });
+        second.text([0, 0], randomUUID(), { height: 1 });
+        const bytes2 = toDXF(second.build());
+        writeFileSync(join(dir, "plan2.dwg"), bytes2);
+        const sha2 = createHash("sha256").update(bytes2).digest("hex");
+        const file2 = join(dir, "rev-2.edit.ts");
+        writeFileSync(
+          file2,
+          `await new Promise((go) => setTimeout(go, 50));
+` +
+            editFile(sha2, `e.model((m) => m.text([5, 5], "NOTE", { height: 1 }));`).replace(
+              "./plan.dxf",
+              "./plan2.dwg",
+            ),
+        );
+        const slow = new Builder({ timeout: 200_000, warm: false, reader });
+
+        try {
+          const reading = slow.build(file2, dir);
+          const pipe2 = await open(held, "w");
+          await new Promise((resolve) => setImmediate(resolve));
+          t.mock.timers.tick(200_000);
+          const timedOut = await reading;
+          await pipe2.close();
+          assert.equal(timedOut!.error?.name, "Timeout", JSON.stringify(timedOut!.error));
+          assert.match(timedOut!.error!.message, /longer than 200000 ms to read/);
+        } finally {
+          slow.close();
+        }
       } finally {
         builder.close();
       }
@@ -1456,6 +1488,30 @@ test("an edit's function that never returns is ended at --timeout once the reads
     writeFileSync(file, editFile(sha, "for (;;);"));
     const builder = new Builder({ timeout: 2_000, warm: false });
     // Far short of the read's limit, and far past the build's own on a busy machine.
+    const late = new AbortController();
+
+    try {
+      const outcome = await Promise.race([
+        builder.build(file, dir),
+        delay(60_000, undefined, { signal: late.signal }).then(
+          () => undefined,
+          () => undefined,
+        ),
+      ]);
+
+      assert.ok(outcome, "the build was not ended within 60 s");
+      assert.equal(outcome.error?.name, "Timeout", JSON.stringify(outcome.error));
+      assert.match(outcome.error.message, /longer than 2000 ms to build/);
+    } finally {
+      late.abort();
+      builder.close();
+    }
+  }));
+
+test("an edit with an xref that never returns is ended at --timeout once the reads are done", () =>
+  inScratch(async (dir) => {
+    const file = await overBackground(dir, "e, read, xrefs", ["for (;;);"]);
+    const builder = new Builder({ timeout: 2_000, warm: false });
     const late = new AbortController();
 
     try {

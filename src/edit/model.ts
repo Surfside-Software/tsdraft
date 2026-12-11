@@ -419,6 +419,7 @@ export function editDrawing(
 
       let tables: FileTables | undefined;
       let loaded: DrawingRead | undefined;
+      const layerChanges = new Map<string, LayerChanges[]>();
       const spaces = new Map<string, { readonly name: string; readonly d: EditDrawing }>();
 
       const loadedRead = (): DrawingRead => (loaded ??= isFunction(read) ? read() : read);
@@ -461,6 +462,7 @@ export function editDrawing(
         recordEditSpace(d, {
           layout,
           ratio: isNumber(source.ratio) ? source.ratio : undefined,
+          layers: layerChanges,
         });
 
         spaces.set(key, {
@@ -581,7 +583,13 @@ export function editDrawing(
 
           if (problem !== undefined) fail(`layer: ${problem}`);
           calls.push(holdCall(builder.layer));
-          statements.push({ kind: "layer", name, changes: { ...changes } });
+          const copied = { ...changes };
+          statements.push({ kind: "layer", name, changes: copied });
+          const key = layerKey(name);
+          const held = layerChanges.get(key);
+
+          if (held === undefined) layerChanges.set(key, [copied]);
+          else held.push(copied);
         },
         xref(name, changes) {
           if (!isString(name) || name === "" || name.length > 255)

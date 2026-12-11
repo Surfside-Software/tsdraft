@@ -42,9 +42,20 @@ export function realPath(path: string): string {
   }
 }
 
-/** True when `found`, the file an xref's path finds, is `file` itself, through any link. */
-export const isFileItself = (found: string, file: string): boolean =>
-  realPath(found) === realPath(file);
+/** True when `found`, the file an xref's path finds, is `file` itself, through any link or hard link. */
+export const isFileItself = (found: string, file: string): boolean => {
+  if (realPath(found) === realPath(file)) return true;
+
+  try {
+    const a = statSync(found, { bigint: true });
+    const b = statSync(file, { bigint: true });
+
+    // Some Windows file systems and shares give every file an inode of 0.
+    return a.ino !== 0n && a.dev === b.dev && a.ino === b.ino;
+  } catch {
+    return false;
+  }
+};
 
 /** The warning for an xref an edit gives a path that finds no file. */
 export const xrefNotFound = (name: string, path: string): string =>

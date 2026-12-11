@@ -85,6 +85,8 @@ export async function walkXrefs<T extends { readonly read: DrawingRead }>(
 
     for (const { list, from } of level) {
       for (const xref of list) {
+        // An xref's overlays are not loaded where it is, as the pictures draw none of them.
+        if (depth > 0 && xref.overlay) continue;
         const key = keyOf(xref.name);
 
         if (named.has(key)) continue;

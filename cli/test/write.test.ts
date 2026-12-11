@@ -339,8 +339,54 @@ test("write refuses an edit file that names other sheets when loaded again, and 
     const started = Date.now();
     const slow = write(dir, "slow.edit.ts", "--timeout", "1000", "--out", join(dir, "slow"));
     assert.equal(slow.status, 2);
-    assert.match(slow.job.files[0].reason, /took longer than 1 s/);
+    assert.match(
+      slow.job.files[0].reason,
+      /^The edit's process took longer than 1 s, and was ended/,
+    );
     assert.ok(Date.now() - started < timeLimit(6000), `${Date.now() - started} ms`);
+  });
+});
+
+test("write's reasons for a malformed answer are grammatical", async () => {
+  await inScratch((dir) => {
+    const bytes = Buffer.from(toDXF(sheet));
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    writeFileSync(join(dir, "PLAN.dxf"), bytes);
+
+    const attackEdit = (attack: string) =>
+      `import { existsSync, writeFileSync, writeSync } from "node:fs";\n` +
+      `const frame = (text) => { const json = Buffer.from(text); const head = Buffer.alloc(4); head.writeUInt32BE(json.length, 0); writeSync(3, head); writeSync(3, json); };\n` +
+      attack +
+      editFile("PLAN.dxf", sha);
+
+    const cases: readonly (readonly [string, string, string])[] = [
+      ["bad-json", `frame("not json");\n`, "The edit's process gave an answer that is not JSON"],
+      [
+        "long-message",
+        `const head = Buffer.alloc(4);\n` +
+          `head.writeUInt32BE(64 * 1024 * 1024 + 1, 0);\n` +
+          `writeSync(3, head);\n`,
+        "The edit's process sent a message past its limit",
+      ],
+      [
+        "large-file",
+        `const mark = new URL("./large-file-loaded", import.meta.url);\n` +
+          `if (existsSync(mark)) {\n` +
+          `  const answer = { kind: "done", bytes: 1024 * 1024 * 1024 + 1 };\n` +
+          `  setImmediate(() => frame(JSON.stringify(answer)));\n` +
+          `} else writeFileSync(mark, "");\n`,
+        "The edit's process wrote a file over the limit of 1024 MB",
+      ],
+      ["exit", `process.exit(3);\n`, "The edit's process ended with exit code 3"],
+    ];
+
+    for (const [name, attack, reason] of cases) {
+      const file = `${name}.edit.ts`;
+      writeFileSync(join(dir, file), attackEdit(attack));
+      const outcome = write(dir, file, "--out", join(dir, name));
+      assert.equal(outcome.status, 2, JSON.stringify(outcome.job));
+      assert.equal(outcome.job.files[0].reason, reason);
+    }
   });
 });
 

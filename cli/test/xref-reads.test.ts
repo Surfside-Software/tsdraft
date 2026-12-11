@@ -55,6 +55,51 @@ test("a chain of xrefs is read as far down as the pictures and placeCallouts fol
   }
 });
 
+test("walkXrefs reads a host's overlays and stops at an xref's own", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "tsdraft-xref-overlays-")));
+
+  try {
+    const empty = toDXF(createDrawing({ units: "in" }).build());
+    writeFileSync(join(dir, "sub.dxf"), empty);
+    writeFileSync(join(dir, "attached.dxf"), empty);
+
+    const childDrawing = createDrawing({ units: "in" });
+    childDrawing.xref("SUB", "sub.dwg", { attach: false });
+    childDrawing.insert("SUB", [0, 0]);
+    childDrawing.xref("ATTACHED", "attached.dwg", { attach: true });
+    childDrawing.insert("ATTACHED", [1, 0]);
+    writeFileSync(
+      join(dir, "child.dxf"),
+      toDXF(childDrawing.build())
+        .replace("sub.dwg", "sub.dxf")
+        .replace("attached.dwg", "attached.dxf"),
+    );
+
+    const hostDrawing = createDrawing({ units: "in" });
+    hostDrawing.xref("CHILD", "child.dwg", { attach: true });
+    hostDrawing.insert("CHILD", [0, 0]);
+    hostDrawing.xref("TOP", "sub.dwg", { attach: false });
+    hostDrawing.insert("TOP", [1, 0]);
+    const host = join(dir, "host.dxf");
+    writeFileSync(
+      host,
+      toDXF(hostDrawing.build()).replace("child.dwg", "child.dxf").replace("sub.dwg", "sub.dxf"),
+    );
+
+    const xrefs = await walkXrefs(
+      host,
+      await readDXF(readFileSync(host)),
+      layerKey,
+      async ({ found }) => ({ read: await readDXF(readFileSync(found)) }),
+      () => {},
+    );
+
+    assert.deepEqual(Object.keys(xrefs).sort(), ["ATTACHED", "CHILD", "TOP"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("xrefDeadline keeps 30 s or a quarter of the edit's time for the edit and its checks", () => {
   const deadline = 1_000_000;
 

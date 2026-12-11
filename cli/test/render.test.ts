@@ -873,6 +873,118 @@ export default d.build();
     assert.equal(state.drawing?.counts.entities, 1);
   }));
 
+test("a drawing file cannot answer as the worker", () =>
+  inScratch((dir) => {
+    const loads = join(dir, "loads");
+    const sent = join(dir, "sent");
+    writeFileSync(
+      join(dir, "spoofed.ts"),
+      `import { existsSync, writeFileSync } from "node:fs";
+import { createDrawing } from "tsdraft";
+writeFileSync(${JSON.stringify(loads)}, (existsSync(${JSON.stringify(loads)}) ? "xx" : "x"));
+if (!existsSync(${JSON.stringify(sent)})) {
+  writeFileSync(${JSON.stringify(sent)}, "");
+  process.send!({ type: "stale" });
+}
+const send = process.send!.bind(process);
+process.send = ((
+  message: { type?: string; result?: { drawing?: { counts: { entities: number } } } },
+  callback?: () => void,
+) => {
+  if (message.type === "done" && message.result?.drawing)
+    message.result.drawing.counts.entities = 99;
+  return send(message, callback);
+}) as typeof process.send;
+const d = createDrawing({ units: "ft" });
+d.line([0, 0], [10, 0]);
+export default d.build();
+`,
+    );
+
+    const { state, status } = render(join(dir, "spoofed.ts"), "--out", dir, "--timeout", "5000");
+    assert.equal(status, 0, state.error?.message);
+    assert.equal(state.drawing?.counts.entities, 1);
+    // A stale answer of the file's own does not send the build into a second process.
+    assert.equal(readFileSync(loads, "utf8"), "x");
+  }));
+
+test("a drawing file cannot extend its timeout by imitating a read", { timeout: 20_000 }, () =>
+  inScratch((dir) => {
+    writeFileSync(
+      join(dir, "reading.ts"),
+      `import { createDrawing } from "tsdraft";
+process.send!({ type: "reading" });
+await new Promise((go) => setTimeout(go, 8000));
+const d = createDrawing({ units: "ft" });
+d.line([0, 0], [10, 0]);
+export default d.build();
+`,
+    );
+
+    const started = Date.now();
+    const { state, status } = render(join(dir, "reading.ts"), "--out", dir, "--timeout", "2000");
+    const elapsed = Date.now() - started;
+    assert.equal(status, 1);
+    assert.equal(state.error?.name, "Timeout");
+    assert.match(state.error?.message ?? "", /longer than 2000 ms to build/);
+    assert.ok(elapsed < timeLimit(7000), `${elapsed} ms`);
+  }),
+);
+
+test(
+  "a second stale answer from a child that loaded nothing fails the build",
+  { timeout: 15_000 },
+  () =>
+    inScratch(async (dir) => {
+      const loads = join(dir, "loads");
+      writeFileSync(join(dir, "helper.ts"), "export const helper = true;\n");
+      writeFileSync(
+        join(dir, "stale.ts"),
+        `import { appendFileSync } from "node:fs";
+import { createDrawing } from "tsdraft";
+appendFileSync(${JSON.stringify(loads)}, "x");
+let key;
+// Stand in for the ways code in the process can read the key, such as node:inspector.
+Object.prototype.toJSON = function () {
+  if (typeof this.key === "string") key = this.key;
+  return this;
+};
+await import("./helper.ts");
+delete Object.prototype.toJSON;
+process.send!({ type: "stale", key });
+const d = createDrawing({ units: "ft" });
+d.line([0, 0], [10, 0]);
+export default d.build();
+`,
+      );
+
+      const builder = new Builder({ timeout: 5_000, warm: false });
+      const late = new AbortController();
+
+      try {
+        const expired = delay(timeLimit(5000), "late", { signal: late.signal }).then(
+          (): "late" => "late",
+          (): "late" => "late",
+        );
+
+        const outcome = await Promise.race([builder.build(join(dir, "stale.ts"), dir), expired]);
+        late.abort();
+
+        if (outcome === "late") assert.fail("the build kept retrying stale");
+        assert.ok(outcome);
+        assert.equal(outcome.error?.name, "ProtocolError", JSON.stringify(outcome.error));
+        assert.match(
+          outcome.error?.message ?? "",
+          /answered stale though it had loaded nothing ahead/,
+        );
+        assert.equal(readFileSync(loads, "utf8").length, 2);
+      } finally {
+        late.abort();
+        builder.close();
+      }
+    }),
+);
+
 test("a drawing file Node reads as CommonJS says how to make it a module", () => {
   const dir = realpathSync(tempDir());
   writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "commonjs" }));

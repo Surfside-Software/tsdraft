@@ -19,6 +19,7 @@ import {
   type View,
 } from "./drawing.ts";
 import { isDimension } from "./dimensions.ts";
+import { changedLayer } from "./edit/changed.ts";
 import { fileTables, type FileTables } from "./edit/file-tables.ts";
 import { additionsOf, EDIT_FORMAT, type Edit } from "./edit/model.ts";
 import { editedRead } from "./edit/edited.ts";
@@ -643,8 +644,9 @@ export function placeCallouts<const C extends Placeable>(
  * as a paragraph text centred on its box, on its `layer` if it gives one. `d` is an
  * edit's builder, or one of a new drawing drawn over `read`, which it does not include. `ratio`
  * defaults to the edit's; a new drawing gives it. Returns every placement, the ones that found no
- * place with their reasons. Throws for a builder of a layout, for no ratio or one that is not the
- * edit's, and for a builder in other units than the file's.
+ * place with their reasons. A layer change made after the call is not seen. Throws for a builder
+ * of a layout, for no ratio or one that is not the edit's, and for a builder in other units than
+ * the file's.
  */
 export function drawCallouts<const C extends Placeable, Z extends Standard | undefined = undefined>(
   drawing: DrawingBuilder<"R2018", number, Z, string, string>,
@@ -694,8 +696,26 @@ export function drawCallouts<const C extends Placeable, Z extends Standard | und
     ...(isString(leaderLayer) ? [leaderLayer] : []),
   ];
 
+  // The edit's layer changes so far are what the render draws by, though the file's row says otherwise.
+  const stated =
+    space === undefined || space.layers.size === 0
+      ? read
+      : {
+          ...read,
+          layers: read.layers.map((layer) => {
+            const changes = space.layers.get(layerKey(layer.name));
+
+            if (changes === undefined) return layer;
+            let out = layer;
+
+            for (const change of changes) out = changedLayer(out, change, read);
+
+            return out;
+          }),
+        };
+
   const placements = place(
-    read,
+    stated,
     callouts,
     {
       ...options,

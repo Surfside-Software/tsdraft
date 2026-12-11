@@ -971,6 +971,24 @@ test("an xref inserted on a frozen layer needs no read, as the render draws none
   assert.throws(() => placeCallouts(zero, callouts, { ratio: 1 }), /xref "ARCH"/);
 });
 
+test("drawCallouts sees a layer thaw the edit states before it", async () => {
+  const { read } = await inchFile((d) => {
+    d.xref("ARCH", "arch.dwg");
+    d.layer("X-REF", { color: 7, frozen: true });
+    d.layer("X-REF", () => d.insert("ARCH", [0, 0]));
+  });
+
+  const callouts: Callout[] = [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }];
+
+  const build = () =>
+    editDrawing({ file: "plan.dxf", sha256: read.sha256, name: "thaw", ratio: 1 }, (e) => {
+      e.layer("X-REF", { frozen: false });
+      e.model((d) => drawCallouts(d, read, callouts));
+    }).build(read);
+
+  assert.throws(build, /xref "ARCH"/);
+});
+
 test("of a layer the file holds twice, the last row says whether an xref inserted on it is drawn, as the render takes it", async () => {
   const callouts: Callout[] = [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }];
 

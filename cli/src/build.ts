@@ -105,6 +105,8 @@ export interface Outcome extends WorkerResult {
 interface Child {
   readonly process: ChildProcess;
   readonly spawnedAt: number;
+  /** The key the worker gave before user code ran, which its build messages carry. */
+  key: string | undefined;
   readonly ready: Promise<number>;
   isReady: boolean;
   /**
@@ -252,6 +254,7 @@ export class Builder {
           started,
           // A read has its own time limit, as the read of any drawing file has.
           /\.(dxf|dwg)$/i.test(file) ? Math.max(this.#timeout, READ_TIMEOUT) : this.#timeout,
+          plain,
         );
 
         // Starting the next child takes time, so a child that is ready is sent the file first.
@@ -588,6 +591,7 @@ function spawn(serialization: "json" | "advanced" = "json"): Child {
     spawnedAt,
     log: "",
     cancelled: false,
+    key: undefined,
     holds: undefined,
     warmed: undefined,
     held: [],
@@ -597,6 +601,7 @@ function spawn(serialization: "json" | "advanced" = "json"): Child {
       proc.once("message", (m: WorkerMessage) => {
         if (m.type !== "ready") return;
         child.isReady = true;
+        child.key = m.key;
         resolve(m.at);
       });
       proc.once("exit", () => reject(new Error("The build process ended before it was ready")));
@@ -621,13 +626,15 @@ function spawn(serialization: "json" | "advanced" = "json"): Child {
 /**
  * Runs one build in a child. Resolves `"unreached"` when the child ended before the request
  * reached it, and `"stale"` when the child holds a library that is no longer the one on disk,
- * so the caller can try another.
+ * so the caller can try another. Once the build has gone to a child that loaded nothing ahead,
+ * `staleIsFailure` makes that answer the protocol failure it is.
  */
 function run(
   child: Child,
   request: BuildRequest,
   started: number,
   timeout: number,
+  staleIsFailure: boolean,
 ): Promise<Outcome | undefined | "unreached" | "stale"> {
   const proc = child.process;
 
@@ -641,6 +648,7 @@ function run(
     /** The files the child said it loaded, for when it dies before it answers. */
     const files: FileVersion[] = [];
     let doneAt: number | undefined;
+    let staleFailed = false;
     let timedOut = false;
     let sent = false;
     const armed = now();
@@ -658,22 +666,40 @@ function run(
     let timer = setTimeout(expire, timeout);
 
     proc.on("message", (m: WorkerMessage) => {
-      if (m.type === "file") files.push(m.file);
-      else if (m.type === "reading" && reads === undefined) {
+      if (m.type === "file" && m.key === child.key) files.push(m.file);
+      // Once the time is up, a late `reading` or `read` would only relabel the timeout.
+      else if (m.type === "reading" && m.key === child.key && reads === undefined && !timedOut) {
         clearTimeout(timer);
         const from = now();
-        reads = { from, limit: Math.max(READ_TIMEOUT, timeout - (from - armed)), done: false };
+        reads = { from, limit: Math.max(READ_TIMEOUT, timeout), done: false };
         timer = setTimeout(expire, reads.limit);
-      } else if (m.type === "read" && reads?.done === false) {
+      } else if (m.type === "read" && m.key === child.key && reads?.done === false && !timedOut) {
         clearTimeout(timer);
         reads.done = true;
         // What the drawing file had left of its own time when the reads began.
         timer = setTimeout(expire, timeout - (reads.from - armed));
-      } else if (m.type === "stale") {
-        // No need to wait for it to leave: another child takes the build now.
+      } else if (m.type === "stale" && m.key === child.key) {
         clearTimeout(timer);
-        resolve("stale");
-      } else if (m.type === "done") {
+
+        if (!staleIsFailure) {
+          // No need to wait for it to leave: another child takes the build now.
+          resolve("stale");
+
+          return;
+        }
+
+        // A child that loaded nothing ahead can never truly answer stale.
+        sent = true;
+        staleFailed = true;
+        result = failure(
+          request.file,
+          "ProtocolError",
+          "The drawing file's process answered stale though it had loaded nothing ahead",
+          files,
+        );
+        doneAt = now();
+        end(proc);
+      } else if (m.type === "done" && m.key === child.key && !staleFailed) {
         result = m.result;
         doneAt = now();
       }
