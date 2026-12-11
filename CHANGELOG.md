@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `hatchPatternOf` turns a read hatch's pattern into a definition and choice for drawing it again,
+  or just a choice for a hatch with lines of its own.
 - `uprightTurns` plans half turns for upside-down labels in a viewport of a read drawing. The
   guide lists sheet checks for cut text, upside-down labels and additions over viewport content.
 - An edit refuses a leader in a file style that draws no leader lines. A multileader read

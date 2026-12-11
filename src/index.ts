@@ -196,7 +196,7 @@ export { readAlpha, storedTransparency } from "./transparency.ts";
 
 export { toDXF, type DxfOptions } from "./dxf.ts";
 
-export { parsePatterns, PATTERN_FILE_LENGTH } from "./patterns.ts";
+export { hatchPatternOf, parsePatterns, PATTERN_FILE_LENGTH } from "./patterns.ts";
 
 export { fifteenDigits } from "./format.ts";
 
