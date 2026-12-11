@@ -258,9 +258,9 @@ e.vertices("1035F0F", {
 });
 ```
 
-`e.stretch(handles, { window, by })` stretches each entity it names as the leading CAD app's
-`STRETCH` does by a crossing window. `window` is two opposite corners, and a point on its edge is
-inside. What the window holds of an entity it does not name stays as it is.
+`e.stretch(handles, { window, by })` stretches the entities it names by a crossing window.
+`window` is two opposite corners, and a point on its edge is inside. What the window holds of an
+entity it does not name stays as it is.
 
 - A line, a light or a 2D polyline, a 2D solid and a trace: each point inside moves by `by`. A side of a
   polyline whose one end moves keeps its arc's height, so its bulge is worked out again. Widths
@@ -273,13 +273,17 @@ inside. What the window holds of an entity it does not name stays as it is.
   by its start, and an aligned or fitted one by either of its two points.
 - A hatch tied to its boundary, a polyline its loop copies: both are stretched by the same
   statement, point by point. A loop the window leaves as it is keeps its boundary as it is, so the
-  outer edge of a hatch with a hole stretches and the hole stays. A hatch with no boundary is left as it is unless the window holds
-  it whole, as the leading CAD app leaves it, with the warning `edit-stretch-unchanged`.
+  outer edge of a hatch with a hole stretches and the hole stays. For a hatch with no boundary,
+  the statement moves each loop point inside the window without needing a separate entity.
 - An entity whose points are all inside moves as `e.move` moves it, a dimension with its picture.
   One with no point inside is left as it is, with the warning `edit-stretch-unchanged`.
 
 A stretch refuses, with `edit-stretch`: a dimension with some of its points inside, whose picture
-would be drawn again; an arc whose middle is inside and one end is not; an ellipse, a spline, a
+would be drawn again. The refusal gives a replacement `d.linearDimension` or `d.alignedDimension`
+call when its text and overrides can be kept and it has no pen properties of its own. A partial
+hatch stretch also refuses a loop with an arc, ellipse or spline edge (an `edges` entry
+that is not a line in the read). The writers refuse a loop whose stored lines do not join end to start. In either
+case, move the hatch whole, or erase it and draw it again. Other refusals include an arc whose middle is inside and one end is not; an ellipse, a spline, a
 multileader, an old leader, a table, an image, a wipeout and an underlay; an OLE frame, which the
 leading CAD app's `STRETCH` resizes from its upper-left corner whatever the window holds of it; a
 viewport; and a side

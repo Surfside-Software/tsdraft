@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `e.stretch` moves the loop points inside the window for a named hatch with no boundary.
+  A partial hatch stretch refuses a loop whose stored lines do not join end to start or that has
+  an arc, ellipse or spline edge.
+  A partial dimension stretch still refuses, but gives a `d.linearDimension` or
+  `d.alignedDimension` replacement call when it can keep the dimension's own properties.
 - When `placeCallouts` and `drawCallouts` place the callouts again after a first pass left some
   out, and the work left is three times what the first pass took, they hold each note clear of
   the tip of each callout still to be placed whose tip has only one place, so a note no longer

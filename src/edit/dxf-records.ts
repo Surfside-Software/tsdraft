@@ -779,6 +779,8 @@ function repointedAt(
   }
 
   if (kind === "HATCH" && entity.kind === "hatch") {
+    if (!entity.associative) return one(hatchLoopPoints(groups, entity));
+
     // Each loop is the copy of its one boundary, a polyline the same statement stretches, or one
     // it leaves as it is with the loop.
     const before = index.byHandle.get(handle);

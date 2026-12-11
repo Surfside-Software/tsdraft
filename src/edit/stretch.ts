@@ -10,10 +10,12 @@ import type {
   ReadHatchLoop,
   ReadPolyline,
 } from "../read/model.ts";
+import { fmt, written } from "../format.ts";
+import { dimensionTextProblem, sizeProblem } from "../rules.ts";
 import { isString } from "../guards.ts";
 import { canonicalHandle, MOST_BULGE, type Edit, type EditStatement } from "./model.ts";
 import { degrees360 } from "./moved.ts";
-import type { ReadIndex } from "./reach.ts";
+import type { EditSpace, ReadIndex } from "./reach.ts";
 import { inkOf } from "./mirror.ts";
 import { applied, type Applied } from "./transform.ts";
 
@@ -202,14 +204,6 @@ function stretchedPolyline(e: ReadPolyline, w: Window, by: Point): Stretched {
   };
 }
 
-/** The points of a dimension of the kind `dimension`, its text's among them. */
-const dimensionPoints = (e: Extract<ReadEntity, { kind: "dimension" }>): Point[] => [
-  e.from,
-  e.to,
-  e.line,
-  e.textAt,
-];
-
 /** Whole, none or some of a list of points inside the window. */
 function whole(points: readonly Point[], w: Window): "all" | "none" | "some" {
   const n = points.filter((p) => inWindow(w, p)).length;
@@ -217,8 +211,8 @@ function whole(points: readonly Point[], w: Window): "all" | "none" | "some" {
   return n === 0 ? "none" : n === points.length ? "all" : "some";
 }
 
-/** What the leading CAD app's STRETCH makes of an entity the statement names. */
-export function stretchedEntity(e: ReadEntity, w: Window, by: Point): Stretched {
+/** What a stretch makes of an entity the statement names. */
+export function stretchedEntity(e: ReadEntity, w: Window, by: Point, space: EditSpace): Stretched {
   switch (e.kind) {
     case "line": {
       const [a, b] = [inWindow(w, e.from), inWindow(w, e.to)];
@@ -276,14 +270,14 @@ export function stretchedEntity(e: ReadEntity, w: Window, by: Point): Stretched 
 
       if (n !== "some") return n === "all" ? MOVE : NONE;
 
-      if (!e.associative)
-        return {
-          kind: "kept",
-          why: "the leading CAD app's STRETCH leaves a hatch with no boundary as it is unless the window holds it whole",
-        };
       const loops: ReadHatchLoop[] = [];
 
-      for (const { edges: _edges, ...l } of e.loops) {
+      for (const { edges, ...l } of e.loops) {
+        if (edges?.some((edge) => edge.kind !== "line"))
+          return {
+            kind: "refused",
+            why: "a loop of the HATCH holds an edge that is not a line: move the hatch whole, or erase it and draw it again",
+          };
         const run = stretchedRun(l.points, l.bulges, true, w, by);
 
         if (run === undefined) return { kind: "refused", why: "a side would come to nothing" };
@@ -298,13 +292,77 @@ export function stretchedEntity(e: ReadEntity, w: Window, by: Point): Stretched 
     }
 
     case "dimension": {
-      const n = whole(dimensionPoints(e), w);
+      const { from, to, line, textAt } = e;
+      const n = whole([from, to, line, textAt], w);
 
-      if (n === "some")
+      if (n === "some") {
+        const why =
+          "it is a dimension with some of its points in the window, whose picture would be drawn again: erase it and draw it again at the stretched points";
+
+        const { overrides, text, textBelow } = e;
+
+        if (
+          space.kind === "block" ||
+          e.color !== undefined ||
+          e.trueColor !== undefined ||
+          e.alpha !== undefined ||
+          e.linetype !== undefined ||
+          e.lineweight !== undefined ||
+          e.linetypeScale !== undefined ||
+          (overrides !== undefined && Object.keys(overrides).some((key) => key !== "scale")) ||
+          (text !== undefined && dimensionTextProblem(text) !== undefined) ||
+          (textBelow !== undefined && dimensionTextProblem(textBelow) !== undefined)
+        )
+          return { kind: "refused", why };
+        const scale = overrides?.scale;
+
+        if (scale !== undefined && (sizeProblem(scale) !== undefined || written(scale) !== scale))
+          return { kind: "refused", why };
+
+        const move = stretchApplied(w, by);
+
+        const rounded = (p: Point): Point => {
+          const [x, y] = move.point(p);
+
+          return [written(x), written(y)];
+        };
+
+        const newFrom = rounded(from);
+        const newTo = rounded(to);
+        const newLine = rounded(line);
+        const points = [newFrom, newTo].map((p) => `[${p.join(",")}]`);
+        const options = [`style: ${JSON.stringify(e.style)}`];
+        const method = e.type === "aligned" ? "alignedDimension" : "linearDimension";
+
+        if (e.type === "aligned") {
+          const [dx, dy] = [newTo[0] - newFrom[0], newTo[1] - newFrom[1]];
+          const length = Math.hypot(dx, dy);
+
+          if (length === 0) return { kind: "refused", why };
+
+          const offset =
+            (dx / length) * (newLine[1] - newTo[1]) - (dy / length) * (newLine[0] - newTo[0]);
+
+          points.push(fmt(offset));
+        } else {
+          points.push(`[${newLine.join(",")}]`);
+          options.push(`along: ${fmt(e.angle ?? 0)}`);
+        }
+
+        const where =
+          space.kind === "layout" ? `e.layout(${JSON.stringify(space.name)}, …)` : "e.model";
+
+        if (text !== undefined) options.push(`text: ${JSON.stringify(text)}`);
+
+        if (textBelow !== undefined) options.push(`textBelow: ${JSON.stringify(textBelow)}`);
+
+        if (scale !== undefined) options.push(`scale: ${fmt(scale)}`);
+
         return {
           kind: "refused",
-          why: "it is a dimension with some of its points in the window, whose picture would be drawn again",
+          why: `it is a dimension with some of its points in the window: erase it, then in ${where} draw on layer ${JSON.stringify(e.layer)} with d.${method}(${points.join(", ")}, { ${options.join(", ")} })`,
         };
+      }
 
       return n === "all" ? MOVE : NONE;
     }
@@ -375,8 +433,8 @@ export function withVertices(e: ReadEntity, s: VerticesStatement): ReadPolyline 
 }
 
 /** The statement's stretch of each entity it names, by handle. */
-export const stretchOf = (s: Stretch, e: ReadEntity): Stretched =>
-  stretchedEntity(e, s.window, s.by);
+export const stretchOf = (s: Stretch, e: ReadEntity, space: EditSpace): Stretched =>
+  stretchedEntity(e, s.window, s.by, space);
 
 /** The key of a statement's handle in a plan's lists. */
 export const planKey = (statement: number, handle: string): string => `${statement}:${handle}`;
@@ -436,7 +494,7 @@ export function stretchPlan(edit: Edit, index: ReadIndex): StretchPlan {
         continue;
       }
 
-      const made = stretchOf(s, at.entity);
+      const made = stretchOf(s, at.entity, at.space);
 
       if (made.kind === "move") moved.set(handle, statement);
       else if (made.kind === "points") repointed.set(handle, { statement, entity: made.entity });
