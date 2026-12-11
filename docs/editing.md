@@ -775,7 +775,10 @@ from its tip. The cheapest clear straight leader wins; a bent one is taken only 
 straight one is clear. Its cost is the leader's length, with 1/4 in more for a bend or for each
 line the note is broken into, and 1/2 in for the side not preferred. Callouts are
 placed greedily, one at a time: those at a point before those along a path, and the most crowded
-first. One that finds no place goes first and all are placed again, up to four times, and then it
+first. One that finds no place goes first and all are placed again, up to four times, and the
+result with the fewest left stands. While the work left is three times what the first pass took,
+each note in those passes keeps clear of the tip of each still to be placed whose tip has only one
+place, such as one at a point with no `within`. Then it
 tries to swap with one of the six placed nearest it. One that still finds no room with its style's
 landing, and gave no `landing` of its own, tries a landing of 1/16 in on paper, or half its style's,
 at 1/8 in more, and then none, at 1/4 in more; the placed leader's `landing` says which. With
@@ -802,7 +805,8 @@ A callout that is not placed is not drawn, and says why, by `code`:
 - `work-limit`: the search, or the checks, reached their limit of work, or the search found no room
   for it after it stopped at its limit: give the call fewer callouts, or raise the reach only for
   the ones that need it;
-- `warned`: placed, but the checks still warned of it.
+- `warned`: placed, but the checks still warned of it. Of two placed that they warn of together,
+  only the later in the list is taken out.
 
 `drawCallouts` takes `ratio` from the edit, and throws for another, for no ratio at all, and in
 `e.layout`. A sheet that shows an xref is placed against the xref's read, given as `xrefs`, as

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- When `placeCallouts` and `drawCallouts` place the callouts again after a first pass left some
+  out, and the work left is three times what the first pass took, they hold each note clear of
+  the tip of each callout still to be placed whose tip has only one place, so a note no longer
+  takes the point a later callout's tip must touch and leaves it `tip-on-text`. Of two placed callouts that the checks warn of together, only the later in the
+  list comes back `warned`; before, both did. Their refusals of a curved leader style and of one
+  that draws no leader lines say what to do instead.
 - `hatchPatternOf` turns a read hatch's pattern into a definition and choice for drawing it again,
   or just a choice for a hatch with lines of its own.
 - `uprightTurns` plans half turns for upside-down labels in a viewport of a read drawing. The

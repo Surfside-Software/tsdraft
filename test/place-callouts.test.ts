@@ -2494,3 +2494,53 @@ test("callouts on an empty sheet with a long reach are placed at once, in one ca
   assert.equal(placed, callouts.length);
   assert.ok(performance.now() - started < timeLimit(3000));
 });
+
+/**
+ * A file of one far line, in feet, and a callout at each of `n` by `n` points `spacing` ft apart,
+ * every other row shifted a third, with nothing drawn at them.
+ */
+async function bareGrid(n: number, spacing: number) {
+  const d = createDrawing({ units: "ft" });
+  d.leaderStyle({ name: "FIRM", textHeight: 1.875, arrowSize: 2, landing: 2.5, gap: 1.25 });
+  d.line([-100, -100], [-99, -100]);
+  const read = await readDXF(toDXF(d.build()), { geometry: true });
+
+  const callouts = Array.from({ length: n * n }, (_, k): Callout => {
+    const [i, j] = [Math.floor(k / n), k % n];
+
+    return {
+      id: `v${k}`,
+      text: `GV ${k + 1}`,
+      to: [i * spacing + (j % 2) * (spacing / 3), j * spacing],
+      style: "FIRM",
+    };
+  });
+
+  return { read, callouts };
+}
+
+test("a note keeps clear of a tip a callout placed after it must take, so a close cluster is all placed", async () => {
+  // Points 4 ft apart, 1/5 in on paper.
+  const { read, callouts } = await bareGrid(4, 4);
+  const found = placeCallouts(read, callouts, { ratio: RATIO });
+
+  assert.deepEqual(
+    found.flatMap((p) => (p.placed ? [] : [`${p.id} ${p.code}`])),
+    [],
+  );
+});
+
+test("a cluster that reaches the limit of work places about as many as the rounds that hold no tip", async () => {
+  // Points 8 ft and 3 ft apart, 2/5 in and 3/20 in on paper, where the search reaches its limit
+  // of work: about 94 and 38 are placed without holding notes clear of the tips still to come.
+  for (const [n, spacing, floor] of [
+    [10, 8, 90],
+    [8, 3, 36],
+  ] as const) {
+    const { read, callouts } = await bareGrid(n, spacing);
+    const found = placeCallouts(read, callouts, { ratio: RATIO });
+
+    assert.ok(found.some((p) => !p.placed && p.code === "work-limit"));
+    assert.ok(found.filter((p) => p.placed).length >= floor, `${n} x ${n} at ${spacing} ft`);
+  }
+});

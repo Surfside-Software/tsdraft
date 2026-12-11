@@ -461,6 +461,13 @@ const MOST_LINES = 64;
  */
 const MAX_WORK = 8_000_000;
 
+/**
+ * How many times the work its first round spent a search must have left to hold a round's notes
+ * clear of the tips still to be placed. A held round has cost from about as much as the first to
+ * three times it on crowded grids; at twice, more of them ran out of work in a held round.
+ */
+const HOLD_ROOM = 3;
+
 /** The layer the search measures and checks leaders on: one of its own, which plots. */
 const MEASURED = "TSDRAFT-CALLOUT-MEASURE";
 
@@ -567,7 +574,8 @@ type Builder = DrawingBuilder<"R2018", number, undefined, string, string>;
  * their ends. These are the rules the render of an edit with that `ratio` warns by,
  * `inspectReadText` with a `scale`, read from the same checks, and the checks are run on what is
  * placed before it is returned, so a callout placed draws none of those warnings against the file or
- * the other callouts.
+ * the other callouts. Of two placed that the checks warn of together, the later in the list is
+ * taken out, `warned`, and the earlier kept.
  *
  * Each callout is first made as `d.leader` makes it, by its own checks: what they refuse comes back
  * with their message, `bad-input`. Its leader is straight, or else bent once, or routed with up to
@@ -580,7 +588,9 @@ type Builder = DrawingBuilder<"R2018", number, undefined, string, string>;
  * offset from `to` for a tip moved `within` it, on two rings of 12 at half and all of `within`. A
  * curved leader style is refused, the edit's, the standard's or the file's. The callouts are placed greedily, one at a time, each clear of those before it:
  * those of one point before those that may slide along a path, and of each, the fewest clear notes
- * near its tip first. One that finds no place goes first and all are placed again, up to four times;
+ * near its tip first. One that finds no place goes first and all are placed again, up to four times,
+ * each note then clear of the tip of each still to be placed whose tip has only one place while
+ * the work left is three times what the first round took;
  * then it tries to take the place of one of the six placed nearest it, which is placed again. With
  * `tryLongerReaches`, one still with no room that gave no `reachInches` is tried alone at 6 in and
  * then 8 in; where some are still left with no room, all are placed again, each that gave no reach at
@@ -1360,8 +1370,8 @@ function place(
           code: "bad-input",
           reason:
             shaft === "curved"
-              ? "its leader style draws curved leaders, which the search does not measure"
-              : "its leader style draws no leader lines, which the search would place as if it drew them",
+              ? "its leader style draws curved leaders, which the search does not measure: name a style with straight leaders, or draw this note with `d.leader`"
+              : 'its leader style draws no leader lines, which the search would place as if it drew them: name a style that draws them, or place the note as a label, `kind: "label"`',
         });
 
         continue;
@@ -1670,7 +1680,7 @@ function place(
         unplaced(m.index, m.callout.id, {
           code: "bad-input",
           reason:
-            "its leader is written curved, as its style draws it, which the search does not measure",
+            "its leader is written curved, as its style draws it, which the search does not measure: name a style with straight leaders, or draw this note with `d.leader`",
         });
 
         return [];
@@ -2373,11 +2383,21 @@ function place(
     };
   };
 
-  /** The cheapest clear candidate of a callout, against what is laid, and why none is. */
-  const placeOne = (r: Ready, laid: readonly Laid[]): [Candidate, Laid] | Failure =>
-    working(r, () => placeWithin(r, laid));
+  /**
+   * The cheapest clear candidate of a callout, against what is laid, and why none is: its note held
+   * clear of `later`, the tips of callouts still to be placed that have only one.
+   */
+  const placeOne = (
+    r: Ready,
+    laid: readonly Laid[],
+    later: readonly Point[] = [],
+  ): [Candidate, Laid] | Failure => working(r, () => placeWithin(r, laid, later));
 
-  const placeWithin = (r: Ready, laid: readonly Laid[]): [Candidate, Laid] | Failure => {
+  const placeWithin = (
+    r: Ready,
+    laid: readonly Laid[],
+    later: readonly Point[],
+  ): [Candidate, Laid] | Failure => {
     const tips = clearTips(r).filter(
       (t) => spend(laid.length) && laid.every((o) => pointApart(t.at, o.corners) >= gap),
     );
@@ -2411,6 +2431,19 @@ function place(
 
     const usable = new Set(unshared.map((t) => t.at));
     const bands = bandsOf(r);
+
+    if (later.length > 0 && !spend(later.length)) return limit();
+    // The later tips a note of this callout can come near: within its reach and its note's size.
+    const [ox, oy] = r.tips[0]!.at;
+
+    const far =
+      Math.max(...r.tips.map((t) => Math.hypot(t.at[0] - ox, t.at[1] - oy))) +
+      r.reach +
+      Math.max(...r.templates.flatMap((t) => t.corners.map((p) => Math.hypot(p[0], p[1])))) +
+      gap;
+
+    const near = later.filter((p) => Math.hypot(p[0] - ox, p[1] - oy) <= far);
+
     const present = new Set(laid.map((l) => l.from));
 
     /** Whether what a callout laid blocks is blocked still: it is laid in this pass too. */
@@ -2435,6 +2468,13 @@ function place(
         const { corners, end } = placedAt(c.template, c.at);
         const path = c.bend === undefined ? [c.tip, c.at, end] : [c.tip, c.bend, c.at, end];
         const ends = [c.tip, end];
+
+        if (near.length > 0) {
+          if (!spend(near.length)) return limit();
+
+          if (near.some((p) => pointApart(p, corners) < gap)) continue;
+        }
+
         // What blocks a note and its landing blocks its spot, a first leg its bend, and the rest
         // the candidate: whatever laid them, while they stay laid.
         const spotBy = noteClearOfLaid(corners, laid) ?? pieceClearOfLaid(c.at, end, ends, laid);
@@ -2794,13 +2834,35 @@ function place(
     let order = [...list].sort((a, b) => slides(a) - slides(b) || crowdOf(a) - crowdOf(b));
     let best: Found | undefined;
 
+    // The work the first round spent.
+    let first = 0;
+
     for (let round = 0; round <= ROUNDS && !stopped; round++) {
+      const before = work;
+
+      // From the second round on, while the work left is `HOLD_ROOM` times the first round's, each
+      // one's tip where it has only one, clear of the file, by its place in the order: the notes
+      // before it keep clear. Held, a callout whose tip an earlier note covers searches in full
+      // where it would fail at once, so a crowded call would run out of work.
+      const hold = round > 0 && MAX_WORK - work >= HOLD_ROOM * first;
+      const heldAt: Point[] = [];
+      const heldPlace: number[] = [];
+
+      for (const [k, r] of hold ? order.entries() : []) {
+        if (r.tips.length === 1 && clearTips(r).length === 1) {
+          heldAt.push(r.tips[0]!.at);
+          heldPlace.push(k);
+        }
+      }
+
       const laid: Laid[] = [...labelsLaid];
       const placed = new Map<Ready, [Candidate, Laid]>();
       const failed = new Map<Ready, Failure>();
+      let next = 0;
 
-      for (const r of order) {
-        const found = placeOne(r, laid);
+      for (const [k, r] of order.entries()) {
+        while (next < heldPlace.length && heldPlace[next]! <= k) next++;
+        const found = placeOne(r, laid, heldAt.slice(next));
 
         if (!Array.isArray(found)) failed.set(r, found);
         else {
@@ -2808,6 +2870,8 @@ function place(
           laid.push(found[1]);
         }
       }
+
+      if (round === 0) first = work - before;
 
       if (best === undefined || failed.size < best.failed.size) best = { placed, failed };
 
@@ -3339,6 +3403,25 @@ function place(
       own,
     );
 
+    const isLabelReady = (x: Ready | LabelReady): x is LabelReady => "label" in x;
+
+    const placedStill = (x: Ready | LabelReady): boolean =>
+      isLabelReady(x) ? labelKept.has(x) : kept.has(x);
+
+    const drop = (x: Ready | LabelReady, message: string): void => {
+      const warned: Failure = { code: "warned", reason: `placed, but ${message}` };
+
+      if (isLabelReady(x)) {
+        if (labelKept.delete(x)) labelFailed.set(x, warned);
+      } else if (kept.delete(x)) failed.set(x, warned);
+    };
+
+    const between: {
+      readonly first: Ready | LabelReady;
+      readonly second: Ready | LabelReady;
+      readonly message: string;
+    }[] = [];
+
     for (const w of warnings) {
       if (w.rule === "text-check-capped") {
         for (const r of readyAt) {
@@ -3350,27 +3433,35 @@ function place(
         }
       }
 
+      const named = new Set<Ready | LabelReady>();
+
       for (const handle of [w.handle, w.otherHandle]) {
         const r = handle === undefined ? undefined : of.get(handle);
 
-        if (r !== undefined && kept.delete(r)) {
-          failed.set(r, { code: "warned", reason: `placed, but ${w.message}` });
-        }
-
+        if (r !== undefined) named.add(r);
         const l = handle === undefined ? undefined : labelOf.get(handle);
 
         // A label on its own path may come near the lines along it: the search held the rest.
         if (
-          l === undefined ||
-          (w.rule === "text-over-linework" && exempt.get(l)?.has(w.otherHandle ?? "") === true)
+          l !== undefined &&
+          !(w.rule === "text-over-linework" && exempt.get(l)?.has(w.otherHandle ?? "") === true)
         ) {
-          continue;
-        }
-
-        if (labelKept.delete(l)) {
-          labelFailed.set(l, { code: "warned", reason: `placed, but ${w.message}` });
+          named.add(l);
         }
       }
+
+      const [first, second] = [...named].sort((a, b) => a.index - b.index);
+
+      if (second !== undefined) between.push({ first: first!, second, message: w.message });
+      else if (first !== undefined) drop(first, w.message);
+    }
+
+    // Of two placed that warn of each other, the later in the list is taken out, unless the
+    // earlier one already is.
+    between.sort((a, b) => a.second.index - b.second.index);
+
+    for (const { first, second, message } of between) {
+      if (placedStill(first) && placedStill(second)) drop(second, message);
     }
   };
 
