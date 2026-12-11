@@ -93,7 +93,10 @@ import { layerAuditKey, layerKey, layoutNameKey } from "./layers.ts";
 import { STANDARD_FONT, STANDARD_TEXT_STYLE } from "./fonts.ts";
 import {
   STANDARD_TABLE_STYLE,
+  isUnreadableTableStyle,
+  type TableStyleCopies,
   tableMargins,
+  tableStyleCopy,
   tableMeasures,
   tablePicture,
   tableTexts,
@@ -1844,93 +1847,180 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
   const tableStyleNames = new Set<string>();
   const tableStyles = new Map<string, TableStyle>();
   const tableStylesAudited = new Map<string, string>();
-  each(
-    listed<TableStyle>("tableStyles", "table-style"),
-    "tableStyles",
-    "table-style",
-    TYPED.tableStyle,
-    (style, i) => {
-      if (malformed(WALKABLE.tableStyle, style, `tableStyles[${i}]`, "table-style")) return;
+  const styleCopies: TableStyleCopies = new WeakMap();
+  const prototypeCosts = new WeakMap<object, number>();
+  const unreadTableStyles = new WeakSet<object>();
 
-      const error = (rule: LintRule, message: string) => {
-        const diagnostic: Diagnostic = {
-          rule,
+  // The shape check includes inherited enumerable keys. Pay for the prototype chain before
+  // for-in, which can collect all those keys before yielding any of them. A key can be copied,
+  // checked and compared with each known field for a hint.
+  const tableKeys = (style: TableStyle, where: () => string): string[] => {
+    const pending: [object, number][] = [];
+    let cost = 0;
+    let free = 16;
+    let proto: object | null = Object.getPrototypeOf(style);
+
+    while (proto !== null) {
+      const known = prototypeCosts.get(proto);
+      const here = known ?? 1 + Reflect.ownKeys(proto).length;
+
+      if (!spend(16 * Math.max(0, here - free), where)) {
+        throw new RangeError("Table style keys exceed the check limit");
+      }
+
+      free = Math.max(0, free - here);
+
+      if (known !== undefined) {
+        cost = known;
+        break;
+      }
+
+      pending.push([proto, here]);
+      proto = Object.getPrototypeOf(proto);
+    }
+
+    for (let i = pending.length - 1; i >= 0; i--) {
+      const [proto, own] = pending[i]!;
+      cost += own;
+      prototypeCosts.set(proto, cost);
+    }
+
+    const keys: string[] = [];
+
+    for (const key in style) keys.push(key);
+
+    return keys;
+  };
+
+  const lintTableStyle = (style: ReturnType<typeof tableStyleCopy>, i: number): void => {
+    if (isUnreadableTableStyle(style)) {
+      if (unreadTableStyles.has(style)) return;
+      unreadTableStyles.add(style);
+      const { name } = style;
+      const item = `tableStyles[${i}]`;
+
+      if (isString(name) && !tableStyleNameProblem(name)) tableStyleNames.add(layerKey(name));
+
+      if (spend(isString(name) ? Math.floor(name.length / 32) : 0, () => item)) {
+        out.push({
+          rule: "table-style",
           severity: "error",
-          message: `Table style ${shown(style.name)}: ${message}`,
-        };
+          message: isString(name)
+            ? `Table style ${shown(name)} cannot be read`
+            : "Table style cannot be read",
+          item,
+          ...(isString(name) && { tableStyle: name }),
+        });
+      }
 
-        out.push(isString(style.name) ? { ...diagnostic, tableStyle: style.name } : diagnostic);
+      return;
+    }
+
+    if (malformed(WALKABLE.tableStyle, style, `tableStyles[${i}]`, "table-style")) return;
+
+    const error = (rule: LintRule, message: string) => {
+      const diagnostic: Diagnostic = {
+        rule,
+        severity: "error",
+        message: `Table style ${shown(style.name)}: ${message}`,
       };
 
-      if (r12) {
-        error("table-style", R12_ONLY.tables);
+      out.push(isString(style.name) ? { ...diagnostic, tableStyle: style.name } : diagnostic);
+    };
 
-        return;
+    if (r12) {
+      error("table-style", R12_ONLY.tables);
+
+      return;
+    }
+
+    const problem = tableStyleProblem(style);
+
+    if (problem) error("table-style", problem);
+    const name: unknown = style.name;
+
+    if (!isString(name) || tableStyleNameProblem(name) || isStandardTableStyle(name)) return;
+    const auditKey = layerAuditKey(style.name);
+    const first = tableStylesAudited.get(auditKey);
+
+    if (first !== undefined) {
+      error("duplicate-table-style", tableStyleTwinProblem(style.name, first)!);
+
+      return;
+    }
+
+    if (tableStylesAudited.size === 0) {
+      for (const [handle, what] of [
+        [validTableStyleHandle(STANDARD_TABLE_STYLE), 'the table style "Standard"'],
+        [tableStyleDictionaryHandle(), "the dictionary of table styles"],
+      ] as const) {
+        const taken = claim(handle, what);
+
+        if (taken) error("id-handle", taken);
+      }
+    }
+
+    tableStylesAudited.set(auditKey, style.name);
+    const key = layerKey(style.name);
+    tableStyleNames.add(key);
+    let lettered = true;
+
+    const named: readonly unknown[] = [
+      style.textStyle,
+      style.title?.textStyle,
+      style.header?.textStyle,
+      style.data?.textStyle,
+    ];
+
+    for (const textStyle of named) {
+      if (
+        !isString(textStyle) ||
+        textStyleNameProblem(textStyle) ||
+        isStandardTextStyle(textStyle)
+      ) {
+        continue;
       }
 
-      const problem = tableStyleProblem(style);
+      if (!textStyles.has(layerKey(textStyle))) {
+        error("undefined-text-style", `Text style ${shown(textStyle)} is not defined`);
+        lettered = false;
+      } else if (unreadStyles.has(layerKey(textStyle))) lettered = false;
+    }
 
-      if (problem) error("table-style", problem);
-      const name: unknown = style.name;
+    const clash = claim(validTableStyleHandle(style.name), `the table style ${shown(style.name)}`);
 
-      if (!isString(name) || tableStyleNameProblem(name) || isStandardTableStyle(name)) return;
-      const auditKey = layerAuditKey(style.name);
-      const first = tableStylesAudited.get(auditKey);
+    if (clash) error("id-handle", clash);
 
-      if (first !== undefined) {
-        error("duplicate-table-style", tableStyleTwinProblem(style.name, first)!);
+    if (!problem && lettered) tableStyles.set(key, style);
+  };
 
-        return;
-      }
+  const tableStyleList = listed<TableStyle>("tableStyles", "table-style");
 
-      if (tableStylesAudited.size === 0) {
-        for (const [handle, what] of [
-          [validTableStyleHandle(STANDARD_TABLE_STYLE), 'the table style "Standard"'],
-          [tableStyleDictionaryHandle(), "the dictionary of table styles"],
-        ] as const) {
-          const taken = claim(handle, what);
+  for (let i = 0; i < tableStyleList.length && stopped === undefined; i++) {
+    const given = tableStyleList[i];
 
-          if (taken) error("id-handle", taken);
-        }
-      }
+    if (given === undefined && !(i in tableStyleList)) {
+      out.push({
+        rule: "table-style",
+        severity: "error",
+        message: slotProblem("tableStyles", i),
+        item: "tableStyles",
+      });
+      break;
+    }
 
-      tableStylesAudited.set(auditKey, style.name);
-      const key = layerKey(style.name);
-      tableStyleNames.add(key);
-      let lettered = true;
+    const item = `tableStyles[${i}]`;
 
-      const named: readonly unknown[] = [
-        style.textStyle,
-        style.title?.textStyle,
-        style.header?.textStyle,
-        style.data?.textStyle,
-      ];
+    const style = isRecord(given)
+      ? tableStyleCopy(given, styleCopies, (style) => tableKeys(style, () => item))
+      : given!;
 
-      for (const textStyle of named) {
-        if (
-          !isString(textStyle) ||
-          textStyleNameProblem(textStyle) ||
-          isStandardTextStyle(textStyle)
-        ) {
-          continue;
-        }
+    if (stopped !== undefined) break;
+    const from = out.length;
+    lintTableStyle(style, i);
+    mark(TYPED.tableStyle, style, item, from);
+  }
 
-        if (!textStyles.has(layerKey(textStyle))) {
-          error("undefined-text-style", `Text style ${shown(textStyle)} is not defined`);
-          lettered = false;
-        } else if (unreadStyles.has(layerKey(textStyle))) lettered = false;
-      }
-
-      const clash = claim(
-        validTableStyleHandle(style.name),
-        `the table style ${shown(style.name)}`,
-      );
-
-      if (clash) error("id-handle", clash);
-
-      if (!problem && lettered) tableStyles.set(key, style);
-    },
-  );
   /** A boxer of the drawing's blocks that hides nothing, as the writers fit a cell's block. */
   let fitBoxer: Boxer | undefined;
   const fitBoxes = new Map<string, readonly [number, number, number, number] | undefined>();

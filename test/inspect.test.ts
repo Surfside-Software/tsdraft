@@ -281,6 +281,8 @@ test("a text off the paper of a layout is warned about, and each space is checke
       style: { name: "NARROW", font: "txt.shx", widthFactor: 0.1 },
       id: "narrow",
     });
+    d.text([36.02, 7], ".", { height: 1, id: "point" });
+    d.text([36.02, 9], "!", { height: 1, id: "bang" });
     d.text([35, 5], "IN", { height: 0.25 });
   });
   const warnings = inspectText(d.build());
@@ -291,6 +293,8 @@ test("a text off the paper of a layout is warned about, and each space is checke
       ["text-off-paper", "A-1", 2, "side"],
       ["text-off-paper", "A-1", 3, undefined],
       ["text-off-paper", "A-1", 4, "narrow"],
+      ["text-off-paper", "A-1", 5, "point"],
+      ["text-off-paper", "A-1", 6, "bang"],
     ],
   );
   assert.match(warnings[0]!.message, /runs off the paper of layout "A-1", which is 36 by 24$/);

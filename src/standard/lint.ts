@@ -1177,7 +1177,15 @@ export function lintStandard(
 
   // The heights texts plot at and the scales dimensions are shown at, as bounded work.
   const shownLayers = visibility(
-    { ...drawing, layers, linetypes: [], textStyles: [], dimensionStyles: [], leaderStyles: [] },
+    {
+      ...drawing,
+      layers,
+      linetypes: [],
+      textStyles: [],
+      dimensionStyles: [],
+      leaderStyles: [],
+      tableStyles: [],
+    },
     false,
   );
 

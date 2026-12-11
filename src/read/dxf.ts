@@ -2413,6 +2413,11 @@ class DxfReader {
 
           if (entry === undefined) continue;
 
+          if (entry === handle) {
+            add(this.unread.malformed, "DICTIONARY entry that points at itself");
+            continue;
+          }
+
           // The dictionary of table styles names each by its name, whatever the name is.
           if (handle === this.#tableStyleDictionary) {
             if (key.length <= LONGEST_NAME && this.#tableStyleEntries.length < this.#limits.census)

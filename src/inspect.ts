@@ -706,7 +706,10 @@ export function inspectWithin(
   concerns?: TextConcerns,
   judged: InternalChecks = {},
 ): TextWarning[] {
-  const { tablesOf, hidden, frozen, styleOf, key } = visibility(drawing, options.drawNoPlot);
+  const { tablesOf, hidden, frozen, styleOf, key, styleCopies } = visibility(
+    drawing,
+    options.drawNoPlot,
+  );
 
   const clearance =
     options.scale === undefined ? undefined : clearanceOf(options.scale, drawing.units);
@@ -1068,6 +1071,7 @@ export function inspectWithin(
       undefined,
       undefined,
       drawing.tableStyles,
+      styleCopies,
     );
 
     const box = placedBoxer([insert]);
@@ -2868,10 +2872,23 @@ function innerBox(
   const upY = c3[1] - c0[1];
   const length = Math.hypot(alongX, alongY);
   const side = Math.hypot(upX, upY);
+
+  // A text whose capitals measure no longer than a stroke is tall, such as "." or "!", has a
+  // box that is a line. It has no inside to shrink across, only its ends to bring in.
+  if (length === 0) {
+    if (!(side > 0 && Number.isFinite(side))) return undefined;
+    const reach = TOLERANCE * (of ?? side);
+    const u = Math.min(reach / side, 1 / 2);
+    const bottom: Point = [c0[0] + u * upX, c0[1] + u * upY];
+    const top: Point = [c3[0] - u * upX, c3[1] - u * upY];
+
+    return { corners: [bottom, bottom, top, top], height: side };
+  }
+
   // The distance from the baseline to the top of a capital, whatever the text's lean.
   const height = Math.abs(alongX * upY - alongY * upX) / length;
 
-  if (!(length > 0 && height > 0 && Number.isFinite(length + side))) return undefined;
+  if (!(height > 0 && Number.isFinite(length + side))) return undefined;
   // By a tenth of the height, or of `of`, the height of a paragraph's first line.
   const reach = TOLERANCE * (of ?? height);
   const a = Math.min(reach, length / 2) / length;

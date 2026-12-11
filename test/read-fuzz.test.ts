@@ -285,7 +285,7 @@ test("a streamed header scan stays linear on one long line", () => {
   assert.throws(() => {
     for (let i = 0; i < (2 * 1024 * 1024) / piece.length; i++) reader.push(piece);
     reader.end();
-  }, /Line 1 is longer than 1048576 characters/);
+  }, /Line 1 is longer than 1048576 UTF-16 code units/);
   assert.ok(performance.now() - started < timeLimit(1_000));
 });
 
@@ -558,4 +558,52 @@ test("modeler text past the reader's cap is malformed", async () => {
   assert.deepEqual(JSON.parse(JSON.stringify(read.unread.malformed)), {
     [`3DSOLID of more than ${SAT_CHARACTERS} characters of modeler text`]: 1,
   });
+});
+
+test("the modeler-text cap counts each SAT line break", async () => {
+  const make = (piecesLength: number): Uint8Array => {
+    const lines = [
+      "  0",
+      "SECTION",
+      "  2",
+      "ENTITIES",
+      "  0",
+      "3DSOLID",
+      "  8",
+      "0",
+      "100",
+      "AcDbModelerGeometry",
+    ];
+
+    const pieces = 10;
+    let left = piecesLength;
+
+    for (let i = 0; i < pieces; i++) {
+      const take = Math.ceil(left / (pieces - i));
+      left -= take;
+      lines.push("  1", "x".repeat(take));
+    }
+
+    lines.push(" 70", "0", "  0", "ENDSEC", "  0", "EOF", "");
+
+    return new TextEncoder().encode(lines.join("\n"));
+  };
+
+  const exact = await within(2000, () =>
+    readDXFWithin(make(SAT_CHARACTERS - 10), { geometry: true }, READ_LIMITS),
+  );
+
+  assert.equal(
+    exact.unread.malformed[`3DSOLID of more than ${SAT_CHARACTERS} characters of modeler text`],
+    undefined,
+  );
+
+  const over = await within(2000, () =>
+    readDXFWithin(make(SAT_CHARACTERS - 9), { geometry: true }, READ_LIMITS),
+  );
+
+  assert.equal(
+    over.unread.malformed[`3DSOLID of more than ${SAT_CHARACTERS} characters of modeler text`],
+    1,
+  );
 });

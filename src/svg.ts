@@ -143,6 +143,8 @@ import {
   tableMeasures,
   tableParagraph,
   tablePicture,
+  tableStylesByName,
+  type TableStyleCopies,
   type TablePicture,
 } from "./tables.ts";
 import { builtInLinetype, LINEWEIGHTS, lineweightCode } from "./linetypes.ts";
@@ -911,7 +913,7 @@ export function svgWithin(
 ): string {
   const xrefs = referencedByKey(drawing, options.xrefs);
 
-  const { tablesOf, layerOf, hidden, frozen, styleOf, key } = visibility(
+  const { tablesOf, layerOf, hidden, frozen, styleOf, key, styleCopies } = visibility(
     drawing,
     options.drawNoPlot,
   );
@@ -970,6 +972,7 @@ export function svgWithin(
       most,
       most,
       drawing.tableStyles,
+      styleCopies,
     ));
 
   const boxOf = (entities: readonly Entity[], at: (e: Entity) => string) => {
@@ -1044,6 +1047,7 @@ export function svgWithin(
           most,
           most,
           of.tableStyles,
+          styleCopies,
         ),
         known: new Map(),
       };
@@ -3030,7 +3034,7 @@ interface Tables {
   readonly hatchPatterns: ReadonlyMap<string, HatchPattern>;
 }
 
-function tablesFor(drawing: Drawing): Tables {
+function tablesFor(drawing: Drawing, styleCopies: TableStyleCopies): Tables {
   const hatchPatterns = new Map<string, HatchPattern>();
 
   for (const pattern of filled(drawing.patterns)) {
@@ -3046,7 +3050,7 @@ function tablesFor(drawing: Drawing): Tables {
     textStyles: byName(drawing.textStyles),
     dimensionStyles: byName(drawing.dimensionStyles),
     leaderStyles: byName(drawing.leaderStyles),
-    tableStyles: byName(drawing.tableStyles),
+    tableStyles: tableStylesByName(drawing.tableStyles, styleCopies),
     hatchPatterns,
   };
 }
@@ -3058,6 +3062,8 @@ function tablesFor(drawing: Drawing): Tables {
  * @param drawNoPlot - Draws the layers that do not plot too.
  */
 export function visibility(drawing: Drawing, drawNoPlot: boolean | undefined) {
+  const styleCopies: TableStyleCopies = new WeakMap();
+
   // The tables of the drawing and of each drawing it references, made when first asked for.
   const tables = new Map<Drawing, Tables>();
 
@@ -3065,7 +3071,7 @@ export function visibility(drawing: Drawing, drawNoPlot: boolean | undefined) {
     const source = from?.drawing ?? drawing;
     let found = tables.get(source);
 
-    if (!found) tables.set(source, (found = tablesFor(source)));
+    if (!found) tables.set(source, (found = tablesFor(source, styleCopies)));
 
     return found;
   };
@@ -3095,7 +3101,7 @@ export function visibility(drawing: Drawing, drawNoPlot: boolean | undefined) {
       ? tablesOf(from).textStyles.get(key(e.style))
       : undefined;
 
-  return { tablesOf, layerOf, hidden, frozen, styleOf, key };
+  return { tablesOf, layerOf, hidden, frozen, styleOf, key, styleCopies };
 }
 
 type ClipBox = readonly [minX: number, minY: number, maxX: number, maxY: number];

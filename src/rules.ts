@@ -49,7 +49,7 @@ import {
   type LeaderArrowhead,
 } from "./arrowheads.ts";
 import { isPaperUnit, isUnits, modelLength } from "./units.ts";
-import { isTooLarge, sixteenDigits, written, writtenAngle } from "./format.ts";
+import { fifteenDigits, isTooLarge, sixteenDigits, written, writtenAngle } from "./format.ts";
 import { fontInfo, FONTS, STANDARD_TEXT_STYLE, type Font } from "./fonts.ts";
 import {
   parseParagraph,
@@ -6530,7 +6530,7 @@ export function tableProblem(
   const reduced = written(((rotation % 360) + 360) % 360);
   const degrees = reduced === 360 ? 0 : reduced;
   const turn = (degrees * Math.PI) / 180;
-  const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+  const [cos, sin] = [Number(fifteenDigits(Math.cos(turn))), Number(fifteenDigits(Math.sin(turn)))];
 
   for (const [x, y] of [
     [0, 0],

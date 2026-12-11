@@ -27,6 +27,7 @@ import { TextOnce, textOnce } from "../src/read/groups.ts";
 import { Sha256 } from "../src/sha256.ts";
 import { readProblems } from "./read-agreement.ts";
 import { seedFiles } from "./read-fuzz.ts";
+import { within } from "./time-limit.ts";
 import { dataOf, isData, recordAt, recordsIn, type Data, type Field } from "./values.ts";
 
 const encoder = new TextEncoder();
@@ -3127,4 +3128,45 @@ test("readDXF keeps the handle an old leader's group 340 names, as its note or, 
     undefined,
     "30",
   ]);
+});
+
+test("a self-pointing image dictionary does not cost the table styles", async () => {
+  const hostile = dxf([
+    ...section(
+      "OBJECTS",
+      [
+        [0, "DICTIONARY"],
+        [5, "1"],
+        [3, "ACAD_IMAGE_DICT"],
+        [350, "1"],
+        [3, "ACAD_TABLESTYLE"],
+        [350, "10"],
+      ],
+      [
+        [0, "DICTIONARY"],
+        [5, "10"],
+        [3, "S"],
+        [350, "20"],
+      ],
+      [
+        [0, "TABLESTYLE"],
+        [5, "20"],
+        [2, "S"],
+        [100, "AcDbTableStyle"],
+        [40, 0.06],
+        [41, 0.06],
+        [140, 0.18],
+        [141, 0.25],
+      ],
+    ),
+    [0, "EOF"],
+  ]);
+
+  const read = await within(1000, () => readDXF(hostile));
+
+  assert.deepEqual(
+    read.tableStyles.map((style) => style.name),
+    ["S"],
+  );
+  assert.equal(read.unread.malformed["DICTIONARY entry that points at itself"], 1);
 });

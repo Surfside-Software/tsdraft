@@ -99,9 +99,10 @@ const MAX_LINE = 1 << 20;
 
 /**
  * The longest header-scan line. The scan holds one Latin-1 character per byte, so it allows the
- * most bytes a `MAX_LINE`-character line can take in any code page the reader decodes: GB18030's
- * four-byte sequences, which `ANSI_936` reads, give one character each, and UTF-8 and the
- * double-byte pages take fewer. The decoded read then applies `MAX_LINE` in characters.
+ * most bytes a line of `MAX_LINE` UTF-16 code units can take in any code page the reader
+ * decodes: GB18030's four-byte sequences, which `ANSI_936` reads, give one character each,
+ * and UTF-8 and the double-byte pages take fewer. The decoded read then applies `MAX_LINE` in
+ * UTF-16 code units.
  */
 const HEADER_SCAN_LINE = 4 * MAX_LINE;
 
@@ -278,7 +279,7 @@ export class GroupReader {
   }
 
   #tooLong(line: number): never {
-    throw new ReadError(`Line ${line} is longer than ${MAX_LINE} characters`);
+    throw new ReadError(`Line ${line} is longer than ${MAX_LINE} UTF-16 code units`);
   }
 
   #text(text: string): void {

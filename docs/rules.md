@@ -370,8 +370,8 @@ Errors:
 - `layer-differs-from-standard`: a layer whose color, linetype, lineweight or plot flag is not
   the standard's, once for each.
 - `linetype-outside-standard`: a linetype the standard does not have.
-- `linetype-differs-from-standard`: a linetype whose pattern or description is not the
-  standard's, and a linetype scale other than the standard's.
+- `linetype-differs-from-standard`: a linetype whose pattern, marks or description is not
+  the standard's, and a drawing linetype scale other than the standard's.
 - `pen-outside-standard`: an entity's lineweight that is no pen's. `ByLayer` and `ByBlock` are
   every standard's.
 - `text-style-outside-standard`: a text style that is no role's and no title block's, and a text

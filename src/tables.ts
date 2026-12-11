@@ -16,11 +16,12 @@ import type {
 } from "./drawing.ts";
 import type { Block, TableOptions, TextStyle } from "./drawing.ts";
 import { boxer } from "./extents.ts";
-import { layerKey } from "./layers.ts";
+import { layerKey, layerKeys } from "./layers.ts";
 import { tableProblem, tableStyleProblem } from "./rules.ts";
 import { keyHandle } from "./handles.ts";
 import { layoutCellText, paragraphDirection, paragraphInStyle, placer } from "./paragraphs.ts";
-import { isString } from "./guards.ts";
+import { isRecord, isString } from "./guards.ts";
+import { filled } from "./shape.ts";
 
 /** The leading CAD app's own table style, which the writers add with a drawing's first. */
 export const STANDARD_TABLE_STYLE = "Standard";
@@ -36,6 +37,173 @@ export const STANDARD_TABLE_STYLE_SIZES: TableStyle = {
 
 /** The name of the dictionary of table styles, as the leading CAD app names it. */
 export const TABLE_STYLE_DICTIONARY = "ACAD_TABLESTYLE";
+
+/** Marks each key the type does not know present on `copy`, without reading its value. */
+function keepUnknownKeys(copy: TableStyle | TableCellStyle, keys: readonly string[]): void {
+  for (const key of keys) {
+    if (!Object.hasOwn(copy, key))
+      Object.defineProperty(copy, key, {
+        value: undefined,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+  }
+}
+
+/** A cell style as data, its fields read once. */
+function tableCellStyleCopy(
+  style: TableCellStyle,
+  copies: TableStyleCopies,
+  keepKeys: boolean,
+): TableCellStyle {
+  const held = copies.get(style) ?? {};
+
+  if (held.cell) {
+    if ("error" in held.cell) throw held.cell.error;
+
+    return held.cell.style;
+  }
+
+  copies.set(style, held);
+
+  try {
+    const keys = keepKeys ? Object.keys(style) : undefined;
+
+    const textStyle = style.textStyle;
+    const textHeight = style.textHeight;
+    const align = style.align;
+    const valign = style.valign;
+    const color = style.color;
+    const fill = style.fill;
+    const lineweight = style.lineweight;
+
+    const copy: TableCellStyle = {
+      ...(textStyle !== undefined && { textStyle }),
+      ...(textHeight !== undefined && { textHeight }),
+      ...(align !== undefined && { align }),
+      ...(valign !== undefined && { valign }),
+      ...(color !== undefined && { color }),
+      ...(fill !== undefined && { fill }),
+      ...(lineweight !== undefined && { lineweight }),
+    };
+
+    // The cell-style rule only reports the first unknown or explicitly undefined own field.
+    const extra = keys?.find((key) => !Object.hasOwn(copy, key));
+
+    if (extra !== undefined) keepUnknownKeys(copy, [extra]);
+    held.cell = { style: copy };
+
+    return copy;
+  } catch (error) {
+    held.cell = { error };
+    throw error;
+  }
+}
+
+const UNREADABLE_TABLE_STYLE = Symbol("unreadable table style");
+
+interface UnreadableTableStyle {
+  readonly [UNREADABLE_TABLE_STYLE]: true;
+  readonly name: string | undefined;
+}
+
+interface StyleCopies {
+  table?: TableStyle | UnreadableTableStyle;
+  cell?: { style: TableCellStyle } | { error: unknown };
+}
+
+export type TableStyleCopies = WeakMap<object, StyleCopies>;
+
+export function isUnreadableTableStyle(
+  style: TableStyle | UnreadableTableStyle,
+): style is UnreadableTableStyle {
+  return isRecord(style) && UNREADABLE_TABLE_STYLE in style;
+}
+
+/**
+ * A copy of a table style with each known field read once, including the fields of its cell
+ * styles. Only lint supplies a key walk; no unknown field value is read.
+ */
+export function tableStyleCopy(
+  style: TableStyle,
+  copies: TableStyleCopies,
+  keysOf?: (style: TableStyle) => readonly string[],
+): TableStyle | UnreadableTableStyle {
+  const held = copies.get(style) ?? {};
+
+  if (held.table) return held.table;
+  copies.set(style, held);
+  let name: string | undefined;
+  let copy: TableStyle | UnreadableTableStyle;
+
+  try {
+    const keys = keysOf?.(style);
+    const keepCellKeys = keysOf !== undefined;
+    name = style.name;
+    const textStyle = style.textStyle;
+    const textHeight = style.textHeight;
+    const horizontalMargin = style.horizontalMargin;
+    const verticalMargin = style.verticalMargin;
+    const titleField = style.title;
+
+    const title = isRecord(titleField)
+      ? tableCellStyleCopy(titleField, copies, keepCellKeys)
+      : titleField;
+
+    const headerField = style.header;
+
+    const header = isRecord(headerField)
+      ? tableCellStyleCopy(headerField, copies, keepCellKeys)
+      : headerField;
+
+    const dataField = style.data;
+
+    const data = isRecord(dataField)
+      ? tableCellStyleCopy(dataField, copies, keepCellKeys)
+      : dataField;
+
+    copy = {
+      name,
+      textHeight,
+      ...(textStyle !== undefined && { textStyle }),
+      ...(horizontalMargin !== undefined && { horizontalMargin }),
+      ...(verticalMargin !== undefined && { verticalMargin }),
+      ...(title !== undefined && { title }),
+      ...(header !== undefined && { header }),
+      ...(data !== undefined && { data }),
+    };
+
+    if (keys) keepUnknownKeys(copy, keys);
+  } catch {
+    copy = { [UNREADABLE_TABLE_STYLE]: true, name };
+  }
+
+  held.table = copy;
+
+  return copy;
+}
+
+/**
+ * The table styles of a list by `layerKey` of their names, the last of a name. One whose read
+ * throws is missing.
+ */
+export function tableStylesByName(
+  list: readonly TableStyle[] | undefined,
+  copies: TableStyleCopies,
+): Map<string, TableStyle> {
+  const out = new Map<string, TableStyle>();
+  const key = layerKeys();
+
+  for (const item of filled(list)) {
+    if (!isRecord(item)) continue;
+    const held = tableStyleCopy(item, copies);
+
+    if (!isUnreadableTableStyle(held) && isString(held.name)) out.set(key(held.name), held);
+  }
+
+  return out;
+}
 
 /** The kinds of row, in the order a table style holds their cell styles in a file. */
 export const TABLE_ROW_KINDS = ["data", "title", "header"] as const;
