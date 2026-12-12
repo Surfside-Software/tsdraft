@@ -201,6 +201,8 @@ export interface ReadOptions {
   readonly fieldText?: boolean;
   /** With geometry, read supported static pictures in OLE frames. Off unless asked for. */
   readonly olePictures?: boolean;
+  /** With geometry, identify the objects in OLE frames. Reads no linked file. */
+  readonly oleObjects?: boolean;
 }
 
 /** A part of a file a read keeps: layouts by name, and areas of model space. */
@@ -1268,6 +1270,15 @@ export interface ReadOleFrame extends ReadEntityBase {
   readonly kind: "ole-frame";
   /** Its upper-left and lower-right corners, in the world's coordinates. */
   readonly corners: readonly [upperLeft: Point, lowerRight: Point];
+  /** With oleObjects, when the frame's data identifies its application. No object is opened. */
+  readonly object?: {
+    readonly kind: "workbook" | "picture" | "other";
+    /** The class of the creating application, also for a link. */
+    readonly classId: string;
+    readonly linked: boolean;
+    /** The path stored in a file link, when known. It need not exist on this machine. */
+    readonly source?: string;
+  };
   /**
    * A static bitmap, when requested and understood. The pixels are rows from the top, each
    * pixel three bytes (red, green, blue), the bytes together encoded in base 64.

@@ -1124,7 +1124,8 @@ class DxfReader {
     this.#geometry = options.geometry === true;
     this.#fieldText = options.fieldText !== false;
 
-    if (this.#geometry && options.olePictures === true) this.#olePictures = new OlePictures();
+    if (this.#geometry && (options.olePictures === true || options.oleObjects === true))
+      this.#olePictures = new OlePictures(options);
     this.#part = this.#geometry ? part : undefined;
     this.#limits = limits;
     this.#ownBlocks = ownBlocks(options.blocks);

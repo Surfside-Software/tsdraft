@@ -17,7 +17,7 @@ const ANSWER = 3;
 
 const [name = "", what = "{}", module] = process.argv.slice(2);
 
-// SAFETY: read.ts passes the read's options as JSON, and only the four read here are taken, each
+// SAFETY: read.ts passes the read's options as JSON, and only the fields here are taken, each
 // held to its type below or by the reader.
 const asked = JSON.parse(what) as ReadOptions;
 
@@ -28,6 +28,7 @@ const options: ReadOptions = {
   ...(asked.blocks !== undefined && { blocks: asked.blocks }),
   ...(asked.fieldText === true && { fieldText: true }),
   ...(asked.olePictures === true && { olePictures: true }),
+  ...(asked.oleObjects === true && { oleObjects: true }),
 };
 
 const message = (cause: unknown): string =>

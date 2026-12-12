@@ -105,6 +105,92 @@ export function frameData(bits: 24 | 32 = 32, large = false): Buffer {
   return data;
 }
 
+/** A file link in a short stream or a regular one, with an optional range in the file. */
+export function linkedFrame(path: string, range = false, application = 0x20830): Buffer {
+  const word = (n: number) => {
+    const bytes = Buffer.alloc(4);
+    bytes.writeUInt32LE(n);
+
+    return bytes;
+  };
+
+  const id = (n: number) => Buffer.concat([word(n), word(0), word(0xc0), word(0x46000000)]);
+
+  const name = (s: string) => {
+    const text = Buffer.from(s + "\0", "ascii");
+
+    return Buffer.concat([word(text.length), text]);
+  };
+
+  const unicode = Buffer.from(path, "utf16le");
+
+  const file = Buffer.concat([
+    id(0x303),
+    Buffer.alloc(2),
+    name(path.replace(/[^\x20-\x7e]/g, "?")),
+    word(0xdeadffff),
+    Buffer.alloc(20),
+    ...(/^[\x20-\x7e]+$/.test(path)
+      ? [word(0)]
+      : [word(unicode.length + 6), word(unicode.length), Buffer.from([3, 0]), unicode]),
+  ]);
+
+  const reference = range
+    ? Buffer.concat([id(0x309), word(2), file, id(0x304), name("!"), name("Sheet1!R1C1:R4C6")])
+    : file;
+
+  const link = Buffer.concat([
+    word(0x02000001),
+    word(1),
+    word(0),
+    word(0),
+    word(0),
+    word(0),
+    word(reference.length + 4),
+    reference,
+    word(NONE),
+    id(application),
+    Buffer.alloc(32),
+  ]);
+
+  const small = link.length < 4096;
+  const size = small ? 64 : 512;
+  const count = Math.ceil(link.length / size);
+  const offset = (small ? 4 : 3) * 512;
+  const data = Buffer.alloc(128 + offset + Math.ceil(link.length / 512) * 512);
+  frameData().copy(data, 0, 0, 128 + 3 * 512);
+  data.writeUInt32LE(data.length - 128, 124);
+  const cfb = data.subarray(128);
+  const table = 1024;
+  cfb.writeUInt32LE(0x300, 512 + 80);
+  cfb.fill(0, 640, 640 + 64);
+  cfb.write("\x01Ole", 640, "utf16le");
+  cfb.writeUInt16LE(10, 640 + 64);
+  cfb.writeUInt32LE((small ? 0 : 2) + count - 1, 640 + 116);
+  cfb.writeUInt32LE(link.length, 640 + 120);
+  cfb.fill(255, table + 8, table + 512);
+
+  if (small) {
+    cfb.writeUInt32LE(2, 60);
+    cfb.writeUInt32LE(1, 64);
+    cfb.writeUInt32LE(3, 512 + 116);
+    cfb.writeUInt32LE(count * size, 512 + 120);
+    cfb.writeUInt32LE(END, table + 8);
+    cfb.fill(255, table + 512, offset);
+
+    for (let i = 3; i < cfb.length / 512 - 1; i++)
+      cfb.writeUInt32LE(i + 2 === cfb.length / 512 ? END : i + 1, table + 4 * i);
+  }
+
+  for (let i = count - 1, p = 0; i >= 0; i--, p += size) {
+    const n = i + (small ? 0 : 2);
+    cfb.writeUInt32LE(i === 0 ? END : n - 1, (small ? table + 512 : table) + 4 * n);
+    link.copy(cfb, offset + i * size, p, p + size);
+  }
+
+  return data;
+}
+
 /** A DXF with the object split between digits, and an unrelated binary group before it. */
 export function frameFile(data: Buffer): string {
   const d = createDrawing({ units: "in" });

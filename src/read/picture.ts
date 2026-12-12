@@ -46,6 +46,7 @@ import {
   leaderTargets,
   IMAGE_FADE,
   OLE_BITMAP,
+  frameObjects,
   type FrameImage,
   MODEL_DASHES,
   LAYER_TRUE_COLOR,
@@ -985,6 +986,8 @@ function drawingOf(
     });
 
     if (e.handle !== undefined) for (const m of made) if (!handles.has(m)) handles.set(m, e.handle);
+
+    if (e.kind === "ole-frame" && e.object) for (const m of made) frameObjects.set(m, e.object);
 
     return made;
   };

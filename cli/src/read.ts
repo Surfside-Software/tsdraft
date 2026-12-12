@@ -235,6 +235,7 @@ function run(
       // This command's core takes each MTEXT's `fieldText`, so every reader is asked for it.
       fieldText: true,
       ...(options.geometry === true && options.olePictures === true && { olePictures: true }),
+      ...(options.geometry === true && options.oleObjects === true && { oleObjects: true }),
     }),
     ...(module ? [module] : []),
   ];

@@ -329,6 +329,7 @@ export class ReadCache {
           ...(readAs === undefined ? [] : [readAs]),
           geometry,
           ...(geometry && options.olePictures === true ? [{ olePictures: true }] : []),
+          ...(geometry && options.oleObjects === true ? [{ oleObjects: true }] : []),
           ...(part === undefined ? [] : [part]),
           ...(apart === undefined ? [] : [{ blocks: apart }]),
         ]),
