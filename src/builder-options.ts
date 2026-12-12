@@ -16,6 +16,7 @@ export const OPTION_KEYS = {
     "units",
     "dxf",
     "linetypeScale",
+    "linetypes",
     "recordCalls",
     "pointStyle",
     "standard",
