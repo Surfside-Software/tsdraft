@@ -4,6 +4,8 @@
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import type { renderAsync as RenderAsync } from "@resvg/resvg-js";
+import { sheetCoverage } from "./sheet-coverage.ts";
+import type { SheetCoverage } from "./state.ts";
 
 const require = createRequire(import.meta.url);
 
@@ -22,6 +24,8 @@ const FOREGROUND = "#f2f2f3";
 export interface PngRequest {
   readonly id: number;
   readonly svg: string;
+  /** Measure the ink in a whole layout as it plots. */
+  readonly measure: boolean;
   /** The width in pixels, already narrowed to what one PNG may have. */
   readonly width: number;
   /**
@@ -40,22 +44,31 @@ export interface PngRequest {
   readonly capHeight: number;
 }
 
-export type PngAnswer =
-  | { readonly id: number; readonly png: Uint8Array }
-  | { readonly id: number; readonly error: string };
+export interface Rendered {
+  readonly png: Uint8Array;
+  readonly coverage?: SheetCoverage;
+}
+
+export type PngAnswer = { readonly id: number } & (Rendered | { readonly error: string });
 
 let render: typeof RenderAsync | undefined;
 
 const attribute = (value: string): string =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
 
-async function draw({ svg, width: fitted, faces, capHeight }: PngRequest): Promise<Uint8Array> {
+async function draw({
+  svg,
+  width: fitted,
+  faces,
+  capHeight,
+  measure,
+}: PngRequest): Promise<Rendered> {
   if (render === undefined) {
     const resvg: { renderAsync: typeof RenderAsync } = require("@resvg/resvg-js");
     render = resvg.renderAsync;
   }
 
-  const [, , w = 1] = (/viewBox="([^"]+)"/.exec(svg)?.[1] ?? "").split(" ").map(Number);
+  const [, , w = 1, h = 1] = (/viewBox="([^"]+)"/.exec(svg)?.[1] ?? "").split(" ").map(Number);
   // resvg ignores non-scaling-stroke, so each stroke width, which toSVG gives in screen pixels
   // on the group and on each element with a heavier or lighter pen, is turned into drawing units
   // for this size, in proportion to the group's.
@@ -114,12 +127,15 @@ async function draw({ svg, width: fitted, faces, capHeight }: PngRequest): Promi
     },
   });
 
-  return image.asPng();
+  return {
+    png: image.asPng(),
+    ...(measure && { coverage: sheetCoverage(image.pixels, image.width, image.height, w, h) }),
+  };
 }
 
 process.on("message", (request: PngRequest) => {
   draw(request).then(
-    (png) => process.send!({ id: request.id, png } satisfies PngAnswer),
+    (picture) => process.send!({ id: request.id, ...picture } satisfies PngAnswer),
     (cause: unknown) => process.send!({ id: request.id, error: String(cause) } satisfies PngAnswer),
   );
 });

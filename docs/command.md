@@ -621,6 +621,24 @@ layout, as CAD does. A diagnostic on a layout names the `layout`, counts `entity
 or gives the `viewport`'s index, and gives `bounds` on the sheet, in paper units. A sheet's
 picture is in paper units, with every line as wide as its lineweight. A PNG of it keeps those
 widths, and widens them all alike only where the default pen would be under a pixel.
+
+For a layout with a PNG, `outputs.layouts[].coverage` estimates how full the
+sheet is. It divides the paper into near-square cells, up to 48 on the long
+side. `columns` and `rows` give the grid size. `occupiedPercent` is the
+percentage of cells touched by ink, including borders and the title block.
+One pixel with a red, green or blue value below 245 counts. A line through
+a cell counts just as much as a solid fill.
+
+`empty` lists up to three open rectangles. Each has `min` and `max` corners
+in paper units from the lower left and a `percent` of the whole sheet. For
+example, `{"min":[18,0],"max":[36,24],"percent":50}` is the right half of
+an ARCH D sheet. The largest clear rectangle comes first, then the largest
+without touching cells already taken. Each covers at least 3% of the sheet
+and spans at least three cells in each direction, or the whole span when
+there are fewer. Use these to find space worth a look. Fine strokes and
+small gaps may change with PNG width. Missing references may leave apparent
+space that the finished plot will fill.
+
 A diagnostic about an entity inside a block names the
 `block`, counts `entity` in it, and gives `bounds` in the block's coordinates. `diagnostics` holds what `lint` returned, errors first, each with its
 `rule`, `severity` and `message`. A layer problem names its `layer`. An entity problem gives the

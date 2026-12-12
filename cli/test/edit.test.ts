@@ -247,6 +247,7 @@ test("an edit that gives an xref a new path has no picture of changes in render 
     assert.equal(status, 0, JSON.stringify(state.error ?? state.diagnostics));
     assert.equal(state.outputs.changes, null);
     assert.ok(state.outputs.svg && state.outputs.layouts.length === 1);
+    assert.ok(state.outputs.layouts[0]!.coverage?.occupiedPercent);
     assert.deepEqual(
       readdirSync(dir).filter((f) => f.includes(".changes.")),
       [],
