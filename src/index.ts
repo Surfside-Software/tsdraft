@@ -780,6 +780,8 @@ export { layoutMtext, measureMtext } from "./read/mtext.ts";
 
 export { decipherSat, sabEdges, satEdges, type ModelerEdges } from "./read/modeler.ts";
 
+export { OlePictures } from "./read/ole-picture.ts";
+
 export { edgesInPlan, type PlanEdge } from "./read/plan.ts";
 
 export {
@@ -880,6 +882,7 @@ export {
   type ReadMask,
   type ReadModelerGeometry,
   type ReadMtext,
+  type ReadOleFrame,
   type ReadPatternLine,
   type ReadMultileader,
   type ReadOptions,

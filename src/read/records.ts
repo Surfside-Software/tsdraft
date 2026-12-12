@@ -13,7 +13,14 @@ export interface Rec {
    * is, 1 in the frame's subclass and 2 past its group 90; the digits held, whether all are
    * hexadecimal, and the digits kept; and the count of groups counted but not kept.
    */
-  ole?: { at: 0 | 1 | 2; digits: number; hex: boolean; kept: number; dropped: number };
+  ole?: {
+    at: 0 | 1 | 2;
+    digits: number;
+    hex: boolean;
+    kept: number;
+    dropped: number;
+    object?: Uint8Array;
+  };
 }
 
 export const first = (r: Rec, code: number): string | undefined => {

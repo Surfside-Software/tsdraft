@@ -61,6 +61,7 @@ import {
   type Rec,
 } from "./records.ts";
 import { isHex, OLE_HEAD } from "./ole.ts";
+import { OlePictures } from "./ole-picture.ts";
 import {
   BLOCK_ITEMS,
   byHandle,
@@ -364,15 +365,46 @@ const XDATA_BINARY = 1004;
  * reads them, whether the record keeps it: only those up to the data's head that hold digits.
  * Undefined for any other group.
  */
-function oleDataGroup(r: Rec, code: number, value: string): boolean | undefined {
-  const o = (r.ole ??= { at: 0, digits: 0, hex: true, kept: 0, dropped: 0 });
+function oleDataGroup(
+  r: Rec,
+  code: number,
+  value: string,
+  pictures: OlePictures | undefined,
+): boolean | undefined {
+  const o: NonNullable<Rec["ole"]> = (r.ole ??= {
+    at: 0,
+    digits: 0,
+    hex: true,
+    kept: 0,
+    dropped: 0,
+  });
 
   if (code === 100) o.at = value === "AcDbOle2Frame" ? 1 : 0;
   else if (code === 1001) o.at = 0;
-  else if (code === 90 && o.at === 1) o.at = 2;
-  else if (code === 310 && o.at === 2) {
-    o.digits += value.length;
+  else if (code === 90 && o.at === 1) {
+    o.at = 2;
+    const object = pictures?.allocate(Number(value) - OLE_HEAD);
+
+    if (object) o.object = object;
+  } else if (code === 310 && o.at === 2) {
     o.hex &&= isHex(value);
+
+    // Decode as the groups arrive, even when one ends halfway through a byte. The record still
+    // drops the groups themselves beyond the head.
+    if (o.object && o.hex) {
+      const first = o.digits - 2 * OLE_HEAD;
+      const end = Math.min(value.length, 2 * o.object.length - first);
+
+      for (let i = Math.max(0, -first); i < end; i++) {
+        const c = value.charCodeAt(i);
+        const digit = c <= 57 ? c - 48 : (c | 32) - 87;
+        const j = first + i;
+        const at = j >> 1;
+        o.object[at] = (j & 1) === 0 ? digit << 4 : o.object[at]! | digit;
+      }
+    }
+
+    o.digits += value.length;
 
     if (value === "" || o.kept >= 2 * OLE_HEAD) return false;
     o.kept += value.length;
@@ -887,6 +919,7 @@ class DxfReader {
   readonly #geometry: boolean;
   /** Whether a kept `MTEXT` is given its `fieldText`. */
   readonly #fieldText: boolean;
+  readonly #olePictures: OlePictures | undefined;
   readonly #limits: ReadLimits;
   /** With `only`: what model space keeps, and the paper spaces kept, by their blocks in capitals. */
   readonly #part: PartKept | undefined;
@@ -1090,6 +1123,8 @@ class DxfReader {
   constructor(options: ReadOptions, limits: ReadLimits, part?: PartKept) {
     this.#geometry = options.geometry === true;
     this.#fieldText = options.fieldText !== false;
+
+    if (this.#geometry && options.olePictures === true) this.#olePictures = new OlePictures();
     this.#part = this.#geometry ? part : undefined;
     this.#limits = limits;
     this.#ownBlocks = ownBlocks(options.blocks);
@@ -1150,8 +1185,12 @@ class DxfReader {
     const keep = this.#keep;
 
     if (!r) return;
+
     // An OLE frame's data counts toward the most groups a record keeps, kept or not.
-    const ole = r.type === "OLE2FRAME" && keep === ALL ? oleDataGroup(r, code, value) : undefined;
+    const ole =
+      r.type === "OLE2FRAME" && keep === ALL
+        ? oleDataGroup(r, code, value, this.#olePictures)
+        : undefined;
 
     if (
       ole === undefined &&
@@ -2053,6 +2092,9 @@ class DxfReader {
     const kept = reading !== undefined && "entity" in reading && this.#kept(target, reading.entity);
 
     if (kept && reading.entity.kind === "image") this.#images.push(reading.entity);
+
+    if (kept && reading.entity.kind === "ole-frame" && r.ole?.object)
+      this.#olePictures?.attach(reading.entity, r.ole.object);
 
     if (kept && reading.entity.kind === "underlay") this.#underlays.push(reading.entity);
 

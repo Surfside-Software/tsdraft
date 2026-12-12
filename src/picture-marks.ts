@@ -3,6 +3,7 @@
 import { isString } from "./guards.ts";
 import type { Point } from "./drawing.ts";
 import type { PaperInfo } from "./papers.ts";
+import type { ReadOleFrame } from "./read/model.ts";
 
 /** On a layout: the paper of a read layout, which need not be one of `PAPERS`. */
 export const READ_PAPER: unique symbol = Symbol("tsdraft read paper");
@@ -21,6 +22,13 @@ export const MODEL_DASHES: unique symbol = Symbol("tsdraft model dashes");
 
 /** On an image: its fade, from 0 to 100, which mixes it toward the background. */
 export const IMAGE_FADE: unique symbol = Symbol("tsdraft image fade");
+
+/** On an image made from a frame: the pixels that take the place of a file. */
+export const OLE_BITMAP: unique symbol = Symbol("tsdraft OLE bitmap");
+
+export interface FrameImage {
+  readonly [OLE_BITMAP]?: ReadOleFrame["bitmap"];
+}
 
 /** On a layer: its true color as 0xRRGGBB, which a `Drawing`'s layer does not hold. */
 export const LAYER_TRUE_COLOR: unique symbol = Symbol("tsdraft layer true color");

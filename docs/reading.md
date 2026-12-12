@@ -244,7 +244,19 @@ leader:
   and the readers read them from the data alone. A frame whose data does not start with its mark,
   0x5580, and four corners whose coordinates are within 1e15, or whose stated length is not exactly
   the bytes it holds, is listed under `unread`, as is a DXF frame whose data is not all
-  hexadecimal digits. The object itself is not read.
+  hexadecimal digits.
+
+  With `{ geometry: true, olePictures: true }`, a supported static picture also has
+  `bitmap: { width, height, rgb }`. The width and height count pixels. Decode `rgb` from base 64
+  to get rows of red, green and blue bytes from the top left, with no padding. The command
+  requests these pictures for rendering. Other reads keep just the placement by default.
+
+  The readers take a static DIB's `CONTENTS` stream of at least 4 KiB in a compound file. They
+  draw uncompressed 24- and 32-bit bitmaps with a 40-byte header, including 32-bit bitmaps with
+  standard red, green and blue masks. They never start another program or follow a link.
+  One read considers at most 96 MiB of frame objects and keeps at most 16,777,216 pixels.
+  One picture shares that pixel limit across the drawing and its xrefs.
+
 - `image`: a raster image, with its definition's `path` and the handle of the `definition`, the
   `pixels` it states, its lower-left corner `at`, and `u` and `v`, the vectors of one of its pixels
   along its bottom and up its side, which a mirrored or slanted image has too. `clip` is its clip
@@ -534,8 +546,9 @@ Each kind the readers keep is drawn by the code that draws a drawing's:
 - An insert draws its block and each attribute that shows, where the file places it. A constant
   attribute draws in every insert of its block.
 - A solid draws as a filled outline, a hatch with the lines of its pattern as the file holds
-  them, and a 3D solid, region or body as `edgesInPlan` gives its edges. An OLE frame draws as its
-  outline alone, which `notes` counts as drawn only nearly.
+  them, and a 3D solid, region or body as `edgesInPlan` gives its edges. An OLE frame draws its
+  static bitmap when available. Workbooks and unsupported, damaged or oversized pictures draw
+  as outlines, which `notes` counts as approximations.
 - An entity's own linetype scale, a layer's true color and a paper tsdraft does not list are
   drawn as the file holds them.
 

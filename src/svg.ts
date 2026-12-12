@@ -103,6 +103,7 @@ import {
 import {
   base64,
   base64Length,
+  fromBase64,
   hasAlpha,
   opaquePng,
   plotDecodes,
@@ -179,6 +180,8 @@ import { isNumber, isObjectOrArray, isRecord, isString } from "./guards.ts";
 import {
   CELL_TEXT,
   IMAGE_FADE,
+  OLE_BITMAP,
+  type FrameImage,
   MODEL_DASHES,
   LAYER_TRUE_COLOR,
   OWN_LINETYPE_SCALE,
@@ -1265,8 +1268,9 @@ export function svgWithin(
    * The raster file of an image's path, read once for the picture, or null for none it draws. An
    * image of a referenced drawing, `from`, takes its file from that drawing's files alone.
    */
-  const rasterOf = (e: Image, from: Referenced | undefined): Raster | null => {
-    const given: unknown = from === undefined ? options.images : from.images;
+  const rasterOf = (e: Image & FrameImage, from: Referenced | undefined): Raster | null => {
+    const bitmap = e[OLE_BITMAP];
+    const given: unknown = bitmap ?? (from === undefined ? options.images : from.images);
 
     if (!isObjectOrArray(given)) return null;
     let held = rasters.get(given);
@@ -1276,8 +1280,21 @@ export function svgWithin(
     let found = held.get(key);
 
     if (found === undefined) {
-      const item = Object.getOwnPropertyDescriptor(given, e.path);
-      const bytes = item && item.value instanceof Uint8Array ? item.value : undefined;
+      let bytes: Uint8Array | undefined;
+
+      if (bitmap) {
+        // The picture of a read checked the size and charged the pixels. Make the PNG only if
+        // this frame is in view, once even for a block inserted many times.
+        const rgb = fromBase64(bitmap.rgb);
+
+        if (rgb && rgb.length === 3 * bitmap.width * bitmap.height)
+          bytes = storedPng(bitmap.width, bitmap.height, 3, rgb);
+      } else {
+        const item = Object.getOwnPropertyDescriptor(given, e.path);
+
+        if (item && item.value instanceof Uint8Array) bytes = item.value;
+      }
+
       const info = bytes === undefined ? undefined : rasterInfo(bytes);
 
       // A PNG the plot must decode and cannot, past `RASTER_PIXELS`, is drawn by neither.

@@ -33,6 +33,7 @@ import type { Brief } from "../src/brief.ts";
 import type { BuildState } from "../src/state.ts";
 import type { CallTable } from "../src/worker.ts";
 import { timeLimit } from "../../test/time-limit.ts";
+import { frameData, frameFile } from "../../test/ole-drawing.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -71,6 +72,18 @@ function renderRun(file: string, args: readonly string[], cwd?: string) {
 }
 
 const isNumber = (value: unknown): value is number => typeof value === "number";
+
+test("render draws a static OLE picture in the main drawing and on its sheet", () => {
+  const file = join(tempDir(), "frame.dxf");
+  writeFileSync(file, frameFile(frameData()));
+  const { state, status } = render(file, "--out", tempDir(), "--width", "240", "--pdf");
+
+  assert.equal(status, 0, JSON.stringify(state.error));
+  assert.match(readFileSync(state.outputs.svg!, "utf8"), /data-pixels="31 45"/);
+  const sheet = state.outputs.layouts[0]!;
+  assert.match(readFileSync(sheet.svg!, "utf8"), /data-pixels="31 45"/);
+  assert.match(readFileSync(sheet.pdf!, "latin1"), /\/Subtype\s*\/Image/);
+});
 
 test("render writes the example's SVG and PNG and prints its state", () => {
   const out = tempDir();
