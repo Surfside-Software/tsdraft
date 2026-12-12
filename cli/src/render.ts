@@ -181,15 +181,21 @@ async function rendered(
    * hold it, gives the reason, and the rest of the run goes on: the SVG is written, and so is
    * every other picture.
    */
-  const drawPng = async (svg: string, to: string): Promise<string | null> => {
+  const drawPng = async (
+    svg: string,
+    to: string,
+    sheet?: Mutable<LayoutOutput>,
+  ): Promise<string | null> => {
     // A cancelled render draws no picture after the one in flight.
     if (options.signal?.aborted === true) return PNG_CANCELLED;
 
     const t = performance.now();
 
     try {
-      const { png } = await toPNG(svg, width, known);
+      const { png, coverage } = await toPNG(svg, width, known, sheet !== undefined);
       writeWhole(to, png);
+
+      if (sheet && coverage) sheet.coverage = coverage;
 
       return null;
     } catch (error) {
@@ -335,7 +341,7 @@ async function rendered(
           made.pngError = PNG_SKIPPED;
         } else if (unavailable === null) {
           path = join(dir, `${stem}.png`);
-          made.pngError = await drawPng(sheet.svg, path);
+          made.pngError = await drawPng(sheet.svg, path, made);
 
           if (made.pngError === null) made.png = path;
         }

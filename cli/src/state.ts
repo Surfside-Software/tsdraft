@@ -217,6 +217,21 @@ export interface ChangesOutput {
   }[];
 }
 
+/** An estimate of how full a sheet is, from the ink in the layout PNG. */
+export interface SheetCoverage {
+  readonly columns: number;
+  readonly rows: number;
+  /** The percentage of grid cells touched by ink, including borders and title blocks. */
+  readonly occupiedPercent: number;
+  /** Up to three clear rectangles, in paper units from the lower left, largest first. */
+  readonly empty: readonly {
+    readonly min: readonly [number, number];
+    readonly max: readonly [number, number];
+    /** This rectangle's share of the whole sheet, as a percentage. */
+    readonly percent: number;
+  }[];
+}
+
 /** The pictures of one layout: its sheet as it plots, in paper units. */
 export interface LayoutOutput {
   /**
@@ -242,6 +257,8 @@ export interface LayoutOutput {
   readonly pngError: string | null;
   /** The typeface this sheet's PNG sets each of its fonts in. */
   readonly pngFonts: readonly PngFont[];
+  /** Present when the whole sheet was drawn as a PNG. */
+  readonly coverage?: SheetCoverage;
   /** The plot of this sheet alone, as `outputs.pdf` is of the set, and `null` when it is. */
   readonly pdf: string | null;
   readonly pdfError: string | null;

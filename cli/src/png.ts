@@ -6,7 +6,8 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { faces, pictureFaces, shippedCap, type Face } from "./fonts.ts";
 import { fitted, MAX_PIXELS } from "./framed.ts";
-import type { PngAnswer, PngRequest } from "./png-child.ts";
+import type { PngAnswer, PngRequest, Rendered } from "./png-child.ts";
+import type { SheetCoverage } from "./state.ts";
 import { PngTooLarge, PngUnavailable, RendererCrashed } from "./png-errors.ts";
 
 const require = createRequire(import.meta.url);
@@ -46,7 +47,7 @@ export function pngUnavailable(): string | null {
 
 interface Waiting {
   readonly request: PngRequest;
-  readonly done: (png: Uint8Array) => void;
+  readonly done: (picture: Rendered) => void;
   readonly failed: (error: Error) => void;
 }
 
@@ -89,7 +90,7 @@ export function startRenderer(): Error | undefined {
     if (child !== started || !waiting || waiting.request.id !== answer.id) return;
     queue.shift();
 
-    if ("png" in answer) waiting.done(answer.png);
+    if ("png" in answer) waiting.done(answer);
     else waiting.failed(new RendererCrashed(answer.error, "answered"));
     next();
   });
@@ -162,12 +163,14 @@ function next(): void {
  * renderer's process died on this picture.
  *
  * @param known - The faces to choose from. The machine's unless given.
+ * @param measure - Include an estimate of sheet coverage, for whole layouts only.
  */
 export async function toPNG(
   svg: string,
   width: number,
   known: ReadonlyMap<string, Face> = faces(),
-): Promise<{ png: Buffer; width: number }> {
+  measure = false,
+): Promise<{ png: Buffer; width: number; coverage?: SheetCoverage }> {
   const reason = pngUnavailable();
 
   if (reason !== null) throw new PngUnavailable(reason);
@@ -180,13 +183,25 @@ export async function toPNG(
 
   // The font files this picture's text is set in, beside the renderer's own.
   const used = pictureFaces(svg, known);
-  const request = { id: ++lastId, svg, width: drawn, faces: used, capHeight: shippedCap() };
 
-  const png = await new Promise<Uint8Array>((done, failed) => {
+  const request = {
+    id: ++lastId,
+    svg,
+    width: drawn,
+    faces: used,
+    capHeight: shippedCap(),
+    measure,
+  };
+
+  const { png, coverage } = await new Promise<Rendered>((done, failed) => {
     queue.push({ request, done, failed });
 
     if (queue.length === 1) next();
   });
 
-  return { png: Buffer.from(png.buffer, png.byteOffset, png.byteLength), width: drawn };
+  return {
+    png: Buffer.from(png.buffer, png.byteOffset, png.byteLength),
+    width: drawn,
+    ...(coverage && { coverage }),
+  };
 }
