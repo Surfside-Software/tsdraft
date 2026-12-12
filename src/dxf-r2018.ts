@@ -2200,7 +2200,7 @@ function writeDimension(
 
   const placed =
     ("textFromCenter" in e && e.textFromCenter !== undefined) ||
-    ((e.kind === "linear-dimension" || e.kind === "aligned-dimension") && e.textAt !== undefined)
+    ("textAt" in e && e.textAt !== undefined)
       ? 128
       : 0;
 
@@ -2237,7 +2237,7 @@ function writeDimension(
   if (e.kind === "ordinate-dimension") {
     g(100, "AcDbOrdinateDimension");
     point(g, 13, ...e.feature);
-    point(g, 14, ...e.leaderEnd);
+    point(g, 14, ...(drawn?.ordinateEnd ?? e.leaderEnd));
     writeOverrides(g, radialOverrides(e, style));
 
     return;
@@ -2303,8 +2303,8 @@ function writeOverrides(g: Group, overrides: readonly (readonly [number, number]
 /**
  * The overrides a radial dimension holds of what its style sets of it alone, by the group each
  * has in a dimension style: DIMJOGANG (50) in radians, and DIMTIH (73) and DIMTOH (74) for a level
- * text. Every kind can override scale and text placement, and linear and aligned ones can also
- * override movement.
+ * text. Every kind can override scale and text placement. A dimension with a text point can
+ * also override movement.
  */
 export function radialOverrides(
   e: Dimension,
@@ -2315,7 +2315,7 @@ export function radialOverrides(
 
   if (e.textPlacement !== undefined) own.push([77, e.textPlacement === "centered" ? 0 : 1]);
 
-  if ((e.kind === "linear-dimension" || e.kind === "aligned-dimension") && e.textMove !== undefined)
+  if ("textMove" in e && e.textMove !== undefined)
     own.push([279, DIMENSION_TEXT_MOVES.indexOf(e.textMove)]);
 
   if (!isRadial(e) || style === undefined) return own;

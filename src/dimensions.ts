@@ -48,6 +48,7 @@ import {
   ARC_LENGTH_NO_ARC,
   ARC_LENGTH_NO_REACH,
   ARC_LENGTH_ON_ARC,
+  ORDINATE_ACROSS,
   ORDINATE_NO_LEADER,
   ARC_LENGTH_SYMBOL_BELOW,
   ANGULAR_ARC_ON_LINE,
@@ -549,6 +550,8 @@ export interface DimensionPicture {
    * written.
    */
   readonly definitionPoint: Point;
+  /** The new end of an ordinate leader when its text pulls it to another point. */
+  readonly ordinateEnd?: Point;
   /** The two extension lines, each from near its point to past the dimension line. */
   readonly extensionLines: readonly (readonly [Point, Point])[];
   /** The span of the dimension line at its marks, before any extension for text. */
@@ -815,10 +818,7 @@ export function dimensionUsesOutside(dimension: Dimension, style: DimensionStyle
 function dimensionStyleAt(dimension: Dimension, given: DimensionStyle): DimensionStyle {
   const { scale, textPlacement } = dimension;
 
-  const textMove =
-    dimension.kind === "linear-dimension" || dimension.kind === "aligned-dimension"
-      ? dimension.textMove
-      : undefined;
+  const textMove = "textMove" in dimension ? dimension.textMove : undefined;
 
   const style =
     scale === undefined && textMove === undefined && textPlacement === undefined
@@ -1338,30 +1338,31 @@ function pictureAtStyle(
 }
 
 /** The leader of an ordinate dimension, as the writers write it. */
-export interface OrdinateLeader {
+interface OrdinateLeader {
   readonly feature: Point;
   readonly end: Point;
   readonly length: number;
   readonly along: Point;
   readonly across: number;
-  readonly jogged: boolean;
 }
 
 /**
- * Where an ordinate dimension's feature and leader end are, how far along its leader the end is
- * from the feature, the direction from one to the other along it, how far across the end is, and
- * whether the leader jogs, each in the numbers the leading CAD app holds for the written
- * coordinates, as `heldNumber` reads them: two that are written apart may be held as one. A leader whose end is held level with its feature runs
+ * Measure along and across an ordinate leader in the numbers the leading CAD app holds for
+ * the written points. Two points written apart can be held as one, as `heldNumber` reads them.
+ * A leader whose end is held level with its feature runs
  * back, and one held across by no more than 1e-10 of the feature's coordinate that the dimension
  * gives, in the drawing and not from the dimension's origin, is drawn straight. At exactly that in
  * decimals the difference falls a hair to either side: 0.00001 at 100000 jogs, and 0.0001 at
  * 1000000 and 0.000003 at 30000 are straight.
  */
-export function ordinateLeader(dimension: OrdinateDimension): OrdinateLeader {
+function ordinateLeader(
+  dimension: OrdinateDimension,
+  toward = dimension.leaderEnd,
+): OrdinateLeader {
   // The leader is laid out in the numbers that app holds, so each point it places is one that
   // app would place, and each choice is made from the numbers the point is placed from.
   const feature: Point = [heldNumber(dimension.feature[0]), heldNumber(dimension.feature[1])];
-  const end: Point = [heldNumber(dimension.leaderEnd[0]), heldNumber(dimension.leaderEnd[1])];
+  const end: Point = [heldNumber(toward[0]), heldNumber(toward[1])];
   const x = dimension.axis === "x";
   const run = x ? end[1] - feature[1] : end[0] - feature[0];
   const across = x ? end[0] - feature[0] : end[1] - feature[1];
@@ -1374,7 +1375,6 @@ export function ordinateLeader(dimension: OrdinateDimension): OrdinateLeader {
     length: Math.abs(run),
     along: x ? [0, way] : [way, 0],
     across,
-    jogged: Math.abs(across) > 1e-10 * Math.abs(x ? feature[0] : feature[1]),
   };
 }
 
@@ -1394,7 +1394,13 @@ function ordinatePicture(
 ): DimensionPicture {
   const { measurement } = dimensionMeasure(dimension);
   const sizes = dimensionSizes(style);
-  const { feature, end, length, along, jogged } = ordinateLeader(dimension);
+  // A free text leaves the leader where it was drawn. Both other movements
+  // choose the direction from the feature to the text, even on a short jog
+  // where the gap puts the leader's end back across the feature.
+  const free = dimension.textAt !== undefined && dimensionTextMove(style) === "free";
+  const follows = dimension.textAt !== undefined && !free;
+  const leader = ordinateLeader(dimension, follows ? dimension.textAt : dimension.leaderEnd);
+  const { feature, along } = leader;
   const x = dimension.axis === "x";
 
   // A point `t` along the leader from the feature and `off` across it.
@@ -1438,13 +1444,25 @@ function ordinatePicture(
   const textWidth = Math.max(widest(topLayout), belowLayout ? widest(belowLayout) : 0);
   const centered = style.textPlacement === "centered";
   const gap = sizes.textGap;
-  // The leader's line through the text, beyond its end.
-  const point = move(end, along, gap + textWidth / 2);
+  const reach = gap + textWidth / 2;
+  const rise = centered || belowLayout ? 0 : gap + boxHeight(topLayout) / 2;
+
+  const placed: Point | undefined =
+    dimension.textAt === undefined
+      ? undefined
+      : [heldNumber(dimension.textAt[0]), heldNumber(dimension.textAt[1])];
+
+  // With words below, the supplied point lies between the two lines.
+  const point = placed ? move(placed, above, -rise) : move(leader.end, along, reach);
+  const end = follows ? move(point, along, -reach) : leader.end;
+  const length = follows ? leader.length - reach : leader.length;
+  const side = x ? 0 : 1;
+  const jogged = Math.abs(end[side] - feature[side]) > 1e-10 * Math.abs(feature[side]);
   const offset = sizes.extensionOffset;
   const size = sizes.arrowSize;
   // A point that lies a distance from the end is placed from the end, and one on the feature's
   // line from where the end stands across from it, which a far feature's arithmetic could lose.
-  const past = move(end, along, centered ? 0 : gap + textWidth);
+  const past = move(end, along, free || centered ? 0 : gap + textWidth);
   const jogEnd = move(end, along, -2 * size);
 
   const jogStart =
@@ -1460,10 +1478,9 @@ function ordinatePicture(
         [jogEnd, past],
       ];
 
-  const textMiddle =
-    centered && belowLayout === undefined
-      ? point
-      : move(point, above, gap + boxHeight(topLayout) / 2);
+  const textMiddle = belowLayout
+    ? move(point, above, gap + boxHeight(topLayout) / 2)
+    : (placed ?? move(point, above, rise));
 
   const belowMiddle = belowLayout && move(point, above, -(gap + boxHeight(belowLayout) / 2));
   const textStyleName = style.textStyle;
@@ -1485,6 +1502,7 @@ function ordinatePicture(
   return {
     measurement,
     definitionPoint: [written(dimension.origin[0]), written(dimension.origin[1])],
+    ...(follows && { ordinateEnd: end }),
     extensionLines,
     dimensionLine: [last[0], last[1]],
     dimensionLines: [],
@@ -2700,11 +2718,14 @@ function ordinateDrawnProblem(
   dimension: OrdinateDimension,
   style: DimensionStyle,
   textStyle: TextStyle | undefined,
+  warn?: (message: string) => void,
 ): string | undefined {
-  const { length, across } = ordinateLeader(dimension);
+  const picture = dimensionPicture(dimension, style, textStyle);
+  const { length, across } = ordinateLeader(dimension, picture.ordinateEnd);
 
   if (length === 0 && across === 0) return ORDINATE_NO_LEADER;
-  const picture = dimensionPicture(dimension, style, textStyle);
+
+  if (Math.abs(across) > length) warn?.(ORDINATE_ACROSS);
   const measurement = picture.measurement;
   const scaled = measurement * written(style.measurementScale ?? 1);
 
@@ -2860,7 +2881,7 @@ export function dimensionDrawnProblem(
     return arcLengthDrawnProblem(dimension, style, textStyle);
 
   if (dimension.kind === "ordinate-dimension")
-    return ordinateDrawnProblem(dimension, style, textStyle);
+    return ordinateDrawnProblem(dimension, style, textStyle, warn);
   // The arrowheads need room for the wider of the texts above and below the line.
   const [above, below] = dimensionTexts(dimension, measurement, style);
   let drawn = above;
@@ -3009,6 +3030,7 @@ function joggedStretchFits(
 function pictureNumbersProblem(picture: DimensionPicture): string | undefined {
   const numbers = [
     ...picture.definitionPoint,
+    ...(picture.ordinateEnd ?? []),
     ...picture.extensionLines.flat(2),
     ...picture.dimensionLine.flat(),
     ...picture.dimensionLines.flat(2),

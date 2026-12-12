@@ -5,7 +5,7 @@ const marked = ["id", "color", "transparency"];
 const entity = [...marked, "linetype", "lineweight", "linetypeScale", "pen", "view"];
 const text = [...entity, "rotation", "align", "valign", "height", "style", "role"];
 const dimension = [...marked, "style", "scale", "text", "textBelow", "textPlacement", "view"];
-const linear = [...dimension, "textAt", "textMove"];
+const positioned = [...dimension, "textAt", "textMove"];
 const radial = [...dimension, "textFromCenter"];
 const style = ["name", "textStyle", "textHeight"];
 const arrows = [...style, "arrowhead", "arrowSize", "scale"];
@@ -100,14 +100,14 @@ export const OPTION_KEYS = {
     "textMask",
     "arcSymbol",
   ],
-  linearDimension: [...linear, "along"],
-  alignedDimension: linear,
+  linearDimension: [...positioned, "along"],
+  alignedDimension: positioned,
   radiusDimension: radial,
   diameterDimension: radial,
   joggedRadiusDimension: dimension,
   angularDimension: dimension,
   arcLengthDimension: dimension,
-  ordinateDimension: [...dimension, "axis", "origin"],
+  ordinateDimension: [...positioned, "axis", "origin"],
   leaderStyle: [
     ...arrows,
     "landing",

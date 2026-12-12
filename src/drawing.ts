@@ -820,7 +820,7 @@ interface DimensionBase extends Placed, Viewed, DimensionTextPlacement {
   readonly textBelow?: string;
 }
 
-/** The placement a linear or aligned dimension can give its text. */
+/** An explicit text point and its movement relative to the dimension. */
 interface DimensionTextPosition<P extends PointInput = Point> {
   /** The point held for text placed by the drafter. Omit it for automatic placement. */
   readonly textAt?: P;
@@ -977,7 +977,8 @@ export interface ArcLengthDimension extends Placed, Viewed, DimensionTextPlaceme
  * Y for `"x"` and along X for `"y"`, and jogs where `leaderEnd` is off that line. The distance has
  * no sign, so features either side of the origin read alike.
  */
-export interface OrdinateDimension extends Placed, Viewed, DimensionTextPlacement {
+export interface OrdinateDimension
+  extends Placed, Viewed, DimensionTextPlacement, DimensionTextPosition {
   readonly kind: "ordinate-dimension";
   /** A dimension style of the drawing. */
   readonly style: string;
@@ -992,7 +993,7 @@ export interface OrdinateDimension extends Placed, Viewed, DimensionTextPlacemen
   readonly origin: Point;
   /** The point it gives the coordinate of. */
   readonly feature: Point;
-  /** Where its leader ends; its text stands beyond. */
+  /** Where its leader ends unless a placed text draws the leader with it. */
   readonly leaderEnd: Point;
   /** A text to draw in place of the measurement, as a linear dimension's `text`. */
   readonly text?: string;
@@ -3056,7 +3057,8 @@ export interface OrdinateDimensionOptions<
   T extends string = string,
   I extends string = string,
   C extends EntityColorGiven = EntityColor,
-> extends DimensionOptions<S, T, I, C> {
+>
+  extends DimensionOptions<S, T, I, C>, DimensionTextPosition<PointInput> {
   /** `"x"` gives the feature's X from the origin, with its leader along Y; `"y"` its Y. */
   readonly axis: "x" | "y";
   /** The point it measures from. Defaults to `[0, 0]`. */
@@ -3142,7 +3144,8 @@ export interface StandardOrdinateDimensionOptions<
   I extends string = string,
   Z extends Standard = Standard,
   C extends EntityColorGiven = EntityColor,
-> extends StandardDimensionOptions<S, T, I, Z, C> {
+>
+  extends StandardDimensionOptions<S, T, I, Z, C>, DimensionTextPosition<PointInput> {
   /** `"x"` gives the feature's X from the origin, with its leader along Y; `"y"` its Y. */
   readonly axis: "x" | "y";
   /** The point it measures from. Defaults to `[0, 0]`. */
@@ -6645,6 +6648,7 @@ export class DrawingBuilder<
   /**
    * Draws an ordinate dimension on the current layer: the distance from `options.origin`, or from
    * `[0, 0]`, to `feature` along `options.axis`, on a leader from near `feature` to `leaderEnd`.
+   * Give `textAt` to place the text. The leader follows it unless `textMove` is `"free"`.
    */
   ordinateDimension<
     S extends string,
@@ -6686,6 +6690,7 @@ export class DrawingBuilder<
         origin: pt(origin),
         feature: pt(feature),
         leaderEnd: pt(leaderEnd),
+        ...dimensionTextPosition(o),
         ...text,
       }));
     });

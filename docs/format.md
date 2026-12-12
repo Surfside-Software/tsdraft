@@ -69,13 +69,15 @@ has none. A style has a `name`, a `textHeight`, an `arrowSize`, an `extensionOff
 `arrowhead`, a `scale`, a `prefix`, a `suffix`, `suppressZeros`, `feetInchZeros`, a
 `measurementScale`, a `fraction`, a `fractionScale`, a `textPlacement`, a `textFit`, a `textMove`, a
 `dimensionLineweight` and an `extensionLineweight`. A
-dimension is an entity of kind `"linear-dimension"` or `"aligned-dimension"`, in
+linear or aligned dimension is an entity of kind `"linear-dimension"` or `"aligned-dimension"`, in
 `drawing.entities` or in a layout's `entities`, with its `layer`, `style`, `from` and `to`,
 and `text`, `textBelow`, `textAt`, `textMove`, `textPlacement` and `scale` where set. A linear one has
 `line`, a point of its dimension line, and an
 `angle` where it does not measure along X, from -360 to 360; the builder keeps it from 0 up to 360. An aligned one has `offset`. Neither has a
 linetype or a lineweight. A drawing with no dimension has the JSON it had before dimensions
-existed. [Dimensions](dimensions.md) describes them.
+existed. An `"ordinate-dimension"` has `axis`, `origin`, `feature` and `leaderEnd` in place of
+`from`, `to` and the dimension line. It accepts the same text and scale options.
+[Dimensions](dimensions.md) describes them.
 
 A drawing lists its leader styles in `leaderStyles`, and leaves the field out when it has none.
 A style has a `name`, a `textHeight`, an `arrowSize`, a `landing` and a `gap`, and where they

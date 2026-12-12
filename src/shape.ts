@@ -791,6 +791,8 @@ function formChecks(all: boolean, typed = all): FormChecks {
         view: string,
         scale: number,
         textPlacement: ruled(string),
+        textAt: point,
+        textMove: ruled(string),
         text: ruled(string),
         textBelow: ruled(string),
       },
