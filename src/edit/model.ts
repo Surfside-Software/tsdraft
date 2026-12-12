@@ -1190,7 +1190,7 @@ export function checkEdit(value: unknown): string[] {
   if (revision !== undefined) {
     const p = isRecord(revision)
       ? revisionProblem(revision, Array.isArray(statements) ? statements.length : 0)
-      : "revision is not { number, statements }";
+      : "revision is not { number, statements, rowAdditions }";
 
     if (p !== undefined) problems.push(p);
   }
