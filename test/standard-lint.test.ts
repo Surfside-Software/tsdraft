@@ -19,6 +19,7 @@ import {
 } from "../src/index.ts";
 import { isString } from "../src/guards.ts";
 import { guarded, lintStandard } from "../src/standard/lint.ts";
+import { lineworkInView } from "../src/inspect.ts";
 import { timeLimit, within } from "./time-limit.ts";
 import {
   copies,
@@ -1061,6 +1062,191 @@ test("a viewport that shows what another view of its scale draws is warned of, o
     only(lint(bare, { standard: BUILT_IN_STANDARD }), "viewport-shows-other-view"),
     [],
   );
+});
+
+test("view-specific walls warn only for ink another viewport actually shows", () => {
+  const standard = BUILT_IN_STANDARD;
+
+  const plan = (frozenLayers: string[]) => {
+    const d = createDrawing({ units: "ft", standard });
+    const south = d.view("south", { scale: "1in-10ft" });
+    const east = d.view("east", { scale: "1in-10ft" });
+    d.layer("C-BLDG", () => {
+      d.line([-30, 0], [30, 0], { view: south, id: "wall" });
+      d.rect([-2, -1], 4, 2, { view: south, id: "door" });
+      d.line([-30, 2], [30, 2], { view: east, id: "own" });
+      d.line([-30, 4], [30, 4], { id: "both" });
+      // These boxes reach the 40 by 20 ft view. The strokes miss it.
+      d.line([-25, 7], [-18, 14], { view: south, id: "diagonal" });
+      d.rect([-30, -20], 60, 40, { view: south, id: "around" });
+      d.circle([0, 0], 32, { view: south, id: "ring" });
+      d.arc([25, 0], 6, 90, 270, { view: south, id: "return" });
+      d.arc([25, 0], 6, 270, 90, { view: south, id: "outside" });
+      d.polyline(
+        [
+          [-30, 11],
+          [30, 11],
+        ],
+        false,
+        { width: 4, view: south, id: "wide" },
+      );
+      d.donut([0, 0], 60, { inside: 50, view: south, id: "hollow" });
+      d.donut([0, 0], 60, { inside: 40, view: south, id: "rim" });
+    });
+    d.layer("G-ANNO-NPLT", () => d.line([0, -2], [0, 2], { view: south, id: "guide" }));
+    d.layout("A-1", (sheet) => {
+      d.layer("G-ANNO-NPLT", () => {
+        sheet.viewport([1, 1], 4, 2, { view: east, center: [0, 0], frozenLayers });
+        sheet.viewport([1, 6], 4, 2, { view: south, center: [100, 0] });
+      });
+    });
+
+    return fromJSON(toJSON(d.build()));
+  };
+
+  const drawing = plan([]);
+  const found = only(lint(drawing, { standard }), "viewport-shows-other-view");
+  assert.deepEqual(
+    found.map((w) => w.id),
+    ["wall", "door", "return", "wide", "rim"],
+  );
+  assert.match(found[0]!.message, /"south".*viewport "east"/);
+  assert.deepEqual(only(lint(plan(["c-bldg"]), { standard }), "viewport-shows-other-view"), []);
+});
+
+test("a turned view clips a line, a bulged polyline, an ellipse and a hatch", () => {
+  const standard = BUILT_IN_STANDARD;
+  const d = createDrawing({ units: "ft", standard });
+  const view = d.view("south", { scale: "1-8in-1ft" });
+  const east = d.view("east", { scale: "1in-10ft" });
+  d.layer("C-BLDG", () => {
+    d.line([14, 10], [16, 9], { view, id: "off" });
+    d.line([14, -10], [16, -9], { view, id: "on" });
+    d.polyline(
+      [
+        [-2, 0],
+        [2, 0],
+      ],
+      false,
+      { view, bulges: [1], id: "bulge" },
+    );
+    d.ellipse([0, 0], [3, 0], 0.5, { view, id: "oval" });
+    d.hatch(
+      [
+        [-50, -50],
+        [50, -50],
+        [50, 50],
+        [-50, 50],
+      ],
+      { view, id: "fill" },
+    );
+  });
+  d.layout("A-1", (sheet) =>
+    d.layer("G-ANNO-NPLT", () =>
+      sheet.viewport([1, 1], 4, 2, { view: east, twist: 45, center: [0, 0] }),
+    ),
+  );
+  const found = only(lint(d.build(), { standard }), "viewport-shows-other-view");
+  assert.deepEqual(
+    found.map((w) => w.id),
+    ["on", "bulge", "oval", "fill"],
+  );
+});
+
+test("a wrong view must show part of a fill or attachment, even with a hole or inverted clip", () => {
+  const corners: Point[] = [
+    [6, 6],
+    [6.5, 6],
+    [6.5, 6.5],
+    [6, 6.5],
+  ];
+
+  const outer: Point[] = [
+    [-50, -50],
+    [50, -50],
+    [50, 50],
+    [-50, 50],
+  ];
+
+  const round = {
+    points: [
+      [10, 0],
+      [0, 10],
+      [-10, 0],
+      [0, -10],
+    ],
+    bulges: Array.from({ length: 4 }, () => Math.tan(Math.PI / 8)),
+  } as const;
+
+  const seen = (e: Exclude<Entity, Insert>) => lineworkInView(e, corners, () => true);
+  assert.ok(seen({ kind: "hatch", layer: "0", loops: [round] }));
+  assert.ok(!seen({ kind: "hatch", layer: "0", loops: [{ points: outer }, round] }));
+  assert.ok(seen({ kind: "wipeout", layer: "0", points: outer }));
+
+  const image = {
+    kind: "image",
+    layer: "0",
+    at: [0, 0],
+    path: "photo.png",
+    pixels: [200, 200],
+    width: 20,
+    height: 20,
+    clip: [
+      [1, 1],
+      [5, 5],
+    ],
+  } as const;
+
+  assert.ok(!seen(image));
+  assert.ok(seen({ ...image, invertClip: true }));
+
+  const page = {
+    kind: "underlay",
+    layer: "0",
+    at: [0, 0],
+    path: "sheet.pdf",
+    pageSize: [20, 20],
+    clip: [
+      [4, 4],
+      [8, 8],
+    ],
+  } as const;
+
+  assert.ok(seen(page));
+  assert.ok(!seen({ ...page, invertClip: true }));
+});
+
+test("a repeated view check pays for the points of its linework", () => {
+  const standard = BUILT_IN_STANDARD;
+  const d = createDrawing({ units: "ft", standard });
+  const view = d.view("one", { scale: "1in-10ft" });
+  const other = d.view("two", { scale: "1in-10ft" });
+  const points = Array.from({ length: 4000 }, (_, i): Point => [i / 10, Math.sin(i)]);
+  d.layer("C-BLDG", () => d.polyline(points, false, { view }));
+  d.layout("A-1", (sheet) =>
+    d.layer("G-ANNO-NPLT", () => sheet.viewport([1, 1], 4, 2, { view: other, center: [0, 0] })),
+  );
+  const out: Diagnostic[] = [];
+  lintStandard(d.build(), standard, undefined, undefined, out, 1000);
+
+  assert.equal(out.at(-1)!.rule, "standard-check-capped");
+  assert.equal(only(out, "viewport-shows-other-view").length, 0);
+});
+
+test("linework names a view of its own drawing in model space only", () => {
+  const standard = BUILT_IN_STANDARD;
+  const d = createDrawing({ units: "ft", standard });
+  const view = d.view("south", { scale: "1in-10ft" });
+  const other = createDrawing({ units: "ft", standard });
+  other.view("south", { scale: "1in-10ft" });
+
+  assert.throws(() => other.line([0, 0], [1, 1], { view }), /view/i);
+  assert.throws(() => {
+    // @ts-expect-error A view needs a standard.
+    createDrawing().line([0, 0], [1, 1], { view });
+  }, /standard/);
+  assert.throws(() => d.block("A", {}, () => d.circle([0, 0], 2, { view })), /model space/);
+  assert.throws(() => d.layout("A-1", () => d.line([0, 0], [1, 1], { view })), /model space/);
 });
 
 test("viewports of one view share its annotation", () => {

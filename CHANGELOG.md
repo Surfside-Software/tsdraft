@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Under a standard, give model linework a `view` to hear when another
+  view shows it. Leave the option out for geometry the views share.
+
 - A text role can set a `minTextHeight` of its own. Use it for a smaller
   revision entry while keeping the minimum elsewhere. Set `issueSize` to
   `"half"` or `"full"` on a standard to include the issued height in

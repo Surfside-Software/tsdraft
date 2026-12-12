@@ -592,6 +592,7 @@ function formChecks(all: boolean, typed = all): FormChecks {
 
   const shared = {
     id: ruled(string),
+    view: string,
     color: ruled(entityColor),
     transparency: ruled(numberOrName),
     linetype: ruled(string),
@@ -645,14 +646,13 @@ function formChecks(all: boolean, typed = all): FormChecks {
     spline: splineFields,
     text: fields<Text>(
       { kind, layer: string, at: point, height: number, value: string, rotation: number },
-      { ...shared, ...justified, view: string },
+      { ...shared, ...justified },
     ),
     paragraph: fields<Paragraph>(
       { kind, layer: string, at: point, height: number, value: string, rotation: number },
       {
         ...shared,
         ...justified,
-        view: string,
         width: number,
         lineSpacing: number,
         lineSpacingStyle: ruled(string),

@@ -430,10 +430,13 @@ Warnings:
   that a viewport of another view shows at the same scale, once for each viewport. It plots at its
   size there, so no check of scale finds it: two elevations at one scale whose drawings are too
   close in model space, or a plan's notes in a furniture plan's viewport. The builder keeps the
-  view a viewport shows and the view an annotation was drawn for in their `view` fields.
+  view a viewport shows and the view an entity was drawn for in their `view` fields.
+  Linework with a `view` gets this check at any scale. The check uses the window
+  of the viewport, including its twist and frozen layers. It tests geometry,
+  so a dash pattern or a mask in front of a wall cannot suppress the warning.
   A viewport without `view` is judged by its id, and an entity without `view` is not checked.
   Keep each view's drawing in its own part of model space, out of the other's viewport, or freeze
-  the layer in that viewport where the annotation is not meant to show.
+  the layer in each viewport where the entity is not meant to show.
 - `discipline-unknown`: the entries with fields by discipline that `lint` checked in none of
   their forms, since it was not given the drawing's discipline.
 - `standard-check-capped`: where the checks of text heights and dimension scales, or of a list
