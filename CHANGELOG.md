@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## 0.7.0
+
+This release helps you revise an existing drawing and check the sheet before you send it.
+`drawCallouts` places notes and labels around the drawing's text and linework. An edit can
+read the backgrounds the preview shows, resize a viewport, repath an xref and route a revision
+cloud around text. `tsdraft render` can check the TypeScript, give a short report and write a
+DXF in one run.
+
+**Upgrading from 0.6**
+
+- If you handle every `ReadEntity.kind`, add cases for `"ray"` (including construction lines)
+  and `"mline"`. A switch over `EditStatement.kind` also needs `"xref"`.
+- If you save reads or construct them yourself, read the original file again or update the
+  multileaders. Each needs `textDirection`, `lineSpacing`, `lineSpacingStyle` and
+  `overallScale`. Each root needs one entry in `shaftColors` per shaft, with `null` for
+  a shaft without its own color. `checkDrawingRead` rejects a read missing these fields.
+- Pass each command only its own flags. `render`, `write` and `shows` now reject misplaced
+  options with exit code 64. An edit that tried to add a layout now reports an error where
+  earlier versions silently dropped the layout.
+- The built-in standard remains at version 3. If an older drawing records version 1, keep
+  its original standard to reproduce it. To adopt the current one, rebuild the drawing and
+  check it with the new standard. Version 2 added the `arrows` dimension style and version 3
+  added the `notes` leader style.
+
+**Changes in detail**
+
 - `e.stretch` moves the loop points inside the window for a named hatch with no boundary.
   A partial hatch stretch refuses a loop whose stored lines do not join end to start or that has
   an arc, ellipse or spline edge.
