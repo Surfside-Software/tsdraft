@@ -19,6 +19,8 @@ import { fieldReachOf, OUTSIDE_THE_READ, partFilter, type PartFilter } from "../
 import type { DrawingRead, ReadEntity, ReadTable } from "../read/model.ts";
 import { ANGULAR_TEXT_OUT } from "../rules.ts";
 import { addedOf, readAdditionsFile, type Added } from "./added.ts";
+import { additionSheets } from "./edited.ts";
+import { checkPlotInk } from "./plot-ink.ts";
 import { isStandIn } from "./file-tables.ts";
 import { changedEntity } from "./changed.ts";
 import {
@@ -200,7 +202,7 @@ export type EditRule =
   | "edit-locked-layer"
   /** An addition the writers cannot make, or a file with no seed to number its handles from. */
   | "edit-addition"
-  /** An addition on a layer that hides it or does not plot it, which is a warning. */
+  /** An addition on a layer that hides it or plots it too lightly, or whose screening is unknown. */
   | "edit-addition-layer"
   /** An earlier addition of the edit's name that a person changed, or erased. */
   | "edit-mark-changed"
@@ -250,6 +252,10 @@ export interface EditDiagnostic {
 }
 
 export interface LintEditOptions {
+  /** The project's color-dependent plot style files by file name. A project file takes precedence. */
+  readonly plotStyleTables?: Readonly<Record<string, Uint8Array>>;
+  /** Warn above this gray, from 0 (black) to 255 (white). Default 204, or 20% black ink. */
+  readonly maxPlotGray?: number;
   /**
    * The most diagnostics listed; past them one more, `edit-limit`, says how many there were, an
    * error only when one of them is. Default 1000.
@@ -943,7 +949,7 @@ export function lintEdit(
         });
       }
 
-    if (writesAdditions(read, edit)) lintAdditions(edit, read, report);
+    if (writesAdditions(read, edit)) lintAdditions(edit, read, options, report);
 
     for (const p of revisionProblems(edit, read)) report(p);
   } catch (error) {
@@ -962,7 +968,12 @@ export function lintEdit(
  * changed or erased, a file with no seed, an addition the writers cannot make, and one on a layer
  * that is off, frozen, set not to plot, `Defpoints` or `0`, or frozen in a viewport of the file.
  */
-function lintAdditions(edit: Edit, read: DrawingRead, report: (d: EditDiagnostic) => void): void {
+function lintAdditions(
+  edit: Edit,
+  read: DrawingRead,
+  options: LintEditOptions,
+  report: (d: EditDiagnostic) => void,
+): void {
   if (read.header.handseed === undefined) {
     report({
       rule: "edit-addition",
@@ -1108,10 +1119,11 @@ function lintAdditions(edit: Edit, read: DrawingRead, report: (d: EditDiagnostic
       report({ rule: "edit-addition", severity: "error", handle, message: problem });
   }
 
-  const layers = new Map([...read.layers, ...added.layers].map((l) => [layerKey(l.name), l]));
+  const sheets = additionSheets(read, edit, added);
+  const layers = new Map(sheets.layers.map((l) => [layerKey(l.name), l]));
 
   const frozenIn = new Set(
-    read.layouts.flatMap((l) => l.viewports.flatMap((v) => v.frozenLayers.map(layerKey))),
+    sheets.layouts.flatMap((l) => l.viewports.flatMap((v) => v.frozenLayers.map(layerKey))),
   );
 
   const levelText = new Set(
@@ -1296,4 +1308,6 @@ function lintAdditions(edit: Edit, read: DrawingRead, report: (d: EditDiagnostic
           message: `The addition ${e.mark?.id ?? e.handle ?? ""} is on ${JSON.stringify(e.layer)}, ${why}`,
         });
     }
+
+  checkPlotInk(sheets, added, options, report);
 }

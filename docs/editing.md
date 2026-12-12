@@ -732,6 +732,32 @@ a justified text in the file's `Standard` when its font is not the one tsdraft m
 the file's, and an image or an underlay, which an edit does not add yet. It warns of an addition on a layer that is off, frozen, set not to plot, `Defpoints`
 or `0`, or that a viewport of the file freezes.
 
+#### Will the addition plot too lightly?
+
+`edit-addition-layer` also warns about a pale pen on a layout of the edited
+file. A yellow stamp can be easy to see against a dark background and come
+out at gray 225 on a white sheet under `Grayscale.ctb`. The default limit is
+204 on a scale from 0 (black) to 255 (white). That leaves at least 20% black
+ink. A warning names the addition, layer, layout and table. The check uses
+the lightest stroke of an insert, including colors inherited from a layer or
+block. A model addition counts only in views that show it.
+
+```ts
+const warnings = lintEdit(edit, read, {
+  plotStyleTables: { "Office.ctb": bytes },
+  maxPlotGray: 190,
+});
+```
+
+The table files are byte arrays keyed by file name. A project table takes
+precedence over a built-in name. The check understands the four named plot
+styles the picture knows, plus `Screening 25%.ctb`, `Screening 50%.ctb` and
+`Screening 75%.ctb`. A true color plots as given. For an unknown or unreadable
+table the warning says screening was not checked. A table changes this check
+only. The picture still uses the drawing's colors for an unknown table.
+This check covers the edited file's own layouts. It does not simulate the
+printer, lineweights, transparency or the ink in image pixels.
+
 ### Callouts placed clear
 
 On a crowded sheet, let tsdraft place an edit's notes. `drawCallouts(d, read, callouts)` finds a

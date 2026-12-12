@@ -304,7 +304,7 @@ const VIRTUAL_PENS: readonly string[] = [
  * The color a plot style table plots an ACI index in, on paper, where index 7 is black. Under a
  * table that gives each pen a color of its own, an index outside 1 to 255 plots as 7 does.
  */
-function plottedColor(table: string, index: number): string {
+export function plottedColor(table: string, index: number): string {
   if (table === "monochrome.ctb" || index === 7) return "#000000";
 
   if (table === "Grayscale.ctb") return `#${GRAYSCALE[index - 1]?.repeat(3) ?? "000000"}`;

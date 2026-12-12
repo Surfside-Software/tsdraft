@@ -206,7 +206,7 @@ function jpegInfo(bytes: Uint8Array): JpegInfo | undefined {
 // Inflate, RFC 1950 and 1951: the zlib stream of a PNG's data.
 
 /** A byte string's Adler-32, the checksum a zlib stream ends with. */
-function adler32(bytes: Uint8Array): number {
+export function adler32(bytes: Uint8Array): number {
   let a = 1;
   let b = 0;
 

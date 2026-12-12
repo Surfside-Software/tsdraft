@@ -605,7 +605,11 @@ function chainFiles(chain: readonly { readonly insert: Insert }[], p: Prepared):
  * a layer that is off, frozen, frozen in the viewport or does not plot is left out, and so is
  * what lies outside the viewport's outline or an insert's clip.
  */
-function walker(p: Prepared, limits: QuestionLimits | undefined) {
+function walker(
+  p: Prepared,
+  limits: QuestionLimits | undefined,
+  charge?: (cost: number) => boolean,
+) {
   const { entities: most, work } = { ...QUESTION_LIMITS, ...limits };
   const { key } = p;
   const states = layerStates(p.read, key);
@@ -618,7 +622,7 @@ function walker(p: Prepared, limits: QuestionLimits | undefined) {
   const spend = (cost: number): boolean => {
     spent += cost;
 
-    if (spent > work) capped = true;
+    if (spent > work || charge?.(cost) === false) capped = true;
 
     return !capped;
   };
@@ -772,13 +776,18 @@ function modelBoxes(p: Prepared): { boxes: Box[]; index: number[]; capped: boole
   return (p.model = { boxes, index, capped: boxOf.capped !== undefined });
 }
 
-function sheet(p: Prepared, layout: string, limits: QuestionLimits | undefined): Shown | undefined {
+function sheet(
+  p: Prepared,
+  layout: string,
+  limits: QuestionLimits | undefined,
+  charge?: (cost: number) => boolean,
+): Shown | undefined {
   const wanted = layoutNameKey(layout);
   const at = p.read.layouts.findIndex((l) => layoutNameKey(l.name) === wanted);
 
   if (at < 0) return undefined;
   const drawn = p.picture.drawing.layouts?.find((l) => layoutNameKey(l.name) === wanted);
-  const w = walker(p, limits);
+  const w = walker(p, limits, charge);
 
   for (const entity of drawn?.entities ?? []) {
     w.walk(entity, undefined);
@@ -867,6 +876,15 @@ export function sheetShows(
   options: QuestionOptions = {},
 ): Shown | undefined {
   return sheet(prepare(read, options.xrefs), layout, options.limits);
+}
+
+/** Internal. Charge the steps of the plot check across all of the file's layouts. */
+export function sheetWithin(
+  read: DrawingRead,
+  layout: string,
+  charge: (cost: number) => boolean,
+): Shown | undefined {
+  return sheet(prepare(read, undefined), layout, undefined, charge);
 }
 
 /**
