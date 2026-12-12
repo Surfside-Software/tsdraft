@@ -2156,6 +2156,46 @@ test("render --brief prints the brief, and --dxf writes the drawing as toDXF doe
   assert.equal(text, toDXF(drawing));
 });
 
+test("render --brief --ratio reports a grid through a dimension in source and DXF", () => {
+  const dir = tempDir();
+  const plan = join(dir, "plan.ts");
+  const dxf = join(dir, "plan.dxf");
+
+  for (const broken of [false, true]) {
+    const d = createDrawing({ units: "in" });
+    d.dimensionStyle({
+      name: "DIMS",
+      textHeight: 0.125,
+      arrowSize: 0.125,
+      extensionOffset: 0.0625,
+      extensionBeyond: 0.125,
+      textGap: 0.0625,
+      precision: 0,
+      scale: 48,
+      units: "architectural",
+    });
+    d.linearDimension([0, 0], [1104, 0], [0, 36], { style: "DIMS" });
+    d.line([0, 0], [1104, 0]);
+    d.line([552, 0], [552, broken ? 35 : 72]);
+
+    if (broken) d.line([552, 48], [552, 72]);
+    writeFileSync(plan, `export default ${JSON.stringify(d.build())};\n`);
+
+    for (const file of [plan, dxf]) {
+      const args = ["--brief", "--ratio", "48", "--width", "200", "--out", dir];
+
+      if (file === plan) args.push("--dxf", dxf);
+      const run = renderRun(file, args);
+      assert.equal(run.status, 0, run.stderr || run.stdout);
+      // SAFETY: with --brief the command prints a Brief.
+      const brief = JSON.parse(run.stdout) as Brief;
+      assert.deepEqual(brief.rules, broken ? {} : { "text-over-linework": 1 }, run.stdout);
+
+      if (!broken) assert.match(brief.diagnostics[0]!.message, /92'.*plots over linework/);
+    }
+  }
+});
+
 test("render --check gives tsc's error for an option name the types lack, and exits 2", () =>
   inScratch((dir) => {
     writeFileSync(

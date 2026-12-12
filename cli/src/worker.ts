@@ -1558,6 +1558,7 @@ function readFailed(
  */
 async function buildRead({
   file,
+  textCheck,
   drawNoPlot,
   view,
   width,
@@ -1630,12 +1631,36 @@ async function buildRead({
 
     timings.svg = now() - t;
 
+    // Only the dimension crossing check applies to the file as a whole. Its other text
+    // warnings are for an edit, which names the handles it adds or moves.
+    const warnings: BuildDiagnostic[] = [...diagnostics, ...far];
+
+    if (textCheck?.ratio !== undefined) {
+      try {
+        const scale = { units: shown.units, ratio: textCheck.ratio };
+
+        for (const w of library.inspectReadText(read, { ...options, scale })) {
+          if (
+            (w.layout === undefined && w.rule === "text-over-linework") ||
+            w.rule === "text-check-capped"
+          )
+            warnings.push(w);
+        }
+      } catch (error) {
+        warnings.push({
+          rule: "text-check-capped",
+          severity: "warning",
+          message: `Could not check dimension text against lines. ${error instanceof Error ? error.message : String(error)}`,
+        });
+      }
+    }
+
     return {
       ok: true,
       files: readFiles(file),
       timings,
-      drawing: readSummary(library, read, shown, { min, max }, diagnostics.length + far.length),
-      diagnostics: [...diagnostics, ...far],
+      drawing: readSummary(library, read, shown, { min, max }, warnings.length),
+      diagnostics: warnings,
       svg,
       fonts: svg === null ? [] : fontsOf(svg),
       layouts: sheets,

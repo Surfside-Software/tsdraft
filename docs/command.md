@@ -644,6 +644,9 @@ tsdraft render plan.ts --ratio 480 --over inputs/survey.dxf --over-skip TOPO-1FT
   --leader-layers C-SSWR-LEAD
 ```
 
+On a drawing or a reopened DXF, `--ratio` also reports `text-over-linework` for a model-space
+line or polyline through a dimension figure. Break the stroke around the figure to clear it.
+
 `--ratio` is the scale model space plots at, as `fromPaper` takes it, 480 for 1" = 40', in the
 drawing's units: model space's text keeps 1/32 in on paper clear, as `inspectText` holds it with a
 `scale`. `--over` is a DXF the drawing is drawn over and does not include, such as a survey: the

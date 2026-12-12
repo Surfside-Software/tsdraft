@@ -234,6 +234,12 @@ leader may end in a text at either end, as an old leader may.
 
 ### Clear on paper, under a plot scale
 
+With a `scale`, `inspectText` and `inspectReadText` warn when a line or polyline in model
+space crosses a dimension's text. `text-over-linework` names the dimension and `other` the
+stroke. It must reach more than a tenth of the text height into the figure's box. Breaking
+a grid line around the figure clears this warning. With `handles`, the stricter clearance
+below still applies to the named texts.
+
 Give `inspectText` or `inspectReadText` the `scale` model space plots at, as `fromPaper` takes
 it, and model space's text keeps 1/32 in on paper clear, as a sheet's notes must. At 1" = 20' in
 a drawing in feet, `{ ratio: 240, units: "ft" }`, that is 0.625 ft, and 1/64 in is 0.3125 ft:
