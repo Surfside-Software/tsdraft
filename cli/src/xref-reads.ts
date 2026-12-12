@@ -9,6 +9,7 @@ import type { ReadCache } from "./read-cache.ts";
 import { READ_TIMEOUT } from "./read-timeout.ts";
 import type { ReaderPackage } from "./readers.ts";
 import { isFileItself, xrefFile } from "./xref-file.ts";
+import { together, xrefParts, type AreaTools, type XrefPart } from "./xref-areas.ts";
 
 /** The most xrefs of a read file whose drawings a build reads. */
 export const XREFS_READ = 32;
@@ -65,43 +66,121 @@ export interface XrefFound {
  * compares names, the first found. `readOne` reads each, or gives undefined for one with no read.
  * Every read is given with all of them, so an xref finds its own attachments by name. `passed` is
  * told each place looked where no file was, so that one appearing there is seen.
+ * With `areas`, collect all the windows at a depth before reading a shared attachment.
+ * Another path farther down can widen a read but never trim it.
  */
 export async function walkXrefs<T extends { readonly read: DrawingRead }>(
   file: string,
   read: DrawingRead,
   keyOf: (name: string) => string,
-  readOne: (xref: XrefFound) => Promise<T | undefined>,
+  readOne: (xref: XrefFound, part: XrefPart) => Promise<T | undefined>,
   passed: (at: string) => void,
+  areas?: AreaTools,
 ): Promise<Record<string, XrefGiven<T>>> {
   const xrefs: Record<string, XrefGiven<T>> = Object.create(null);
-  const named = new Set<string>();
+  const named = new Map<string, { xref: XrefFound; part: XrefPart; via: Set<string> }>();
 
-  let level: { readonly list: DrawingRead["xrefs"]; readonly from: string }[] = [
-    { list: read.xrefs, from: file },
+  interface Parent {
+    readonly list: DrawingRead["xrefs"];
+    readonly from: string;
+    readonly parts: ReturnType<typeof xrefParts> | undefined;
+    /** Names on every path to this parent, including the parent itself. */
+    readonly via: Set<string>;
+  }
+
+  let level: Parent[] = [
+    { list: read.xrefs, from: file, parts: areas && xrefParts(areas, read), via: new Set() },
   ];
 
   for (let depth = 0; depth < XREFS_DEEP && level.length > 0; depth++) {
-    const next: typeof level = [];
+    const next: Parent[] = [];
+    const parents = new Map<string, Set<Parent>>();
 
-    for (const { list, from } of level) {
+    if (areas) {
+      for (const parent of level) {
+        for (const xref of parent.list) {
+          if (depth > 0 && xref.overlay) continue;
+          const key = keyOf(xref.name);
+
+          if (parent.via.has(key)) continue;
+
+          let group = parents.get(key);
+
+          if (!group) parents.set(key, (group = new Set()));
+          group.add(parent);
+        }
+      }
+    }
+
+    for (const { list, from, via: path } of level) {
       for (const xref of list) {
         // An xref's overlays are not loaded where it is, as the pictures draw none of them.
         if (depth > 0 && xref.overlay) continue;
         const key = keyOf(xref.name);
 
-        if (named.has(key)) continue;
-        const found = xrefFile(from, xref.path, passed);
+        if (path.has(key)) continue;
+
+        const prior = named.get(key);
+
+        if (prior && (!prior.part || prior.xref.depth === depth)) continue;
+        const found = prior?.xref.found ?? xrefFile(from, xref.path, passed);
 
         if (found === undefined || !/\.(dxf|dwg)$/i.test(found) || isFileItself(found, file)) {
           continue;
         }
 
-        const got = await readOne({ name: xref.name, key, found, depth });
+        const name = prior?.xref.name ?? xref.name;
+        const via = new Set(prior?.via);
+        let part: XrefPart;
 
-        if (got === undefined) continue;
-        named.add(key);
-        xrefs[xref.name] = { ...got, xrefs };
-        next.push({ list: got.read.xrefs, from: found });
+        if (areas) {
+          part = prior?.part ?? null;
+
+          for (const parent of parents.get(key)!) {
+            const needs = parent.parts?.(name);
+
+            if (needs === null) continue;
+
+            // Cut a cycle only when every route would repeat a drawing.
+            if (part === null) {
+              for (const ancestor of parent.via) via.add(ancestor);
+            } else {
+              for (const ancestor of via) if (!parent.via.has(ancestor)) via.delete(ancestor);
+            }
+
+            part = together(part, needs, areas.MOST_WINDOWS);
+          }
+
+          via.add(key);
+
+          if (prior && prior.part === part && prior.via.size === via.size) continue;
+        }
+
+        const request = { name, key, found, depth };
+        const held = prior && prior.part === part ? xrefs[name] : undefined;
+        const got = held ?? (await readOne(request, part));
+
+        if (got === undefined) {
+          // A failed extension must not leave a smaller read looking complete.
+          if (prior) {
+            delete xrefs[name];
+            // A different route must not put back just its own smaller read.
+            named.set(key, { xref: request, part: undefined, via });
+          }
+
+          continue;
+        }
+
+        named.set(key, { xref: request, part, via });
+        xrefs[name] = { ...got, xrefs };
+
+        if (got.read.xrefs.length)
+          next.push({
+            list: got.read.xrefs,
+            from: found,
+            parts: areas && part ? xrefParts(areas, got.read, part) : undefined,
+            via,
+          });
       }
     }
 

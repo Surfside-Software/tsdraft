@@ -529,6 +529,29 @@ test("a folder at the record's path is refused before writing pictures", () =>
     assert.deepEqual(readdirSync(join(dir, "out")), [".tsdraft-write.json"]);
   }));
 
+test("a named sheet shows an edit through a nested attachment with no paper of its own", () =>
+  inScratch(async (dir) => {
+    const { plan, tag } = await project(dir);
+    const bridge = createDrawing({ units: "ft" });
+    bridge.xref("PLAN", "plan.dwg", { attach: true }).insert("PLAN", [-400, 0]);
+    writeFileSync(join(dir, "bridge.dxf"), toDXF(bridge.build()).replaceAll(".dwg", ".dxf"));
+    const sheet = createDrawing({ units: "ft" });
+    sheet.xref("BRIDGE", "bridge.dwg", { attach: true }).insert("BRIDGE", [600, 0]);
+    sheet.layout("Plan", { paper: "ARCH D" }, (s) =>
+      s.viewport([2, 2], 20, 16, { center: [250, 30], ratio: 120 }),
+    );
+    writeFileSync(join(dir, "nested.dxf"), toDXF(sheet.build()).replaceAll(".dwg", ".dxf"));
+    writeFileSync(join(dir, "rev.edit.ts"), editFile(plan, ["nested.dxf"], `e.erase("${tag}");`));
+    const { status, json } = run(dir, "write", "rev.edit.ts");
+    assert.equal(status, 0, JSON.stringify(json));
+    const check = sheetsCheck(json);
+    assert.ok(check.passed);
+    const drawn = check.sheets!.find((s) => s.file === join(dir, "nested.dxf"));
+    assert.equal(drawn?.layout, "Plan");
+    assert.ok(existsSync(drawn!.pdf));
+    assert.ok(existsSync(drawn!.png));
+  }));
+
 test("a sheet an edit names that attaches no xref of its file fails the sheets' check", () =>
   inScratch(async (dir) => {
     const { plan, tag } = await project(dir);
