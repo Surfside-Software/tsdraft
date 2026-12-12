@@ -6,26 +6,28 @@ and a local MCP server to Claude Code or Codex.
 
 ## First sheet
 
-Install Node.js 22.18 or later with npm. From the root of the
-[tsdraft repository](https://github.com/Surfside-Software/tsdraft), run the
-commands for your client.
+With Git, Node.js 22.18 or later and npm, run the commands for your client.
 
 ```sh
 # Claude Code
-claude plugin install tsdraft --marketplace ./
+claude plugin install tsdraft --marketplace Surfside-Software/tsdraft
 
 # Codex
-codex plugin marketplace add ./
+codex plugin marketplace add Surfside-Software/tsdraft
 codex plugin add tsdraft@surfside-software
 ```
+
+To install from a [local checkout](https://github.com/Surfside-Software/tsdraft)
+instead, run the same commands from its root with `./` in place of `Surfside-Software/tsdraft`.
 
 Start a new session in an empty folder and try this request.
 
 > Use the tsdraft draw skill to draw a 20 by 12 foot workshop. Dimension the two
 > sides, check the TypeScript, show me the sheet and save the DXF and PDF.
 
-The skill explains how to set up a project with npm. In an existing project,
-keep its dependencies and consult the guide in `node_modules/tsdraft/docs`.
+The skill explains how to set up a project with npm. For the TypeScript check,
+save the `tsconfig.json` from `node_modules/tsdraft/docs/guide.md` in the new folder.
+In an existing project, keep its dependencies and configuration.
 
 ## What runs
 

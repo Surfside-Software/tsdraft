@@ -7,7 +7,7 @@ Building design, written as code, so agents can do it and engineers can check it
 
 tsdraft is the first part: an MIT TypeScript library that writes 2D CAD drawings. It
 writes DXF for CAD programs and SVG for a preview, plots sheets to PDF, and reads DXF
-files to inspect them. Before it writes a DXF, it refuses a drawing that breaks a rule
+and DWG files. Before it writes a DXF, it refuses a drawing that breaks a rule
 the leading CAD app holds a file to, such as a layer name that makes that app discard
 the whole file. `tsdraft dev` redraws the drawing on every save, so you, or an agent,
 can see each change.
@@ -16,9 +16,16 @@ can see each change.
 `createDrawing`, and `toDXF(drawing)` returns the DXF as a string, R2018 by default or
 R12. It needs no CAD program and runs in Node or a browser.
 
-**Can I read a DWG locally?** Yes. Use `npx tsdraft render plan.dwg` to preview it or
-`npx tsdraft shows plan.dwg --sheet A-101` to query a sheet. The
-[built-in reader](docs/reading.md#dwg) supports DWG file formats from 2000 through 2018.
+**Can I read a DWG locally?** Yes. The [built-in reader](docs/reading.md#dwg)
+in this checkout supports DWG file formats from 2000 through 2018. The npm package
+`tsdraft@0.7.0` predates it and needs a separate reader, even with the plugin.
+To try the built-in reader, run `pnpm install` and `pnpm build` in a
+[checkout](#development), then query or preview the sample drawing.
+
+```sh
+node cli/dist/cli.js shows test/workshop.dwg --sheet A-101
+node cli/dist/cli.js render test/workshop.dwg
+```
 
 **Does tsdraft write DWG?** No. The library writes DXF, which CAD programs open. DWG
 writing is planned for tsdraft Pro, a paid hosted writer that is not part of the npm
@@ -387,18 +394,19 @@ time, from npm or from Node.
 ### Claude Code and Codex
 
 The free plugin gives each client the `draw` skill and runs the tsdraft MCP server on
-your machine. Use Node 22.18 or later with npm. From the root of a
-[tsdraft checkout](https://github.com/Surfside-Software/tsdraft), run the
-commands for your client.
+your machine. With Git, Node 22.18 or later and npm, run the commands for your client.
 
 ```sh
 # Claude Code
-claude plugin install tsdraft --marketplace ./
+claude plugin install tsdraft --marketplace Surfside-Software/tsdraft
 
 # Codex
-codex plugin marketplace add ./
+codex plugin marketplace add Surfside-Software/tsdraft
 codex plugin add tsdraft@surfside-software
 ```
+
+To install from a [local checkout](https://github.com/Surfside-Software/tsdraft)
+instead, run the same commands from its root with `./` in place of `Surfside-Software/tsdraft`.
 
 Start a new session in a trusted drawing folder. Ask the agent to use `draw` to
 make a dimensioned plan, check it and show you the sheet. Drawing files run as

@@ -9,6 +9,31 @@
 - Place an ordinate measurement with `textAt` in a drawing or an edit. The leader follows
   the text by default. Use `textMove: "free"` to keep its original end.
 
+- Install the local `draw` skill and MCP server in Claude Code or Codex
+  [from GitHub or a checkout](https://github.com/Surfside-Software/tsdraft#claude-code-and-codex).
+- Linux environments that present a child process with an empty input stream
+  can now read a drawing, finish an edit and exchange MCP messages over the
+  original pipes.
+
+- Breaking: if you handle every text alignment, include `"middle"` in `TextAlign`.
+  If you use the values of `DIMENSION_TEXT_FITS`, include `"outside"` alongside
+  `"inside"` and `"leader"`.
+- Breaking: exhaustive checks of `TextRule` need `"leader-tip-off-target"`,
+  `"text-mask-covers-linework"`, `"text-too-small"` and `"text-smaller-than-notes"`.
+  Checks of `LintRule` need `"paragraph-code-in-text"` and `"unknown-option"`.
+- Breaking: a `ParagraphMeasure` you construct must include `box`, `height` and
+  `bottom`. The paragraph measurer supplies all three.
+- Breaking: if you implement or mock `EditBuilder`, add `stale(frame, note)`
+  and `unchanged(frame)` for workbook reviews. The builder that `editDrawing`
+  passes to your callback already has them.
+- Breaking: builder inputs such as `BlockOptions.base` and `LeaderTargets`
+  accept coordinate pairs from number arrays. If you read these options,
+  check for exactly two finite numbers before using a pair as a `Point`.
+  The coordinates in a finished drawing are still tuples.
+- Breaking: `PaperLength<0>` and a rectangle radius of zero are now valid.
+  A zero radius gives square corners. Use `Positive<N>` and check the value
+  at runtime if your own helper needs a strictly positive length.
+
 - Under a standard, give model linework a `view` to hear when another
   view shows it. Leave the option out for geometry the views share.
 
@@ -20,7 +45,6 @@
 - `render` checks the printed size of new text in an edit. A new note can
   also be smaller than the notes already on its layer or in the same space.
   Pass the new handles as `added` to `inspectReadText` to run these checks.
-  Include `"text-smaller-than-notes"` if you handle every `TextRule`.
 
 - `toSVG` and `toPNG` accept `background` and `ink` as RGB triples for model space.
   To rasterize a saved picture with the same fonts and pen widths, import
@@ -28,18 +52,17 @@
 - Give `createDrawing` a `linetypes` array or chain `d.linetype(definition)` to
   use the declared names on layers and entities. The compiler compares literal
   names by the same rules as the drawing, including their letter case.
-- A builder call now refuses an unknown top-level option, including an extra key
+- Breaking: a builder call now refuses an unknown top-level option, including an extra key
   in a variable or a spread. Pass only the options for that call. For example,
   `d.leader` has no `pen` option. Run `tsdraft docs d.leader` for the list.
-  Include `"unknown-option"` if you handle every `LintRule`.
-- The built-in standard is now version 4. Its minimum printed height and the fixed
+- Breaking: the built-in standard is now version 4. Its minimum printed height and the fixed
   captions of the plain title block rise from 1/16 in to 3/32 in. If your standard
   extends it and needs a smaller role, set `minTextHeight` on that role.
   Regenerate sheets that use the built-in block before checking them against version 4.
 - For a drawing script without a standard, `tsdraft render` warns about text that
   prints below 3/32 in on the full-size sheet. It also checks model space at
   `--ratio`. Use `inspectText(drawing, { checkTextSize: true })` for this check in
-  a program. Include `"text-too-small"` if you handle every `TextRule`.
+  a program.
 
 ## 0.7.0
 
