@@ -43,10 +43,10 @@ const HELP = `Usage:
   tsdraft feedback list [--json]
 
 A drawing file is a TypeScript module whose default export is a Drawing, or a
-function that returns one. It may also be a DXF, or a DWG that a reader the
-project installs reads: its pictures are the file as the leading CAD app shows
-it, model space and each layout as it plots, read with geometry, and the JSON's
-read-picture warnings say what they could not draw as the file holds it.
+function that returns one. You can also open a DXF or a DWG directly. The
+built-in DWG reader supports the 2000 through 2018 file formats. The pictures
+show model space and each layout as it plots. The JSON's read-picture warnings
+say what the pictures could not draw as the file holds it.
 
 An edit file, whose default export is editDrawing(...), is drawn as the file it
 edits will plot after the edit, with a second picture of what the edit changes:
@@ -79,8 +79,8 @@ render  Builds the file once, writes <name>.svg and <name>.png to --out (default
         sheet alone, as outputs.layouts[].pdf.
         With --drawing-json it also writes <name>.drawing.json, the whole drawing
         as toJSON writes it, which fromJSON reads back, as outputs.drawingJson.
-shows   Reads a DXF, or a file of another format through its reader, and prints
-        as JSON what it shows: with --sheet, the layout's paper and what each
+shows   Reads a DXF, a DWG or a file with an installed reader. Prints as JSON
+        what it shows: with --sheet, the layout's paper and what each
         viewport that is on shows of model space, through inserts and xrefs, with
         each box on the paper; with --layout, the layout's paper alone; else model
         space. With --near, only what comes within --within of the point, nearest
@@ -196,10 +196,10 @@ write   Makes the edited copy of the file each edit file names, and prints the
            other text, or crosses another leader.
 --draw-no-plot  Draws the layers that do not plot too. The pictures leave them
            out by default, as a plot does.
---reader   The package that reads a DWG, an edit file's among them, by its name in
-           the project or the path to its folder. Without it, the project's
-           packages, then those beside the running tsdraft; a refusal names
-           where it looked.
+--reader   Choose a reader by package name in the project or by folder path.
+           For DWG, tsdraft looks in the project, then beside this command,
+           then uses its built-in reader. Writing a DWG needs an editor.
+           DXF always uses the built-in reader.
 --port     Default 4610. When it is taken and no port was given, a free one.
 --timeout  How long a build may run. Default 10000, at most 2147483647. The
            build of a DXF or a DWG takes at least 150000, as long as its read

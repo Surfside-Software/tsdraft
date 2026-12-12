@@ -1110,7 +1110,7 @@ Paths are from ${cwd}. Build again after each save.`,
           file: {
             type: "string",
             description:
-              "The drawing file: a TypeScript module whose default export is a Drawing, an edit file, a DXF, or a DWG a reader in the project reads.",
+              "The drawing file: a TypeScript module whose default export is a Drawing, an edit file, a DXF or a DWG (2000 through 2018 file formats).",
           },
           view: {
             type: "array",
@@ -1157,7 +1157,7 @@ Paths are from ${cwd}. Build again after each save.`,
           reader: {
             type: "string",
             description:
-              "The package that reads a DWG, by name or folder, when the project names none or several.",
+              "Optionally choose a reader by package name or folder. DWG reading is built in.",
           },
         },
         required: ["file"],

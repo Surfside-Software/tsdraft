@@ -338,7 +338,7 @@ export class ReadCache {
     return { path, by, print, stamp, key: keyOf(stamp.sha256), keyOf };
   }
 
-  /** Reads `file` with `reader`, or the core's `readDXF` for `null`, through the cache. */
+  /** Reads `file` with `reader`, or a built-in reader for `null`, through the cache. */
   async read(
     file: string,
     reader: ReaderPackage | null,

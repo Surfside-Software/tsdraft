@@ -1,5 +1,5 @@
 // The process that reads one drawing file for the command. `read.ts` starts it with the file's
-// name, never its path, what to read, and the reader's module, or none for the core's `readDXF`, and streams
+// name, never its path, what to read, and the reader's module, if installed. It streams
 // the file's bytes to its stdin. It answers once, as JSON on file descriptor 3, which a reader
 // that prints cannot reach, and ends.
 import { writeSync } from "node:fs";
@@ -116,11 +116,10 @@ try {
     const reader: ReaderModule = await import(pathToFileURL(module).href);
     read = reader.readDrawingFile;
   } else {
-    read = await import("tsdraft").then(
-      ({ readDXF }): ReadDrawingFile =>
-        (chunks, _name, options) =>
-          readDXF(chunks, options),
-    );
+    const { readDWG, readDXF } = await import("tsdraft");
+    const builtIn = /\.dwg$/i.test(name) ? readDWG : readDXF;
+
+    read = (chunks, _name, options) => builtIn(chunks, options);
   }
 
   if (!isFunction(read)) throw new Error(`${module} exports no readDrawingFile`);

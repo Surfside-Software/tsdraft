@@ -911,8 +911,8 @@ export default editDrawing(
 );
 ```
 
-An xref whose file is not found, or not read, as one with no reader installed for it, is left out of
-them, so `drawCallouts` throws for it as for any xref with no read. The xrefs are read only for a
+An xref whose file is missing or unreadable is left out, so `drawCallouts` throws for it
+as for any xref with no read. The xrefs are read only for a
 function that names all three parameters, with no defaults: in one with a default or a rest
 parameter among them, a look into `xrefs` throws, and says so.
 `placeCallouts(read, callouts, { ratio, drawing, standard })`
@@ -1314,7 +1314,8 @@ group but the values of its points, angles and sizes, each written in the fewest
 back as the same number; one the file leaves out at its default, such as an insert's rotation, is
 written where the edit changes it.
 
-An editor of another format, such as DWG, is a package, as a reader is: it names its module in
+The built-in DWG reader can preview a proposed edit. Writing the result requires an editor.
+A package that edits DWG names its module in
 its `package.json` under `"tsdraft": { "editors": { ".dwg": "./dist/edit.js" } }`, beside its
 reader, and the module exports `editor`, a `FileEditor`: its read with geometry, its edit, its
 structure check, its records by key and what each record links to, its owner and the handles it

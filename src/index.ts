@@ -594,6 +594,8 @@ export {
 
 export { readDXF } from "./read/dxf.ts";
 
+export { readDWG } from "./read/dwg/reader.ts";
+
 export { MARK_APP, markOf, recordAdditions } from "./read/mark.ts";
 
 export { editDXF } from "./edit/dxf.ts";

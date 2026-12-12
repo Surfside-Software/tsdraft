@@ -107,12 +107,12 @@ as it plots: a layer that does not plot is left out, as one that is off or froze
 `--draw-no-plot` draws those layers too. `tsdraft dev` takes the same flag. The colors are the
 ones a plot gives each pen, so the darkest pens are faint on the dark preview.
 
-`render` and `dev` take a DXF, or a DWG a reader reads, as they take a drawing file: they read it
+`render` and `dev` open a DXF or DWG directly. They read the file
 with geometry, within the limits of [Reading drawing files](#reading-drawing-files), and draw
 model space and each layout as [the picture of a read file](reading.md#the-picture-of-a-read-file)
 draws them, with the images, the pages of the underlays and the shape files the file names from
-its own folder. `--reader <package or folder>` names the reader of a DWG where the project names
-none or more than one. Their `read-picture` warnings say what the pictures could not draw as the
+its own folder. Use `--reader <package or folder>` to choose a specific DWG reader.
+Their `read-picture` warnings say what the pictures could not draw as the
 file holds it. A build of such a file may take as long as its read, at least 150 s.
 
 `render` and `dev` take an edit file, whose default export is `editDrawing(...)`, as they take a
@@ -274,8 +274,8 @@ the set, and `/state.json` gives their URLs in `outputs.pdf` and `outputs.layout
 16 million pixels; a wider request is narrowed, and `x-tsdraft-width` gives the width used.
 
 `tsdraft shows <drawing file> [--sheet <layout> | --layout <layout>] [--near <x,y> [--within <d>]]
-[--xref <name>=<file>]... [--reader <package>]` reads a DXF, or a file of another format through
-its reader, and prints as JSON what it shows, as
+[--xref <name>=<file>]... [--reader <package>]` reads a DXF, a DWG or a file with an installed
+reader. It prints what the drawing shows as JSON, as
 [What a sheet shows](reading.md#what-a-sheet-shows) says: with `--sheet`, the layout's paper and
 what each viewport that is on shows of model space, each box on the paper; with `--layout`, the
 layout's paper alone; with neither, model space. With `--near`, only what comes within `--within`
@@ -581,7 +581,8 @@ dimension in model space: its `entity` index, `id`, `layer`, `kind`, which is `l
 style the drawing does not define. A layout's `dimensions` lists those on its sheet in the same way.
 `drawing.xrefs` gives each xref's `name`, its `path`, whether it is an `attach`ment or an
 overlay, how many `inserts` place it, in model space, in blocks and on layouts, `shown`, `units`
-and `xrefs`. The command opens no DWG file. It draws an xref when
+and `xrefs`. When building a TypeScript drawing, the command uses the supplied drawing for
+each xref. It draws an xref when
 the drawing file has a named export `xrefs`, an object that gives a `Drawing` under the xref's
 name, such as `export const xrefs = { BASE: base }`. `shown` says that the pictures drew that
 drawing. Given as `{ drawing, xrefs }`, such as
@@ -1021,14 +1022,15 @@ picture stayed the same.
 
 ## Reading drawing files
 
-`tsdraft shows` and `tsdraft write` read drawing files. It reads a DXF with the library's `readDXF`, and a file of
-another format, such as a DWG, with a reader: a package that names one in its `package.json`, as
-[Reading drawing files](reading.md#readers-of-other-formats) says. The rules below hold for every
-command that reads one.
+The command always reads DXF with `readDXF`. For DWG it uses an installed reader when
+available and otherwise uses [`readDWG`](reading.md#dwg). You can query and preview a DWG
+offline with tsdraft alone. To save changes to a DWG, `tsdraft write` needs a package with
+an editor. [Reader packages](reading.md#readers-of-other-formats) can add other formats.
 
 ### Which reader
 
-The command looks in two places, in this order, and never in the folder of a file it reads.
+The command looks for reader packages in two places, in this order. It never searches the
+folder of a file it reads merely because the file lives there.
 
 1. The project: the nearest folder, from the folder the command runs in upward, whose
    `package.json` lists `tsdraft` in `dependencies` or `devDependencies`, and from which Node
@@ -1057,16 +1059,17 @@ one `--reader` names.
 - The command does not check which `tsdraft` a reader it finds would load. Its reading process
   may read the running tsdraft's folder, the reader's own and the reader's link to the running
   tsdraft, as [What the limits do not enforce](#what-the-limits-do-not-enforce) says.
-- With none, the file is refused with a message that names each place looked and says
+- With none, the command uses the built-in DWG reader. For an unknown extension it names
+  each place it looked and suggests
   `--reader`. That message, and why a reader could not be loaded, stand where the file is left
   out: as the reason `shows` skips it, with exit code 1 for the drawing it was asked for and 0
   when only an xref it was given is skipped, or in the warning for a direct xref of the host that
   the pictures leave out.
 - `--reader <package>` names a package resolved from the project, or a path to a package's
-  folder, and it is the only reader used. With no project, as in a global install, it takes a
-  path.
+  folder. It must read the requested format, even for DWG. DXF always uses the built-in
+  reader. With no project, as in a global install, give a path.
 
-Each file read gives the reader's package name and version, or tsdraft's for a DXF.
+Each file read gives the reader's package name and version, or tsdraft's for a built-in read.
 
 ### The limits of a read
 

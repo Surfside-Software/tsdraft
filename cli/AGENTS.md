@@ -193,6 +193,10 @@
   parent ends live reads on SIGINT and SIGTERM,
   then raises the signal again unless another listener, such as `tsdraft dev`'s, handles it.
   An answer is joined and parsed in one step that never awaits, so two are never parsed at once.
+  Use `readerOrRefuse` to resolve a read. A null result means a built-in reader. DXF always
+  uses its own. DWG uses an installed reader first, then the built-in reader unless the user
+  named a package explicitly. Route both built-in readers through `src/read-child.ts` with the
+  same limits. A built-in DWG read never supplies an editor.
   `src/readers.ts` reads no package.json but those on the walks to the project and to the
   running tsdraft's own, the packages they list and the one `--reader` names, and none inside an
   input path, on either walk. Beside the running tsdraft it looks

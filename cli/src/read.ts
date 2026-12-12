@@ -19,7 +19,7 @@ import {
   type Json,
   type JsonObject,
 } from "./guards.ts";
-import { lookup, OWN_FOLDER, type ReaderPackage } from "./readers.ts";
+import { builtInReader, lookup, OWN_FOLDER, type ReaderPackage } from "./readers.ts";
 import { READ_TIMEOUT } from "./read-timeout.ts";
 
 export { READ_TIMEOUT };
@@ -47,7 +47,7 @@ export interface ReadLimits {
   readonly maxAnswerBytes?: number;
 }
 
-/** Who read a file: a reader's package, or tsdraft itself for the core's `readDXF`. */
+/** Who read a file: a reader's package, or tsdraft itself for a built-in reader. */
 export interface ReadBy {
   readonly name: string;
   readonly version: string;
@@ -143,10 +143,9 @@ const size = (bytes: number): string =>
 export const NOT_LOADED = "the reader could not be loaded: ";
 
 /**
- * Reads one drawing file with a reader's package, or with the core's `readDXF` when `reader` is
- * `null`, as `readerFor` gives for a DXF, within the limits. Never throws: a file that breaks a limit, makes the reader throw,
- * ends the process or gives a malformed answer is skipped with the reason. At most two reads run
- * at once; the rest wait their turn.
+ * Read a drawing with an installed package or, for `null`, the built-in DXF or DWG reader.
+ * A file that exceeds a limit, makes the reader throw, ends the process or gives a malformed
+ * answer is skipped with the reason. At most two reads run at once.
  */
 export function readDrawingFile(
   file: string,
@@ -183,7 +182,7 @@ export function readDrawingFile(
 
     if (reader && !module) return skip(`${reader.name} does not read ${basename(file)}`);
 
-    if (!reader && extension(file) !== ".dxf") {
+    if (!reader && !builtInReader(extension(file))) {
       return skip(`no installed reader reads ${basename(file)}`);
     }
 

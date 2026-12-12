@@ -16,6 +16,10 @@ can see each change.
 `createDrawing`, and `toDXF(drawing)` returns the DXF as a string, R2018 by default or
 R12. It needs no CAD program and runs in Node or a browser.
 
+**Can I read a DWG locally?** Yes. Use `npx tsdraft render plan.dwg` to preview it or
+`npx tsdraft shows plan.dwg --sheet A-101` to query a sheet. The
+[built-in reader](docs/reading.md#dwg) supports DWG file formats from 2000 through 2018.
+
 **Does tsdraft write DWG?** No. The library writes DXF, which CAD programs open. DWG
 writing is planned for tsdraft Pro, a paid hosted writer that is not part of the npm
 package. Pro is not for sale yet; it has a [waitlist](https://tsdraft.com/waitlist).
@@ -354,8 +358,8 @@ dimensions are linear, aligned, radius, diameter, jogged radius, angular, arc le
 ordinate, in decimal units or feet and inches with stacked fractions, with words below the
 line and text on a leader. It draws layouts with a page setup and viewports, which can freeze
 their own layers or twist the view, and layers that are off, frozen, locked or not plotted. A
-firm's [standard](docs/standard.md) sets its layers, pens, text and sheets. It writes DXF, not
-DWG.
+firm's [standard](docs/standard.md) sets its layers, pens, text and sheets. The library
+writes DXF.
 
 Most of this is R2018 only, the default. An R12 drawing keeps to layers, lines, straight
 polylines, circles, arcs and single-line text, and `lint` refuses the rest.
@@ -365,8 +369,8 @@ that are hidden or constant, papers in portrait, or colors of a color book.
 [Dimensions](docs/dimensions.md#what-is-not-drawn-yet) lists what its dimensions do not draw
 yet.
 
-`readDXF` reads an ASCII DXF into a model to inspect, which is not a drawing tsdraft can edit
-and write again. [Reading drawing files](docs/reading.md) has what it reads.
+Use `readDXF` for ASCII DXF and `readDWG` for DWG. Both return the same model for
+[inspection, sheet queries and previews](docs/reading.md).
 
 The rules tsdraft checks are the leading CAD app's. Other CAD programs may hold a drawing to
 other rules.

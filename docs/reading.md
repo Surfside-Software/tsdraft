@@ -1,5 +1,45 @@
 # Reading drawing files
 
+Use `readDWG` for DWG and `readDXF` for ASCII DXF. Both work locally in Node and in a
+browser. By default you get an inventory of the file, including its layers, blocks and
+layouts. Pass `{ geometry: true }` to query a sheet or draw a picture.
+
+## DWG
+
+`readDWG(input, options)` accepts a `Uint8Array` or an async iterable of byte chunks.
+It collects the bytes of a stream, up to 1 GB, so it can follow offsets in the file.
+It reads the 2000, 2004, 2007, 2010, 2013 and 2018 formats (`AC1015`, `AC1018`, `AC1021`,
+`AC1024`, `AC1027` and `AC1032`). The file's format is what matters, even when a newer
+program saved it.
+
+```ts
+import { readFileSync, writeFileSync } from "node:fs";
+import { readDWG, readPicture, sheetShows } from "tsdraft";
+
+const read = await readDWG(readFileSync("plan.dwg"), { geometry: true });
+const layout = read.layouts[0]?.name;
+if (layout !== undefined) {
+  console.log(sheetShows(read, layout)?.entities);
+  writeFileSync("sheet.svg", readPicture(read, { layout }).svg);
+}
+```
+
+The command and local MCP server include the reader. To inspect a file from the command
+line, substitute a layout name from your drawing for `A-101`.
+
+```sh
+npx tsdraft shows plan.dwg --sheet A-101
+npx tsdraft render plan.dwg
+```
+
+A file the reader cannot open rejects with `ReadError`. Check `read.unread` for unsupported
+or malformed records in a file it could open. Before the 2007 format, text is decoded
+as Windows-1252. The reader counts text outside ASCII in another code page under
+`unread.malformed`. The built-in reader leaves the source unchanged. Saving DWG edits
+requires a [separate editor](editing.md).
+
+## DXF
+
 `readDXF(input, options)` reads an ASCII DXF of any version and gives a `DrawingRead`, the read
 model. It takes the file as a string, as its bytes in a `Uint8Array`, such as a `Buffer` from
 `fs.readFileSync`, or as its bytes in an `AsyncIterable<Uint8Array>`, such as a stream from
@@ -24,7 +64,7 @@ From the R2007 format, `AC1021`, on, a DXF's text is UTF-8. Before it, the text 
 code page `$DWGCODEPAGE` names, such as `ANSI_1252`, and the reader decodes it in that code
 page. `encoding` says which it used. A string given to `readDXF` is text already, so it is read
 as it is, whatever its header says, and its `sha256` is that of its UTF-8 bytes. `fileFormat` is
-`dxf` for a read of a DXF, and `dwg` from a reader of DWG files.
+`dxf` for `readDXF` and `dwg` for `readDWG`.
 
 Each string then holds what the leading CAD app holds after reading the same file. A caret and a
 space is a caret, and a caret before a letter is a control character, so `^J` is a line feed. Beyond
@@ -662,7 +702,8 @@ it is the box the picture draws.
 
 ## Readers of other formats
 
-A package that reads another format names its reader in its `package.json`:
+An installed package can supply a reader for another format or override the built-in DWG
+reader. It names the module in its `package.json`.
 
 ```json
 { "tsdraft": { "readers": { ".dwg": "./dist/read.js" } } }
@@ -679,6 +720,6 @@ area. It says which layouts to keep and which entities of model space. `checkDra
 the path of each field, and is empty for a sound one. A reader gives the `format` it was built
 for. The command still takes format 0, which a reader built for an older tsdraft gives, and
 renames a mark's `shape` to `glyph` and a text style's `shapes` to `glyphFile` before it checks
-the answer; it skips an answer in any other format. The library imports no reader. The
+the answer; it skips an answer in any other format. The library imports no external reader. The
 `tsdraft` command finds readers and runs each read within limits, as
 [the command's page](command.md#reading-drawing-files) says.

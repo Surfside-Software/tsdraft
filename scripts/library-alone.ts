@@ -25,17 +25,20 @@ const names = readdirSync(dist, { recursive: true, encoding: "utf8" })
 
 assert.ok(names.includes("index.js"), `${dist} has no index.js`);
 
-// The context is a browser's, not Node's: what the language itself defines, and the two globals
+// The context is a browser's, not Node's: what the language itself defines, and the globals
 // of a browser that honest library code may use. No process, no Buffer, no require. Code made
 // from a string would be a way back to Node, through the function constructor, so the context
 // refuses it, and the flag this runs with refuses it for the objects handed in from outside.
 assert.throws(() => new Function("return 1"), "run with --disallow-code-generation-from-strings");
 
-const context = vm.createContext(Object.assign(Object.create(null), { TextEncoder, URL }), {
-  codeGeneration: { strings: false, wasm: false },
-});
+const context = vm.createContext(
+  Object.assign(Object.create(null), { TextDecoder, TextEncoder, URL }),
+  {
+    codeGeneration: { strings: false, wasm: false },
+  },
+);
 
-for (const way of ["globalThis.constructor", "URL", "(() => {})"]) {
+for (const way of ["globalThis.constructor", "URL", "TextDecoder", "(() => {})"]) {
   assert.throws(
     () => vm.runInContext(`${way}.constructor("return this")()`, context),
     `${way} can make code from a string`,
@@ -84,7 +87,10 @@ for (const module of modules.values()) {
 }
 
 const use = new vm.SourceTextModule(
-  `import { BUILT_IN_STANDARD, createDrawing, DASHED, defineStandard, fromJSON, lint, toDXF, toJSON, toSVG } from "./index.js";
+  `import { BUILT_IN_STANDARD, createDrawing, DASHED, defineStandard, fromJSON, lint, readDWG, readPicture, toDXF, toJSON, toSVG } from "./index.js";
+   const bytes = new Uint8Array(${JSON.stringify([...readFileSync(new URL("../test/workshop.dwg", import.meta.url))])});
+   const dwg = await readDWG(bytes, { geometry: true });
+   if (!readPicture(dwg, { layout: "A-101" }).svg.includes("WORKSHOP")) throw new Error("missing DWG text");
    const d = createDrawing({ units: "ft" });
    d.layer("A-WALL", { color: 4, linetype: DASHED, lineweight: 0.5 }, () => {
      d.rect([0, 0], 10, 5, { id: "room" });
