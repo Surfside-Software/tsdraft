@@ -19,6 +19,7 @@ export interface SheetsJob {
   readonly copies: SheetsRequest["copies"];
   readonly shows: SheetsRequest["shows"];
   readonly fontRoot: string;
+  readonly fontFiles: readonly string[];
   readonly reader?: string | undefined;
   readonly cwd: string;
   readonly timeoutMs: number;
@@ -69,6 +70,7 @@ export function drawSheets(job: SheetsJob): Promise<readonly DrawnSheet[] | stri
       copies: job.copies,
       shows: job.shows,
       fontRoot: job.fontRoot,
+      fontFiles: job.fontFiles,
       ...(job.reader !== undefined && { reader: job.reader }),
       cwd: job.cwd,
     };

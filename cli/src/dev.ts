@@ -244,7 +244,7 @@ export async function dev(
       return;
     }
 
-    if (outcome.ok) known = projectFaces(root);
+    if (outcome.ok) known = projectFaces(root, outcome.fontFiles);
 
     if (outcome.ok && outcome.svg) {
       pngs = [];

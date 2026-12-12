@@ -852,9 +852,29 @@ plain `/state.json` right after a save may still show the old build, with `pendi
 
 When a drawing already has a text style whose font tsdraft lacks, put the regular
 `.ttf` file in the project's `fonts/` folder. For example, if the style names
-`notes.ttf`, keep that file name. Alternatively set `TSDRAFT_FONTS` to a file or
-folder, or a list of them separated as for `PATH`. The project comes first, then
-the list in order. The first usable regular file for a family wins.
+`notes.ttf`, keep that file name. The first usable regular file for a family wins.
+The command looks in the following order.
+
+1. The project's `fonts/` folder.
+2. The [standard](standard.md#the-document)'s `fontFiles`, in order. A drawing
+   script exports `standard`. An edit passes it to `editDrawing` in the source
+   options. When a job writes several edits, the files named by their standards
+   apply to the whole job in edit order.
+3. `TSDRAFT_FONTS`, a file or folder, or a list of them separated as for `PATH`.
+
+For example, keep the office's fonts under `assets/lettering/` and name the
+regular face in the standard.
+
+```ts
+import { BUILT_IN_STANDARD, defineStandard } from "tsdraft";
+
+export const standard = defineStandard({
+  id: "office",
+  version: "1",
+  extends: BUILT_IN_STANDARD,
+  fontFiles: ["assets/lettering/notes.ttf"],
+});
+```
 
 `render`, `dev` and `write` use those measurements to place labels, wrap
 paragraphs and position multileader notes in the file's style. The PNG and
@@ -862,7 +882,7 @@ the PDF of a changed sheet use the same files.
 The PDF embeds just the glyphs it needs. Use files licensed for this. The drawing
 keeps the style name. It carries no font file.
 
-The search reads regular files only, down four folder levels, up to 4,096 entries
+The folder search reads regular files only, down four folder levels, up to 4,096 entries
 and 64 MiB of font data. It skips links, collections, variable fonts and files
 that forbid embedding or subsetting. A path inside a drawing never tells the
 command where to open a font. Check `pngFonts` and `pdfFonts` for the faces used.

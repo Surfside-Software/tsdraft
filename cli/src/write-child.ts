@@ -34,6 +34,7 @@ import {
 } from "tsdraft";
 import { editHash } from "./edit-hash.ts";
 import { suppliedFaces } from "./fonts.ts";
+import { standardFontFiles } from "./font-files.ts";
 import { isFunction, isObject, isString } from "./guards.ts";
 import { locks } from "./locks.ts";
 import { cacheFolder, ReadCache } from "./read-cache.ts";
@@ -46,6 +47,7 @@ export interface GoMessage {
   readonly editor?: string;
   readonly readers: Readers;
   readonly fontRoot: string;
+  readonly fontFiles: readonly string[];
   /** The edit's time limit, which this process's CPU limit is set from. */
   readonly timeoutMs: number;
   /** When the edit's time limit ends, as `Date.now` gives it. */
@@ -58,6 +60,7 @@ export interface GoMessage {
 export type WriteMessage =
   | {
       readonly kind: "source";
+      readonly fontFiles: readonly string[];
       readonly source: string;
       readonly sha256: string;
       readonly name: string;
@@ -191,6 +194,7 @@ const source = resolve(folder, file.source.file);
 
 send({
   kind: "source",
+  fontFiles: standardFontFiles(file.source.standard),
   source,
   sha256: file.source.sha256.toLowerCase(),
   name: file.source.name,
@@ -295,7 +299,7 @@ let warned: readonly EditDiagnostic[] = [];
 
 try {
   // The same marks of fields as the preview's read, which the command reads with `fieldText`.
-  const faces = suppliedFaces(go.fontRoot);
+  const faces = suppliedFaces(go.fontRoot, go.fontFiles);
 
   const read = withTextFonts(
     await editor.read(bytes, file.source.only, undefined, true),

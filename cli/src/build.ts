@@ -474,6 +474,7 @@ export class Builder {
       ...drawn,
       // What the edit names, for a write after the build: its source and its sheets.
       plan,
+      fontFiles: plan.fontFiles,
       files: [...built.files, ...drawn.files],
       timings: { ...timings, load: (built.timings.load ?? 0) + (drawn.timings.load ?? 0) },
       library: built.library,

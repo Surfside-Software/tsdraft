@@ -35,6 +35,35 @@ const base = { id: "t", version: "1", extends: BUILT_IN_STANDARD } as const;
 const alone = { id: "t", version: "1", paperUnits: "in", minTextHeight: 0.0625 } as const;
 const shared = { ...base, sheetFiles: "sheet-per-file" } as const;
 
+test("a standard inherits a list of project fonts or replaces the whole list", () => {
+  const files = ["Type/Clear Notes.ttf", "type/archive/Étage.TTF"];
+  const parent = defineStandard({ ...base, fontFiles: files });
+  const child = { id: "child", version: "1", extends: parent } as const;
+  assert.deepEqual(defineStandard(child).fontFiles, files);
+  assert.deepEqual(defineStandard({ ...child, fontFiles: [] }).fontFiles, []);
+  assert.ok(Object.isFrozen(parent.fontFiles));
+  assert.notEqual(parent.hash, defineStandard({ ...base, fontFiles: files.toReversed() }).hash);
+  files.pop();
+  assert.equal(parent.fontFiles?.length, 2);
+
+  for (const file of [
+    "/absolute.ttf",
+    "../outside.ttf",
+    "a/../b.ttf",
+    "a/.. /b.ttf",
+    "./notes.ttf",
+    "a//b.ttf",
+    "c:/path.ttf",
+    "type\\notes.ttf",
+    "a\nb.ttf",
+    "type.otf",
+    "a".repeat(513) + ".ttf",
+  ])
+    assert.match(problems({ ...base, fontFiles: [file] })[0]!, /project-relative/);
+
+  assert.match(problems({ ...base, fontFiles: Array<string>(65).fill("a.ttf") })[0]!, /up to 64/);
+});
+
 test("a revision entry can have a lower minimum without lowering ordinary lettering", () => {
   const revision = { font: "Arial", height: 1 / 16, minTextHeight: 1 / 16 } as const;
   const standard = defineStandard({ ...base, issueSize: "half", textRoles: { revision } });

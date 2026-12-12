@@ -54,7 +54,8 @@ a style with `textStyle()` and the files tsdraft writes change with it.
 You can supply the regular face of a font for labels, paragraphs and
 multileader notes in an existing drawing. The
 [command](command.md#supplying-a-projects-fonts) looks in the project's `fonts`
-folder and on `TSDRAFT_FONTS`. In a script you give it the bytes yourself.
+folder, in the standard's `fontFiles` and on `TSDRAFT_FONTS`. In a script you give
+the library the bytes yourself.
 
 ```ts
 import { readFileSync } from "node:fs";

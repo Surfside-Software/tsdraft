@@ -65,6 +65,7 @@ import { isFunction, isNumber, isObject, isString } from "./guards.ts";
 import { formatSteps, librarySteps, stripSteps, type Library as OwnLibrary } from "./warmup.ts";
 import { fieldsMove, SAVED_FIELD } from "./fields-preview.ts";
 import { projectPlotStyles } from "./plot-styles.ts";
+import { projectFontPath, standardFontFiles } from "./font-files.ts";
 import { realPath, XREF_NOT_DRAWN } from "./xref-file.ts";
 import {
   editXrefs,
@@ -142,6 +143,7 @@ export interface CallTable {
 export interface EditPlan {
   /** Where the edit's project supplies its fonts. */
   readonly root: string;
+  readonly fontFiles: readonly string[];
   /** The file the edit names, by its absolute path. */
   readonly source: string;
   /** The sheets the edit names, which show the file through an xref, by their absolute paths. */
@@ -178,6 +180,7 @@ export interface PreviewRequest {
 export interface SheetsRequest {
   readonly type: "sheets";
   readonly fontRoot: string;
+  readonly fontFiles: readonly string[];
   readonly id: number;
   /** The files whose layouts are drawn, by their paths in the project. */
   readonly files: readonly string[];
@@ -251,6 +254,8 @@ export type FileVersion = readonly [path: string, version: string | null];
 
 export interface WorkerResult {
   readonly ok: boolean;
+  /** Files the drawing's standard names, relative to its project. */
+  readonly fontFiles?: readonly string[];
   /**
    * The files the build loaded whose real path has no node_modules folder, wherever they are, the
    * drawing file first, and one it failed to find, to watch for changes. Each with its
@@ -1034,6 +1039,7 @@ async function readersOf(
   named: string | undefined,
   cwd: string | undefined,
   root?: string,
+  fontFiles?: readonly string[],
 ) {
   const { findProject, findReaders, readerOrRefuse, ReaderRefusal } = await import("./readers.ts");
 
@@ -1058,7 +1064,7 @@ async function readersOf(
   // with other fonts, or without any of them.
   const { suppliedFaces } = await import("./fonts.ts");
   const { withTextFonts } = await import("tsdraft");
-  const supplied = suppliedFaces(root ?? project ?? at);
+  const supplied = suppliedFaces(root ?? project ?? at, fontFiles);
   const fonts = supplied.map(({ font }) => font);
 
   for (const { path } of supplied) track(path, fileVersion(path));
@@ -1894,6 +1900,15 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
       timings.svg = now() - t;
       const errors = diagnostics.filter((d) => d.severity === "error").length;
 
+      const fontFiles =
+        checked && !refused && isObject(standard) ? standardFontFiles(standard) : [];
+
+      for (const name of fontFiles) {
+        const path = projectFontPath(root, name);
+
+        if (path) track(path, fileVersion(path));
+      }
+
       const files = readFiles(file);
 
       const counted = {
@@ -1939,6 +1954,7 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
 
       return {
         ok: true,
+        fontFiles,
         files,
         timings,
         drawing:
@@ -2435,7 +2451,8 @@ async function buildEdit(
       atExport(file, `The edit names ${editFile.source.file}, which is not a DXF or a DWG`),
     );
   say({ type: "reading", key });
-  const readers = await readersOf(source, named, cwd, root);
+  const fontFiles = standardFontFiles(editFile.source.standard);
+  const readers = await readersOf(source, named, cwd, root, fontFiles);
   let reader;
 
   try {
@@ -2504,6 +2521,7 @@ async function buildEdit(
     // SAFETY: an Edit is plain data, so its copy through JSON is the same Edit.
     plan: {
       root,
+      fontFiles,
       source,
       sheets: (editFile.source.sheets ?? []).map((sheet) => resolve(dirname(file), sheet)),
       found,
@@ -2599,7 +2617,7 @@ async function preview({
     track(source, fileVersion(source));
     // SAFETY: the command's own copy of tsdraft has each function Library names.
     const library = (await import("tsdraft")) as CoreLibrary;
-    const readers = await readersOf(source, named, cwd, plan.root);
+    const readers = await readersOf(source, named, cwd, plan.root, plan.fontFiles);
     let reader;
 
     try {
@@ -3059,6 +3077,7 @@ const pastTheLimit = (read: DrawingRead): boolean =>
 async function drawSheets({
   files,
   fontRoot,
+  fontFiles,
   copies: given,
   shows,
   reader: named,
@@ -3078,7 +3097,7 @@ async function drawSheets({
   /** The sheets of one file: its pictures from the project and with the copies, drawn at once. */
   const ofFile = async (file: string): Promise<DrawnSheet[]> => {
     const out: DrawnSheet[] = [];
-    const readers = await readersOf(file, named, cwd, fontRoot);
+    const readers = await readersOf(file, named, cwd, fontRoot, fontFiles);
 
     /**
      * The picture of each layout of the file, from the project or with the copies, and with the

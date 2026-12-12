@@ -916,6 +916,7 @@ const LOADING_AT_ONCE = 4;
 interface Named {
   readonly edit: string;
   readonly source: string;
+  readonly fontFiles: readonly string[];
   /** The SHA-256 of the source the edit was planned on. */
   readonly sha256: string;
   readonly sheets: readonly string[];
@@ -1026,6 +1027,7 @@ export async function writeEdits(
               named.push({
                 edit,
                 source: first.message.source,
+                fontFiles: first.message.fontFiles,
                 sha256: first.message.sha256,
                 sheets: first.message.sheets,
               });
@@ -1058,6 +1060,7 @@ export async function writeEdits(
     // drawings and output files live outside the project.
     const folder = commonFolder(edits.map((e) => resolve(e)));
     const fontRoot = options.readers.project ?? folder;
+    const fontFiles = [...new Set(named.flatMap((item) => item.fontFiles))];
     const out = resolve(options.out ?? join(folder, "out"));
     const seen = new Map<string, string>();
 
@@ -1079,7 +1082,7 @@ export async function writeEdits(
     const claimed = new Map<string, string>();
     const backups = new Map<string, string>();
 
-    for (const { edit, source, sha256, sheets } of named) {
+    for (const { edit, source, sha256, sheets, fontFiles: requested } of named) {
       const result = (fields: Omit<WriteResult, "edit" | "source" | "ms">): void => {
         results.push({ edit, source, ...fields, ms: Date.now() - started });
       };
@@ -1154,6 +1157,8 @@ export async function writeEdits(
           first?.message.kind === "source" &&
           first.message.source === source &&
           first.message.sha256 === sha256 &&
+          first.message.fontFiles.length === requested.length &&
+          first.message.fontFiles.every((path, i) => path === requested[i]) &&
           first.message.sheets.length === sheets.length &&
           first.message.sheets.every((sheet, i) => sheet === sheets[i]);
 
@@ -1173,6 +1178,7 @@ export async function writeEdits(
           ...(editor !== undefined && { editor }),
           readers: options.readers,
           fontRoot,
+          fontFiles,
           timeoutMs: limits.timeoutMs,
           maxMemoryMb: limits.maxMemoryMb,
           maxFileBytes: limits.maxFileBytes,
@@ -1336,6 +1342,7 @@ export async function writeEdits(
               ),
               shows: shownBy(drawing),
               fontRoot,
+              fontFiles,
               reader: options.reader,
               cwd: options.cwd ?? process.cwd(),
               timeoutMs: Math.min(limits.timeoutMs * files.length, TIMER_MAX),
@@ -1343,6 +1350,7 @@ export async function writeEdits(
         swept,
         root,
         fontRoot,
+        fontFiles,
         out,
         record,
       );
@@ -1728,11 +1736,12 @@ async function sheetPictures(
   files: readonly string[],
   root: string,
   fontRoot: string,
+  fontFiles: readonly string[],
   out: string,
   record: Recorded,
 ): Promise<Map<string, FilePictures>> {
   const found = new Map<string, FilePictures>(files.map((f) => [f, { sheets: [], problems: [] }]));
-  const known = projectFaces(fontRoot);
+  const known = projectFaces(fontRoot, fontFiles);
 
   if (isString(drawn)) {
     for (const f of files)
