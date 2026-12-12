@@ -3803,6 +3803,8 @@ function editTextWarnings(
         message: w.message,
         ...(w.handle !== undefined && { handle: w.handle }),
         ...(w.otherHandle !== undefined && { otherHandle: w.otherHandle }),
+        ...(w.viewport !== undefined && { viewport: w.viewport }),
+        ...(w.viewportHandle !== undefined && { viewportHandle: w.viewportHandle }),
         ...(w.layout !== undefined && { layout: w.layout }),
         ...(w.layer !== undefined && { layer: w.layer }),
         ...(w.bounds !== undefined && { bounds: w.bounds }),

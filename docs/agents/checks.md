@@ -20,6 +20,11 @@ has the rules that hold for every change.
   scale, `scale`, an insert's box is grown by its own diagonal before it is held against the texts,
   since its symbol, turned with it, may reach past the box of what it draws; the symbol's points
   are paid for once to box them and once more when a large symbol is read by its lines.
+- A paper multileader's note is clipped to each viewport and the sheet before the view is
+  undone. The model walk pays for each visit, including each viewport's frozen layers and
+  every insert step, and tests the clipped polygons in model units. The warning belongs to
+  the paper leader. Its `other` is in model space and its bounds stay on paper. The optional
+  screening check uses the leader picture's mask once for the whole note.
 - `inspectText`'s `over` gives the file drawn over to the checks as an xref of the drawing under a
   name no xref can have, `OVER`. Model space reads its model space through `eachDrawn`'s `top`
   before its own entities, so the drawing's text is the later of a pair, with indexes after its own

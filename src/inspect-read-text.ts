@@ -21,6 +21,8 @@ const DIMENSIONS: ReadonlySet<string> = new Set([
 ]);
 
 export interface ReadTextOptions {
+  /** Also warn when a paper multileader's mask screens linework in a viewport. */
+  readonly warnOnScreening?: boolean;
   /**
    * The handles of the entities to judge, such as those an edit adds or moves. A warning is kept
    * when its text, the other text of an overlap or the leader that passes through it is one of
@@ -53,6 +55,8 @@ export interface ReadTextOptions {
  * the read gave them handles.
  */
 export interface ReadTextWarning extends TextWarning {
+  /** The viewport showing the model entity named by `otherHandle`. */
+  readonly viewportHandle?: string;
   readonly handle?: string;
   readonly otherHandle?: string;
 }
@@ -69,7 +73,8 @@ export interface ReadTextWarning extends TextWarning {
  * of two leaders that cross where one of them is theirs. On a layout, the text keeps 1/32 in
  * clear of linework drawn on the layout itself. With `scale`, model space's text keeps 1/32 in
  * on paper clear of all of these, an insert by its symbol's box, and an old leader's note is the
- * text it names. Without `scale`, model space's linework is not checked.
+ * text it names. A paper multileader's note is checked against model text and linework
+ * through a viewport at that viewport's scale, even without `scale`.
  */
 export function inspectReadText(
   read: DrawingRead,
@@ -97,6 +102,7 @@ export function inspectReadTextWith(
     linework,
     noteOf,
     handleOf,
+    viewportHandleOf,
     named,
     root,
     inserts,
@@ -144,7 +150,8 @@ export function inspectReadTextWith(
 
   return found.flatMap((w): ReadTextWarning[] => {
     const handle = handleOf(w.layout, w);
-    const otherHandle = handleOf(w.layout, w.other);
+    const otherHandle = handleOf(w.viewport === undefined ? w.layout : undefined, w.other);
+    const viewportHandle = viewportHandleOf(w.layout, w.viewport);
 
     // A collision inside one insert, of two of its texts, a text and its leader or a text and its
     // outline, is laid out by its block. It is the edit's when the edit drew the insert, or named
@@ -173,6 +180,7 @@ export function inspectReadTextWith(
     return [
       {
         ...w,
+        ...(viewportHandle !== undefined && { viewportHandle }),
         ...(handle !== undefined && { handle }),
         ...(otherHandle !== undefined && { otherHandle }),
       },
@@ -193,11 +201,18 @@ export function readTextFrame(read: DrawingRead, options: ReadTextOptions) {
   const { drawing, handles } = picture;
 
   // Each layout's entities by its name, looked up once, not once a warning.
-  const layouts = new Map((drawing.layouts ?? []).map((l) => [l.name, l.entities]));
+  const layouts = new Map((drawing.layouts ?? []).map((l) => [l.name, l]));
+
+  // pictureDrawing names a visible viewport vp followed by its handle. Off viewports
+  // have no place in the picture, so the index in the original file can differ.
+  const viewportHandleOf = (layout?: string, index?: number) =>
+    layout === undefined || index === undefined
+      ? undefined
+      : layouts.get(layout)?.viewports[index]?.id?.slice(2);
 
   /** The entities of the space a warning names: a layout's, or model space's. */
   const space = (layout: string | undefined): readonly Entity[] =>
-    layout === undefined ? drawing.entities : (layouts.get(layout) ?? []);
+    layout === undefined ? drawing.entities : (layouts.get(layout)?.entities ?? []);
 
   /** The handle of the read entity an occurrence's text was drawn from. */
   const handleOf = (layout: string | undefined, at: Partial<TextOccurrence> | undefined) => {
@@ -232,6 +247,7 @@ export function readTextFrame(read: DrawingRead, options: ReadTextOptions) {
     handle === undefined ? undefined : (owner.get(handle) ?? handle);
 
   const given = {
+    ...(options.warnOnScreening !== undefined && { warnOnScreening: options.warnOnScreening }),
     ...(options.drawNoPlot !== undefined && { drawNoPlot: options.drawNoPlot }),
     ...(options.scale !== undefined && { scale: options.scale }),
     xrefs: picture.xrefs,
@@ -324,5 +340,16 @@ export function readTextFrame(read: DrawingRead, options: ReadTextOptions) {
       ? { ...drawing, units: options.scale.units }
       : drawing;
 
-  return { drawing: scaled, given, linework, noteOf, handleOf, named, root, inserts, owner };
+  return {
+    drawing: scaled,
+    given,
+    linework,
+    noteOf,
+    handleOf,
+    viewportHandleOf,
+    named,
+    root,
+    inserts,
+    owner,
+  };
 }

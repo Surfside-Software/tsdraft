@@ -612,8 +612,9 @@ copy of tsdraft that writes a view in the drawing's own coordinates, with the re
 
 After what `lint` returned come the warnings of `inspectText`, about text as it plots: a rule
 of `text-overlaps-text`, `text-leaves-boundary`, `text-off-paper`, `text-crossed-by-leader` or
-`leader-crosses-leader`, which [Text](text.md#text-as-it-plots) describes, and for an edit file
-whose source gives `ratio` `text-over-linework` too. They never change the exit code, and
+`leader-crosses-leader` or `text-over-linework`, which [Text](text.md#text-as-it-plots) describes.
+A paper multileader's note over model text or linework names the leader and the `viewport`
+showing the model entity. They never change the exit code, and
 `drawing.counts.warnings` counts them. Each has `bounds`, the box of the text as it plots,
 turned and justified, or of both texts of an overlap, in the coordinates of its picture: model
 space's, or the sheet's when it names a `layout`. `entity` is the index of the entity of that

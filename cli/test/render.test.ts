@@ -3361,6 +3361,48 @@ test("render keeps its JSON when a warning finds stderr's reader gone", async ()
   assert.ok(state.outputs.pdf !== null);
 });
 
+test("render names the paper leader and viewport when its note covers model ink", () => {
+  const dir = tempDir();
+  const file = join(dir, "sheet.ts");
+  const library = JSON.stringify(pathToFileURL(join(root, "../src/index.ts")).href);
+
+  for (const hidden of [false, true]) {
+    writeFileSync(
+      file,
+      `import { createDrawing } from ${library};
+const d = createDrawing({ units: "in" });
+d.leaderStyle({ name: "Notes", textHeight: 0.15, landing: 0.15, gap: 0.06, arrowSize: 0.12 });
+d.layer("BASE", {}, () => {
+  d.line([4, 0.5], [4, 2.5]);
+  d.text([3.4, 3.92], "CABINET", {height: 0.16});
+});
+d.layout("Test", { paper: "ARCH A" }, sheet => {
+  sheet.viewport([1, 1], 8, 5, { ratio: 1, center: [4, 2.5], frozenLayers: ${hidden ? '["BASE"]' : "[]"} });
+  d.leader("MIRROR EDGE", { style: "Notes", at: [3.9, 2], to: [2.4, 1.5], id: "mirror" });
+  d.leader("NEW NOTE", { style: "Notes", at: [4.1, 5], to: [2.4, 4.5], id: "note" });
+});
+export default d.build();\n`,
+    );
+    const run = renderRun(file, ["--out", dir, "--brief", "--ratio", "1", "--width", "200"]);
+    assert.equal(run.status, 0, run.stderr || run.stdout);
+    // SAFETY: with --brief the command prints a Brief.
+    const brief = JSON.parse(run.stdout) as Brief;
+    assert.deepEqual(
+      brief.rules,
+      hidden ? {} : { "text-overlaps-text": 1, "text-over-linework": 1 },
+    );
+
+    if (hidden) continue;
+    assert.match(
+      brief.diagnostics[0]!.where!,
+      /layout Test, viewport 0, entity 1 \(leader\), id note/,
+    );
+    assert.match(brief.diagnostics[0]!.message, /NEW NOTE.*CABINET/);
+    assert.match(brief.diagnostics[1]!.where!, /viewport 0, entity 0 \(leader\), id mirror/);
+    assert.match(brief.diagnostics[1]!.message, /MIRROR EDGE.*linework/);
+  }
+});
+
 test("render holds a drawing's text to a file it is drawn over, under --ratio, with lines of --leader-layers as leaders", () => {
   const dir = realpathSync(tempDir());
   const library = JSON.stringify(pathToFileURL(join(root, "../src/index.ts")).href);
