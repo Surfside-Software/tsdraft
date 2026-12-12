@@ -16,6 +16,7 @@ import type {
 import { textChangeProblem } from "./change-shape.ts";
 import { canonicalHandle, EditError, type EditDrawing, type EditStatement } from "./model.ts";
 import { inWindow, keptHeight } from "./stretch.ts";
+import { placingText } from "./text-change.ts";
 
 /** Where a schedule is: a window around it, in model space or on a layout's paper. */
 export interface ScheduleWhere {
@@ -1695,21 +1696,32 @@ function copyText(
   if (
     e.align === "aligned" ||
     e.align === "fit" ||
-    e.align === "middle" ||
     e.backward === true ||
     e.upsideDown === true ||
     (e.widthFactor ?? 1) !== (style?.widthFactor ?? 1) ||
     (e.oblique ?? 0) !== (style?.oblique ?? 0)
   )
     fail(
-      `${e.handle} is a text aligned, fitted or justified middle, mirrored, or of a width or slant its style does not give, which a row does not copy yet`,
+      `${e.handle} is a text aligned, fitted, mirrored, or of a width or slant its style does not give, which a row does not copy yet`,
     );
-  d.text(at(e.alignAt ?? e.at), value === undefined ? e.value : textWith(e.value, value), {
+
+  const words = value === undefined ? e.value : textWith(e.value, value);
+
+  if (e.align === "middle") {
+    const result = placingText(e, words, e.height, styles);
+
+    if ("problem" in result)
+      fail(`${e.handle} cannot be placed in the new row because ${result.problem}`);
+  }
+
+  d.text(at(e.alignAt ?? e.at), words, {
     ...pen,
     height: e.height,
     style: e.style,
     ...(e.rotation !== 0 && { rotation: e.rotation }),
-    ...((e.align === "center" || e.align === "right") && { align: e.align }),
+    ...((e.align === "center" || e.align === "right" || e.align === "middle") && {
+      align: e.align,
+    }),
     ...(e.valign !== undefined && { valign: e.valign }),
   });
 }

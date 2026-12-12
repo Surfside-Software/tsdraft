@@ -249,10 +249,8 @@ function attributeOf(a: ReadAttributeDefinition): AttributeDefinition {
     height: a.height,
     rotation: a.rotation,
     ...(layerKey(a.style) !== layerKey(STANDARD_TEXT_STYLE) && { style: a.style }),
-    ...(a.align !== undefined &&
-      a.align !== "aligned" &&
-      a.align !== "fit" && { align: a.align === "middle" ? "center" : a.align }),
-    ...(a.align === "middle" ? { valign: "middle" as const } : a.valign && { valign: a.valign }),
+    ...(a.align !== undefined && a.align !== "aligned" && a.align !== "fit" && { align: a.align }),
+    ...(a.valign && { valign: a.valign }),
   };
 }
 

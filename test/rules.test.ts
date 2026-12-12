@@ -1128,8 +1128,26 @@ test("text style and justification mistakes are compile errors and runtime error
   assert.throws(() => d.text([0, 0], "x", { style: "A,B" }), /Text style names cannot/);
   // @ts-expect-error: a style given in place is checked as textStyle() checks one.
   assert.throws(() => d.text([0, 0], "x", { style: { name: "A", font: "Nope" } }), /one of FONTS/);
-  // @ts-expect-error: "middle" is a place up and down the line, not along it.
-  assert.throws(() => d.text([0, 0], "x", { align: "middle" }), /align must be "left", "center"/);
+  // @ts-expect-error: aligned needs two points.
+  assert.throws(() => d.text([0, 0], "x", { align: "aligned" }), /align must be "left", "center"/);
+  assert.throws(() => d.text([0, 0], "x", { align: "middle", valign: "top" }), /Omit valign/);
+  assert.ok(
+    lint({
+      ...createDrawing({ units: "in" }).build(),
+      entities: [
+        {
+          kind: "text",
+          layer: "0",
+          value: "x",
+          at: [0, 0],
+          height: 1,
+          rotation: 0,
+          align: "middle",
+          valign: "middle",
+        },
+      ],
+    }).some((p) => p.rule === "text-align" && p.message.includes("Omit valign")),
+  );
   // @ts-expect-error: and "center" is along it.
   assert.throws(() => d.text([0, 0], "x", { valign: "center" }), /valign must be "baseline"/);
 

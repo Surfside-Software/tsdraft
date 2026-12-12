@@ -1532,7 +1532,8 @@ function writeTextFields(
 
   if (obliqueAngle !== 0) g(51, obliqueAngle);
   g(7, style?.name ?? STANDARD_TEXT_STYLE);
-  const align = TEXT_ALIGNS.indexOf(e.align ?? "left");
+  // Code 3 is Aligned, which stretches a text between two points.
+  const align = e.align === "middle" ? 4 : TEXT_ALIGNS.indexOf(e.align ?? "left");
   const valign = TEXT_VERTICAL_ALIGNS.indexOf(e.valign ?? "baseline");
 
   if (align > 0) g(72, align);

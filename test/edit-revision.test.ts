@@ -1723,6 +1723,26 @@ test("a revision's row is placed by its new text's own measure, and rows as tall
   assert.ok(Math.abs(baselineOf(rounded.back, "MEP") - 2.15) < 1e-6);
 });
 
+test("a shorter revision row fits the changed Middle label by its own baseline", async () => {
+  const d = createDrawing({ units: "in" });
+  d.textStyle({ name: "NOTES", font: "Arial" });
+  d.layout("A", { paper: "ARCH D" }, () => {
+    for (const y of [5, 4.6, 4.2, 4.08]) d.line([25, y], [29, y]);
+
+    for (const x of [25, 25.5, 29]) d.line([x, 4.08], [x, 5]);
+    d.text([25.02, 4.8], "REV", { height: 0.1 });
+    d.text([25.52, 4.8], "DESCRIPTION", { height: 0.1 });
+    d.text([25.02, 4.4], "1", { height: 0.1 });
+    d.text([27, 4.4], "Dog", { height: 0.1, style: "NOTES", align: "middle" });
+  });
+
+  const { back } = await edited(bytesOf(d), (e) =>
+    e.revision({ number: "2", description: "go" }).row(edgesWhere),
+  );
+
+  assert.ok(Math.abs(baselineOf(back, "go") - 4.09) < 1e-6);
+});
+
 test("a revision's paragraph that wraps to more lines is centred by its own lines, and refused when they do not fit", async () => {
   const grid = (): Uint8Array => {
     const d = createDrawing({ units: "in" });

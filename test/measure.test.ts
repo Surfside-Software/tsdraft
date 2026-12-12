@@ -10,6 +10,7 @@ import {
 } from "../src/index.ts";
 import { extents } from "../src/extents.ts";
 import { fontInfo } from "../src/fonts.ts";
+import { measurer } from "../src/measure.ts";
 
 const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-9;
 
@@ -104,6 +105,30 @@ test("a character outside the table is as wide as a question mark, and a code is
   assert.equal(measureText({ value: "100%%%", height: 1 }).approximate, true);
   assert.equal(measureText({ value: "x", height: 1, font: "nofont.shx" }).approximate, true);
   assert.equal(measureText({ value: "x", height: 1, font: "toString" }).approximate, true);
+});
+
+test("Middle uses the ink of each value and Middle Center keeps a common baseline", () => {
+  const middle = (value: string, font = "Arial") =>
+    measureText({ value, height: 1, font, align: "middle" });
+
+  assert.ok(near(middle("Dog").corners[0][1], -0.3530013643));
+  assert.ok(near(middle("go").corners[0][1], -0.2233969986));
+  assert.ok(near(middle("g", "txt.shx").corners[0][1], -1 / 6));
+  assert.ok(near(middle("A R", "Courier New").corners[0][1], -(1 - 1 / 1170) / 2));
+  assert.equal(middle("A R", "isocp.shx").approximate, false);
+  assert.equal(middle("A % R", "isocp.shx").approximate, true);
+  assert.equal(middle("∅").approximate, true);
+  assert.equal(middle(" go").approximate, true);
+  assert.equal(middle("ABC", "missing").approximate, true);
+
+  // The same long string and font share one read across changes of alignment and size.
+  const one = measurer();
+  const text = { value: "go".repeat(200), height: 1, font: "Arial" };
+
+  assert.equal(one.layout({ ...text, align: "center", valign: "middle" }).baseline, -0.5);
+  assert.ok(near(one.layout({ ...text, align: "middle" }).baseline, -0.2233969986));
+  assert.ok(near(one.layout({ ...text, align: "middle", height: 2 }).baseline, -0.4467939972));
+  assert.equal(one.layout({ ...text, align: "center" }).baseline, 0);
 });
 
 test("a text's box follows its justification, with one rule for its baseline", () => {

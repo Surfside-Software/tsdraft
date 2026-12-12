@@ -151,6 +151,7 @@ import {
   sheetNumberProblem,
   sizeProblem,
   textAlignProblem,
+  MIDDLE_VERTICAL,
   textProblem,
   lineSpacingProblem,
   paragraphColumnsProblem,
@@ -692,7 +693,7 @@ export interface TextStyle {
   readonly obliqueAngle?: number;
 }
 
-/** Where a text's `at` point is along its line. */
+/** Where the anchor is along the line. "middle" also centers the visible ink vertically. */
 export type TextAlign = (typeof TEXT_ALIGNS)[number];
 
 /**
@@ -8483,6 +8484,8 @@ export class DrawingBuilder<
 
       if (valign !== "baseline") {
         if (r12) refuse("text-align", R12_ONLY.text);
+
+        if (align === "middle") refuse("text-align", MIDDLE_VERTICAL);
 
         // A value of no problem is one of TEXT_VERTICAL_ALIGNS.
         if (isOneOf(TEXT_VERTICAL_ALIGNS, valign)) text.valign = valign;

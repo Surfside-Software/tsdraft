@@ -3,7 +3,8 @@
 // it from here.
 import type { Point, TextAlign, TextStyle, TextVerticalAlign } from "./drawing.ts";
 import { FONT_METRICS, FONT_METRICS_RANGES, type FontMetrics } from "./font-metrics.ts";
-import { fontInfo, STANDARD_FONT } from "./fonts.ts";
+import { designUnit, fontInfo, isFont, STANDARD_FONT, type Font } from "./fonts.ts";
+import { MIDDLE_INK } from "./middle-ink.ts";
 import { written } from "./format.ts";
 import { Strings } from "./shape.ts";
 import { isObjectOrArray } from "./guards.ts";
@@ -48,6 +49,7 @@ export interface TextMeasure {
    * True for an estimate: the text has a character outside U+0020 to U+007E and U+00A0 to
    * U+00FF, which is taken to be as wide as "?", or it holds "%%", or its font is not one of
    * `FONTS`, or it is centered or right-justified and starts or ends with a space.
+   * Middle also needs a measured ink height for the value in its font.
    */
   readonly approximate: boolean;
 }
@@ -133,6 +135,8 @@ interface Read {
   readonly odd: boolean;
   /** True when it starts or ends with a space as it is drawn. */
   readonly spaced: boolean;
+  /** Worked out on the first Middle placement. Null if the ink is not known. */
+  middle?: number | null;
 }
 
 function read(value: string, metrics: FontMetrics): Read {
@@ -176,23 +180,83 @@ export function layoutText(text: TextToMeasure): TextLayout {
   return layOut(text, read);
 }
 
+/**
+ * Group 72 of 4 in a file centers a text halfway up its own ink. This is different
+ * from group 72 of 1 with group 73 of 2, half a capital above the baseline.
+ */
+function middleOf(value: string, font: Font): number | null {
+  const metrics = FONT_METRICS[font]!;
+  const ink = MIDDLE_INK[font];
+  const shx = font.endsWith(".shx");
+  const unit = designUnit(font);
+  let low = Infinity;
+  let high = -Infinity;
+
+  // Called only for characters of the tables, all in the BMP.
+  for (let j = 0; j < value.length; j++) {
+    const c = value[j]!;
+
+    if (c === " " || c === "\u00a0") {
+      // A space in a TrueType face has no rise and reaches one unit below the line.
+      if (!shx) {
+        low = Math.min(low, -unit);
+        high = Math.max(high, 0);
+      }
+
+      continue;
+    }
+
+    // A TrueType line can draw ∅ in a substitute face. Some SHX strokes
+    // displace the following letters by an amount the tables do not give.
+    if ((!shx && c === "∅") || (j + 1 < value.length && ink.last.includes(c))) return null;
+
+    if (c === "~") {
+      low = Math.min(low, ink.tilde[0]);
+      high = Math.max(high, ink.tilde[1]);
+      continue;
+    }
+
+    const i = tableIndex(c.charCodeAt(0));
+    const bottom = ink.bottoms[c] ?? metrics.bottoms[i]!;
+    // A paragraph raises a short letter to at least a capital. Its height in a
+    // stack gives the shorter extent. The backslash can be taller in a stack.
+    low = Math.min(low, bottom);
+    const top = bottom + metrics.stackTops[i]!;
+    high = Math.max(high, shx ? top : Math.min(metrics.tops[i]!, top));
+  }
+
+  return low <= high ? (low + high) / 2 : null;
+}
+
 function layOut(
   text: TextToMeasure,
   reading: (value: string, metrics: FontMetrics) => Read,
 ): TextLayout {
-  const { metrics, known } = fontMetrics(text.font);
-  const { head, width, advances, odd, spaced } = reading(text.value, metrics);
+  const font = text.font ?? STANDARD_FONT;
+  const { metrics, known } = fontMetrics(font);
+  const value = text.value;
+  const chars = reading(value, metrics);
+  const { head, width, advances, odd, spaced } = chars;
+  const centered = text.align === "center" || text.align === "middle";
 
   // A centered or right-justified text placed by a space at either end may plot elsewhere.
-  const approximate =
-    !known || odd || ((text.align === "center" || text.align === "right") && spaced);
+  let approximate = !known || odd || ((centered || text.align === "right") && spaced);
+  let baseline = baselineOf(text.valign, text.height, metrics.below);
+
+  if (text.align === "middle") {
+    if (!approximate && chars.middle === undefined && isFont(font))
+      chars.middle = middleOf(value, font);
+
+    if (chars.middle === undefined || chars.middle === null) approximate = true;
+    baseline = -(chars.middle ?? 0.5) * text.height;
+  }
 
   const along = text.height * (text.widthFactor ?? 1);
   const [from, to] = [(head ?? 0) * along, width * along];
   // The text's first point, which its first character is drawn from.
   let first = 0;
 
-  if (text.align === "center") first = -(from + to) / 2;
+  if (centered) first = -(from + to) / 2;
   else if (text.align === "right") first = -to;
   // A text is slanted after it is widened, so the width factor does not widen the lean.
   const lean = Math.tan(((text.obliqueAngle ?? 0) * Math.PI) / 180) * text.height;
@@ -202,7 +266,7 @@ function layOut(
     end: first + to,
     advance: to,
     advances: advances * along,
-    baseline: baselineOf(text.valign, text.height, metrics.below),
+    baseline,
     lean: Number.isFinite(lean) ? lean : 0,
     descent: metrics.below * text.height,
     approximate,

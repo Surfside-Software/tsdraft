@@ -410,10 +410,10 @@ and every format its text does not replace.
 - A justified single-line text whose value or height changes starts where the widths of its
   font's characters put it, and an aligned or a fitted one takes the height or the width factor
   that keeps it between its points. tsdraft works these out from the widths of the font of `FONTS`
-  the style names, by its family or else its file. A font outside `FONTS`, such as a firm's SHX
-  font or another TrueType family, a TrueType text justified Middle, which sits by its ink, a
-  centered or right-justified value that starts or ends with a space, a value with `%%` codes or a
-  character the widths do not cover, and a text drawn backward or upside down give none.
+  the style names, by its family or else its file. [Middle](reading.md) sits by the ink of
+  the new letters. It needs their heights too. A font outside `FONTS`, a centered or
+  right-justified value with a space at either end, a value with `%%` codes or unmeasured
+  characters, and a text drawn backward or upside down give no reliable start.
 - A DXF stores the start too. Where tsdraft works it out, a change writes it; elsewhere the change
   leaves the start the file stores, which a CAD program works out again when it reads the file. A
   DWG stores the start, and the size of an aligned or a fitted text, and the leading CAD app draws
@@ -1058,9 +1058,10 @@ cells or more apart from its outside, as inside a frame drawn clear of it, a tex
 columns in the rows' height, which no line up and down closes, a row that is not one, values that do
 not match the row's cells, a value for a cell that holds no text or more than one, an entity that
 ends inside the row, a kind it does not copy, and a text it cannot write where the leading CAD app
-starts it: aligned, fitted or justified middle, mirrored, or justified in the file's own `Standard`
+starts it: aligned, fitted, mirrored, or justified in the file's own `Standard`
 when its font is not the one tsdraft measures `Standard` in; a paragraph with a mask of a true color,
-and part of an ellipse. A single-line text given a value keeps its underline and overline. A
+and part of an ellipse. Middle text keeps its justification when the font measurements cover
+the new letters. A single-line text given a value keeps its underline and overline. A
 schedule's window holds at most 20,000 entities, 200,000 sides and 250,000 cells, and the space
 around it at most 10,000,000 points.
 
