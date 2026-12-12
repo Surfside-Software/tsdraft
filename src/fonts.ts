@@ -159,6 +159,15 @@ export function capHeightOf(font: string, bold = false): number | undefined {
   return (bold ? info?.bold?.capHeight : undefined) ?? info?.capHeight;
 }
 
+/**
+ * One design unit in heights of a capital A, the descent of a space in a TrueType
+ * dimension. These faces have 2,048 units to the em. Only Courier New's rounded
+ * cap height loses a whole unit when converted back (0.571 gives 1,169).
+ */
+export function designUnit(font: string): number {
+  return 1 / (font === "Courier New" ? 1170 : Math.round((capHeightOf(font) ?? 1) * 2048));
+}
+
 /** Each font of `FONTS` by its name, its file and its file without the extension, in lower case. */
 const FONT_NAMES: ReadonlyMap<string, Font> = new Map(
   // SAFETY: FONTS is a literal whose own keys are the fonts and whose values their FontInfo.

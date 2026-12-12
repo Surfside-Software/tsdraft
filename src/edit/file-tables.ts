@@ -162,7 +162,7 @@ function dimensionStyleOf(s: ReadDimensionStyle, name: string): DimensionStyle |
     (move === "leader" && style.textPlacement === "centered" && arrowhead === "closed-filled") ||
     written(style.arrowSize) >= 2 * written(style.textHeight)
   )
-    return style;
+    return move === undefined || move === "line" ? style : { ...style, textMove: move };
   const outside: DimensionStyle = { ...style, textFit: "outside", textMove: move };
   fileOutsideText.add(outside);
 

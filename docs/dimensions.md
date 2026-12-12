@@ -126,8 +126,9 @@ text between the ends. Choose how a tight one moves with `textMove`.
 
 - `"line"` extends the line past the **second** point, even when the dimension runs right to
   left. Text above the line has a stroke under it. Centered text follows the stroke.
-- `"leader"` draws a leader from the middle of the line, away from the measured points. Text
-  above the line stands a gap above the landing. Centered text follows a landing two gaps long.
+- `"leader"` moves the text away from the measured points and draws a leader from the middle
+  of the line if its elbow clears the marks and extension lines. Text above the line stands
+  a gap above the landing. Centered text follows a landing two gaps long.
 - `"free"` lifts the text away from the measured points over the middle of the line, without
   a leader.
 
@@ -135,12 +136,36 @@ text between the ends. Choose how a tight one moves with `textMove`.
 `textMove` takes precedence. With the default `textFit: "inside"`, setting `textMove` alone
 leaves automatic text inside.
 
+With a small gap the text can move out without a leader. At zero gap, `lint` warns if the
+elbow has exactly the clearance a leader needs. Rounding can change whether a CAD program
+draws the leader. Give the style a positive `textGap`, or give this dimension a `textAt`
+point and use `textMove: "free"`.
+
 With `"line"` or `"free"` and outside fit, closed filled arrows can turn outward. If the text
 is centered and there is room for either the text or the pair of arrows but not both, the
 wider stays inside. With the text outside, ticks turn outward only on a line shorter than two
-gaps. `lint` refuses words below text that moves out and arrowheads at least twice the text
-height in an outside-fit style. A leader with centered text and closed filled arrows is also
-refused.
+gaps, measured between the points as written to six decimals. `lint` refuses words below
+text that moves out and arrowheads at least twice the text height in an outside-fit style.
+A leader with centered text and closed filled arrows is also refused.
+
+### Placing the text yourself
+
+Give a linear or aligned dimension `textAt` to put its measurement at a point you choose.
+For example, on a crowded plan, pass `{ style: "DIMS", textAt: [3, 2], textMove: "free" }`
+to put the middle of the measurement at `[3, 2]`. The two points it measures stay put.
+
+A dimension's own `textMove` overrides its style for this dimension alone, even when you omit
+`textAt`. With a point, the movement decides what follows it.
+
+- `"free"` keeps the dimension line in place and centers the text at the point. The line
+  can break around text that lies on it.
+- `"leader"` also keeps the line in place. Put the point well clear of the line for a
+  leader from its middle. The point marks the near end of the text at the landing.
+  Closer to the line the leader can disappear.
+- `"line"` moves the dimension line through the point. Past either end, the text leaves
+  room for the mark and a gap. An above-line style still puts the text above the line.
+
+Omit `textAt` to let the style fit the text. A placed measurement cannot also have `textBelow`.
 
 ## The kinds
 
@@ -160,6 +185,7 @@ Both take `style`, the name of the dimension style, and optionally:
   as the style writes it, so `"<> TYP"` adds to it and `"VARIES"` replaces it. Only the first
   `<>` is the measurement. Never write feet and inches here: a style's `units: "architectural"`
   writes them, and a written length stays as it is when a drafter stretches the dimension.
+- `textAt` and `textMove` for [placing the text](#placing-the-text-yourself).
 - `textBelow`, words under the dimension line, opposite the text: `{ textBelow: "WINDOW HEAD
   HT." }` writes the measurement over the line and the words under it. The first `<>` of
   `text` and `textBelow` together is the measurement. With words below, a centered text stands a
@@ -554,5 +580,5 @@ dimension by two lines, and an angular dimension's
 level text or text a drafter placed. A radial dimension's center mark, which the leading
 CAD app draws only without the line to the center, and a level text placed along its line. Tolerances and alternate
 units, and the unit formats but decimal and feet and inches. The other fits of a text, such as
-moving the arrowheads first, and a text a drafter placed. A dimension tied to an entity, which
+moving the arrowheads first, and words below a placed measurement. A dimension tied to an entity, which
 follows it when it moves: a dimension's points are the ones the code gives it.

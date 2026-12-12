@@ -1040,15 +1040,29 @@ function lintAdditions(edit: Edit, read: DrawingRead, report: (d: EditDiagnostic
       problem = `${description} asks for noncentered horizontal text placement (DIMJUST ${justification}); tsdraft does not draw yet`;
     else if (vertical !== 0 && vertical !== 1)
       problem = `${description} asks for vertical text placement other than centered or above (DIMTAD ${vertical}); tsdraft does not draw yet`;
-    else if ((style.textInside ?? 0) === 0) {
+    else if (
+      (style.textInside ?? 0) === 0 &&
+      !((e.kind === "linear-dimension" || e.kind === "aligned-dimension") && e.textAt !== undefined)
+    ) {
       const drawn = styles.get(key);
 
-      if (drawn !== undefined && !dimensionUsesOutside(e, drawn)) {
-        const font =
-          drawn.textStyle === undefined ? undefined : fonts.get(layerKey(drawn.textStyle));
+      if (drawn === undefined) continue;
+      const font = drawn.textStyle === undefined ? undefined : fonts.get(layerKey(drawn.textStyle));
+      const linear = e.kind === "linear-dimension" || e.kind === "aligned-dimension";
 
-        const linear = e.kind === "linear-dimension" || e.kind === "aligned-dimension";
-        const move = DIMENSION_TEXT_MOVES[style.textMove ?? 0];
+      if (dimensionUsesOutside(e, drawn)) {
+        if (linear && drawn.textGap === 0) {
+          dimensionDrawnProblem(e, drawn, font, (message) =>
+            report({
+              rule: "edit-addition",
+              severity: "warning",
+              handle,
+              message: `Check addition ${mark.id}. ${message}`,
+            }),
+          );
+        }
+      } else {
+        const move = (linear ? e.textMove : undefined) ?? DIMENSION_TEXT_MOVES[style.textMove ?? 0];
 
         const outside = {
           ...drawn,

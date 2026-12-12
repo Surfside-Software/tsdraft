@@ -904,8 +904,10 @@ export interface ReadDimension extends ReadEntityBase {
   readonly line: Point;
   /** Degrees: the direction a linear dimension measures along. Left out at 0. */
   readonly angle?: number;
-  /** The middle of its text. */
+  /** The point stored for its text, which can differ from the middle of the drawn text. */
   readonly textAt: Point;
+  /** True when the drafter placed its text. */
+  readonly placed?: boolean;
   /**
    * What it measures, as the file states it: 1 where a file after R12 leaves it out, as the leading
    * CAD app does for 1, and -1 where that app has not worked it out. Missing from an R12 file.

@@ -10,6 +10,7 @@ import type {
   ReadHatchLoop,
   ReadPolyline,
 } from "../read/model.ts";
+import { DIMENSION_TEXT_MOVES } from "../arrowheads.ts";
 import { fmt, written } from "../format.ts";
 import { dimensionTextProblem, sizeProblem } from "../rules.ts";
 import { isString } from "../guards.ts";
@@ -309,12 +310,18 @@ export function stretchedEntity(e: ReadEntity, w: Window, by: Point, space: Edit
           e.linetype !== undefined ||
           e.lineweight !== undefined ||
           e.linetypeScale !== undefined ||
-          (overrides !== undefined && Object.keys(overrides).some((key) => key !== "scale")) ||
+          (overrides !== undefined &&
+            Object.keys(overrides).some((key) => key !== "scale" && key !== "textMove")) ||
+          (e.placed && textBelow !== undefined) ||
           (text !== undefined && dimensionTextProblem(text) !== undefined) ||
           (textBelow !== undefined && dimensionTextProblem(textBelow) !== undefined)
         )
           return { kind: "refused", why };
         const scale = overrides?.scale;
+        const movement = overrides?.textMove;
+        const textMove = movement === undefined ? undefined : DIMENSION_TEXT_MOVES[movement];
+
+        if (movement !== undefined && textMove === undefined) return { kind: "refused", why };
 
         if (scale !== undefined && (sizeProblem(scale) !== undefined || written(scale) !== scale))
           return { kind: "refused", why };
@@ -357,6 +364,10 @@ export function stretchedEntity(e: ReadEntity, w: Window, by: Point, space: Edit
         if (textBelow !== undefined) options.push(`textBelow: ${JSON.stringify(textBelow)}`);
 
         if (scale !== undefined) options.push(`scale: ${fmt(scale)}`);
+
+        if (e.placed) options.push(`textAt: [${rounded(textAt).join(",")}]`);
+
+        if (textMove !== undefined) options.push(`textMove: ${JSON.stringify(textMove)}`);
 
         return {
           kind: "refused",

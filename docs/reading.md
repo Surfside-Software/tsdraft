@@ -166,7 +166,9 @@ leader:
   text reaches. `layoutMtext` and
   `measureMtext` lay it out as tsdraft lays out a paragraph: [Paragraphs](paragraphs.md#reading).
 - `dimension`: a linear or aligned dimension, with its two points, the point where its dimension
-  line meets its second extension line, its direction, the middle of its text, what it measures,
+  line meets its second extension line, its direction and the stored text point, `textAt`.
+  With `placed: true` the drafter set the point. A leader can put the middle of the text
+  beyond that point. The read also gives what the dimension measures,
   its text and the words below its line, which the file holds after `\X`, its style and the
   block of its picture. A `\X` after a backslash that escapes it is part of the text, and a text
   of `<>` alone is the measurement, which the read leaves out.

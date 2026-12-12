@@ -2196,7 +2196,13 @@ function writeDimension(
   point(g, 11, ...picture.textPoint);
   // The kind, and 32: the dimension has a picture of its own; 64: an ordinate gives X; 128: its
   // text is where it was placed.
-  const placed = "textFromCenter" in e && e.textFromCenter !== undefined ? 128 : 0;
+
+  const placed =
+    ("textFromCenter" in e && e.textFromCenter !== undefined) ||
+    ((e.kind === "linear-dimension" || e.kind === "aligned-dimension") && e.textAt !== undefined)
+      ? 128
+      : 0;
+
   const alongX = e.kind === "ordinate-dimension" && e.axis === "x" ? 64 : 0;
   g(70, DIMENSION_TYPES[e.kind] + 32 + alongX + placed);
   const text = dimensionFileText(e);
@@ -2296,7 +2302,7 @@ function writeOverrides(g: Group, overrides: readonly (readonly [number, number]
 /**
  * The overrides a radial dimension holds of what its style sets of it alone, by the group each
  * has in a dimension style: DIMJOGANG (50) in radians, and DIMTIH (73) and DIMTOH (74) for a level
- * text. Another kind holds only its own scale.
+ * text. All dimensions can override scale, and linear and aligned ones can override movement.
  */
 export function radialOverrides(
   e: Dimension,
@@ -2304,6 +2310,9 @@ export function radialOverrides(
 ): (readonly [code: number, value: number])[] {
   // A dimension's own scale, DIMSCALE (40), whatever its kind.
   const own: [number, number][] = e.scale === undefined ? [] : [[40, e.scale]];
+
+  if ((e.kind === "linear-dimension" || e.kind === "aligned-dimension") && e.textMove !== undefined)
+    own.push([279, DIMENSION_TEXT_MOVES.indexOf(e.textMove)]);
 
   if (!isRadial(e) || style === undefined) return own;
   const out: [number, number][] = own;

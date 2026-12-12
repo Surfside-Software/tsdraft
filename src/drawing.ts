@@ -98,6 +98,7 @@ import {
   dimensionStyleTwinProblem,
   dimensionAngleProblem,
   dimensionTextProblem,
+  textMoveProblem,
   donutHoleProblem,
   duplicateAttributeProblem,
   duplicateIdProblem,
@@ -808,12 +809,20 @@ interface DimensionBase extends Placed, Viewed {
   readonly textBelow?: string;
 }
 
+/** The placement a linear or aligned dimension can give its text. */
+interface DimensionTextPosition {
+  /** The point held for text placed by the drafter. Omit it for automatic placement. */
+  readonly textAt?: Point;
+  /** Override the style's movement for this dimension alone. "free" centers the text at textAt. */
+  readonly textMove?: (typeof DIMENSION_TEXT_MOVES)[number];
+}
+
 /**
  * A linear dimension: the distance between two points along one direction, which is along X
  * unless `angle` says otherwise. The leading CAD app holds it as a dimension, measures it again
  * when its points move, and writes the measurement as its style says.
  */
-export interface LinearDimension extends DimensionBase {
+export interface LinearDimension extends DimensionBase, DimensionTextPosition {
   readonly kind: "linear-dimension";
   /** A point the dimension line passes through. */
   readonly line: Point;
@@ -828,7 +837,7 @@ export interface LinearDimension extends DimensionBase {
  * An aligned dimension: the distance between two points, with its dimension line parallel to
  * the line between them.
  */
-export interface AlignedDimension extends DimensionBase {
+export interface AlignedDimension extends DimensionBase, DimensionTextPosition {
   readonly kind: "aligned-dimension";
   /**
    * How far the dimension line stands off the two points: to the left of the way from `from`
@@ -2954,7 +2963,8 @@ export interface LinearDimensionOptions<
   T extends string = string,
   I extends string = string,
   C extends EntityColorGiven = EntityColor,
-> extends DimensionOptions<S, T, I, C> {
+>
+  extends DimensionOptions<S, T, I, C>, DimensionTextPosition {
   /**
    * The direction it measures along: `"x"`, the default, `"y"`, or an angle in degrees
    * counterclockwise from +X.
@@ -2968,7 +2978,7 @@ export type AlignedDimensionOptions<
   T extends string = string,
   I extends string = string,
   C extends EntityColorGiven = EntityColor,
-> = DimensionOptions<S, T, I, C>;
+> = DimensionOptions<S, T, I, C> & DimensionTextPosition;
 
 /** The options of `radiusDimension()`. */
 export interface RadiusDimensionOptions<
@@ -3037,7 +3047,7 @@ export type JoggedRadiusDimensionOptions<
  * `1in-10ft`, scaled by `view.paper(1)`, and `DIMS` on a layout, unless the standard gives the
  * style another name there in `scaleNames` or `layoutName`.
  */
-export interface StandardAlignedDimensionOptions<
+interface StandardDimensionOptions<
   S extends string = string,
   T extends string = string,
   I extends string = string,
@@ -3063,6 +3073,16 @@ export interface StandardAlignedDimensionOptions<
   readonly transparency?: EntityTransparency;
 }
 
+/** The options of `alignedDimension()` under the standard `Z`. */
+export interface StandardAlignedDimensionOptions<
+  S extends string = string,
+  T extends string = string,
+  I extends string = string,
+  Z extends Standard = Standard,
+  C extends EntityColorGiven = EntityColor,
+>
+  extends StandardDimensionOptions<S, T, I, Z, C>, DimensionTextPosition {}
+
 /** The options of `radiusDimension()` and `diameterDimension()` under the standard `Z`. */
 export interface StandardRadiusDimensionOptions<
   S extends string = string,
@@ -3070,7 +3090,7 @@ export interface StandardRadiusDimensionOptions<
   I extends string = string,
   Z extends Standard = Standard,
   C extends EntityColorGiven = EntityColor,
-> extends StandardAlignedDimensionOptions<S, T, I, Z, C> {
+> extends StandardDimensionOptions<S, T, I, Z, C> {
   /** How far the middle of its text is from the center, as `RadiusDimensionOptions` says. */
   readonly textFromCenter?: number;
 }
@@ -3082,7 +3102,7 @@ export interface StandardOrdinateDimensionOptions<
   I extends string = string,
   Z extends Standard = Standard,
   C extends EntityColorGiven = EntityColor,
-> extends StandardAlignedDimensionOptions<S, T, I, Z, C> {
+> extends StandardDimensionOptions<S, T, I, Z, C> {
   /** `"x"` gives the feature's X from the origin, with its leader along Y; `"y"` its Y. */
   readonly axis: "x" | "y";
   /** The point it measures from. Defaults to `[0, 0]`. */
@@ -6264,6 +6284,7 @@ export class DrawingBuilder<
 
       return this.#dimension(o, (style, text) => ({
         ...linear(style),
+        ...dimensionTextPosition(o),
         ...text,
       }));
     });
@@ -6299,19 +6320,22 @@ export class DrawingBuilder<
       | AlignedDimensionOptions<string, string, string, EntityColorGiven>
       | undefined,
   ): this {
-    return this.#add(DrawingBuilder.prototype.alignedDimension, idOf(options), () =>
+    return this.#add(DrawingBuilder.prototype.alignedDimension, idOf(options), () => {
       // SAFETY: the other types are messages that make a literal a compile error; a value of any
       // shape is checked field by field below, as one from plain JavaScript is.
-      this.#dimension(options as AlignedDimensionOptions | undefined, (style, text) => ({
+      const o = options as AlignedDimensionOptions | undefined;
+
+      return this.#dimension(o, (style, text) => ({
         kind: "aligned-dimension",
         layer: this.#current,
         style,
         from: pt(from),
         to: pt(to),
         offset: kept(offset, "offset"),
+        ...dimensionTextPosition(o),
         ...text,
-      })),
-    );
+      }));
+    });
   }
 
   /**
@@ -6379,7 +6403,7 @@ export class DrawingBuilder<
     start: Point,
     jog: Point,
     options: Z extends Standard
-      ? StandardAlignedDimensionOptions<S, T, I, Z, C>
+      ? StandardDimensionOptions<S, T, I, Z, C>
       : V extends "R12"
         ? R12Dimensions
         : JoggedRadiusDimensionOptions<S, T, I, C>,
@@ -6390,7 +6414,7 @@ export class DrawingBuilder<
     start: Point,
     jog: Point,
     options:
-      | StandardAlignedDimensionOptions<string, string, string, Standard, EntityColorGiven>
+      | StandardDimensionOptions<string, string, string, Standard, EntityColorGiven>
       | R12Dimensions
       | JoggedRadiusDimensionOptions<string, string, string, EntityColorGiven>
       | undefined,
@@ -6430,7 +6454,7 @@ export class DrawingBuilder<
     to: Point,
     at: Point,
     options: Z extends Standard
-      ? StandardAlignedDimensionOptions<S, T, I, Z, C>
+      ? StandardDimensionOptions<S, T, I, Z, C>
       : V extends "R12"
         ? R12Dimensions
         : AngularDimensionOptions<S, T, I, C>,
@@ -6441,7 +6465,7 @@ export class DrawingBuilder<
     to: Point,
     at: Point,
     options:
-      | StandardAlignedDimensionOptions<string, string, string, Standard, EntityColorGiven>
+      | StandardDimensionOptions<string, string, string, Standard, EntityColorGiven>
       | R12Dimensions
       | AngularDimensionOptions<string, string, string, EntityColorGiven>
       | undefined,
@@ -6479,7 +6503,7 @@ export class DrawingBuilder<
     endAngle: number,
     at: Point,
     options: Z extends Standard
-      ? StandardAlignedDimensionOptions<S, T, I, Z, C>
+      ? StandardDimensionOptions<S, T, I, Z, C>
       : V extends "R12"
         ? R12Dimensions
         : ArcLengthDimensionOptions<S, T, I, C>,
@@ -6491,7 +6515,7 @@ export class DrawingBuilder<
     endAngle: number,
     at: Point,
     options:
-      | StandardAlignedDimensionOptions<string, string, string, Standard, EntityColorGiven>
+      | StandardDimensionOptions<string, string, string, Standard, EntityColorGiven>
       | R12Dimensions
       | ArcLengthDimensionOptions<string, string, string, EntityColorGiven>
       | undefined,
@@ -9423,6 +9447,25 @@ function kept(value: number, label: string): number {
   if (problem) refuse("geometry", `${label}: ${problem}`);
 
   return value;
+}
+
+/** Copy a placed point so changing the caller's array cannot move the text. */
+function dimensionTextPosition(options: DimensionTextPosition | undefined): DimensionTextPosition {
+  const { textAt, textMove } = options ?? {};
+
+  if (textMove !== undefined) {
+    const problem = textMoveProblem(textMove);
+
+    if (problem) refuse("dimension", problem);
+  }
+
+  if (textAt !== undefined && (!Array.isArray(textAt) || textAt.length !== 2))
+    refuse("dimension", "textAt must be a point with two coordinates");
+
+  return {
+    ...(textAt !== undefined && { textAt: pt(textAt) }),
+    ...(textMove !== undefined && { textMove }),
+  };
 }
 
 function pt(point: Point): Point {

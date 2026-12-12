@@ -361,6 +361,7 @@ const ENTITY: EntityFields = {
     line: "point",
     "angle?": "number",
     textAt: "point",
+    "placed?": "boolean",
     "measurement?": "number",
     "text?": "string",
     "textBelow?": "string",

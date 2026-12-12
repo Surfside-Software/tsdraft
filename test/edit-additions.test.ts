@@ -718,6 +718,14 @@ test("an edit follows the file style's text fit, warns on unsupported fit and re
   const short = 4;
   const long = 8;
 
+  const zeroGap = source.replace("\r\n147\r\n0.25\r\n", "\r\n147\r\n0\r\n");
+  const tight = await draw(0.5, zeroGap);
+  assert.deepEqual(tight.errors, []);
+  assert.ok(tight.out);
+  assert.equal(tight.warnings.length, 1);
+  assert.match(tight.warnings[0]!.message, /span.*textGap 0.*clearance/);
+  assert.deepEqual((await draw(long, zeroGap)).warnings, []);
+
   for (const [length, style, leader] of [
     [short, source, true],
     [long, source, false],

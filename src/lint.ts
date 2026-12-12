@@ -140,6 +140,7 @@ import {
   dimensionStyleWarning,
   dimensionAngleProblem,
   dimensionTextProblem,
+  textMoveProblem,
   duplicateAttributeProblem,
   duplicateIdProblem,
   formatProblem,
@@ -1704,6 +1705,19 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
       if (warning) add("text", "warning", warning);
     }
 
+    if (
+      (dimension.kind === "linear-dimension" || dimension.kind === "aligned-dimension") &&
+      dimension.textMove !== undefined
+    ) {
+      const problem = textMoveProblem(dimension.textMove);
+
+      if (problem) {
+        add("dimension", "error", problem);
+
+        return;
+      }
+    }
+
     if (sound && dimension.kind === "linear-dimension" && dimension.angle !== undefined) {
       const problem = dimensionAngleProblem(dimension.angle);
 
@@ -1744,7 +1758,9 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
     const textStyle =
       style.textStyle === undefined ? undefined : stylesByKey.get(layerKey(style.textStyle));
 
-    const problem = dimensionDrawnProblem(dimension, style, textStyle);
+    const problem = dimensionDrawnProblem(dimension, style, textStyle, (message) =>
+      add("dimension", "warning", message),
+    );
 
     if (problem) add("dimension", "error", problem);
   };
@@ -4066,9 +4082,13 @@ function geometryProblems(e: Entity): string[] {
 
     case "linear-dimension":
       finite("its points and its angle", ...e.from, ...e.to, ...e.line, e.angle ?? 0);
+
+      if (e.textAt !== undefined) finite("its text position", ...e.textAt);
       break;
     case "aligned-dimension":
       finite("its points and its offset", ...e.from, ...e.to, e.offset);
+
+      if (e.textAt !== undefined) finite("its text position", ...e.textAt);
       break;
     case "radius-dimension":
     case "diameter-dimension":

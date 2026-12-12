@@ -672,6 +672,12 @@ The edit keeps the text inside for `DIMSOXD` 1, arrows at least twice the text h
 outside text (`DIMTOH` 1) on an angled dimension, or a leader with centered text and closed
 filled arrows. In those cases and other unsupported settings, `lintEdit` warns if the text needs
 to move.
+
+To keep the file's style and move just one measurement, give the addition
+[`textAt` and `textMove`](dimensions.md#placing-the-text-yourself). A dimension's own
+`textMove` is a `DSTYLE` override like `scale`. When redrawing a dimension, copy its `textAt`
+only if the read says `placed: true`. Otherwise the measurement should follow the new endpoints.
+
 `lintEdit` refuses additions in styles that ask for noncentered horizontal text placement
 (`DIMJUST` other than 0) or vertical text placement other than centered or above
 (`DIMTAD` other than 0 or 1).
