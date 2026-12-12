@@ -1,11 +1,11 @@
 // Writes the files the package ships beside its library from the source: standard.json, the
 // built-in standard with its title block inline, standard.schema.json, from the table of a
-// standard's fields, and src/version.ts, from package.json. test/standard.test.ts fails when a
-// committed file differs from what this writes.
+// standard's fields, and src/version.ts, from package.json. The two plugin manifests, server
+// command and skill use that version too.
 //
 //   pnpm standard:files
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isObjectOrArray, isString, type Json } from "../src/guards.ts";
 import { BUILT_IN_STANDARD } from "../src/index.ts";
@@ -47,6 +47,45 @@ export function versionSource(version: string): string {
   ].join("\n");
 }
 
+/** Both clients install this folder. Keep their server and each new drawing on the same version. */
+export function stampPlugin(folder: string, version: string): void {
+  for (const file of ["plugin.json", ".claude-plugin/plugin.json"]) {
+    const path = join(folder, file);
+    const source = readFileSync(path, "utf8");
+    const manifest: Json = JSON.parse(source);
+
+    if (!isObjectOrArray(manifest) || !("version" in manifest) || !isString(manifest.version)) {
+      throw new Error(`${file} gives no plugin version`);
+    }
+
+    const from = `"version": ${JSON.stringify(manifest.version)}`;
+    const to = `"version": ${JSON.stringify(version)}`;
+
+    if (!source.includes(from)) throw new Error(`format ${file} before stamping it`);
+    writeFileSync(
+      path,
+      source.replace(from, () => to),
+    );
+  }
+
+  const skills = readdirSync(join(folder, "skills"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => join("skills", entry.name, "SKILL.md"));
+
+  for (const file of ["mcp.json", ...skills]) {
+    const path = join(folder, file);
+    const content = readFileSync(path, "utf8");
+    const pin = /tsdraft@\d+\.\d+\.\d+(?:-[\w.-]+)?/g;
+
+    if (!content.match(pin)) throw new Error(`${file} has no tsdraft version`);
+
+    writeFileSync(
+      path,
+      content.replaceAll(pin, () => `tsdraft@${version}`),
+    );
+  }
+}
+
 if (import.meta.main) {
   const version = packageVersion();
 
@@ -60,6 +99,7 @@ if (import.meta.main) {
   }
 
   writeFileSync(join(root, "src", "version.ts"), versionSource(version));
+  stampPlugin(join(root, "plugins", "tsdraft"), version);
   // The formatter lays the JSON out, so `pnpm fmt:check` passes on the files as written.
   execFileSync(join(root, "node_modules", ".bin", "oxfmt"), Object.keys(json), {
     cwd: root,

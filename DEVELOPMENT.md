@@ -28,9 +28,12 @@ route for type-checking drawings in a browser playground.
 
 ## Releasing
 
-Bump `version` in `package.json`, run `pnpm standard:files`, which writes the version into
-`src/version.ts` and into the `$id` of `standard.schema.json`, and add a CHANGELOG entry. After the export
-pull request that carries them merges, publish a GitHub release tagged
+Bump `version` in `package.json`, run `pnpm standard:files` and add a CHANGELOG entry.
+The command updates `src/version.ts`, the `$id` of `standard.schema.json` and the versions
+in both plugin manifests, the server command and the skill. Test the
+[plugin installs](README.md#claude-code-and-codex) with a packed copy in a fresh
+project before release. Repeat with the registry package after publication.
+After the export pull request merges, publish a GitHub release tagged
 `v<version>` on the commit it made. The Release workflow checks that the tag
 matches the version, runs `pnpm verify` and publishes to npm through
 [trusted publishing](https://docs.npmjs.com/trusted-publishers), so no npm token

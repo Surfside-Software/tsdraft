@@ -1,0 +1,10 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "tsdraft": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "tsdraft@0.7.0", "mcp"]
+    }
+  }
+}

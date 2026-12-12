@@ -1,0 +1,20 @@
+{
+  "name": "surfside-software",
+  "interface": {
+    "displayName": "Surfside Software"
+  },
+  "plugins": [
+    {
+      "name": "tsdraft",
+      "source": {
+        "source": "local",
+        "path": "./plugins/tsdraft"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
