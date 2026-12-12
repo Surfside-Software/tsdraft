@@ -81,7 +81,7 @@ interface Check {
 const sheetsCheck = (job: { files: { checks?: Check[] }[] }) =>
   job.files[0]!.checks!.find((c) => c.check === "sheets")!;
 
-test("render and the changed sheets check use the project's TrueType file for a new label", () =>
+test("render and the changed sheets check use the project's TrueType file for labels and paragraphs", () =>
   inScratch(async (dir) => {
     mkdirSync(join(dir, "node_modules"));
     symlinkSync(join(root, ".."), join(dir, "node_modules/tsdraft"), "dir");
@@ -104,7 +104,10 @@ test("render and the changed sheets check use the project's TrueType file for a 
       editFile(
         sha256(source),
         [],
-        'e.model(d => d.layer("NOTES", () => d.text([50,30], "Dog", { height: 2, align: "center", valign: "bottom", style: "LABEL", id: "tag" })));',
+        'e.model(d => d.layer("NOTES", () => {' +
+          'd.text([50,30], "Dog", { height: 2, align: "center", valign: "bottom", style: "LABEL", id: "tag" });' +
+          'd.paragraph("Dog II", { at:[10,20], height: 7.3, width: 30, style: "LABEL", id: "note" });' +
+          "}));",
       ).replace("./plan.dxf", "./plans/plan.dxf"),
     );
 
@@ -119,6 +122,9 @@ test("render and the changed sheets check use the project's TrueType file for a 
     assert.deepEqual(preview.json.outputs.pngFonts, [
       { font: "JetBrains Mono", face: "JetBrains Mono" },
     ]);
+    const svg = readFileSync(preview.json.outputs.svg, "utf8");
+    assert.match(svg, /textLength="18"[^>]*>Dog</);
+    assert.match(svg, /textLength="12"[^>]*>II</);
 
     const { status, json } = run(dir, "write", "rev.edit.ts");
     assert.equal(status, 0, JSON.stringify(json));

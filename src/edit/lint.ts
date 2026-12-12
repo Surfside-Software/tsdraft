@@ -11,8 +11,11 @@ import {
   linearTextOutside,
 } from "../dimensions.ts";
 import { nearestFont } from "../fonts.ts";
+import { isString } from "../guards.ts";
 import { textFontOf } from "../text-font.ts";
 import { placingText } from "./text-change.ts";
+import { noteSize } from "./note-change.ts";
+import { layoutMtext } from "../read/mtext.ts";
 import { written } from "../format.ts";
 import { layerKey } from "../layers.ts";
 import { fieldReachOf, OUTSIDE_THE_READ, partFilter, type PartFilter } from "../read/part.ts";
@@ -1184,6 +1187,24 @@ function lintAdditions(
       .find((n) => n);
   };
 
+  // A paragraph in columns and a multileader need the breaks and the ink
+  // box in the real face. Keep the refusal for a glyph or format it can't place.
+  const noteStyle = (
+    e: Extract<ReadEntity, { kind: "multileader" | "mtext" }>,
+  ): string | undefined => {
+    const name = standIn(e.kind === "mtext" ? e.style : e.textStyle);
+
+    if (name === undefined) return undefined;
+    const style = supplied.get(layerKey(name));
+
+    if (!style) return name;
+
+    if (e.kind === "multileader") return isString(noteSize(e, style)) ? name : undefined;
+    const layout = layoutMtext(e, style);
+
+    return layout.approximate || layout.problem !== undefined ? name : undefined;
+  };
+
   // The stand-in style a kind tsdraft lays out itself is drawn in, if any.
   const laidOutIn = (e: ReadEntity): string | undefined => {
     switch (e.kind) {
@@ -1193,9 +1214,9 @@ function lintAdditions(
           .map((a) => standIn(a.style))
           .find((n) => n);
       case "mtext":
-        return e.columns === undefined ? undefined : standIn(e.style);
+        return e.columns === undefined ? undefined : noteStyle(e);
       case "multileader":
-        return standIn(e.textStyle);
+        return noteStyle(e);
       case "dimension":
       case "radial-dimension":
       case "angular-dimension":
@@ -1257,7 +1278,15 @@ function lintAdditions(
 
       const laidOut = laidOutIn(e);
 
-      if (laidOut !== undefined)
+      if (
+        laidOut !== undefined &&
+        (e.kind === "mtext" || e.kind === "multileader") &&
+        supplied.has(layerKey(laidOut))
+      ) {
+        refuse(
+          `The addition ${id} in the file's text style ${laidOut} has a character or format whose size tsdraft can only estimate in the supplied face`,
+        );
+      } else if (laidOut !== undefined)
         refuse(
           `The addition ${id} is laid out by tsdraft in the file's text style ${laidOut}, whose font tsdraft does not hold: only a text justified left and a paragraph of one column may be drawn in it`,
         );

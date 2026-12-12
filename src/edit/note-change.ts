@@ -3,9 +3,10 @@
 // `changedEntity` gives the note's new place, and both writers move the content base by the same
 // shift.
 import { nearestFont } from "../fonts.ts";
+import { textFontOf } from "../text-font.ts";
 import { isString } from "../guards.ts";
 import { layoutParagraph, paragraphInStyle } from "../paragraphs.ts";
-import type { DrawingRead, ReadMultileader } from "../read/model.ts";
+import type { DrawingRead, ReadMultileader, ReadTextStyle } from "../read/model.ts";
 import type { EntityChanges } from "./model.ts";
 import { fileFonts } from "./file-fonts.ts";
 import { changedParagraphIn, MOST_STORED_TEXT, paragraphReads, styleOf } from "./text-change.ts";
@@ -124,17 +125,23 @@ interface NoteSize {
 }
 
 /** How a note lies in its font, or why tsdraft does not know: its font, or a code it estimates. */
-function sizeOf(e: ReadMultileader, read: DrawingRead): NoteSize | string {
-  const style = styleOf(read.textStyles, e.textStyle);
+export function noteSize(e: ReadMultileader, style: ReadTextStyle | undefined): NoteSize | string {
   const font = nearestFont(style?.family ?? style?.font ?? "");
+  const fileFont = textFontOf(style);
 
-  if (style === undefined || !font.exact)
+  if (style === undefined || (!font.exact && !fileFont))
     return `its note's font, ${JSON.stringify(style?.family ?? style?.font ?? e.textStyle)}, is not one tsdraft measures`;
   const h = e.textHeight;
 
   const layout = layoutParagraph(
     paragraphInStyle(
-      { value: e.text, height: h, ...(e.width > 0 && { width: e.width }), at: [0, 0] },
+      {
+        value: e.text,
+        height: h,
+        ...(e.width > 0 && { width: e.width }),
+        at: [0, 0],
+        ...(fileFont && { fileFont }),
+      },
       { font: font.font, widthFactor: style.widthFactor ?? 1, obliqueAngle: style.oblique ?? 0 },
     ),
   );
@@ -211,10 +218,10 @@ export function notePlacement(
 
   if (held !== undefined && !(Number.isInteger(attachment) && attachment >= 0 && attachment <= 8))
     return `its landing meets its note at ${attachment}, which tsdraft does not place a note by`;
-  const was = sizeOf(before, read);
+  const was = noteSize(before, styleOf(read.textStyles, before.textStyle));
 
   if (isString(was)) return was;
-  const now = sizeOf(after, read);
+  const now = noteSize(after, styleOf(read.textStyles, after.textStyle));
 
   if (isString(now)) return now;
   const wider = now.wide - was.wide;

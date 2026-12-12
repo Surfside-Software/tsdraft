@@ -51,19 +51,28 @@ a style with `textStyle()` and the files tsdraft writes change with it.
 
 ## Using a TrueType file
 
-You can supply the regular face of a font for labels in an existing drawing. The
+You can supply the regular face of a font for labels, paragraphs and
+multileader notes in an existing drawing. The
 [command](command.md#supplying-a-projects-fonts) looks in the project's `fonts`
 folder and on `TSDRAFT_FONTS`. In a script you give it the bytes yourself.
 
 ```ts
 import { readFileSync } from "node:fs";
-import { measureText, pictureDrawing, readDXF, readTextFont, withTextFonts } from "tsdraft";
+import {
+  measureParagraph,
+  measureText,
+  pictureDrawing,
+  readDXF,
+  readTextFont,
+  withTextFonts,
+} from "tsdraft";
 
 const face = readTextFont("notes.ttf", readFileSync("fonts/notes.ttf"));
 const file = await readDXF(readFileSync("plan.dxf"), { geometry: true });
 const read = withTextFonts(file, [face]);
 const picture = pictureDrawing(read);
 const size = measureText({ value: "LEVEL 2", height: 0.125, fileFont: face });
+const note = measureParagraph({ value: "SEE PLAN ABOVE", height: 0.125, width: 1, fileFont: face });
 ```
 
 Use the returned read to build, check and write the edit. Supply the faces again after
@@ -82,8 +91,17 @@ preview flags a label whose start it has to calculate this way. A stored start w
 `textStartOffset` gives the first point relative to the alignment point before
 rotation, or `undefined` where the text cannot be placed reliably. A missing glyph,
 a control code, a space at either end of a centered value or a spacing accent in a
-Middle label can prevent placement. A paragraph or a multileader still uses a
-substitute. New text styles are still limited to `FONTS`.
+Middle label can prevent placement.
+
+For paragraphs and multileader notes the file gives the advances, the bounds of
+the letters at each end of the line, the descent for underlines and the heights
+used to break lines and columns. Give `layoutMtext` or `measureMtext` the style
+from the returned read. A font code within the note still selects its own
+face. The picture lists notes laid out from a supplied file in
+`notes.approximate`. The box a font stores around a letter can reach past its
+visible ink. A small difference at the end of a line may move a word to the
+next line. Stacks such as `\S1/2;` are estimates in a supplied face. New text
+styles are still limited to `FONTS`.
 
 ## Justification
 
