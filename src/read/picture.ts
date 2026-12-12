@@ -42,6 +42,7 @@ import { MISSING_HEIGHT, missingLines } from "../underlays.ts";
 import { LEADER_ATTACHMENTS, SPLINE_DEGREE_MOST } from "../rules.ts";
 import {
   CELL_TEXT,
+  leaderTargets,
   IMAGE_FADE,
   OLE_BITMAP,
   type FrameImage,
@@ -841,9 +842,11 @@ function drawingOf(
     if (e.block !== undefined && e.block.rotation !== 0)
       count(approximate, "a multileader's block turned");
     const second = e.roots[1];
+    const target = leaderTargets.get(e);
 
     const leader: Leader = {
       kind: "leader",
+      ...(target !== undefined && { target }),
       ...penOf(e),
       ...(id !== undefined && { id }),
       style: name,

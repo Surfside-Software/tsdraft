@@ -137,6 +137,7 @@ export const OPTION_KEYS = {
   ],
   leader: [
     ...marked,
+    "target",
     "style",
     "width",
     "textStyle",

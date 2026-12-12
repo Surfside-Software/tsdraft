@@ -21,6 +21,10 @@ const DIMENSIONS: ReadonlySet<string> = new Set([
 ]);
 
 export interface ReadTextOptions {
+  /** Judge the tips of the leaders in `handles`, or all leaders if omitted. */
+  readonly checkLeaderTips?: boolean;
+  /** Maximum gap in inches on paper. Defaults to 0.05. */
+  readonly leaderTipTolerance?: number;
   /** Also warn when a paper multileader's mask screens linework in a viewport. */
   readonly warnOnScreening?: boolean;
   /**
@@ -130,6 +134,7 @@ export function inspectReadTextWith(
   const checked = lines === undefined ? given : { ...given, leaderLayers: lines.leaderLayers };
 
   const added = options.added;
+  const tipHandle = (layout: string | undefined, entity: number) => handleOf(layout, { entity });
 
   const sizes = added !== undefined &&
     added.size > 0 && {
@@ -161,12 +166,14 @@ export function inspectReadTextWith(
   const found =
     options.handles === undefined
       ? inspectTextWith(scaled, checked, {
+          tipHandle,
           ...sizes,
           noteOf,
           dimension: (at) => linework.lines(undefined, at),
           ...leaders,
         })
       : inspectTextConcerning(scaled, checked, (layout, at) => named(handleOf(layout, at)), {
+          tipHandle,
           ...sizes,
           ...(options.scale !== undefined && { linework: owned }),
           layoutLinework: owned,
@@ -284,6 +291,10 @@ export function readTextFrame(read: DrawingRead, options: ReadTextOptions) {
     handle === undefined ? undefined : (owner.get(handle) ?? handle);
 
   const given = {
+    ...(options.checkLeaderTips !== undefined && { checkLeaderTips: options.checkLeaderTips }),
+    ...(options.leaderTipTolerance !== undefined && {
+      leaderTipTolerance: options.leaderTipTolerance,
+    }),
     ...(options.warnOnScreening !== undefined && { warnOnScreening: options.warnOnScreening }),
     ...(options.drawNoPlot !== undefined && { drawNoPlot: options.drawNoPlot }),
     ...(options.scale !== undefined && { scale: options.scale }),

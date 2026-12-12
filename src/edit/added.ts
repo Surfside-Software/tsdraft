@@ -28,6 +28,7 @@ import {
 } from "./additions.ts";
 import { isStandIn } from "./file-tables.ts";
 import { textFontOf } from "../text-font.ts";
+import { leaderTargets } from "../picture-marks.ts";
 import { placedText } from "./text-change.ts";
 import { MARK_FORMAT, markHash } from "./marks.ts";
 import { canonicalHandle, EditError, handleNumber, type Edit } from "./model.ts";
@@ -190,11 +191,14 @@ export function addedOf(read: DrawingRead, edit: Edit, file: AdditionsFile): Add
       const handle = own.handle;
       const marked = handle === undefined ? undefined : plan.marked.get(handle);
 
-      entities.push(
+      const entity =
         marked === undefined || handle === undefined
           ? own
-          : { ...own, mark: mark(handle, marked.id, markHash(own)) },
-      );
+          : { ...own, mark: mark(handle, marked.id, markHash(own)) };
+
+      if (entity.kind === "multileader" && marked?.target !== undefined)
+        leaderTargets.set(entity, marked.target);
+      entities.push(entity);
     }
 
     // A census lists a justified text where it starts, as the copy stores it.

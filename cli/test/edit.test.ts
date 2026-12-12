@@ -1151,6 +1151,35 @@ test("render warns of text an edit adds that lands on the file's text, and never
     assert.ok(warned[0]!.handle);
   }));
 
+test("render checks an added arrow against its named switch, even on a nearby circle", () =>
+  inScratch(async (dir) => {
+    const d = createDrawing({ units: "in" });
+    d.circle([-2, 0], 2);
+    d.rect([1, -3], 6, 6);
+    const bytes = new TextEncoder().encode(toDXF(d.build()));
+    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const read = await readDXF(bytes, { geometry: true });
+    const target = read.model.entities![1]!.handle!;
+    const file = join(dir, "rev-1.edit.ts");
+
+    const script = editFile(
+      read.sha256,
+      "e.model((d) => {",
+      '  d.leaderStyle({ name:"NOTES", textHeight:1.25, arrowSize:1, landing:2, gap:0.5 });',
+      `  d.leader("SWITCH", {style:"NOTES",at:[-12,10],to:[0,0],target:"${target}"});`,
+      '  d.leader("CIRCLE", {style:"NOTES",at:[-12,-10],to:[0,0]});',
+      "});",
+    );
+
+    writeFileSync(file, script.replace('name: "rev-1" }', 'name: "rev-1", ratio: 12 }'));
+    const { status, state } = render(file, dir);
+    assert.equal(status, 0, JSON.stringify(state.error ?? state.diagnostics));
+    const misses = state.diagnostics.filter((w) => w.rule === "leader-tip-off-target");
+    assert.equal(misses.length, 1, JSON.stringify(state.diagnostics));
+    assert.ok(misses[0]!.handle);
+    assert.ok(misses[0]!.message.includes(target));
+  }));
+
 test("render names only the new notes below the read viewport, paper or file heights", () =>
   inScratch((dir) => {
     const d = createDrawing({ units: "in" });

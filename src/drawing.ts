@@ -1034,6 +1034,8 @@ export type TextMask = boolean | { readonly color?: number; readonly offsetFacto
  */
 export interface Leader extends Placed, Viewed {
   readonly kind: "leader";
+  /** The id or read handle each tip should reach. A check only, never written to the file. */
+  readonly target?: string;
   /** A leader style of the drawing. */
   readonly style: string;
   /**
@@ -3227,6 +3229,11 @@ export interface LeaderBlockContent {
 
 /** What every leader is drawn with: where its shafts meet, what they point to and how. */
 interface LeaderPlacement<TO extends LeaderTargets = LeaderTargets> {
+  /**
+   * Check each arrow against this entity alone. Give its id in the drawing, or
+   * its handle in the file an edit adds to or a plan is drawn over.
+   */
+  readonly target?: string;
   /** Where the shafts meet and the landing starts. */
   readonly at: PointInput;
   /** What the note names: the tip of each shaft, as `LeaderTargets` says, and at least one. */
@@ -7520,6 +7527,8 @@ export class DrawingBuilder<
 
     leader.at = point;
     leader.shafts = copied(shafts);
+
+    if (o.target !== undefined) leader.target = o.target;
 
     if (o.side !== undefined) leader.side = o.side;
 

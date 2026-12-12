@@ -3451,19 +3451,18 @@ export default d.build();\n`,
     assert.equal(run.status, 0, run.stderr || run.stdout);
     // SAFETY: with --brief the command prints a Brief.
     const brief = JSON.parse(run.stdout) as Brief;
-    assert.deepEqual(
-      brief.rules,
-      hidden ? {} : { "text-overlaps-text": 1, "text-over-linework": 1 },
-    );
+    // Both tips are in empty space. Freezing BASE hides only the note collisions.
+    assert.deepEqual(brief.rules, {
+      "leader-tip-off-target": 2,
+      ...(!hidden && { "text-overlaps-text": 1, "text-over-linework": 1 }),
+    });
 
     if (hidden) continue;
-    assert.match(
-      brief.diagnostics[0]!.where!,
-      /layout Test, viewport 0, entity 1 \(leader\), id note/,
-    );
-    assert.match(brief.diagnostics[0]!.message, /NEW NOTE.*CABINET/);
-    assert.match(brief.diagnostics[1]!.where!, /viewport 0, entity 0 \(leader\), id mirror/);
-    assert.match(brief.diagnostics[1]!.message, /MIRROR EDGE.*linework/);
+    const notes = brief.diagnostics.filter((w) => w.rule !== "leader-tip-off-target");
+    assert.match(notes[0]!.where!, /layout Test, viewport 0, entity 1 \(leader\), id note/);
+    assert.match(notes[0]!.message, /NEW NOTE.*CABINET/);
+    assert.match(notes[1]!.where!, /viewport 0, entity 0 \(leader\), id mirror/);
+    assert.match(notes[1]!.message, /MIRROR EDGE.*linework/);
   }
 });
 
