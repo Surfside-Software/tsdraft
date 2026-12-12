@@ -1,10 +1,10 @@
 {
   "$schema": "https://cdn.jsdelivr.net/npm/tsdraft@0.7.0/standard.schema.json",
   "id": "tsdraft",
-  "version": "3",
+  "version": "4",
   "title": "tsdraft",
   "paperUnits": "in",
-  "minTextHeight": 0.0625,
+  "minTextHeight": 0.09375,
   "linetypeScale": 0.5,
   "plotStyle": "monochrome.ctb",
   "sheetFiles": "one-drawing",
@@ -481,7 +481,7 @@
                 "layer": "0",
                 "at": [29.0625, 3.4375],
                 "value": "SEAL",
-                "height": 0.0625,
+                "height": 0.09375,
                 "rotation": 0,
                 "style": "TITLE BLOCK",
                 "valign": "top"
@@ -491,7 +491,7 @@
                 "layer": "0",
                 "at": [29.0625, 1.4375],
                 "value": "REVISIONS",
-                "height": 0.0625,
+                "height": 0.09375,
                 "rotation": 0,
                 "style": "TITLE BLOCK",
                 "valign": "top"
@@ -523,12 +523,13 @@
               {
                 "kind": "text",
                 "layer": "0",
-                "at": [29.0625, 1.2375],
+                "at": [29.15, 1.2],
                 "value": "NO.",
-                "height": 0.0625,
+                "height": 0.09375,
                 "rotation": 0,
                 "style": "TITLE BLOCK",
-                "valign": "top"
+                "align": "center",
+                "valign": "middle"
               },
               {
                 "kind": "line",
@@ -539,12 +540,13 @@
               {
                 "kind": "text",
                 "layer": "0",
-                "at": [29.3625, 1.2375],
+                "at": [29.6, 1.2],
                 "value": "DATE",
-                "height": 0.0625,
+                "height": 0.09375,
                 "rotation": 0,
                 "style": "TITLE BLOCK",
-                "valign": "top"
+                "align": "center",
+                "valign": "middle"
               },
               {
                 "kind": "line",
@@ -555,19 +557,20 @@
               {
                 "kind": "text",
                 "layer": "0",
-                "at": [29.9625, 1.2375],
+                "at": [30.45, 1.2],
                 "value": "DESCRIPTION",
-                "height": 0.0625,
+                "height": 0.09375,
                 "rotation": 0,
                 "style": "TITLE BLOCK",
-                "valign": "top"
+                "align": "center",
+                "valign": "middle"
               },
               {
                 "kind": "text",
                 "layer": "0",
                 "at": [31.0625, 3.4375],
                 "value": "PROJECT",
-                "height": 0.0625,
+                "height": 0.09375,
                 "rotation": 0,
                 "style": "TITLE BLOCK",
                 "valign": "top"
@@ -577,7 +580,7 @@
                 "layer": "0",
                 "at": [31.0625, 2.8375],
                 "value": "SHEET TITLE",
-                "height": 0.0625,
+                "height": 0.09375,
                 "rotation": 0,
                 "style": "TITLE BLOCK",
                 "valign": "top"
@@ -587,7 +590,7 @@
                 "layer": "0",
                 "at": [31.0625, 2.0375],
                 "value": "DATE",
-                "height": 0.0625,
+                "height": 0.09375,
                 "rotation": 0,
                 "style": "TITLE BLOCK",
                 "valign": "top"
@@ -597,7 +600,7 @@
                 "layer": "0",
                 "at": [32.4375, 2.0375],
                 "value": "SCALE",
-                "height": 0.0625,
+                "height": 0.09375,
                 "rotation": 0,
                 "style": "TITLE BLOCK",
                 "valign": "top"
@@ -607,7 +610,7 @@
                 "layer": "0",
                 "at": [31.0625, 1.2374999999999998],
                 "value": "DRAWN BY",
-                "height": 0.0625,
+                "height": 0.09375,
                 "rotation": 0,
                 "style": "TITLE BLOCK",
                 "valign": "top"
@@ -617,7 +620,7 @@
                 "layer": "0",
                 "at": [32.4375, 1.2374999999999998],
                 "value": "CHECKED BY",
-                "height": 0.0625,
+                "height": 0.09375,
                 "rotation": 0,
                 "style": "TITLE BLOCK",
                 "valign": "top"
@@ -627,7 +630,7 @@
                 "layer": "0",
                 "at": [33.8125, 2.0375],
                 "value": "SHEET",
-                "height": 0.0625,
+                "height": 0.09375,
                 "rotation": 0,
                 "style": "TITLE BLOCK",
                 "valign": "top"

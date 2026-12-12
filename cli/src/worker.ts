@@ -418,6 +418,7 @@ type OlderShxFiles = { [K in typeof OLDER_SHX.option]?: Readonly<Record<string, 
 type OlderShxKey = { readonly [K in typeof OLDER_SHX.key]?: (file: string) => string };
 
 interface TextOptions {
+  checkTextSize?: boolean;
   drawNoPlot?: boolean;
   xrefs?: GivenXrefs;
   scale?: PaperScale;
@@ -1825,7 +1826,10 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
         ...unchecked,
         ...("problem" in textChecked
           ? [textChecked.problem]
-          : textWarnings(library, shown, drawn, drawNoPlot === true, textChecked.options)),
+          : textWarnings(library, shown, drawn, drawNoPlot === true, {
+              ...textChecked.options,
+              checkTextSize: standard === undefined,
+            })),
       ];
 
       timings.inspect = now() - t;

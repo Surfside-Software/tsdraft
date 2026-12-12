@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- The built-in standard is now version 4. Its minimum printed height and the fixed
+  captions of the plain title block rise from 1/16 in to 3/32 in. If your standard
+  extends it and needs a smaller role, set your own `minTextHeight` explicitly.
+  Regenerate sheets that use the built-in block before checking them against version 4.
+- For a drawing script without a standard, `tsdraft render` warns about text that
+  prints below 3/32 in on the full-size sheet. It also checks model space at
+  `--ratio`. Use `inspectText(drawing, { checkTextSize: true })` for this check in
+  a program. Include `"text-too-small"` if you handle every `TextRule`.
+
 ## 0.7.0
 
 This release helps you revise an existing drawing and check the sheet before you send it.

@@ -1917,6 +1917,7 @@ test("lint holds the drawing to the file's export `standard`, whose errors exit 
         `import { BUILT_IN_STANDARD as standard, createDrawing } from "tsdraft";
 const d = createDrawing({ units: "ft" });
 d.layer("A-WALL", { color: 2 }, () => d.rect([0, 0], 10, 10));
+d.text([2, 2], "A", { height: 1 });
 export default d.build();
 ${exported}\n`,
       );
@@ -1933,7 +1934,15 @@ ${exported}\n`,
       model: [{ ratio: 240, height: 20 * minimum }],
     });
     assert.ok(held.state.diagnostics.some((d) => d.rule === "layer-outside-standard"));
+    assert.ok(!held.state.diagnostics.some((d) => d.rule === "text-too-small"));
     write("");
+    const scaled = render(file, "--out", join(dir, "out"), "--ratio", "240");
+    assert.equal(scaled.status, 0);
+    assert.deepEqual(
+      scaled.state.diagnostics.map((d) => d.rule),
+      ["text-too-small"],
+    );
+    assert.match(scaled.state.diagnostics[0]!.message, /1\.875 ft .*at 1:240/);
     const alone = render(file, "--out", join(dir, "out"));
     assert.deepEqual(alone.state.drawing?.textSizes, {
       minimum: 3 / 32,

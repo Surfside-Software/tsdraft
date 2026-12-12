@@ -187,11 +187,18 @@ forbids, so `lint` does not report them and `toDXF` writes the file all the same
 
 | Rule                     | The text                                                                      |
 | ------------------------ | ----------------------------------------------------------------------------- |
+| `text-too-small`         | Plots below 3/32 in at full size, with `checkTextSize: true`                  |
 | `text-overlaps-text`     | Lies over another text, by more than a tenth of the smaller one's height      |
 | `text-leaves-boundary`   | Has its point inside a closed polyline, or on it, and runs past the polyline  |
 | `text-off-paper`         | Is on a layout and runs off its paper                                         |
 | `text-crossed-by-leader` | Has a leader's shaft pass through it, by more than a tenth of its height      |
 | `leader-crosses-leader`  | Is no text: a leader whose shaft crosses another leader's, away from its ends |
+
+For a drawing without a standard, `inspectText(drawing, { checkTextSize: true })`
+checks text on paper at 1:1 and in every viewport where it shows. It also checks
+model space at `scale` when you give one. If several lines or views fall short,
+one warning per entity names the smallest printed line and the height it needs.
+With a standard, use `lint(drawing, { standard })` for its own minimum and roles.
 
 The boundary of a text is the smallest closed polyline around its point: the border of a
 sheet, the outline of a room, the cell of a table drawn as a rectangle. Four separate lines

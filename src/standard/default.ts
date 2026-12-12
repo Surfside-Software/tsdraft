@@ -24,9 +24,9 @@ const architectural = (id: string, label: string, inches: number) =>
 
 export const BUILT_IN_DOCUMENT = {
   id: "tsdraft",
-  version: "3",
+  version: "4",
   paperUnits: "in",
-  minTextHeight: 0.0625,
+  minTextHeight: 3 / 32,
   linetypeScale: 0.5,
   plotStyle: "monochrome.ctb",
   defaultSheetFormat: "arch-d",

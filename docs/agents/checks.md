@@ -20,6 +20,10 @@ has the rules that hold for every change.
   scale, `scale`, an insert's box is grown by its own diagonal before it is held against the texts,
   since its symbol, turned with it, may reach past the box of what it draws; the symbol's points
   are paid for once to box them and once more when a large symbol is read by its lines.
+- With `checkTextSize`, hold the original lines before `joinedLines` to every scale
+  where they print. Clip each candidate to the paper view and respect frozen layers
+  down to nested inserts. Keep the worst result for each entity until all layouts
+  have been checked. The check shares the text walk's work limit.
 - A paper multileader's note is clipped to each viewport and the sheet before the view is
   undone. The model walk pays for each visit, including each viewport's frozen layers and
   every insert step, and tests the clipped polygons in model units. The warning belongs to

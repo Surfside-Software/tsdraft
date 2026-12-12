@@ -185,14 +185,14 @@ properties, so `defineStandard` refuses `byDiscipline` under `"one-drawing"`.
 
 ## The built-in standard
 
-`BUILT_IN_STANDARD` has the id `tsdraft` and the version `1`. Its version goes up when what it
+`BUILT_IN_STANDARD` has the id `tsdraft` and the version `4`. Its version goes up when what it
 states changes, and the CHANGELOG says so. Its layer names follow the layer name format of the
 National CAD Standard.
 
 | Setting                 | Value                              |
 | ----------------------- | ---------------------------------- |
 | `paperUnits`            | `in`                               |
-| `minTextHeight`         | 0.0625                             |
+| `minTextHeight`         | 0.09375 (3/32 in)                  |
 | `linetypeScale`         | 0.5                                |
 | `plotStyle`             | `monochrome.ctb`                   |
 | `defaultSheetFormat`    | `arch-d`                           |
