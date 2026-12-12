@@ -33,7 +33,7 @@ const HELP = `Usage:
   tsdraft shows <drawing file> [--sheet <layout> | --layout <layout>]
                 [--near <x,y> [--within <d>]] [--xref <name>=<file>]... [--reader <package>]
   tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>]
-                [--reader <package>]
+                [--reader <package>] [--timeout <ms>]
   tsdraft mcp
   tsdraft feedback --kind <kind> --subject <subject> [--expected <text>]
                    [--actual <text>] [--workaround <text>]
@@ -66,7 +66,8 @@ render  Builds the file once, writes <name>.svg and <name>.png to --out (default
         written. Without the optional PNG renderer it
         writes the SVG, gives the reason as outputs.pngError and exits as above.
         Read the pictures at the paths in outputs. A picture this run did not
-        write is removed from the default out folder, and left alone in --out.
+        write is removed from the default out folder, and left alone in --out;
+        a run with --view removes only an earlier view.
         A drawing with layouts also gets <name>.layout-<layout>.svg and .png for
         each, the sheet as it plots, listed in outputs.layouts. An edit file also
         gets <name>.changes.svg and .png, and <name>.layout-<layout>.changes.svg
@@ -232,8 +233,28 @@ interface Printed {
   readonly keep: (error: Error) => void;
 }
 
+/** The flags of render, dev and shows that write takes none of. */
+const WRITE_NOT = [
+  "width",
+  "port",
+  "draw-no-plot",
+  "pdf",
+  "view",
+  "layout",
+  "sheet",
+  "near",
+  "within",
+  "xref",
+] as const;
+
+/** The flags of render, dev and write that shows takes none of. */
+const SHOWS_NOT = ["out", "width", "port", "timeout", "draw-no-plot", "pdf", "view"] as const;
+
 /** The exit code for a command used wrongly, as in sysexits.h. */
 const USAGE = 64;
+
+/** The highest port a TCP server listens on. */
+const PORT_MOST = 65_535;
 
 /** The plot ratios the library takes, as `PLOT_RATIOS` gives them. */
 const PLOT_RATIO_LEAST = 0.01;
@@ -435,6 +456,11 @@ async function main(): Promise<number | undefined> {
     const edits = positionals.slice(1);
 
     if (edits.length === 0) usage("Give an edit file.");
+
+    for (const flag of WRITE_NOT) {
+      if (values[flag] !== undefined) usage(`--${flag} does not go with write.`);
+    }
+
     const { findReaders, ReaderRefusal } = await import("./readers.ts");
     const { writeEdits } = await import("./write.ts");
     let readers;
@@ -476,6 +502,14 @@ async function main(): Promise<number | undefined> {
   if (!target) usage("Give a drawing file.");
 
   if (command === "shows") {
+    if (positionals.length > 2) {
+      usage(`shows takes one drawing file, not ${positionals.slice(1).join(", ")}.`);
+    }
+
+    for (const flag of SHOWS_NOT) {
+      if (values[flag] !== undefined) usage(`--${flag} does not go with shows.`);
+    }
+
     if (values.sheet !== undefined && values.layout !== undefined) {
       usage("--sheet asks about a whole sheet, and --layout about its paper alone: give one.");
     }
@@ -529,6 +563,16 @@ async function main(): Promise<number | undefined> {
 
   const timeout = milliseconds(values.timeout) ?? 10_000;
 
+  if (positionals.length > 2) {
+    usage(`${command} takes one drawing file, not ${positionals.slice(1).join(", ")}.`);
+  }
+
+  if (values.port !== undefined && command !== "dev") usage("--port goes with dev.");
+
+  for (const flag of ["out", "width"] as const) {
+    if (values[flag] !== undefined && command === "dev") usage(`--${flag} does not go with dev.`);
+  }
+
   if (values.view !== undefined && command !== "render") usage("--view goes with render.");
 
   if (values.layout !== undefined && values.view === undefined) usage("--layout goes with --view.");
@@ -546,6 +590,11 @@ async function main(): Promise<number | undefined> {
 
   if (command === "dev") {
     const port = number(values.port, "--port");
+
+    if (port !== undefined && port > PORT_MOST) {
+      usage(`--port must be at most ${PORT_MOST}, not ${JSON.stringify(values.port)}`);
+    }
+
     const { dev } = await import("./dev.ts");
 
     // `dev` serves until it is stopped and never ends through `exit`, so from here a failed write

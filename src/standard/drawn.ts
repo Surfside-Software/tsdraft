@@ -76,9 +76,6 @@ const INSERT_VIEW_ON_PAPER =
 const VIEWPORT_RATIO =
   "Under a standard a viewport shows a view, whose scale gives its ratio. Give it view, which view() returns, in place of ratio";
 
-const VIEWPORT_ID =
-  "A viewport that shows a view has the view's id, which view() took. Leave id out";
-
 const DIMENSION_STYLE_DEFINED =
   "Under a standard the dimension styles are the standard's, and a drawing defines none of its own. Add the style to the standard's dimensionStyles in defineStandard, and name it by its id";
 
@@ -171,8 +168,6 @@ export type InsertViewAndScale = typeof INSERT_VIEW_AND_SCALE;
 
 export type ViewportRatio = typeof VIEWPORT_RATIO;
 
-export type ViewportId = typeof VIEWPORT_ID;
-
 export type DimensionStyleDefined = typeof DIMENSION_STYLE_DEFINED;
 
 export type LeaderStyleDefined = typeof LEADER_STYLE_DEFINED;
@@ -216,7 +211,6 @@ export const DRAWN = {
   insertViewAndScale: INSERT_VIEW_AND_SCALE,
   insertViewOnPaper: INSERT_VIEW_ON_PAPER,
   viewportRatio: VIEWPORT_RATIO,
-  viewportId: VIEWPORT_ID,
   dimensionStyleDefined: DIMENSION_STYLE_DEFINED,
   dimensionWithoutView: DIMENSION_WITHOUT_VIEW,
   dimensionViewOnPaper: DIMENSION_VIEW_ON_PAPER,

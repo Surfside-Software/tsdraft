@@ -168,7 +168,8 @@ export function mirrorRecord(
     case "POINT": {
       worldPoints(10);
       const g = at(50);
-      const turned = degrees360(world.rotate - (g === undefined ? 0 : Number(g.g.value)));
+      // Group 50 is reflected in the point's own coordinates.
+      const turned = degrees360(t.rotate - (g === undefined ? 0 : Number(g.g.value)));
 
       if (g !== undefined) m.number(g.g, turned);
       else if (turned !== 0) {

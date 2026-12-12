@@ -37,7 +37,9 @@ does not read again what it made:
   goes through two passes: `\U+XXXX` in the first, and `\U+XXXX` and `\M+NXXXX` in the second.
   So `\U+005CU+00B0` is held as `°`, and `\U+005CU+005CU+00B0` as `\U+00B0`.
 - The value of an `MTEXT`, a dimension's text, and a multileader's note and its block's labels go
-  through one pass of both.
+  through one pass of both. An `MTEXT` of more than 1,048,576 characters is counted under
+  `malformed` instead, and so is an attribute or attribute definition whose paragraph text passes
+  the same cap.
 - A name, such as a layer's, and an xref's path go through one pass of `\U+XXXX`.
 
 tsdraft's own DXF escapes what the leading CAD app would decode, so a read of it gives every text as
@@ -52,8 +54,9 @@ A `DrawingRead` is not a `Drawing`, and nothing writes it back to a file. It hol
 states and keeps each object's handle, and it keeps going past what it does not understand. A
 handle that points to another object finds it whatever case its letters are in and however many
 leading zeros it has, so `A`, `0a` and `00A` all name one object. Where two records' handles are
-one in this way, the reader goes by the first of them, and counts a later block record, style,
-dictionary, image or PDF definition, field, leader style or table style under `malformed`.
+one in this way, the reader goes by the first of them, and counts a later layer, block record,
+style, dictionary, dictionary variable, image or PDF definition, field, leader style, table
+style, edit record or spatial filter under `malformed`.
 
 - `sha256` and `bytes` of the file, its `version`, and `header`: `$INSUNITS`, `$MEASUREMENT`,
   `$LTSCALE`, `$PSLTSCALE`, `$MSLTSCALE`, `$DIMSCALE`, `$PDMODE`, `$PDSIZE` and the current
@@ -63,8 +66,9 @@ dictionary, image or PDF definition, field, leader style or table style under `m
   a shape by its `glyph` number and its `file`, `textStyles` and `dimensionStyles`, each
   style with whether it is annotative, and a dimension style with the units it writes lengths
   in, where its text goes, how it writes a fraction, its lineweights and its arrowheads' block. A
-  dimension style also has `rounding` (`DIMRND`), `alternateUnits` (`DIMALT`), `tolerances`
-  (`DIMTOL`), `limits` (`DIMLIM`), `tickSize` (`DIMTSZ`), `separateArrows` (`DIMSAH`) with
+  dimension style also has `fitOrder` (`DIMATFIT`), `textJustification` (`DIMJUST`),
+  `suppressOutsideLines` (`DIMSOXD`), `rounding` (`DIMRND`), `alternateUnits` (`DIMALT`),
+  `tolerances` (`DIMTOL`), `limits` (`DIMLIM`), `tickSize` (`DIMTSZ`), `separateArrows` (`DIMSAH`) with
   `firstArrowheadBlock` and `secondArrowheadBlock` (`DIMBLK1` and `DIMBLK2`), and its dimension
   line's `lineColor` (`DIMCLRD`, an index as group 62 holds one, 0 ByBlock and 256 ByLayer) and
   `lineLinetype` (`DIMLTYPE`), each where the record holds it, and a block or linetype by its name
@@ -266,8 +270,11 @@ leader:
   and arcs is read as points and bulges, a whole circle as two half circles. CAD programs fill a
   hatch of style `normal` by the parity of all its loops, one of style `outer` by the parity of
   those marked external or outermost, and one of style `ignore` by the external ones. An ellipse
-  or spline edge is read as the straight sides CAD programs plot it as. A hatch out of the plane
-  is counted under `other`. One that
+  or spline edge also reads as straight sides in `points`. A non-polyline loop holds `edges`
+  separately, in file order and direction, as lines, ellipses (including circular arcs) and
+  splines in world coordinates. A whole circular or elliptical edge keeps its start parameter
+  and an end a turn past it. These edges count against the block and geometry budgets in addition
+  to the points and bulges. A hatch out of the plane is counted under `other`. One that
   is not solid holds its `patternType`, 0 for user-defined lines, named `_U`, 1 for a pattern CAD
   programs ship and 2 for one of a file, its `patternAngle`, its `patternScale`, which is the
   spacing of user-defined lines, `crossed` for user-defined lines crossed by as many more, and
@@ -286,7 +293,8 @@ leader:
   the angle.
 - `wipeout`: its `points` in the world's coordinates, without the first again at the end.
 - `point`: its `at`, and its `rotation`, the turn of its figure counterclockwise from 0 up to 360,
-  which the file holds the other way round in group 50.
+  which the file holds the other way round in group 50, in the point's own coordinates: one seen
+  from below holds it as it is.
 - `ellipse`: its `center` and `majorAxis`, which the file holds in the world's coordinates, its
   `ratio`, and for an arc its `startParameter` and `endParameter` in degrees, as `Ellipse` holds
   them. One the file holds seen from below runs its parameters the other way round, and is read as
@@ -341,7 +349,8 @@ leader:
   and a seam, where a face meets itself, are left out, as CAD programs show neither. A solid with
   no body has no edges. `edgesUnread` counts the edges on a curve the reader does not follow, and
   `dataUnread` says the reader does not read the data at all, which a file of 2013 or later keeps
-  apart from the entity. `satEdges` and `sabEdges` read the data's text and binary forms, and
+  apart from the entity. Modeler text of more than 1,048,576 characters is counted under
+  `malformed` instead. `satEdges` and `sabEdges` read the data's text and binary forms, and
   `decipherSat` the cipher a file before 2013 keeps the text in.
   `edgesInPlan` turns one into the lines, circles, arcs, ellipses and splines it shows from above,
   with its pen, for a drawing that `toSVG` and `toPDF` draw: a circle seen at an angle is an
@@ -406,7 +415,9 @@ this order: a table's style, then a multileader's style, note style, block, shaf
 labels, then the names an entity's overrides give. A file of more than `CENSUS_LIMIT` layers, linetypes, text styles, dimension
 styles, block records, blocks, xrefs, spaces or layouts is a `ReadError`. A read of a DXF of more
 than 500 MB that reaches `GEOMETRY_ITEMS` and every census list answers in about 110 MB of JSON,
-within the 128 MB the command takes.
+within the 128 MB the command takes. The reader tells a repeated dictionary from a new one for
+twice `CENSUS_LIMIT` dictionaries. Past that bound it reads no further dictionary, so a repeated
+one is never read again, and counts it under `objects` as `DICTIONARY past the limit`.
 
 Points and angles are in the world's coordinates: an entity drawn seen from below, as a
 mirrored block's arcs and inserts are, is turned into them. An entity in another plane is counted

@@ -881,12 +881,14 @@ export function lintStandard(
         isSound(TYPED.viewport, viewport, false)
       ) {
         // Each field is read by name, as the shape check reads it, so one it inherits counts.
-        const { layer, corner, width, height, center, ratio, id, twist } = viewport;
+        const { layer, corner, width, height, center, ratio, id, twist, view } = viewport;
         let fields: Viewport = { layer, corner, width, height, center, ratio };
 
         if (id !== undefined) fields = { ...fields, id };
 
         if (twist !== undefined) fields = { ...fields, twist };
+
+        if (view !== undefined) fields = { ...fields, view };
         checked = { viewport: fields, frozen: Array.isArray(list) ? list : NONE };
       }
 
@@ -1175,7 +1177,15 @@ export function lintStandard(
 
   // The heights texts plot at and the scales dimensions are shown at, as bounded work.
   const shownLayers = visibility(
-    { ...drawing, layers, linetypes: [], textStyles: [], dimensionStyles: [], leaderStyles: [] },
+    {
+      ...drawing,
+      layers,
+      linetypes: [],
+      textStyles: [],
+      dimensionStyles: [],
+      leaderStyles: [],
+      tableStyles: [],
+    },
     false,
   );
 
@@ -1520,11 +1530,12 @@ export function lintStandard(
       const shownIn = `in ${isString(v.id) ? `viewport ${shown(v.id)}` : `viewport #${i} of ${name}`} at ${scaleLabel(v.ratio)}`;
       // An annotation drawn for another view at this viewport's scale plots at its size here, so
       // no check of scale finds it: one warning for each entity, an insert's texts together.
-      const own = isString(v.id) && v.id.length <= 64 ? idKey(v.id) : undefined;
+      const own = v.view ?? v.id;
+      const ownKey = isString(own) && own.length <= 64 ? idKey(own) : undefined;
       const warned = new Set<unknown>();
 
       const otherView = (item: Lettered | Measured) => {
-        if (own === undefined || item.view === undefined || idKey(item.view) === own) return;
+        if (ownKey === undefined || item.view === undefined || idKey(item.view) === ownKey) return;
 
         if (warned.has(item.about.entity)) return;
         warned.add(item.about.entity);

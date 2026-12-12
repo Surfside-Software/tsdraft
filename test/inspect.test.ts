@@ -21,7 +21,7 @@ import {
   type TextWarning,
 } from "../src/inspect.ts";
 import { hasKey, wrong } from "./values.ts";
-import { timeLimit } from "./time-limit.ts";
+import { timeLimit, within } from "./time-limit.ts";
 
 /** Each warning as its rule, its text and what it names beside it. */
 const found = (drawing: Drawing, options?: Parameters<typeof inspectText>[1]) =>
@@ -213,6 +213,29 @@ test("a leaning text may reach past an outline's top by a tenth of its height", 
   }
 });
 
+test("a leaning text rotated along an upright frame and the paper does not warn early", () => {
+  const measured = measureText({
+    value: "ABCDEFGHIJ",
+    height: 1,
+    font: "Arial",
+    obliqueAngle: 60,
+    rotation: 60,
+  });
+
+  const x = 36 - 0.03 - Math.max(...measured.corners.map((corner) => corner[0]));
+  const d = createDrawing();
+  d.layout("A-1", { paper: "ARCH D" }, () => {
+    d.rect([0, 0], 36, 24);
+    d.text([x, 12], "ABCDEFGHIJ", {
+      height: 1,
+      rotation: 60,
+      style: { name: "S", font: "Arial", obliqueAngle: 60 },
+    });
+  });
+
+  assert.deepEqual(found(d.build()), []);
+});
+
 test("a leaning text past an upright frame and the paper is warned about", () => {
   for (const obliqueAngle of [85, -85]) {
     const measured = measureText({ value: "AB", height: 1, font: "Arial", obliqueAngle });
@@ -253,6 +276,13 @@ test("a text off the paper of a layout is warned about, and each space is checke
       height: 1,
       style: { name: "LEAN", font: "txt.shx", obliqueAngle: 30 },
     });
+    d.text([36.02, 5], "I", {
+      height: 1,
+      style: { name: "NARROW", font: "txt.shx", widthFactor: 0.1 },
+      id: "narrow",
+    });
+    d.text([36.02, 7], ".", { height: 1, id: "point" });
+    d.text([36.02, 9], "!", { height: 1, id: "bang" });
     d.text([35, 5], "IN", { height: 0.25 });
   });
   const warnings = inspectText(d.build());
@@ -262,6 +292,9 @@ test("a text off the paper of a layout is warned about, and each space is checke
       ["text-off-paper", "A-1", 1, "top"],
       ["text-off-paper", "A-1", 2, "side"],
       ["text-off-paper", "A-1", 3, undefined],
+      ["text-off-paper", "A-1", 4, "narrow"],
+      ["text-off-paper", "A-1", 5, "point"],
+      ["text-off-paper", "A-1", 6, "bang"],
     ],
   );
   assert.match(warnings[0]!.message, /runs off the paper of layout "A-1", which is 36 by 24$/);
@@ -894,20 +927,14 @@ test("with concerns, only a pair of crossing leaders one of which concerns the c
   ]);
 });
 
-/** The rules of the warnings a drawing gets, and how long `inspectText` took over it. */
-const timed = (drawing: Drawing) => {
-  const started = performance.now();
-  const rules = inspectText(drawing).map((w) => w.rule);
-
-  return { rules, ms: performance.now() - started };
-};
+/** The rules of the warnings a drawing gets, within `inspectText`'s CPU limit. */
+const timed = (drawing: Drawing) => within(1000, () => inspectText(drawing).map((w) => w.rule));
 
 test("texts piled on one spot are checked up to a limit, and it says so once", () => {
   const d = createDrawing();
 
   for (let i = 0; i < 20_000; i++) d.text([0, 0], "SAME PLACE", { height: 1 });
-  const { rules, ms } = timed(d.build());
-  assert.ok(ms < timeLimit(1000), `${ms} ms`);
+  const rules = timed(d.build());
   assert.equal(rules.at(-1), "text-check-capped");
   assert.equal(rules.filter((rule) => rule === "text-check-capped").length, 1);
 });
@@ -927,8 +954,7 @@ test("a contour of a few hundred points with thousands of texts in it is checked
     d.text([(i % 60) * 20 - 600, Math.floor(i / 60) * 2 - 50], "IN", { height: 1 });
   }
 
-  const { rules, ms } = timed(d.build());
-  assert.ok(ms < timeLimit(1000), `${ms} ms`);
+  const rules = timed(d.build());
   assert.deepEqual(rules, []);
 });
 
@@ -947,8 +973,7 @@ test("texts in one outline of many points are checked up to a limit, and it says
     d.text([(i % 70) * 20 - 700, Math.floor(i / 70) * 2 - 70], "IN", { height: 1 });
   }
 
-  const { rules, ms } = timed(d.build());
-  assert.ok(ms < timeLimit(1000), `${ms} ms`);
+  const rules = timed(d.build());
   assert.deepEqual(rules, ["text-check-capped"]);
 });
 

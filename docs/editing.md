@@ -40,11 +40,13 @@ export default editDrawing({
   clear of the file's and its own, as [Text](text.md#clear-on-paper-under-a-plot-scale) says.
 
 A second argument, `(e, read) => { ... }`, states the edit. `read` is the file's read with
-geometry, read only when the function first uses it. The function may run more than once, such as
-once to find what it reads and once with the read, so it must give the same edit each time and
-change nothing outside it.
+geometry, read only when the function first uses it. A function that names a third parameter,
+`(e, read, xrefs) => { ... }`, is also given the reads of the file's xrefs the render draws, which
+`drawCallouts` takes as they are ([Callouts placed clear](#callouts-placed-clear)). The function
+may run more than once, such as once to find what it reads and once with the read, so it must give
+the same edit each time and change nothing outside it.
 
-`editDrawing` returns an `EditFile`, `{ source, build }`, and `build(read)` gives the `Edit`: a
+`editDrawing` returns an `EditFile`, `{ source, build }`, and `build(read, xrefs)` gives the `Edit`: a
 value that goes through JSON as a `Drawing` does, so a process or a service can take one with the
 file's bytes. `checkEdit(value)` says what is wrong with a value meant as one, as
 `checkDrawingRead` does for a read, and stays bounded on any value. `EDIT_FORMAT` is 0, and like
@@ -94,6 +96,19 @@ warning `edit-locked-layer`. The writers refuse besides what only the file's rec
 of what an associative dimension or hatch names, or of the dimension or hatch, apart from the
 other; an erasure of what an associative dimension names, the dimension kept; a reference to what
 goes that no rule takes out; a dynamic block's definition; and a handle the file holds twice.
+
+### Upright labels
+
+`uprightTurns(read, { viewport, twist })` finds model text and paragraphs that the viewport,
+named by its handle, shows at angles greater than 90° through 270°, counterclockwise from the
+sheet's +X. Within 1e-9° of either boundary, it leaves upward text alone and turns downward
+text. It skips mirrored text and text in blocks or attributes. It finds labels only in the same
+file as the viewport: a sheet showing the model through an xref returns `[]` for those labels.
+
+Omit `twist` to use the file's twist, or give the new twist in degrees if the edit changes it.
+For each returned `{ handle, transform }`, call `e.move([handle], transform)` to turn the label
+180° about its box center (the first column's width and the layout height for a paragraph).
+If two viewports show the same text at conflicting angles, you can make it upright in only one.
 
 ## Copy
 
@@ -243,9 +258,9 @@ e.vertices("1035F0F", {
 });
 ```
 
-`e.stretch(handles, { window, by })` stretches each entity it names as the leading CAD app's
-`STRETCH` does by a crossing window. `window` is two opposite corners, and a point on its edge is
-inside. What the window holds of an entity it does not name stays as it is.
+`e.stretch(handles, { window, by })` stretches the entities it names by a crossing window.
+`window` is two opposite corners, and a point on its edge is inside. What the window holds of an
+entity it does not name stays as it is.
 
 - A line, a light or a 2D polyline, a 2D solid and a trace: each point inside moves by `by`. A side of a
   polyline whose one end moves keeps its arc's height, so its bulge is worked out again. Widths
@@ -258,13 +273,17 @@ inside. What the window holds of an entity it does not name stays as it is.
   by its start, and an aligned or fitted one by either of its two points.
 - A hatch tied to its boundary, a polyline its loop copies: both are stretched by the same
   statement, point by point. A loop the window leaves as it is keeps its boundary as it is, so the
-  outer edge of a hatch with a hole stretches and the hole stays. A hatch with no boundary is left as it is unless the window holds
-  it whole, as the leading CAD app leaves it, with the warning `edit-stretch-unchanged`.
+  outer edge of a hatch with a hole stretches and the hole stays. For a hatch with no boundary,
+  the statement moves each loop point inside the window without needing a separate entity.
 - An entity whose points are all inside moves as `e.move` moves it, a dimension with its picture.
   One with no point inside is left as it is, with the warning `edit-stretch-unchanged`.
 
 A stretch refuses, with `edit-stretch`: a dimension with some of its points inside, whose picture
-would be drawn again; an arc whose middle is inside and one end is not; an ellipse, a spline, a
+would be drawn again. The refusal gives a replacement `d.linearDimension` or `d.alignedDimension`
+call when its text and overrides can be kept and it has no pen properties of its own. A partial
+hatch stretch also refuses a loop with an arc, ellipse or spline edge (an `edges` entry
+that is not a line in the read). The writers refuse a loop whose stored lines do not join end to start. In either
+case, move the hatch whole, or erase it and draw it again. Other refusals include an arc whose middle is inside and one end is not; an ellipse, a spline, a
 multileader, an old leader, a table, an image, a wipeout and an underlay; an OLE frame, which the
 leading CAD app's `STRETCH` resizes from its upper-left corner whatever the window holds of it; a
 viewport; and a side
@@ -457,11 +476,15 @@ xref layer's linetype is one the host holds, its own or the xref's, such as `SUR
 `e.viewport(handle, changes)` re-aims a viewport: `center` is the point of model space at its
 middle, `ratio` its scale in paper units to drawing units, `twist` its view turned in degrees.
 `on` turns it on or off, and `freeze` and `thaw` list layers to freeze in it alone and to thaw.
+`corner`, `width` and `height` resize or move its frame on the paper, in paper units: `corner` is
+the new lower-left corner, and the frame keeps its own where one is not given. The view keeps its
+center and its ratio, so a larger frame shows more of model space around the same point.
 
 `lintEdit` refuses besides: a change of a kind that holds no text or no width, a `from` found
 nowhere or more than once, a layer, linetype or attribute tag the file lacks, a change of an
-entity of a block the file inserts more than once, and a viewport re-aimed out of what the read
-with `only` keeps. A change on a locked layer is made with the warning `edit-locked-layer`, and
+entity of a block the file inserts more than once, a viewport re-aimed or resized out of what the
+read with `only` keeps, and a new frame for a viewport an entity clips, whose outline would stay as
+it is. A change on a locked layer is made with the warning `edit-locked-layer`, and
 one of a block inserted once with `edit-block-definition`.
 
 ## A new path for an xref
@@ -630,7 +653,8 @@ file named with no options is the file's; one named with other properties is ref
 file lacks is defined by the edit. The file's own `Standard` multileader, dimension and table styles
 are named `Standard`. Under a standard, a text role's and a leader style's `styleName` names the
 firm's style: in an edit of a file that holds it, the addition draws in it, and a new drawing that
-draws to a `styleName` of `Standard` is refused. Every addition names its layer.
+draws to a `styleName` of `Standard` is refused. Every addition names its layer, and none is a
+layout or a viewport.
 
 A style of the file whose font tsdraft does not hold, such as a firm's Firm Serif, takes a
 text justified left and a paragraph of one column, which the leading CAD app lays out itself; a
@@ -640,7 +664,15 @@ are refused, since tsdraft would work out where they go from another font's widt
 An entity takes its own `linetypeScale`, group 48, and a dimension its own `scale`, `DIMSCALE`,
 which the writers write as the dimension's override of its style's, the extended data `ACAD`,
 `DSTYLE`. A dimension style's `lineExtension`, `DIMDLE`, is how far a tick's dimension line runs
-past each extension line; it defaults to the arrow size.
+past each extension line; it defaults to the arrow size. A linear or aligned dimension in a
+file style with `DIMTIX` 0, `DIMTMOVE` 1, `DIMTOFL` 1 and `DIMATFIT` 3 moves its text out on a
+leader when the width of the text and two gaps exceed the space between the extension lines.
+The leader is not drawn for centered text with closed filled arrows, arrows at least twice the
+text height, `DIMSOXD` 1, or a nonlevel dimension with `DIMTOH` 1. In these cases and other
+`DIMTIX` 0 combinations, the edit keeps text inside and `lintEdit` warns when it does not fit.
+`lintEdit` refuses additions in styles that ask for noncentered horizontal text placement
+(`DIMJUST` other than 0) or vertical text placement other than centered or above
+(`DIMTAD` other than 0 or 1).
 
 Each addition's handle is counted from the file's `$HANDSEED`, in a fixed order: the spaces'
 entities first, then the blocks they need, then the table records, then the objects, so the same
@@ -747,7 +779,10 @@ from its tip. The cheapest clear straight leader wins; a bent one is taken only 
 straight one is clear. Its cost is the leader's length, with 1/4 in more for a bend or for each
 line the note is broken into, and 1/2 in for the side not preferred. Callouts are
 placed greedily, one at a time: those at a point before those along a path, and the most crowded
-first. One that finds no place goes first and all are placed again, up to four times, and then it
+first. One that finds no place goes first and all are placed again, up to four times, and the
+result with the fewest left stands. While the work left is three times what the first pass took,
+each note in those passes keeps clear of the tip of each still to be placed whose tip has only one
+place, such as one at a point with no `within`. Then it
 tries to swap with one of the six placed nearest it. One that still finds no room with its style's
 landing, and gave no `landing` of its own, tries a landing of 1/16 in on paper, or half its style's,
 at 1/8 in more, and then none, at 1/4 in more; the placed leader's `landing` says which. With
@@ -757,9 +792,10 @@ placed again, each that gave no reach at 6 in and then at 8 in, and the result t
 as many at less cost, stands, since a longer reach for all can place fewer. A placement the search
 lengthened says so by `reachInches`. Without it, such a callout comes back `no-room`. Each note
 and landing is measured, and each placement checked, as an edit writes the multileader and the
-render reads it again, in the file's own text styles. A curved leader style of the edit or the
-standard is refused, since the search does not measure the curve; one only the file holds is not
-detected, and is placed as if straight. The same input gives the same places, and
+render reads it again, in the file's own text styles. A curved leader style, the edit's, the
+standard's or the file's, is refused, since the search does not measure the curve, and so is a
+style of the file's that draws no leader lines. The same input
+gives the same places, and
 the work is bounded, with no callout taking more than its share: about 15 callouts over a sheet of
 400 entities take a few tenths of a second, and up to three times as long where `tryLongerReaches`
 tries the longer reaches.
@@ -773,13 +809,43 @@ A callout that is not placed is not drawn, and says why, by `code`:
 - `work-limit`: the search, or the checks, reached their limit of work, or the search found no room
   for it after it stopped at its limit: give the call fewer callouts, or raise the reach only for
   the ones that need it;
-- `warned`: placed, but the checks still warned of it.
+- `warned`: placed, but the checks still warned of it. Of two placed that they warn of together,
+  only the later in the list is taken out.
 
 `drawCallouts` takes `ratio` from the edit, and throws for another, for no ratio at all, and in
 `e.layout`. A sheet that shows an xref is placed against the xref's read, given as `xrefs`, as
-`inspectReadText` takes them; both throw for an xref model space inserts with no read given, which
-would place against nothing there. An xref attached inside another needs its read given under its
-host's, `{ CHILD: { read, xrefs: { SUB: read } } }`, or the notes are placed against nothing there. `placeCallouts(read, callouts, { ratio, drawing, standard })`
+`inspectReadText` takes them; both throw for an xref model space shows with no read given, which
+would place against nothing there: one it inserts, itself or in a block, and one attached inside an
+xref given, whose read goes under its host's, `{ CHILD: { read, xrefs: { SUB: read } } }`. An xref's
+overlays are not shown inside it, and need none, nor does one model space inserts on a frozen
+layer, or on a layer that does not plot unless `drawNoPlot` is given, which draws nothing. Inside
+an xref, the render judges a layer by the host's state of it, so there each needs one. A value given that is
+no object, such as `null`, is no read. Where an xref's file cannot be found, give the read
+of an empty drawing under its name, and the notes are placed as if it drew nothing there.
+
+In an edit, take the xrefs from the function's third parameter, and pass them on. They are the
+reads the render and `tsdraft dev` draw the sheet with, found beside the file and read through
+[the read cache](command.md#the-read-cache), each xref's attachments in turn, down to 16
+drawings, as the pictures follow them, and at most 32 reads, and `tsdraft write` gives the same. A background DWG
+then needs no reader in the edit file, and a save to an xref's file builds the edit again:
+
+```ts
+export default editDrawing(
+  { file: "../1_Model/FLOOR PLAN.dwg", sha256: "9c1f…", name: "e-2", ratio: 48 },
+  (e, read, xrefs) =>
+    e.model((d) =>
+      d.layer("E-ANNO", () => {
+        drawCallouts(d, read, callouts, { xrefs });
+      }),
+    ),
+);
+```
+
+An xref whose file is not found, or not read, as one with no reader installed for it, is left out of
+them, so `drawCallouts` throws for it as for any xref with no read. The xrefs are read only for a
+function that names all three parameters, with no defaults: in one with a default or a rest
+parameter among them, a look into `xrefs` throws, and says so.
+`placeCallouts(read, callouts, { ratio, drawing, standard })`
 gives the places alone:
 `drawing` is what the notes keep clear of besides the file and what defines the styles they name,
 as `d.build()` gives it, and `standard` the edit's standard; draw each with
@@ -1003,17 +1069,21 @@ export default editDrawing({ file: "./M-101.dwg", sha256: "9c1f…", name: "rev-
   first viewport that shows it, or else by `$DIMSCALE`. On a sheet the cloud stays inside what the
   paper draws, its border among it, and one that would go around the whole sheet is refused.
 - The cloud is one closed polyline of arcs that each turn 110 degrees and bulge out, as the leading
-  CAD app's `REVCLOUD` draws one, on the revision layer. `route` takes the place of the rectangle a
-  cloud follows, so a later version can route it clear of text.
+  CAD app's `REVCLOUD` draws one, on the revision layer. The default route nudges its rectangle
+  outward to clear text, including model text shown through a sheet's viewports. If a small
+  nudge cannot clear the text within the sheet bounds, the original rectangle stays and
+  `lintEdit` warns that it crosses text. Pass `route: rectangleRoute` to skip the nudge, or give
+  your own route.
 - `rev.delta(at, options)`, or `e.delta`, inserts the firm's delta block with the revision's number
   in its attribute, on the revision layer: at a point, with `layout` or `model: true`, or at
   `{ cloud }`, just outside the upper right corner of a cloud the edit draws. Its scale is that of
   the block's inserts already in the space, or else 1 on a sheet and the cloud's scale in model
   space. A file with no delta block is refused, and tsdraft draws no stand-in.
 - `rev.row(where)` writes the revision's row in one of two forms. `{ grid: { window, layout } }` is
-  a grid of closed cells, as `e.row` reads one: the row goes into the drawn empty row below the last
-  filled one, its texts copied from the row above, or is added below the last filled one with
-  `e.row`. The columns are found from the headings, such as `NO.`, `DATE`, `DESCRIPTION` and `BY`,
+  a grid of closed cells, as `e.row` reads one: the row goes into the drawn empty row beside the last
+  filled one, below it in a downward grid or above it when the numbered rows are above the heading.
+  Without a drawn empty row, a downward grid adds one with `e.row`. The columns are found from the
+  headings, such as `NO.`, `DATE`, `DESCRIPTION` and `BY`,
   or given as `columns`. A row holds text when any cell that spans it does, merged ones among
   them. `{ titleBlock: handle }` or `{ layout }` is a title block whose attributes hold the rows,
   such as `REV1`, `DATE1`, `DESC1` and `BY1`: the row after the last numbered one is set with
@@ -1042,9 +1112,9 @@ a cloud around no handle, handles on two layouts, a handle the sheet does not sh
 area or no space, a cloud that would have too many arcs or go around the whole sheet, a revision
 layer or a delta block it cannot find or tell apart, a revision layer on a file read in part, the
 deltas on a layer apart from the one named for revisions, a delta's number or a row's field with
-two tags that could hold it, a grid whose rows grow up from its heading or whose heading has empty
-rows above it and none filled, a row below the last numbered one that holds text, as a
-description carried on may, a field whose cell spans more than its row or another field's
+two tags that could hold it, an upward grid with no drawn empty row above its top filled row,
+a grid with empty rows above its heading and none filled, a row past the last numbered one
+that holds text but no number, as a description carried on may, a field whose cell spans more than its row or another field's
 column, a second row in one grid or title block, a title block whose revision rows are all
 filled, and an argument of the wrong shape.
 
@@ -1067,6 +1137,10 @@ change of a layer draws every picture again.
 its box in model space and on each sheet, and `lintEdit`'s diagnostics come with the others, each
 with the call of its statement. A statement `lintEdit` gives an error for is left out of the
 pictures, as `editedRead` leaves it out. A file whose SHA-256 is not the edit's is drawn as it is.
+
+On a layout, `inspectReadText` with `handles` reports `text-over-linework` when a named text
+lies over or within 1/32 in of linework drawn on the layout itself. This uses the layout's
+paper units, not the edit's model-space ratio, and does not check what a viewport shows.
 
 `dev` keeps the read of the file and its pictures in a process of its own, as fragments, one for
 each entity, and joins them after each save, leaving out what the edit erases and drawing again
@@ -1151,7 +1225,8 @@ defect, `unreadable`.
 
 ## `tsdraft write`
 
-`tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>]` makes the edited copy of
+`tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>] [--reader <package>]
+[--timeout <ms>]` makes the edited copy of
 each file the edit files name, as one job, and prints the job as JSON. `tsdraft render <edit file>
 --dxf <path>` runs the same job for an edit file of a DXF, once its build has no error, and puts the
 copy at the path, listed in the record of the path's folder: [`--dxf`](command.md#commands) says
@@ -1179,9 +1254,12 @@ how. For each edit file:
    read whole by its layouts, and the blocks an edit adds, and those the kept entities draw that
    came past the limit, kept apart. A layout whose two pictures differ is drawn as a PNG, 1600
    pixels wide, and plotted to a PDF, `<name>.layout-<layout>.png` and `.pdf` at its file's path
-   from the root under the out folder, and listed in the check of each edit whose file or sheet it
-   is, with its `file`, `layout`, `png` and `pdf`. A layout the copies cannot draw fails the check,
-   and so does a sheet an edit names that attaches no xref found as its file, and a copy that holds
+   from the root under the out folder, with a number after it where the record holds a picture of
+   another file by that name, such as `A-101.dwg`'s beside `A-101.dxf`'s, and listed in the check
+   of each edit whose file or sheet it is, with its `file`, `layout`, `png` and `pdf`. If a paper
+   name is not in `PAPERS`, the PDF uses the read paper's units and medium rotation. A layout the
+   copies cannot draw fails the check, and so does a sheet an edit names that attaches no xref
+   found as its file, and a copy that holds
    more of model space where a sheet shows it than a read keeps, whose pictures could miss the
    edit. An edit that gives an xref a new path is checked in its bytes alone: this check draws
    nothing for it and passes, and its `diagnostics` give the warning `edit-xref`. Where one edit of
@@ -1190,16 +1268,20 @@ how. For each edit file:
 8. It renames each copy that passed all five to the source's path from the job's root, under
    `--out`, `out/` beside the edit files by default. The root is `--root`, or else the deepest
    folder that holds every source of the job and every sheet the edits name, so an edited sheet's
-   relative path to an edited model holds among the copies.
+   relative path to an edited model holds among the copies. If the record names a copy there
+   from another source, the write refuses it; use a different out folder or root.
 
 A copy that fails a check is not written, and its JSON says which check and why; one that fails
 one of the first four has its source drawn in its place, and its `sheets` check says it was not
 run. Without `--in-place` it never writes a source's own path or a sheet's, by any path to it. It refuses two edits of
 one file in one job. It keeps a record, `.tsdraft-write.json` in the out folder, of each copy and
-picture it wrote and its SHA-256, a picture with the sheet it is of, and replaces a file at a copy's or a picture's path only when the
+picture it wrote and its SHA-256, a picture with the sheet it is of by its path from the out folder, and replaces a file at a copy's or a picture's path only when the
 record names it with the bytes it holds: so a second run replaces its own copies, and never a file
-it did not make or a copy a person changed. A picture no written copy lists is taken away, and so
-is a recorded picture of a layout of the job's files that no longer changes. A machine with no PNG
+it did not make, a copy a person changed or a link. A link at the record's path is no record. A write
+saves its entries into the record as it is on the disk then, so another write into the folder keeps
+its own. A picture no written copy lists is taken away, and so
+is a recorded picture of a layout of the job's files that no longer changes, unless it is reached
+through a link. A machine with no PNG
 renderer writes nothing, and says so at once. It exits 0 when every copy was written and 2 when
 any was not. A `.dwg` needs an installed package that edits it, found as a
 reader is ([Which reader](command.md#which-reader)), or `--reader`. A refusal of a source says
@@ -1238,6 +1320,14 @@ since the file it was planned on is then the `.bak`.
 | The process's heap, as `--max-old-space-size` | 4096 MB |
 | The time until it answers                     | 300 s   |
 | The size of the file it writes                | 1 GB    |
+
+The reads of an edit's xrefs share one deadline inside that time: the edit's end less 30 s, or
+less a quarter of the edit's time when that quarter is more. Each read may take up to 120 s, and
+no longer than is left until the deadline. With `--timeout` of 30 s or less the deadline has
+already passed when the edit starts, so no xref is read, cached or not. A read that would have no
+time, or that runs out of the shared time, is skipped, the result's `warnings` say which xref and
+why, and the edit goes on without that xref's read. An xref whose read instead reaches its own
+120 s limit is left out as before, with no warning.
 
 The process runs under `prlimit --core=1:1 --cpu=<seconds> --` where there is one, as a read's
 does.

@@ -408,6 +408,12 @@ export interface ReadDimensionStyle {
   readonly textInside?: number;
   /** `DIMTMOVE`: 1 hangs a text that does not fit on a leader. */
   readonly textMove?: number;
+  /** `DIMATFIT`: what moves out first if the text and arrows do not both fit. */
+  readonly fitOrder?: number;
+  /** `DIMJUST`: 0 centers the text between the extension lines. */
+  readonly textJustification?: number;
+  /** `DIMSOXD`: 1 suppresses dimension lines outside the extension lines. */
+  readonly suppressOutsideLines?: number;
   /** `DIMFRAC`: 0 stacks a fraction across a bar, 1 diagonally, and 2 writes it on the line. */
   readonly fraction?: number;
   /** `DIMTFAC`: the height of a stacked fraction as a share of the text's. */
@@ -1339,6 +1345,8 @@ export interface ReadImage extends ReadEntityBase {
 /** A loop of a hatch, as a closed polyline holds its points and the bulge of each side. */
 export interface ReadHatchLoop {
   readonly points: readonly Point[];
+  /** A non-polyline loop's edges, in file order and direction, in world coordinates. */
+  readonly edges?: readonly ReadEdge[];
   /** Left out when every side is straight. */
   readonly bulges?: readonly number[];
   /**
@@ -1523,13 +1531,14 @@ export interface ReadEdgeEllipse {
   readonly ratio: number;
   /**
    * For an arc, in degrees from 0 up to 360, and the end a turn at most past the start. Left out,
-   * with `endParameter`, for a whole ellipse.
+   * with `endParameter`, for a whole ellipse of a solid's edges; a hatch's whole edge keeps them,
+   * its end a turn past its start.
    */
   readonly startParameter?: number;
   readonly endParameter?: number;
 }
 
-/** An edge on a B-spline in space, cut to the edge: clamped at both its ends. */
+/** An edge on a B-spline in space. A solid’s spline is cut to the edge, clamped at both ends. */
 export interface ReadEdgeSpline {
   readonly kind: "spline";
   readonly degree: number;
@@ -1539,7 +1548,7 @@ export interface ReadEdgeSpline {
   readonly weights?: readonly number[];
 }
 
-/** An edge of a solid, a region or a body. */
+/** An edge of a hatch, a solid, a region or a body. */
 export type ReadEdge = ReadEdgeLine | ReadEdgeEllipse | ReadEdgeSpline;
 
 /**

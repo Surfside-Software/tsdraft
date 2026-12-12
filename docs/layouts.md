@@ -190,6 +190,29 @@ d.layer("G-ANNO-NPLT", () =>
   6 decimals. `viewportView` gives the box of model space a turned viewport shows, which is the
   box around the turned rectangle, with its `twist` and that `displayCenter`.
 
+### One plan on two sheets
+
+In a drawing in feet under the built-in standard, both sheets can show the same plan:
+
+```ts
+const plan = d.view("plan", { scale: "1-8in-1ft" });
+// Drawn once: the tag at the match line shows on both sheets.
+d.layer("C-ANNO-TEXT", () => d.text([1104, 40], "F-2", { role: "label", view: plan }));
+d.layout("S-101A", (sheet) =>
+  d.layer("G-ANNO-NPLT", () => sheet.viewport([2, 2], 26, 20, { view: plan, center: [1004, 60] })),
+);
+d.layout("S-101B", (sheet) =>
+  d.layer("G-ANNO-NPLT", () =>
+    sheet.viewport([2, 2], 26, 20, { view: plan, id: "plan-b", center: [1208, 60] }),
+  ),
+);
+```
+
+Viewports that end at the match line need nothing more. When viewports overlap, put annotation
+that belongs to one side but lies in the other's window on a layer of its own and freeze it in the
+other viewport. This is needed only in the overlap. An enlarged plan beside its whole plan still
+uses two views, because the scales differ.
+
 ### The border
 
 A viewport is on the current layer, and that layer decides its border alone:

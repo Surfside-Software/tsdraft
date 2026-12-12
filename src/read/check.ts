@@ -131,6 +131,9 @@ const DIMENSION_STYLE: Fields = {
   "textVertical?": "number",
   "textInside?": "number",
   "textMove?": "number",
+  "fitOrder?": "number",
+  "textJustification?": "number",
+  "suppressOutsideLines?": "number",
   "fraction?": "number",
   "fractionScale?": "number",
   "dimensionLineweight?": "number",
@@ -217,7 +220,7 @@ const INSERT: Fields = {
   },
 };
 
-/** An edge of a solid, a region or a body. */
+/** An edge of a hatch, a solid, a region or a body. */
 const EDGE: Type = {
   either: [
     { kind: { oneOf: ["line"] }, from: "point3", to: "point3" },
@@ -574,6 +577,7 @@ const ENTITY: EntityFields = {
           "bulges?": { list: "number" },
           flags: "number",
           "boundaries?": strings,
+          "edges?": { list: EDGE },
         },
       },
     },

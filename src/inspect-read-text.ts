@@ -66,9 +66,10 @@ export interface ReadTextWarning extends TextWarning {
  * leader it draws through the firm's text, and never of the firm's own, whose sheets often hold
  * text that touches. With `handles` it also warns of a text they name laid over linework, the
  * file's lines, polylines, arcs and circles and what its inserts draw, `text-over-linework`, and
- * of two leaders that cross where one of them is theirs. With `scale`, model space's text keeps
- * 1/32 in on paper clear of all of these, an insert by its symbol's box, and an old leader's note
- * is the text it names.
+ * of two leaders that cross where one of them is theirs. On a layout, the text keeps 1/32 in
+ * clear of linework drawn on the layout itself. With `scale`, model space's text keeps 1/32 in
+ * on paper clear of all of these, an insert by its symbol's box, and an old leader's note is the
+ * text it names. Without `scale`, model space's linework is not checked.
  */
 export function inspectReadText(
   read: DrawingRead,
@@ -106,7 +107,6 @@ export function inspectReadTextWith(
   const changedAttribute = (handle: string | undefined): boolean =>
     handle !== undefined && owner.has(handle) && options.handles?.has(handle) === true;
 
-  // `text-over-linework` is the render's under a plot scale alone.
   const leaders = lines && {
     lineLeader: (entity: number) => lines.lineLeader.has(handleOf(undefined, { entity }) ?? ""),
   };
@@ -133,6 +133,7 @@ export function inspectReadTextWith(
       ? inspectTextWith(scaled, checked, { noteOf, ...leaders })
       : inspectTextConcerning(scaled, checked, (layout, at) => named(handleOf(layout, at)), {
           ...(options.scale !== undefined && { linework: owned }),
+          layoutLinework: owned,
           noteOf,
           ...leaders,
         });
@@ -260,7 +261,7 @@ export function readTextFrame(read: DrawingRead, options: ReadTextOptions) {
     counts: (layout: string | undefined, at: TextOccurrence) => {
       const handle = handleOf(layout, at) ?? "";
 
-      // The scale is model space's: a layout keeps today's rules.
+      // Only a model-space plot scale includes dimension lines.
       const scaled = options.scale !== undefined && layout === undefined;
 
       return !tables.has(handle) && (scaled || !dimensions.has(handle));

@@ -364,7 +364,6 @@ import {
   type TextStyleDefined,
   type TextWithoutRole,
   type TitleBlockWithoutStandard,
-  type ViewportId,
   type ViewportRatio,
   type ViewWithoutStandard,
   type ZoneWithoutStandard,
@@ -1648,6 +1647,8 @@ export interface Viewport {
    * entity's `id` is.
    */
   readonly id?: string;
+  /** Under a standard, the id of the view this viewport shows. Writers leave it out. */
+  readonly view?: string;
   /**
    * The layer of the viewport's border. A viewport shows model space whether its layer plots
    * or not, and its border plots when its layer does.
@@ -1850,6 +1851,8 @@ export interface FileDefinitions {
   readonly tableStyles: readonly TableStyle[];
   readonly blocks: readonly Block[];
   readonly aliases: ReadonlyMap<string, string>;
+  /** Why a style of the file is not among these, by its table and `layerKey`. */
+  readonly undrawn?: ReadonlyMap<string, string>;
 }
 
 interface FileKeys {
@@ -1861,6 +1864,7 @@ interface FileKeys {
   readonly tableStyles: Set<string>;
   readonly blocks: Set<string>;
   readonly aliases: Map<string, string>;
+  readonly undrawn: ReadonlyMap<string, string> | undefined;
 }
 
 /**
@@ -3309,16 +3313,14 @@ export interface ViewportOptions<R extends number = number, I extends string = s
 }
 
 /** What `viewport()` takes after the rectangle under a standard: the view it shows. */
-export interface StandardViewportOptions {
-  /**
-   * The view the viewport shows, which `view()` returns. The viewport takes its id, and its ratio
-   * from its scale. One viewport shows a view.
-   */
+export interface StandardViewportOptions<I extends string = string> {
+  /** The view the viewport shows, which `view()` returns. Its scale gives the ratio. */
   readonly view: View;
   /** The point of model space shown at the middle of the viewport, in drawing units. */
   readonly center: Point;
   readonly ratio?: ViewportRatio;
-  readonly id?: ViewportId;
+  /** A unique viewport id. One viewport of the view may leave this out to take the view's id. */
+  readonly id?: EntityId<I>;
   /** The layers frozen in this viewport alone, each a layer the drawing has by then. */
   readonly frozenLayers?: readonly string[];
   /** How far the view is turned, in degrees counterclockwise, under a turn. Defaults to 0. */
@@ -3326,12 +3328,12 @@ export interface StandardViewportOptions {
 }
 
 /**
- * A view: a scale of the drawing's standard under an id, which `view()` declares. One viewport
- * shows it, and takes its id. A text, an insert or a dimension of model space names the view it is
- * read in, so that it plots at its size in paper units.
+ * A view: a scale of the drawing's standard under an id, which `view()` declares. Several
+ * viewports can show it. Annotation in model space names the view it is read in, so that it
+ * plots at its size in paper units in each of those viewports.
  */
 export interface View<I extends string = string, C extends string = string> {
-  /** The view's id, an entity id of the drawing, which the viewport that shows it takes. */
+  /** The view's id, an entity id of the drawing, which one viewport showing it may take. */
   readonly id: I;
   /** The id of its scale in the standard. */
   readonly scale: C;
@@ -3388,15 +3390,16 @@ export interface Sheet<Z extends Standard | undefined = undefined> {
    * Adds a viewport: a rectangle from its lower-left `corner`, in paper units, that shows
    * model space about `view.center` at `view.ratio`. Its border is on the current layer, and
    * its view is locked against zooming. Under a standard it shows the options' `view`, at the
-   * view's scale and with the view's id. `frozenLayers` names the layers frozen in this
-   * viewport alone, each a layer the drawing has when it is called, and `twist` turns the view
-   * that many degrees counterclockwise about `center`.
+   * view's scale. One viewport of a view may take the view's id; the others give their own
+   * `id`. `frozenLayers` names the layers frozen in this viewport alone, each a layer the drawing
+   * has when it is called, and `twist` turns the view that many degrees counterclockwise about
+   * `center`.
    */
   viewport<W extends number, H extends number, R extends number, I extends string = string>(
     corner: Point,
     width: Positive<W>,
     height: Positive<H>,
-    view: Z extends Standard ? StandardViewportOptions : ViewportOptions<R, I>,
+    view: Z extends Standard ? StandardViewportOptions<I> : ViewportOptions<R, I>,
   ): this;
 }
 
@@ -3621,8 +3624,8 @@ interface OpenLayout {
   /** The handles and the id keys taken for the layout and what is drawn on it. */
   readonly handles: string[];
   readonly ids: string[];
-  /** The views its viewports show. */
-  readonly views: Shown[];
+  /** The view each viewport shows and whether the viewport took its id. */
+  readonly views: [shown: Shown, takesViewId: boolean][];
   /** Under a standard, its sheet format, by its id as the standard spells it. */
   readonly format: readonly [id: string, format: StandardSheetFormat] | undefined;
   /**
@@ -3642,10 +3645,10 @@ interface OpenLayout {
   closed: boolean;
 }
 
-/** A view the drawing declared, and whether a viewport shows it. */
+/** A view the drawing declared, and whether a viewport has taken its id. */
 interface Shown {
   readonly view: View;
-  shown: boolean;
+  idTaken: boolean;
 }
 
 /** A broken rule, thrown inside a builder method and turned into a `DrawingError` on its way out. */
@@ -3891,6 +3894,7 @@ export class DrawingBuilder<
       tableStyles: new Set(),
       blocks: new Set(),
       aliases: new Map(file.aliases),
+      undrawn: file.undrawn,
     };
 
     const take = <T extends { readonly name: string }>(
@@ -3935,11 +3939,14 @@ export class DrawingBuilder<
 
   /** Refuses a definition of a name the file holds, which an addition uses as the file has it. */
   #notTheFiles(
-    table: Exclude<keyof FileKeys, "aliases">,
+    table: Exclude<keyof FileKeys, "aliases" | "undrawn">,
     what: string,
     name: string | undefined,
   ): void {
-    if (this.#file !== undefined && name !== undefined && this.#file[table].has(layerKey(name)))
+    if (this.#file === undefined || name === undefined) return;
+    const key = layerKey(name);
+
+    if (this.#file[table].has(key) || this.#file.undrawn?.has(`${table}:${key}`))
       refuse(
         "file-definition",
         `${what} ${JSON.stringify(name)} is the file's: an addition uses it as the file defines it, and the edit defines none of its name`,
@@ -4276,9 +4283,9 @@ export class DrawingBuilder<
 
   /**
    * Declares a view: a scale of the standard, by its id, under an id of the drawing's, which
-   * `view()` takes. One viewport shows it, with its id and its scale's ratio, and a text, an
-   * insert or a dimension of model space names the view it is read in. `view.paper(length)` is a
-   * length on paper in drawing units at the view's ratio.
+   * `view()` takes. Any number of viewports can show it at its scale's ratio, and annotation
+   * in model space names the view it is read in. `view.paper(length)` is a length on paper in
+   * drawing units at the view's ratio.
    */
   view<I extends string, C extends string>(
     id: EntityId<I>,
@@ -4339,7 +4346,7 @@ export class DrawingBuilder<
       // The view belongs to the drawing, also when it is declared while a block or a layout is drawn.
       this.#claim(validIdHandle(requested), `the id ${JSON.stringify(requested)}`, requested, []);
       this.#ids.set(key, requested);
-      this.#views.set(key, { view, shown: false });
+      this.#views.set(key, { view, idTaken: false });
 
       return view;
     } catch (thrown) {
@@ -6605,6 +6612,19 @@ export class DrawingBuilder<
       style = this.#dimensionStyles.get(layerKey(name));
 
       if (!style) {
+        const given = options?.style;
+
+        const undrawn = isString(given)
+          ? this.#file?.undrawn?.get(`dimensionStyles:${layerKey(given)}`)
+          : undefined;
+
+        if (undrawn !== undefined) {
+          refuse(
+            "undefined-dimension-style",
+            `Dimension style ${JSON.stringify(given)} is the file's, but tsdraft cannot draw one in it: ${undrawn}. Give another style, or define one under a name the file does not hold`,
+          );
+        }
+
         const absent = undefinedDimensionStyleProblem(name);
         refuse(
           "undefined-dimension-style",
@@ -7102,7 +7122,7 @@ export class DrawingBuilder<
       );
     }
 
-    const problem = tableProblem(o, (name) => this.#blocks.has(layerKey(name)));
+    const problem = tableProblem(o, (name) => this.#blocks.has(layerKey(name)), style);
 
     if (problem) refuse("table", problem);
     // The table has passed `tableProblem`, so it is the object given, with every field of a table.
@@ -7304,6 +7324,17 @@ export class DrawingBuilder<
       const found = this.#leaderStyles.get(layerKey(named));
 
       if (!found) {
+        const undrawn = isString(o.style)
+          ? this.#file?.undrawn?.get(`leaderStyles:${layerKey(o.style)}`)
+          : undefined;
+
+        if (undrawn !== undefined) {
+          refuse(
+            "undefined-leader-style",
+            `Leader style ${JSON.stringify(o.style)} is the file's, but tsdraft cannot draw one in it: ${undrawn}. Give another style tsdraft can draw, or define one under a name the file does not hold`,
+          );
+        }
+
         const absent = undefinedLeaderStyleProblem(named);
         refuse(
           "undefined-leader-style",
@@ -7421,8 +7452,23 @@ export class DrawingBuilder<
     if (entry.styleName !== undefined) {
       const firm = this.#aliased("leaderStyles", entry.styleName);
 
-      if (isString(firm) && this.#file?.leaderStyles.has(layerKey(firm)))
+      if (isString(firm) && this.#file?.leaderStyles.has(layerKey(firm))) {
+        // Its sizes are the file's, so it needs no view, but a view given is held to the rules.
+        if (view !== undefined) {
+          if (this.#sheet) refuse("leader-style", DRAWN.leaderViewOnPaper);
+          this.#declared(view, "leader-style");
+        }
+
         return this.#leaderStyles.get(layerKey(firm))!;
+      }
+
+      const undrawn = this.#file?.undrawn?.get(`leaderStyles:${layerKey(entry.styleName)}`);
+
+      if (undrawn !== undefined)
+        refuse(
+          "undefined-leader-style",
+          `Leader style ${JSON.stringify(entry.styleName)} is the file's, but tsdraft cannot draw one in it: ${undrawn}. Give another style tsdraft can draw, or define one under a name the file does not hold`,
+        );
 
       if (layerKey(entry.styleName) === "standard")
         refuse("leader-style-outside-standard", standardInEdit("leader style", styleId));
@@ -7705,7 +7751,10 @@ export class DrawingBuilder<
 
       for (const id of open.ids) this.#ids.delete(id);
 
-      for (const shown of open.views) shown.shown = false;
+      for (const [shown, takesViewId] of open.views) {
+        if (takesViewId) shown.idTaken = false;
+      }
+
       throw located(thrown, DrawingBuilder.prototype.layout, { layout: requested });
     } finally {
       this.#current = previous;
@@ -7897,7 +7946,7 @@ export class DrawingBuilder<
 
     if (!drawn) return;
     const block = open.titleBlock;
-    const labels = [...new Set(open.views.map((shown) => shown.view.label))];
+    const labels = [...new Set(open.views.map(([shown]) => shown.view.label))];
 
     if (block?.index !== undefined && block.scaleTags.length > 0 && labels.length > 0) {
       const scale = labels.length === 1 ? labels[0]! : "AS NOTED";
@@ -8151,22 +8200,31 @@ export class DrawingBuilder<
       }
 
       let shown: Shown | undefined;
+      let takesViewId = false;
 
       if (this.#standard) {
         if (view?.ratio !== undefined || shows === undefined)
           refuse("viewport", DRAWN.viewportRatio);
 
-        if (id !== undefined) refuse("viewport", DRAWN.viewportId);
         shown = this.#declared(shows, "viewport");
-        id = shown.view.id;
 
-        if (shown.shown) refuse("duplicate-id", duplicateIdProblem(shown.view.id, shown.view.id));
+        if (id === undefined) {
+          id = shown.view.id;
+          takesViewId = true;
+
+          if (shown.idTaken) {
+            refuse(
+              "duplicate-id",
+              `The view ${JSON.stringify(id)} is already shown by a viewport that took its id. Give this viewport an id of its own, as { view: ${id}, id: "${id}-2", center }`,
+            );
+          }
+        }
       } else if (shows !== undefined) {
         refuse("viewport", DRAWN.viewWithoutStandard);
       }
 
       // A view's id was taken when view() declared it.
-      const key = id === undefined || shown ? undefined : this.#idKey(id);
+      const key = id === undefined || takesViewId ? undefined : this.#idKey(id);
 
       // An id `#idKey` takes, or a view's, is a string.
       if (key !== undefined && isString(id)) this.#freeIdHandle(id);
@@ -8178,6 +8236,7 @@ export class DrawingBuilder<
         height,
         center: view?.center,
         ratio: shown ? shown.view.ratio : view?.ratio,
+        ...(shown && { view: shown.view.id }),
       };
 
       let made: ViewportGiven = isString(id) ? { id, ...placed } : placed;
@@ -8212,8 +8271,8 @@ export class DrawingBuilder<
       open.viewports.push(pushed);
 
       if (shown) {
-        shown.shown = true;
-        open.views.push(shown);
+        if (takesViewId) shown.idTaken = true;
+        open.views.push([shown, takesViewId]);
       }
 
       if (key !== undefined && isString(id)) {
@@ -8864,7 +8923,11 @@ export class DrawingBuilder<
     if (problem) refuse("linetype", `${label}: ${problem}`);
     // SAFETY: `marksProblem` has found marks given to be a list of marks.
     const given = definition.marks as readonly LinetypeMark[] | undefined;
-    const marks = given?.map((m) => ({ ...m })) ?? [];
+
+    const marks: LinetypeMark[] =
+      given?.map((m) =>
+        m.offset === undefined ? { ...m } : { ...m, offset: [m.offset[0], m.offset[1]] },
+      ) ?? [];
 
     // SAFETY: `linetypeProblem` has found the name and the description to be strings, and the
     // pattern numbers.
@@ -8882,16 +8945,30 @@ export class DrawingBuilder<
     const existing = this.#linetypes.get(key);
 
     if (inline && existing) {
+      const sameMark = (a: LinetypeMark, b: LinetypeMark): boolean =>
+        a.after === b.after &&
+        a.rotation === b.rotation &&
+        a.orient === b.orient &&
+        (a.offset === undefined
+          ? b.offset === undefined
+          : b.offset !== undefined && a.offset[0] === b.offset[0] && a.offset[1] === b.offset[1]) &&
+        ("text" in a
+          ? "text" in b && a.text === b.text && a.style === b.style && a.height === b.height
+          : !("text" in b) && a.glyph === b.glyph && a.file === b.file && a.scale === b.scale);
+
+      const held = existing.marks ?? [];
+
       const same =
         existing.description === description &&
         existing.pattern.length === lengths.length &&
         existing.pattern.every((length, i) => length === lengths[i]) &&
-        JSON.stringify(existing.marks ?? []) === JSON.stringify(marks);
+        held.length === marks.length &&
+        held.every((mark, i) => sameMark(mark, marks[i]!));
 
       if (!same) {
         refuse(
           "linetype",
-          `${label}: the drawing has a linetype of this name with another pattern or description. Pass the definition the drawing has, or change it with linetype()`,
+          `${label}: the drawing has a linetype of this name with another pattern, description or marks. Pass the definition the drawing has, or change it with linetype()`,
         );
       }
 

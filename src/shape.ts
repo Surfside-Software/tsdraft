@@ -1137,7 +1137,12 @@ function formChecks(all: boolean, typed = all): FormChecks {
         center: ruled(point),
         ratio: ruled(number),
       },
-      { id: ruled(string), frozenLayers: ruled(list(string)), twist: ruled(number) },
+      {
+        id: ruled(string),
+        frozenLayers: ruled(list(string)),
+        twist: ruled(number),
+        view: string,
+      },
     ),
   );
 

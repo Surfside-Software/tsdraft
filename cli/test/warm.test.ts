@@ -6,6 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
+  type FSWatcher,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -518,6 +519,232 @@ return draw(...given);`,
           [true, true],
         ],
       );
+    }),
+);
+
+test(
+  "a build retries on the plain spare when its warm-up runs out of time",
+  { timeout: 120_000 },
+  (t) =>
+    inScratch(async (dir) => {
+      const begun = [join(dir, "first"), join(dir, "second")];
+
+      const own = await ownCommand(
+        dir,
+        `if (given[0].layers.some((layer) => layer.name === "C-SETB")) {
+  const { existsSync, writeFileSync } = process.getBuiltinModule("node:fs");
+  const mark = ${JSON.stringify(begun)}.find((file) => !existsSync(file));
+  if (mark) {
+    writeFileSync(mark, "");
+    for (;;) {}
+  }
+}
+return draw(...given);`,
+      );
+
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const schedule = t.mock.method(globalThis, "setTimeout");
+      const builder = new own.Builder({ ...WAITING, timeout: 90_000 });
+
+      try {
+        assert.equal((await builder.build(own.file, root))?.ok, true);
+
+        for (const mark of begun) {
+          await appeared(mark);
+          schedule.mock.resetCalls();
+          const next = builder.build(own.file, root);
+          t.mock.timers.tick(WAITING.warmDeadline);
+          const outcome = await next;
+          assert.equal(outcome?.ok, true);
+          assert.equal(outcome.modules.ahead, 0);
+          assert.equal(
+            schedule.mock.calls.filter(({ arguments: [, ms] }) => ms === 90_000).length,
+            2,
+          );
+        }
+
+        // The library missed twice, so it is not loaded ahead again.
+        await builder.warmed();
+        const last = await builder.build(own.file, root);
+        assert.equal(last?.ok, true);
+        assert.equal(last.modules.ahead, 0);
+      } finally {
+        builder.close();
+      }
+    }),
+);
+
+test(
+  "a warm-up with no library that misses its deadline leaves its spare cold until the next build",
+  { timeout: 120_000 },
+  (t) =>
+    inScratch(async (dir) => {
+      const own = await ownCommand(dir);
+      // Each warm-up, with a library or none, adds a line to `begun`, then does not end until the
+      // file `open` exists.
+      const [begun, open] = [join(dir, "begun"), join(dir, "open")];
+      const steps = join(dir, "cli/src/warmup.ts");
+      const head = "export const formatSteps: readonly (() => void)[] = [";
+
+      writeFileSync(
+        steps,
+        readFileSync(steps, "utf8").replace(
+          head,
+          `${head}\n  () => {\n    const fs = process.getBuiltinModule("node:fs");\n` +
+            `    fs.appendFileSync(${JSON.stringify(begun)}, "\\n");\n` +
+            `    while (!fs.existsSync(${JSON.stringify(open)}));\n  },`,
+        ),
+      );
+
+      const watchers = new Set<FSWatcher>();
+
+      const unwatch = () => {
+        for (const watcher of watchers) watcher.close();
+        watchers.clear();
+      };
+
+      /** Settles once `n` warm-ups have begun. `unwatch` stops every wait still open. */
+      const started = (n: number) =>
+        new Promise<void>((resolve) => {
+          const check = () => {
+            if (existsSync(begun) && readFileSync(begun, "utf8").length >= n) {
+              watcher.close();
+              watchers.delete(watcher);
+              resolve();
+            }
+          };
+
+          const watcher = watch(dir, check);
+          watchers.add(watcher);
+          check();
+        });
+
+      const none = join(dir, "none.ts");
+      writeFileSync(none, "export default null;\n");
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const builder = new own.Builder(WAITING);
+
+      try {
+        // A build that fails leaves the builder with no library to load ahead.
+        await builder.build(none, root);
+        await started(1);
+        t.mock.timers.tick(WAITING.warmDeadline);
+
+        const next = await Promise.race([
+          builder.warmed().then(() => "rests"),
+          started(2).then(() => "warms again"),
+        ]);
+
+        unwatch();
+        assert.equal(next, "rests");
+        writeFileSync(open, "");
+        const outcome = await builder.build(own.file, root);
+        assert.equal(outcome!.ok, true);
+        await builder.warmed();
+        assert.equal(readFileSync(begun, "utf8").length, 2);
+      } finally {
+        unwatch();
+        writeFileSync(open, "");
+        builder.close();
+      }
+    }),
+);
+
+test(
+  "a spare dropped as it warms up is not late, so a library that then misses once is tried again",
+  { timeout: 120_000 },
+  (t) =>
+    inScratch(async (dir) => {
+      // The first time each process draws the warm-up's sheet, it adds a line to `begun`, then
+      // waits for the file `open<n>`, n its count of lines.
+      const [begun, open] = [join(dir, "begun"), join(dir, "open")];
+
+      const own = await ownCommand(
+        dir,
+        `const { appendFileSync, existsSync, readFileSync } = process.getBuiltinModule("node:fs");
+if (given[0].layers.some((layer) => layer.name === "C-SETB")) {
+  globalThis.gate ??= (appendFileSync(${JSON.stringify(begun)}, "\\n"), readFileSync(${JSON.stringify(begun)}, "utf8").length);
+  while (!existsSync(${JSON.stringify(open)} + globalThis.gate));
+}
+return draw(...given);`,
+      );
+
+      /** Settles once `n` warm-ups have begun. */
+      const begunBy = (n: number) =>
+        new Promise<void>((resolve) => {
+          const check = () => {
+            if (existsSync(begun) && readFileSync(begun, "utf8").length >= n) {
+              watcher.close();
+              resolve();
+            }
+          };
+
+          const watcher = watch(dir, check);
+          check();
+        });
+
+      // A drawing of another copy of the library, built once a second warm-up has begun.
+      const other = join(dir, "other.ts");
+      writeFileSync(
+        other,
+        `import { createDrawing } from ${JSON.stringify(pathToFileURL(join(built, "index.js")).href)};
+const fs = process.getBuiltinModule("node:fs");
+while (!fs.existsSync(${JSON.stringify(begun)}) || fs.readFileSync(${JSON.stringify(begun)}, "utf8").length < 2);
+const d = createDrawing({ units: "ft" });
+d.layer("A", { color: 1 }, () => d.line([0, 0], [1, 1]));
+export default d.build();
+`,
+      );
+
+      const opens = (...n: number[]) => n.forEach((each) => writeFileSync(`${open}${each}`, ""));
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const schedule = t.mock.method(globalThis, "setTimeout");
+      const clear = t.mock.method(globalThis, "clearTimeout");
+      const builder = new own.Builder({ ...WAITING, timeout: 90_000 });
+      const outcomes: Outcome[] = [];
+
+      try {
+        opens(1);
+        outcomes.push((await builder.build(own.file, root))!);
+        await builder.warmed();
+        // The second warm-up waits while the other copy is built, which drops its spare. Its
+        // deadline then passes before its exit is seen.
+        schedule.mock.resetCalls();
+        outcomes.push((await builder.build(other, root))!);
+
+        const deadline = schedule.mock.calls.find(
+          ({ arguments: [, ms] }) => ms === WAITING.warmDeadline,
+        )?.result;
+
+        assert.ok(deadline);
+        assert.ok(clear.mock.calls.some(({ arguments: [timer] }) => timer === deadline));
+        t.mock.timers.tick(WAITING.warmDeadline);
+        opens(2);
+        // The library's first miss.
+        outcomes.push((await builder.build(own.file, root))!);
+        await begunBy(3);
+        t.mock.timers.tick(WAITING.warmDeadline);
+        opens(3, 4);
+        await builder.warmed();
+        outcomes.push((await builder.build(own.file, root))!);
+        await builder.warmed();
+        outcomes.push((await builder.build(own.file, root))!);
+      } finally {
+        opens(1, 2, 3, 4, 5, 6);
+        builder.close();
+      }
+
+      assert.deepEqual(
+        outcomes.map((o) => [o.ok, o.library === null]),
+        [
+          [true, false],
+          [true, true],
+          [true, false],
+          [true, false],
+          [true, false],
+        ],
+      );
+      assert.ok(outcomes[4]!.modules.ahead > 0);
     }),
 );
 

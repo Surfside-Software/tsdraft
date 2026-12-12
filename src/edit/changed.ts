@@ -257,7 +257,10 @@ export function changedLayer(l: ReadLayer, c: LayerChanges, read: DrawingRead): 
   };
 }
 
-/** A viewport after it is re-aimed, turned on or off, or given layers to freeze and thaw. */
+/**
+ * A viewport after it is re-aimed, its frame resized or moved, turned on or off, or given layers to
+ * freeze and thaw.
+ */
 export function changedViewport(
   v: ReadViewport,
   c: ViewportChanges,
@@ -268,6 +271,24 @@ export function changedViewport(
   if (c.center !== undefined) out = { ...out, viewCenter: [c.center[0], c.center[1]] };
 
   if (c.ratio !== undefined) out = { ...out, ratio: c.ratio, viewHeight: v.height / c.ratio };
+
+  if (c.corner !== undefined || c.width !== undefined || c.height !== undefined) {
+    const [width, height] = [c.width ?? v.width, c.height ?? v.height];
+    const [x, y] = c.corner ?? [v.center[0] - v.width / 2, v.center[1] - v.height / 2];
+
+    out = {
+      ...out,
+      center: [x + width / 2, y + height / 2],
+      width,
+      height,
+      viewHeight:
+        c.ratio !== undefined
+          ? height / c.ratio
+          : c.height === undefined
+            ? v.viewHeight
+            : (v.viewHeight * height) / v.height,
+    };
+  }
 
   if (c.twist !== undefined) out = { ...out, twist: c.twist };
 

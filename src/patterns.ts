@@ -5,7 +5,7 @@
 // file gives the offset along and across its line; a hatch in a file holds every line already
 // turned by the hatch's angle, scaled and moved to its origin, the offset turned to the line's
 // angle. The lines are cut to the area the loops fill by parity, as the leading CAD app cuts them.
-import type { HatchPattern, PatternLine, Point } from "./drawing.ts";
+import type { HatchPattern, HatchPatternChoice, PatternLine, Point } from "./drawing.ts";
 import {
   direction,
   includeArc,
@@ -15,6 +15,9 @@ import {
   type SideArc,
 } from "./polylines.ts";
 import { isString } from "./guards.ts";
+import { isTooLarge, written } from "./format.ts";
+import type { ReadHatch } from "./read/model.ts";
+import { hatchPatternProblem } from "./rules.ts";
 
 /** The most characters of a pattern file `parsePatterns` reads. */
 export const PATTERN_FILE_LENGTH = 1_000_000;
@@ -91,6 +94,64 @@ const turn = ([x, y]: Point, degrees: number): Point => {
 
   return [x * c - y * s, x * s + y * c];
 };
+
+/**
+ * A read hatch's pattern definition for `d.patterns` and choice for `d.hatch`. A named pattern's
+ * definition includes the saved placement so it can be drawn with origin `[0, 0]`. Lines of its
+ * own need only a choice. Returns undefined for a solid hatch or one whose pattern data is
+ * missing or cannot be drawn, including a zero or negative scale.
+ */
+export function hatchPatternOf(
+  hatch: ReadHatch,
+): { pattern?: HatchPattern; choice: HatchPatternChoice } | undefined {
+  if (hatch.solid) return undefined;
+  const { patternLines, patternAngle, patternScale, patternType } = hatch;
+  const first = patternLines?.[0];
+
+  if (!patternLines || !first || patternScale === undefined || !Number.isFinite(patternScale))
+    return undefined;
+  const scale = written(patternScale);
+  const own = patternType === 0;
+  const turnFrom = own ? first.angle : patternAngle;
+
+  if (
+    scale <= 0 ||
+    isTooLarge(scale) ||
+    turnFrom === undefined ||
+    !Number.isFinite(turnFrom) ||
+    isTooLarge(turnFrom)
+  )
+    return undefined;
+  const angle = written(turnFrom);
+
+  if (own) {
+    if (!first.base.every((part) => Number.isFinite(part) && !isTooLarge(part))) return undefined;
+
+    return {
+      choice: { spacing: scale, angle, crossed: hatch.crossed === true, origin: first.base },
+    };
+  }
+
+  const name = hatch.pattern;
+
+  const lines = patternLines.map(({ angle: placedAngle, base, offset, dashes }): PatternLine => {
+    const [x, y] = turn(base, -angle);
+    const [dx, dy] = turn(offset, -placedAngle);
+
+    return {
+      angle: placedAngle - angle,
+      base: [x / scale, y / scale],
+      offset: [dx / scale, dy / scale],
+      ...(dashes !== undefined && { dashes: dashes.map((dash) => dash / scale) }),
+    };
+  });
+
+  const pattern = { name, lines };
+
+  if (hatchPatternProblem(pattern)) return undefined;
+
+  return { pattern, choice: { name, scale, angle, origin: [0, 0] } };
+}
 
 /**
  * A pattern's lines placed by a hatch: each angle plus `angle`, each base scaled, turned and moved

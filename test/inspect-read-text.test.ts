@@ -302,21 +302,55 @@ test("under a plot scale an old leader's note is the text its group 340 names, w
   assert.deepEqual(spot({ scale, handles: new Set(["20", "30"]) }), [["31", "20"]]);
 });
 
-test("a model space scale leaves a layout's text to the rules without one", async () => {
-  const d = createDrawing({ units: "ft" });
-  d.layout("A-1", { paper: "ARCH D" }, () => {
+test("layout text named by handle keeps 1/32 in clear of paper linework, independent of model scale", async () => {
+  for (const per of [1, 25.4]) {
+    const d = createDrawing({ units: "ft" });
     d.line([1, 2.05], [6, 2.05]);
-    d.text([2, 2], "SHEET NOTE", { height: 0.125 });
-  });
+    d.text([2, 2], "MODEL NOTE", { height: 0.125 });
+    d.layout("A-1", { paper: "ARCH D" }, () => {
+      for (const [y, offset] of [
+        [2, 0.05],
+        [3, -0.02],
+        [4, -0.04],
+      ] as const) {
+        d.line([per, (y + offset) * per], [6 * per, (y + offset) * per]);
+        d.text([2 * per, y * per], "SHEET NOTE", { height: 0.125 * per });
+      }
+    });
 
-  const read = await readDXF(toDXF(d.build()), { geometry: true });
-  const handles = new Set((read.layouts[0]?.entities ?? []).map((e) => e.handle!));
+    const dxf = toDXF(d.build());
 
-  const rules = (scale?: { ratio: number; units: "ft" }) =>
-    inspectReadText(read, { handles, ...(scale && { scale }) }).map((w) => w.rule);
+    const read = await readDXF(
+      per === 1
+        ? dxf
+        : dxf.replace("72\r\n0\r\n73\r\n0\r\n74\r\n5", "72\r\n1\r\n73\r\n0\r\n74\r\n5"),
+      { geometry: true },
+    );
 
-  assert.deepEqual(rules({ ratio: 240, units: "ft" }), rules());
-  assert.ok(!rules({ ratio: 240, units: "ft" }).includes("text-over-linework"));
+    assert.equal(read.layouts[0]?.paperUnits, per === 1 ? 0 : 1);
+    const [modelLine, modelText] = (read.model.entities ?? []).map((e) => e.handle!);
+
+    const [crossing, over, near, close, , clear] = (read.layouts[0]?.entities ?? []).map(
+      (e) => e.handle!,
+    );
+
+    const handles = new Set([modelText!, over!, close!, clear!]);
+    const scale = { ratio: 240, units: "ft" } as const;
+
+    const found = (options?: Parameters<typeof inspectReadText>[1]) =>
+      inspectReadText(read, options)
+        .filter((w) => w.rule === "text-over-linework")
+        .map((w) => [w.layout, w.handle, w.otherHandle]);
+
+    const sheet = [
+      ["A-1", over, crossing],
+      ["A-1", close, near],
+    ];
+
+    assert.deepEqual(found({ handles }), sheet);
+    assert.deepEqual(found({ handles, scale }), [[undefined, modelText, modelLine], ...sheet]);
+    assert.deepEqual(found({ scale }), []);
+  }
 });
 
 test("a read that states no units it draws in is taken to be in the scale's", async () => {

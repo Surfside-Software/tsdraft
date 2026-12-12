@@ -813,8 +813,11 @@ export function leaderPicture(
   let contentBase: Point;
   const underlines: [Point, Point][] = [];
 
+  // A read of a leader whose shafts are not drawn holds none; it has no landing either.
+  const shaftless = filled(leader.shafts).length === 0 && filled(leader.farShafts).length === 0;
+
   const landing: readonly [Point, Point] | undefined =
-    !vertical && !curved && sizes.landing > 0
+    !shaftless && !vertical && !curved && sizes.landing > 0
       ? [connection, [connection[0] + direction * sizes.landing, connection[1]]]
       : undefined;
 

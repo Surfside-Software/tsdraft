@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  BUILT_IN_STANDARD,
   createDrawing,
   inspectText,
   lint,
@@ -14,11 +15,13 @@ import {
 } from "../src/index.ts";
 import { referencedByKey } from "../src/blocks.ts";
 import { extents } from "../src/extents.ts";
+import { isString } from "../src/guards.ts";
+import { lintWithin } from "../src/lint.ts";
 import { TABLE_COLOR } from "../src/rules.ts";
 import { tableCost, tableRepeats } from "../src/table-walks.ts";
 import { within } from "./time-limit.ts";
 import { pairs } from "./dxf-groups.ts";
-import { dataOf, wrong } from "./values.ts";
+import { dataOf, wrong, type Data } from "./values.ts";
 
 const boxOf = (d: Drawing, xrefs?: Parameters<typeof referencedByKey>[1]) =>
   extents(
@@ -237,6 +240,218 @@ test("the builder holds a cell's text to its row's font", () => {
   assert.throws(() => d.table({ style: "S", at: [0, 0], columns: [4], rows: [["%%c"]] }));
 });
 
+test("lint stops at the first hole in a sparse list of table styles", () => {
+  const d = createDrawing({ units: "in" }).build();
+  const tableStyles = [{ name: "S", textHeight: 1 }];
+  tableStyles.length = 2 ** 32 - 1;
+  Object.defineProperty(tableStyles, 2, {
+    get() {
+      throw new Error("read past the first hole");
+    },
+  });
+
+  assert.deepEqual(
+    within(500, () => lint({ ...d, tableStyles })),
+    [
+      {
+        rule: "table-style",
+        severity: "error",
+        message: "tableStyles has no item at index 1. An array cannot have empty slots",
+        item: "tableStyles",
+      },
+    ],
+  );
+});
+
+test("sharing a table style costs and reports its unknown keys once", () => {
+  const d = tagged();
+  let reads = 0;
+
+  const style = {
+    get name() {
+      reads++;
+
+      return "S";
+    },
+    textHeight: 1,
+  };
+
+  for (let i = 0; i < 6000; i++) Object.defineProperty(style, `extra${i}`, { enumerable: true });
+
+  const drawing: Drawing = {
+    ...d,
+    entities: [
+      ...d.entities,
+      { kind: "text", layer: "0", at: [10, 0], height: 1, rotation: 0, value: "A" },
+    ],
+    tableStyles: Array.from({ length: 6000 }, () => style),
+  };
+
+  const problems = within(500, () => lint(drawing, { standard: BUILT_IN_STANDARD }));
+
+  assert.equal(problems.filter((p) => p.message.includes("unknown field")).length, 6000);
+  assert.ok(!problems.some((p) => p.rule === "check-capped"));
+  assert.equal(reads, 1);
+  within(500, () => toSVG(drawing));
+  assert.equal(reads, 2);
+  within(500, () => inspectText(drawing));
+  assert.equal(reads, 3);
+});
+
+test("distinct table styles share one cell-style copy", () => {
+  let keyReads = 0;
+  let heightReads = 0;
+
+  const title = new Proxy(
+    {
+      get textHeight() {
+        heightReads++;
+
+        return 1;
+      },
+    },
+    {
+      ownKeys(target) {
+        keyReads++;
+
+        return Reflect.ownKeys(target);
+      },
+    },
+  );
+
+  for (let i = 0; i < 6000; i++) Object.defineProperty(title, `extra${i}`, { enumerable: true });
+
+  const drawing = {
+    ...tagged(),
+    tableStyles: Array.from({ length: 6000 }, (_, i) => ({
+      name: i === 0 ? "S" : `S${i}`,
+      textHeight: 1,
+      title,
+    })),
+  };
+
+  const problems = within(500, () => lint(drawing));
+
+  assert.equal(
+    problems.filter((p) => p.message.endsWith('title has no field "extra0"')).length,
+    6000,
+  );
+  assert.equal(keyReads, 1);
+  assert.equal(heightReads, 1);
+  within(1000, () => toSVG(drawing));
+  assert.equal(keyReads, 1);
+  assert.equal(heightReads, 2);
+  within(1000, () => inspectText(drawing));
+  assert.equal(keyReads, 1);
+  assert.equal(heightReads, 3);
+});
+
+test("inherited table-style keys are budgeted in lint and not read for pictures", () => {
+  let keyReads = 0;
+  let nameReads = 0;
+  const proto = { textHeight: 1 };
+
+  for (let i = 0; i < 6000; i++) Object.defineProperty(proto, `extra${i}`, { enumerable: true });
+
+  const drawing = {
+    ...tagged(),
+    tableStyles: Array.from(
+      { length: 6000 },
+      (_, i) =>
+        new Proxy(
+          Object.setPrototypeOf(
+            {
+              get name() {
+                nameReads++;
+
+                return i === 0 ? "S" : `S${i}`;
+              },
+              textHeight: 1,
+            },
+            Object.create(proto),
+          ),
+          {
+            ownKeys(target) {
+              keyReads++;
+
+              return Reflect.ownKeys(target);
+            },
+          },
+        ),
+    ),
+  };
+
+  assert.ok(lintWithin(drawing, {}, 256).some((p) => p.rule === "check-capped"));
+  assert.equal(nameReads, 0);
+  assert.equal(keyReads, 0);
+
+  const problems = within(2000, () => lint(drawing));
+
+  assert.ok(problems.some((p) => p.message.includes('unknown field "extra0"')));
+  assert.ok(problems.some((p) => p.rule === "check-capped"));
+  assert.ok(nameReads < 6000);
+  keyReads = 0;
+  within(1000, () => toSVG(drawing));
+  assert.equal(keyReads, 0);
+  within(1000, () => inspectText(drawing));
+  assert.equal(keyReads, 0);
+});
+
+test("a table style whose read throws keeps its name in lint and is missing from pictures", () => {
+  const reads: string[] = [];
+
+  const style = new Proxy<Data>(
+    { name: "S", textHeight: 1 },
+    {
+      ownKeys(target) {
+        reads.push("keys");
+
+        return Reflect.ownKeys(target);
+      },
+      get(target, field) {
+        reads.push(String(field));
+
+        if (field === "data") throw new Error("a hostile getter");
+
+        return isString(field) ? target[field] : undefined;
+      },
+    },
+  );
+
+  const drawing = wrong<Drawing>({
+    format: 0,
+    units: "in",
+    dxf: "R2018",
+    layers: [{ name: "0", color: 7 }],
+    tableStyles: [style, style],
+    entities: [{ kind: "table", layer: "0", style: "S", at: [0, 0], columns: [1], rows: [["A"]] }],
+  });
+
+  const problems = within(500, () => lint(drawing));
+  assert.deepEqual(problems, [
+    {
+      rule: "table-style",
+      severity: "error",
+      message: 'Table style "S" cannot be read',
+      tableStyle: "S",
+      item: "tableStyles[0]",
+    },
+  ]);
+  assert.deepEqual(reads, [
+    "keys",
+    "name",
+    "textStyle",
+    "textHeight",
+    "horizontalMargin",
+    "verticalMargin",
+    "title",
+    "header",
+    "data",
+  ]);
+  assert.doesNotThrow(() => within(500, () => toSVG(drawing)));
+  assert.doesNotThrow(() => within(500, () => inspectText(drawing)));
+});
+
 test("a table whose style the drawing lacks draws nothing and throws nothing", () => {
   const drawing = wrong<Drawing>({
     format: 0,
@@ -248,6 +463,129 @@ test("a table whose style the drawing lacks draws nothing and throws nothing", (
 
   assert.doesNotThrow(() => toSVG(drawing));
   assert.doesNotThrow(() => inspectText(drawing));
+});
+
+test("a table's widths and heights are checked added up, in the builder and in lint", () => {
+  const d = createDrawing({ units: "in" });
+  d.tableStyle({ name: "S", textHeight: 1 });
+
+  const table = {
+    style: "S",
+    at: [0, 0],
+    columns: [4, 4],
+    rows: [
+      ["A", "B"],
+      ["C", "D"],
+    ],
+    rowHeights: [1, 1],
+  } as const;
+
+  assert.throws(
+    () => d.table({ ...table, columns: [9e99, 9e99] }),
+    /column widths, added up, must be under 1e100/,
+  );
+  assert.throws(
+    () => d.table({ ...table, rowHeights: [9e99, 9e99] }),
+    /row heights, added up, must be under 1e100/,
+  );
+  d.table(table);
+  const built = d.build();
+
+  const changed = (fields: Data): Drawing => ({
+    ...built,
+    entities: [wrong({ ...dataOf(built.entities[0]!), ...fields })],
+  });
+
+  assert.deepEqual(
+    lint(changed({ columns: [9e99, 9e99] })).map((p) => [p.rule, p.message]),
+    [
+      [
+        "table",
+        "table #0: A table's column widths, added up, must be under 1e100, because the leading CAD app reads only two exponent digits from DXF",
+      ],
+    ],
+  );
+  assert.deepEqual(
+    lint(changed({ rowHeights: [9e99, 9e99] })).map((p) => [p.rule, p.message]),
+    [
+      [
+        "table",
+        "table #0: A table's row heights, added up, must be under 1e100, because the leading CAD app reads only two exponent digits from DXF",
+      ],
+    ],
+  );
+});
+
+test("a table's style-driven row heights and turned corners cannot pass 1e100", () => {
+  const d = createDrawing({ units: "in" });
+  d.tableStyle({ name: "TALL", textHeight: 6e99 });
+  const table = { style: "TALL", at: [0, 0], columns: [4], rows: [["A"]] } as const;
+  assert.throws(() => d.table(table), /row heights, added up, must be under 1e100/);
+
+  const turned = createDrawing({ units: "in" });
+  turned.tableStyle({ name: "S", textHeight: 1 });
+  assert.throws(
+    () =>
+      turned.table({
+        style: "S",
+        at: [0, 0],
+        rotation: 45,
+        columns: [9e99],
+        rows: [["A"]],
+        rowHeights: [9e99],
+      }),
+    /corners, as turned, must stay under 1e100/,
+  );
+  // Written as the writer writes the direction of a turned table, this corner is at 1e100;
+  // unrounded sine and cosine leave it one double short.
+  assert.throws(
+    () =>
+      turned.table({
+        style: "S",
+        at: [0, 0],
+        rotation: 45,
+        columns: [9.1421356237309473e99],
+        rows: [["A"]],
+        rowHeights: [5e99],
+      }),
+    /corners, as turned, must stay under 1e100/,
+  );
+
+  for (const rotation of [296, 1e308]) {
+    assert.throws(
+      () =>
+        turned.table({
+          style: "S",
+          at: [0, 0],
+          rotation,
+          columns: [9e99],
+          rows: [["A"]],
+          rowHeights: [9e99],
+        }),
+      /corners, as turned, must stay under 1e100/,
+      String(rotation),
+    );
+  }
+
+  const built = createDrawing({ units: "in" });
+  built.tableStyle({ name: "S", textHeight: 1 });
+  built.table({ style: "S", at: [0, 0], columns: [4], rows: [["A"]] });
+  const drawing = built.build();
+
+  const tall: Drawing = {
+    ...drawing,
+    tableStyles: [{ name: "S", textHeight: 6e99 }],
+  };
+
+  assert.deepEqual(
+    lint(tall).map((p) => [p.rule, p.message]),
+    [
+      [
+        "table",
+        "table #0: A table's row heights, added up, must be under 1e100, because the leading CAD app reads only two exponent digits from DXF",
+      ],
+    ],
+  );
 });
 
 test("a table takes no color of its own, from the builder or from lint", () => {

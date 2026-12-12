@@ -19,6 +19,7 @@ import {
   type DrawingRead,
   type ReadEntity,
 } from "../src/index.ts";
+import { markHash } from "../src/edit/marks.ts";
 import { costOf } from "../src/read/entities.ts";
 import { inlineHeights, READ_LIMITS, readDXFDocument, readDXFWithin } from "../src/read/dxf.ts";
 import { isNumber } from "../src/guards.ts";
@@ -26,6 +27,7 @@ import { TextOnce, textOnce } from "../src/read/groups.ts";
 import { Sha256 } from "../src/sha256.ts";
 import { readProblems } from "./read-agreement.ts";
 import { seedFiles } from "./read-fuzz.ts";
+import { within } from "./time-limit.ts";
 import { dataOf, isData, recordAt, recordsIn, type Data, type Field } from "./values.ts";
 
 const encoder = new TextEncoder();
@@ -1117,6 +1119,129 @@ test("a block whose record collides keeps its own picture", async () => {
   assert.equal(part.model.entities?.length, 1);
 });
 
+test("a table's block handle is used only when its name agrees", async () => {
+  const line = (x: number): (readonly [number, string | number])[] => [
+    [0, "LINE"],
+    [8, "0"],
+    [10, x],
+    [20, 0],
+    [11, x],
+    [21, 1],
+  ];
+
+  const block = (
+    owner: string,
+    blockName: string,
+    x: number,
+  ): (readonly [number, string | number])[] => [
+    [0, "BLOCK"],
+    [5, `B${blockName}`],
+    [330, owner],
+    [8, "0"],
+    [100, "AcDbBlockBegin"],
+    [2, blockName],
+    [70, 0],
+    [10, 0],
+    [20, 0],
+    [30, 0],
+    [3, blockName],
+    [1, ""],
+    ...line(x),
+    [0, "ENDBLK"],
+    [5, `E${blockName}`],
+    [330, owner],
+    [8, "0"],
+    [100, "AcDbBlockEnd"],
+  ];
+
+  const table: (readonly [number, string | number])[] = [
+    [0, "ACAD_TABLE"],
+    [5, "T"],
+    [330, "5"],
+    [100, "AcDbEntity"],
+    [8, "0"],
+    [100, "AcDbBlockReference"],
+    [2, "FIRST"],
+    [10, 10],
+    [20, 10],
+    [30, 0],
+    [100, "AcDbTable"],
+    [280, 0],
+    [343, "0a"],
+    [11, 1],
+    [21, 0],
+    [31, 0],
+    [90, 22],
+    [91, 1],
+    [92, 1],
+    [93, 0],
+    [94, 0],
+    [95, 0],
+    [96, 0],
+    [280, 1],
+    [281, 1],
+    [141, 0.4],
+    [142, 1],
+    [171, 1],
+    [172, 0],
+    [173, 0],
+    [174, 0],
+    [175, 1],
+    [176, 1],
+    [91, 0],
+    [178, 0],
+    [145, 0],
+    [92, 0],
+    [301, "CELL_VALUE"],
+    [93, 4],
+    [90, 4],
+    [1, "x"],
+    [94, 0],
+    [300, ""],
+    [302, "x"],
+    [304, "ACVALUE_END"],
+  ];
+
+  const text = dxf([
+    ...section(
+      "TABLES",
+      [
+        [0, "TABLE"],
+        [2, "BLOCK_RECORD"],
+      ],
+      [
+        [0, "BLOCK_RECORD"],
+        [5, "A"],
+        [2, "FIRST"],
+      ],
+      [
+        [0, "BLOCK_RECORD"],
+        [5, "0a"],
+        [2, "SECOND"],
+      ],
+      [[0, "ENDTAB"]],
+    ),
+    ...section("BLOCKS", block("0a", "SECOND", 50), block("A", "FIRST", 0)),
+    ...section("ENTITIES", table),
+    [0, "EOF"],
+  ]);
+
+  const read = await readDXF(text, {
+    geometry: true,
+    only: {
+      areas: [
+        [
+          [-1, -1],
+          [1, 1],
+        ],
+      ],
+    },
+  });
+
+  assert.equal(read.model.entities?.length, 1);
+  assert.equal(read.model.entities[0]?.kind, "table");
+});
+
 test("the first of two records whose handles collide is the one lookups find", async () => {
   const read = await readDXF(
     dxf([
@@ -1154,6 +1279,158 @@ test("the first of two records whose handles collide is the one lookups find", a
   assert.deepEqual(plain(JSON.stringify(read.unread.malformed)), {
     "DICTIONARY of a handle another has": 1,
   });
+});
+
+test("an image definition named TEXT is not read as a field entry", async () => {
+  const d = createDrawing();
+  d.image("TEXT.png", [0, 0], { pixels: [4, 2], width: 4 });
+  const read = await readDXF(toDXF(d.build()), { geometry: true });
+
+  assert.equal(read.images[0]?.name, "TEXT");
+  assert.equal(
+    read.model.entities?.[0]?.kind === "image" && read.model.entities[0].path,
+    "TEXT.png",
+  );
+});
+
+test("entries named TEXT in specialized dictionaries keep their own meaning", async () => {
+  const read = await readDXF(
+    dxf([
+      ...section(
+        "OBJECTS",
+        [
+          [0, "DICTIONARY"],
+          [5, "A"],
+          [3, "ACAD_PDFDEFINITIONS"],
+          [350, "B"],
+          [3, "ACAD_MLEADERSTYLE"],
+          [350, "C"],
+          [3, "TSDRAFT"],
+          [350, "D"],
+        ],
+        [
+          [0, "DICTIONARY"],
+          [5, "B"],
+          [3, "TEXT"],
+          [350, "B1"],
+        ],
+        [
+          [0, "PDFDEFINITION"],
+          [5, "B1"],
+          [100, "AcDbUnderlayDefinition"],
+          [1, "sheet.pdf"],
+          [2, "1"],
+        ],
+        [
+          [0, "DICTIONARY"],
+          [5, "C"],
+          [3, "TEXT"],
+          [350, "C1"],
+        ],
+        [
+          [0, "MLEADERSTYLE"],
+          [5, "C1"],
+        ],
+        [
+          [0, "DICTIONARY"],
+          [5, "D"],
+          [3, "TEXT"],
+          [350, "D1"],
+        ],
+        [
+          [0, "XRECORD"],
+          [5, "D1"],
+          [330, "D"],
+          [1, "a"],
+          [2, "10"],
+        ],
+      ),
+      [0, "EOF"],
+    ]),
+  );
+
+  assert.deepEqual(
+    read.underlays?.map((u) => [u.name, u.path]),
+    [["TEXT", "sheet.pdf"]],
+  );
+  assert.deepEqual(
+    read.leaderStyles?.map((style) => style.name),
+    ["TEXT"],
+  );
+  assert.deepEqual(
+    read.edits?.map((edit) => edit.name),
+    ["TEXT"],
+  );
+});
+
+test("a specialized dictionary entry past its own cap is not a field entry", async () => {
+  const fields: (readonly [number, string | number])[] = [
+    [0, "DICTIONARY"],
+    [5, "C"],
+    [3, "TEXT"],
+    [360, "D"],
+    [0, "FIELD"],
+    [5, "D"],
+    [100, "AcDbField"],
+    [1, "_text"],
+    [2, "%<\\_FldIdx 0>%"],
+    [90, 1],
+    [360, "E"],
+    [0, "FIELD"],
+    [5, "E"],
+    [100, "AcDbField"],
+    [1, "AcVar"],
+    [2, "\\AcVar ctab"],
+    [90, 0],
+    [91, 63],
+    [304, "ACVALUE_END"],
+    [301, "Model"],
+  ];
+
+  const read = await readDXFWithin(
+    dxf([
+      ...section("ENTITIES", [
+        [0, "MTEXT"],
+        [5, "10"],
+        [102, "{ACAD_XDICTIONARY"],
+        [360, "B"],
+        [102, "}"],
+        [8, "0"],
+        [10, 0],
+        [20, 0],
+        [40, 1],
+        [1, "Model"],
+      ]),
+      ...section(
+        "OBJECTS",
+        [
+          [0, "DICTIONARY"],
+          [5, "A"],
+          [3, "ACAD_MLEADERSTYLE"],
+          [350, "B"],
+        ],
+        [
+          [0, "DICTIONARY"],
+          [5, "B"],
+          [3, "ONE"],
+          [350, "E1"],
+          [3, "TWO"],
+          [350, "E2"],
+          [3, "ACAD_FIELD"],
+          [360, "C"],
+        ],
+        fields,
+      ),
+      [0, "EOF"],
+    ]),
+    { geometry: true },
+    { ...READ_LIMITS, census: 2 },
+  );
+
+  const text = read.model.entities?.[0];
+
+  if (text?.kind !== "mtext") assert.fail("the MTEXT is not kept");
+  assert.equal(text.fieldText, undefined);
 });
 
 test("the first of two image definitions whose handles collide is the one lookups find", async () => {
@@ -1391,9 +1668,21 @@ test("the first sort a table gives an entity is the one that orders it", async (
   assert.deepEqual(read.model.drawOrder, ["11", "10"]);
 });
 
-test("the collision key set's limit does not stop dictionaries reading", async () => {
+test("a dictionary past the collision key set's limit is not read", async () => {
   const read = await readDXFWithin(
     dxf([
+      ...section("ENTITIES", [
+        [0, "MTEXT"],
+        [5, "20"],
+        [102, "{ACAD_XDICTIONARY"],
+        [360, "10"],
+        [102, "}"],
+        [8, "0"],
+        [10, 0],
+        [20, 0],
+        [40, 1],
+        [1, "x"],
+      ]),
       ...section(
         "OBJECTS",
         [
@@ -1408,6 +1697,8 @@ test("the collision key set's limit does not stop dictionaries reading", async (
           [5, "10"],
           [3, "WIPEOUTFRAME"],
           [350, "11"],
+          [3, "ACAD_FIELD"],
+          [360, "12"],
         ],
         [
           [0, "DICTIONARYVAR"],
@@ -1418,11 +1709,101 @@ test("the collision key set's limit does not stop dictionaries reading", async (
       ),
       [0, "EOF"],
     ]),
-    {},
+    { geometry: true },
     { ...READ_LIMITS, census: 2 },
   );
 
-  assert.equal(read.header.wipeoutFrame, 2);
+  const text = read.model.entities?.[0];
+  assert.equal(text?.kind === "mtext" && text.fieldText, "not kept");
+  assert.equal(read.header.wipeoutFrame, undefined);
+  assert.deepEqual(plain(JSON.stringify(read.unread.objects)), {
+    "DICTIONARY past the limit": 1,
+  });
+});
+
+test("colliding layers, variables, edit records and spatial filters are counted", async () => {
+  const layer = (handle: string, layerName: string): (readonly [number, string | number])[] => [
+    [0, "LAYER"],
+    [5, handle],
+    [2, layerName],
+    [70, 0],
+  ];
+
+  const filter = (handle: string): (readonly [number, string | number])[] => [
+    [0, "SPATIAL_FILTER"],
+    [5, handle],
+    [100, "AcDbSpatialFilter"],
+    [70, 2],
+    [10, 0],
+    [20, 0],
+    [10, 1],
+    [20, 1],
+    [71, 1],
+  ];
+
+  const read = await readDXF(
+    dxf([
+      ...section(
+        "TABLES",
+        [
+          [0, "TABLE"],
+          [2, "LAYER"],
+        ],
+        layer("A", "FIRST"),
+        layer("0A", "SECOND"),
+        [[0, "ENDTAB"]],
+      ),
+      ...section(
+        "OBJECTS",
+        [
+          [0, "DICTIONARY"],
+          [5, "1"],
+          [3, "TSDRAFT"],
+          [350, "F"],
+        ],
+        [
+          [0, "DICTIONARY"],
+          [5, "F"],
+        ],
+        [
+          [0, "XRECORD"],
+          [5, "21"],
+          [330, "F"],
+          [1, "a"],
+          [2, "10"],
+        ],
+        [
+          [0, "XRECORD"],
+          [5, "021"],
+          [330, "F"],
+          [1, "b"],
+          [2, "11"],
+        ],
+        [
+          [0, "DICTIONARYVAR"],
+          [5, "22"],
+          [100, "DictionaryVariables"],
+          [1, "1"],
+        ],
+        [
+          [0, "DICTIONARYVAR"],
+          [5, "022"],
+          [100, "DictionaryVariables"],
+          [1, "2"],
+        ],
+        filter("23"),
+        filter("023"),
+      ),
+      [0, "EOF"],
+    ]),
+  );
+
+  assert.deepEqual(plain(JSON.stringify(read.unread.malformed)), {
+    "LAYER of a handle another has": 1,
+    "XRECORD of a handle another has": 1,
+    "DICTIONARYVAR of a handle another has": 1,
+    "SPATIAL_FILTER of a handle another has": 1,
+  });
 });
 
 test("readDXF decodes the DOS code pages, and keeps MTEXT heights to their scopes", async () => {
@@ -1570,6 +1951,80 @@ test("readDXF counts an entity the file marks invisible, in a block and in a spa
     LINE: 1,
     INSERT: 2,
     ATTDEF: 1,
+  });
+});
+
+test("an image dictionary's own entries win over root dictionary keys", async () => {
+  const read = await readDXF(
+    dxf([
+      ...section(
+        "OBJECTS",
+        [
+          [0, "DICTIONARY"],
+          [5, "1"],
+          [3, "ACAD_IMAGE_DICT"],
+          [350, "10"],
+        ],
+        [
+          [0, "DICTIONARY"],
+          [5, "10"],
+          [3, "ACAD_IMAGE_DICT"],
+          [350, "20"],
+        ],
+        [
+          [0, "IMAGEDEF"],
+          [5, "20"],
+          [100, "AcDbRasterImageDef"],
+          [1, "image.png"],
+          [10, 1],
+          [20, 1],
+        ],
+      ),
+      [0, "EOF"],
+    ]),
+  );
+
+  assert.deepEqual(
+    read.images.map((i) => [i.name, i.path]),
+    [["ACAD_IMAGE_DICT", "image.png"]],
+  );
+});
+
+test("an LTYPE whose handle or name another has is counted, and both records read", async () => {
+  const linetype = (handle: string): (readonly [number, string | number])[] => [
+    [0, "LTYPE"],
+    [5, handle],
+    [2, "DASHED"],
+    [70, 0],
+    [3, ""],
+    [72, 65],
+    [73, 2],
+    [40, 2],
+    [49, 1],
+    [49, -1],
+  ];
+
+  const read = await readDXF(
+    dxf([
+      ...section(
+        "TABLES",
+        [
+          [0, "TABLE"],
+          [2, "LTYPE"],
+        ],
+        linetype("10"),
+        linetype("10"),
+        linetype("20"),
+        [[0, "ENDTAB"]],
+      ),
+      [0, "EOF"],
+    ]),
+  );
+
+  assert.equal(read.linetypes.length, 3);
+  assert.deepEqual(plain(JSON.stringify(read.unread.malformed)), {
+    "LTYPE of a handle another has": 1,
+    "LTYPE with a name another has": 2,
   });
 });
 
@@ -2271,7 +2726,7 @@ test("A DXF comes back byte for byte from its document", async () => {
   assert.equal(document.names[document.sections[layer]!], "TABLES");
 });
 
-test("readDXF reads hatch ellipse and spline edges as straight sides", async () => {
+test("readDXF reads hatch ellipse and spline edges as stated and as straight sides", async () => {
   const hatch = (edge: readonly (readonly [number, string | number])[]) => [
     [0, "HATCH"] as const,
     [5, "10"] as const,
@@ -2280,7 +2735,7 @@ test("readDXF reads hatch ellipse and spline edges as straight sides", async () 
     [100, "AcDbHatch"] as const,
     [10, 0] as const,
     [20, 0] as const,
-    [30, 0] as const,
+    [30, 3] as const,
     [210, 0] as const,
     [220, 0] as const,
     [230, 1] as const,
@@ -2328,13 +2783,23 @@ test("readDXF reads hatch ellipse and spline edges as straight sides", async () 
     [97, 0] as const,
   ];
 
+  // Groups 50 and 51 are polar angles: 45 on a ratio of 0.5 is the parameter atan(2).
+  const partial = ellipse.map(([g, v]) => (g === 51 ? ([51, 45] as const) : ([g, v] as const)));
+
   const read = await readDXF(
-    dxf([...section("ENTITIES", hatch(ellipse), hatch(spline)), [0, "EOF"]]),
+    dxf([...section("ENTITIES", hatch(ellipse), hatch(spline), hatch(partial)), [0, "EOF"]]),
     { geometry: true },
   );
 
   assert.deepEqual(plain(JSON.stringify(read.model.other)), {});
-  const [ellipseHatch, splineHatch] = read.model.entities ?? [];
+  const [ellipseHatch, splineHatch, partialHatch] = read.model.entities ?? [];
+
+  const partialEdge =
+    partialHatch?.kind === "hatch" ? partialHatch.loops[0]?.edges?.[0] : undefined;
+
+  assert.ok(partialEdge?.kind === "ellipse");
+  assert.equal(partialEdge.startParameter, 0);
+  assert.ok(Math.abs((partialEdge.endParameter ?? NaN) - (Math.atan(2) * 180) / Math.PI) < 1e-9);
   assert.ok(ellipseHatch?.kind === "hatch" && splineHatch?.kind === "hatch");
   assert.equal(ellipseHatch.loops[0]?.points.length, 64);
   assert.deepEqual(ellipseHatch.loops[0]?.points[0], [12, 10]);
@@ -2344,6 +2809,87 @@ test("readDXF reads hatch ellipse and spline edges as straight sides", async () 
   assert.deepEqual(splineHatch.loops[0]?.points[0], [0, 0]);
   assert.equal(ellipseHatch.loops[0]?.bulges, undefined);
   assert.equal(splineHatch.loops[0]?.bulges, undefined);
+  const loop = ellipseHatch.loops[0]!;
+  assert.deepEqual(loop.edges, [
+    {
+      kind: "ellipse",
+      center: [10, 10, 3],
+      majorAxis: [2, 0, 0],
+      normal: [0, 0, 1],
+      ratio: 0.5,
+      startParameter: 0,
+      endParameter: 360,
+    },
+  ]);
+  assert.deepEqual(splineHatch.loops[0]?.edges, [
+    {
+      kind: "spline",
+      degree: 3,
+      knots: [0, 0, 0, 0, 1, 1, 1, 1],
+      controlPoints: [
+        [0, 0, 3],
+        [1, 0, 3],
+        [1, 1, 3],
+        [2, 1, 3],
+      ],
+    },
+  ]);
+  const { edges: _edges, ...olderLoop } = loop;
+  const older = { ...ellipseHatch, loops: [olderLoop] };
+  assert.equal(markHash(ellipseHatch), markHash(older));
+  assert.equal(costOf(ellipseHatch) - costOf(older), 4);
+});
+
+test("readDXF keeps the order and direction of hatch edges seen from below", async () => {
+  const read = await readDXF(
+    dxf([
+      ...section("ENTITIES", [
+        [0, "HATCH"],
+        [100, "AcDbHatch"],
+        [10, 0],
+        [20, 0],
+        [30, 7],
+        [210, 0],
+        [220, 0],
+        [230, -1],
+        [70, 1],
+        [91, 1],
+        [92, 1],
+        [93, 2],
+        [72, 1],
+        [10, 1],
+        [20, 2],
+        [11, 3],
+        [21, 4],
+        [72, 2],
+        [10, 4],
+        [20, 5],
+        [40, 2],
+        [50, 30],
+        [51, 120],
+        [73, 0],
+        [97, 0],
+        [75, 0],
+      ]),
+      [0, "EOF"],
+    ]),
+    { geometry: true },
+  );
+
+  const hatch = read.model.entities?.[0];
+  assert.ok(hatch?.kind === "hatch");
+  assert.deepEqual(hatch.loops[0]?.edges, [
+    { kind: "line", from: [-1, 2, -7], to: [-3, 4, -7] },
+    {
+      kind: "ellipse",
+      center: [-4, 5, -7],
+      majorAxis: [-2, 0, 0],
+      normal: [0, 0, 1],
+      ratio: 1,
+      startParameter: 30,
+      endParameter: 120,
+    },
+  ]);
 });
 
 test("a hatch with a group that is not a number is counted, not read as NaN", async () => {
@@ -2582,4 +3128,45 @@ test("readDXF keeps the handle an old leader's group 340 names, as its note or, 
     undefined,
     "30",
   ]);
+});
+
+test("a self-pointing image dictionary does not cost the table styles", async () => {
+  const hostile = dxf([
+    ...section(
+      "OBJECTS",
+      [
+        [0, "DICTIONARY"],
+        [5, "1"],
+        [3, "ACAD_IMAGE_DICT"],
+        [350, "1"],
+        [3, "ACAD_TABLESTYLE"],
+        [350, "10"],
+      ],
+      [
+        [0, "DICTIONARY"],
+        [5, "10"],
+        [3, "S"],
+        [350, "20"],
+      ],
+      [
+        [0, "TABLESTYLE"],
+        [5, "20"],
+        [2, "S"],
+        [100, "AcDbTableStyle"],
+        [40, 0.06],
+        [41, 0.06],
+        [140, 0.18],
+        [141, 0.25],
+      ],
+    ),
+    [0, "EOF"],
+  ]);
+
+  const read = await within(1000, () => readDXF(hostile));
+
+  assert.deepEqual(
+    read.tableStyles.map((style) => style.name),
+    ["S"],
+  );
+  assert.equal(read.unread.malformed["DICTIONARY entry that points at itself"], 1);
 });

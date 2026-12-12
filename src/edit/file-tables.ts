@@ -2,6 +2,7 @@
 // its layers, linetypes, styles and blocks by the name the file spells it, from the file's read.
 // The builder takes them as the file's, and the writers map each back to the file's own record.
 import { ARROWHEADS, LEADER_ARROWHEADS, type Arrowhead } from "../arrowheads.ts";
+import { levelLeaderText } from "../dimensions.ts";
 import type {
   AttributeDefinition,
   Block,
@@ -13,6 +14,7 @@ import type {
   TableStyle,
   TextStyle,
 } from "../drawing.ts";
+import { written } from "../format.ts";
 import { nearestFont, STANDARD_TEXT_STYLE } from "../fonts.ts";
 import { isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
@@ -98,7 +100,7 @@ function arrowheadOf(block: string | undefined): Arrowhead | undefined {
 /**
  * A dimension style as the builder draws one, or why it cannot: tsdraft draws decimal and
  * architectural lengths, its own arrowheads, and text along the dimension line between the
- * extension lines.
+ * extension lines or moved out on a leader.
  */
 function dimensionStyleOf(s: ReadDimensionStyle, name: string): DimensionStyle | string {
   const arrowhead = arrowheadOf(s.arrowheadBlock);
@@ -112,7 +114,7 @@ function dimensionStyleOf(s: ReadDimensionStyle, name: string): DimensionStyle |
   const architectural = units === 4;
   const zeros = s.zeros ?? 0;
 
-  return {
+  const style: DimensionStyle = {
     name,
     ...(s.textStyle !== undefined &&
       layerKey(s.textStyle) !== layerKey(STANDARD_TEXT_STYLE) && { textStyle: s.textStyle }),
@@ -143,6 +145,22 @@ function dimensionStyleOf(s: ReadDimensionStyle, name: string): DimensionStyle |
     ...(s.extensionLineweight !== undefined &&
       s.extensionLineweight >= 0 && { extensionLineweight: s.extensionLineweight / 100 }),
   };
+
+  if (
+    (s.textInside ?? 0) !== 0 ||
+    s.textMove !== 1 ||
+    s.lineInside !== 1 ||
+    (s.fitOrder ?? 3) !== 3 ||
+    s.suppressOutsideLines === 1 ||
+    (style.textPlacement === "centered" && arrowhead === "closed-filled") ||
+    written(style.arrowSize) >= 2 * written(style.textHeight)
+  )
+    return style;
+  const leader: DimensionStyle = { ...style, textFit: "leader" };
+
+  if (style.radialText === "horizontal") levelLeaderText.add(leader);
+
+  return leader;
 }
 
 /** How a style writes a fraction of an inch, `DIMFRAC`, with its size where it is stacked. */
@@ -180,6 +198,9 @@ function leaderStyleOf(s: ReadLeaderStyle, name: string): LeaderStyle | string {
   if (arrowhead === undefined)
     return `its arrowhead, the block ${JSON.stringify(s.arrowheadBlock)}, is not one tsdraft draws`;
   const attachment = LEADER_ATTACHMENTS[s.attachment];
+  const shaft = s.shaft;
+
+  if (shaft === "none") return "it draws no leader lines";
 
   return {
     name,
@@ -192,6 +213,7 @@ function leaderStyleOf(s: ReadLeaderStyle, name: string): LeaderStyle | string {
     gap: s.gap,
     ...(attachment !== undefined && { attachment }),
     ...(s.direction === 1 && { direction: "vertical" as const }),
+    ...(shaft === "curved" && { shaft }),
     ...(s.frame && { frame: true }),
     ...(s.scale !== 1 && s.scale > 0 && { scale: s.scale }),
   };

@@ -46,7 +46,7 @@ import {
   paragraphMeasurer,
 } from "./paragraphs.ts";
 import { fromPaper, plotRatioProblem, type PaperScale } from "./paper.ts";
-import { paperInfo } from "./papers.ts";
+import { paperInfo, type PaperInfo } from "./papers.ts";
 import { READ_PAPER, type ReadPaperLayout } from "./picture-marks.ts";
 import type { DrawingRead, ReadEntity } from "./read/model.ts";
 import { pictureDrawing, UNITS } from "./read/picture.ts";
@@ -562,6 +562,8 @@ export interface InternalChecks {
    * earliest whose linework is the text's own, as `own` says. It needs `concerns`.
    */
   readonly linework?: LineworkChecks;
+  /** The linework checks of a read layout, at 1:1 in its paper units. */
+  readonly layoutLinework?: LineworkChecks;
   /**
    * Under a plot scale, the text an old leader names as its note, by the leader: the entity whose
    * text it is, or undefined for a leader that names none here, whose note is then the text
@@ -704,7 +706,10 @@ export function inspectWithin(
   concerns?: TextConcerns,
   judged: InternalChecks = {},
 ): TextWarning[] {
-  const { tablesOf, hidden, frozen, styleOf, key } = visibility(drawing, options.drawNoPlot);
+  const { tablesOf, hidden, frozen, styleOf, key, styleCopies } = visibility(
+    drawing,
+    options.drawNoPlot,
+  );
 
   const clearance =
     options.scale === undefined ? undefined : clearanceOf(options.scale, drawing.units);
@@ -1066,6 +1071,7 @@ export function inspectWithin(
       undefined,
       undefined,
       drawing.tableStyles,
+      styleCopies,
     );
 
     const box = placedBoxer([insert]);
@@ -1073,10 +1079,16 @@ export function inspectWithin(
     return { box, sure: placedBoxer.capped === undefined };
   };
 
-  const space = (entities: readonly Entity[], layout?: string, paper?: Box): void => {
-    // The plot scale is model space's: a layout's text keeps today's rules.
+  const space = (entities: readonly Entity[], layout?: string, paper?: PaperInfo): void => {
+    const paperBox: Box | undefined = paper && [0, 0, paper.width, paper.height];
+    // The plot scale is model space's. Layout clearance applies only to linework.
     const clear = layout === undefined ? clearance : undefined;
+    const layoutChecks = layout === undefined ? undefined : judged.layoutLinework;
+
+    const checks =
+      layoutChecks ?? (layout === undefined || !clearance ? judged.linework : undefined);
     // The entities of the file drawn over come after the space's own.
+
     const ownCount = filled(entities).length;
     const over = layout === undefined ? overList : [];
     const entityAt = (i: number): Entity => (i < ownCount ? entities[i]! : over[i - ownCount]!);
@@ -1532,7 +1544,7 @@ export function inspectWithin(
     /** Under a plot scale, whether `by` is the text's own: of its entity, or as `own` says. */
     const ownTo = (text: Placed, by: Placed): boolean =>
       by.entity === text.entity ||
-      (judged.linework?.own?.(layout, occurrence(text), occurrence(by)) ?? false);
+      (checks?.own?.(layout, occurrence(text), occurrence(by)) ?? false);
 
     const shaftConcerned = concerns && shafts.map((s) => concerns(layout, occurrence(s)));
     const anyText = textConcerned?.includes(true) ?? true;
@@ -1775,7 +1787,7 @@ export function inspectWithin(
       // A search cut short may have missed the smallest, so it judges nothing.
       if (!around || capped) return undefined;
 
-      if (around.upright) return boxed(text.inner, around.box) ? undefined : around;
+      if (around.upright) return boxWithin(text, around.box) ? undefined : around;
 
       return spend(8 * around.points.length) && !within(text.inner, around.points)
         ? around
@@ -1892,7 +1904,11 @@ export function inspectWithin(
      * aside, and an insert is its symbol: the box around the linework it draws, turned with it,
      * or that linework when the box has a side longer than 1/2 in on paper.
      */
-    const overLinework = (mine: readonly boolean[], checks: LineworkChecks): void => {
+    const overLinework = (
+      mine: readonly boolean[],
+      checks: LineworkChecks,
+      clear: Clearance | undefined,
+    ): void => {
       // A text with a mask behind it hides what it lies over.
       const judgedTexts = texts.flatMap((t, i) => (mine[i] && !t.masked ? [i] : []));
 
@@ -2391,12 +2407,12 @@ export function inspectWithin(
         );
       }
 
-      if (mine && paper && !boxed(text.inner, paper)) {
+      if (mine && paperBox && !boxWithin(text, paperBox)) {
         warn(
           "text-off-paper",
           text,
           () =>
-            `${named(text)} runs off the paper of layout ${shown(layout)}, which is ${paper[2]} by ${paper[3]}`,
+            `${named(text)} runs off the paper of layout ${shown(layout)}, which is ${paperBox[2]} by ${paperBox[3]}`,
           quotes(text) + (layout?.length ?? 0),
         );
       }
@@ -2421,14 +2437,13 @@ export function inspectWithin(
     });
 
     if (!capped && anyShaft) leadersCrossing();
-    const checks = judged.linework;
+    // The linework walks every block, so it waits for the other checks of every space.
 
-    // The linework walks every block, so it waits for the other checks of every space. A plot
-    // scale is model space's, and a layout's text is held to no linework under one.
-    if (checks && !(clearance && layout !== undefined) && textConcerned?.includes(true) === true) {
-      lineworkChecks.push(() => overLinework(textConcerned, checks));
-    } else if (checks && collect) {
-      lineworkChecks.push(() => overLinework(textConcerned ?? [], checks));
+    if (checks && (textConcerned?.includes(true) === true || collect)) {
+      const lineClear =
+        layoutChecks && paper ? clearanceOf({ ratio: 1, units: paper.units }, undefined) : clear;
+
+      lineworkChecks.push(() => overLinework(textConcerned ?? [], checks, lineClear));
     }
   };
 
@@ -2440,7 +2455,7 @@ export function inspectWithin(
     // `toSVG` plots it on; no caller can name it.
     const own = (layout as ReadPaperLayout)[READ_PAPER];
     const paper = own ?? (isString(layout.paper) ? paperInfo(layout.paper) : undefined);
-    space(layout.entities, layout.name, paper && [0, 0, paper.width, paper.height]);
+    space(layout.entities, layout.name, paper);
   }
 
   for (const check of lineworkChecks) if (!capped) check();
@@ -2857,10 +2872,23 @@ function innerBox(
   const upY = c3[1] - c0[1];
   const length = Math.hypot(alongX, alongY);
   const side = Math.hypot(upX, upY);
+
+  // A text whose capitals measure no longer than a stroke is tall, such as "." or "!", has a
+  // box that is a line. It has no inside to shrink across, only its ends to bring in.
+  if (length === 0) {
+    if (!(side > 0 && Number.isFinite(side))) return undefined;
+    const reach = TOLERANCE * (of ?? side);
+    const u = Math.min(reach / side, 1 / 2);
+    const bottom: Point = [c0[0] + u * upX, c0[1] + u * upY];
+    const top: Point = [c3[0] - u * upX, c3[1] - u * upY];
+
+    return { corners: [bottom, bottom, top, top], height: side };
+  }
+
   // The distance from the baseline to the top of a capital, whatever the text's lean.
   const height = Math.abs(alongX * upY - alongY * upX) / length;
 
-  if (!(length > 0 && height > 0 && Number.isFinite(length + side))) return undefined;
+  if (!(height > 0 && Number.isFinite(length + side))) return undefined;
   // By a tenth of the height, or of `of`, the height of a paragraph's first line.
   const reach = TOLERANCE * (of ?? height);
   const a = Math.min(reach, length / 2) / length;
@@ -2954,15 +2982,17 @@ function overlap(a: PlacedText, b: PlacedText): boolean {
   return true;
 }
 
-/** Whether every point is in a box, or on its edge. */
-function boxed(points: readonly Point[], box: Box): boolean {
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i]!;
+/** Whether a text's plotted box comes no further than a tenth of its height past an upright box. */
+function boxWithin(text: PlacedText, box: Box): boolean {
+  const reach = TOLERANCE * text.height;
 
-    if (p[0] < box[0] || p[0] > box[2] || p[1] < box[1] || p[1] > box[3]) return false;
-  }
-
-  return true;
+  return (
+    meets(text.box, box) &&
+    text.box[0] >= box[0] - reach &&
+    text.box[1] >= box[1] - reach &&
+    text.box[2] <= box[2] + reach &&
+    text.box[3] <= box[3] + reach
+  );
 }
 
 /**

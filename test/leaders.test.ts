@@ -276,6 +276,11 @@ test("a leader is drawn where the leading CAD app draws it", () => {
   // Its own sizes take the place of the style's, and the scale multiplies them too.
   assert.equal(leaderPicture({ ...leader, landing: 0 }, style).landing, undefined);
   assert.equal(leaderPicture({ ...leader, textHeight: 0.05 }, style).sizes.textHeight, 0.1);
+
+  // A read of a multileader whose shaft is "none" holds no shafts; its picture draws no landing.
+  const shaftless = leaderPicture({ ...leader, shafts: [] }, style);
+  assert.deepEqual(shaftless.shafts, []);
+  assert.equal(shaftless.landing, undefined);
 });
 
 test("a dot through an insert that scales unevenly is drawn as an ellipse", () => {

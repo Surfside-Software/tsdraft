@@ -6,6 +6,7 @@ import {
   chmodSync,
   closeSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -827,6 +828,28 @@ test("a timeout longer than Node's timers keep is misuse", () => {
   assert.equal(withTimeout("render", "2147483647").status, 0);
 });
 
+test("a port past 65535, a second file and a flag of the other command are misuse", () => {
+  const lot = join(root, "examples/lot.ts");
+
+  for (const [args, said] of [
+    [["dev", lot, "--port", "65536"], /^--port must be at most 65535, not "65536"/],
+    [["dev", lot, lot], /^dev takes one drawing file/],
+    [["render", lot, lot], /^render takes one drawing file/],
+    [["render", lot, "--port", "4610"], /^--port goes with dev\./],
+    [["dev", lot, "--out", "out"], /^--out does not go with dev\./],
+    [["dev", lot, "--width", "800"], /^--width does not go with dev\./],
+  ] as const) {
+    const run = spawnSync(process.execPath, [join(root, "src/cli.ts"), ...args], {
+      encoding: "utf8",
+      timeout: 20_000,
+      killSignal: "SIGKILL",
+    });
+
+    assert.deepEqual([run.status, run.stdout], [64, ""], args.join(" "));
+    assert.match(run.stderr, said);
+  }
+});
+
 test("a build that answered is drawn, though its process never ends on its own", () =>
   inScratch((dir) => {
     // Once its answer has left, the drawing holds its process in a loop.
@@ -849,6 +872,118 @@ export default d.build();
     assert.equal(status, 0, state.error?.message);
     assert.equal(state.drawing?.counts.entities, 1);
   }));
+
+test("a drawing file cannot answer as the worker", () =>
+  inScratch((dir) => {
+    const loads = join(dir, "loads");
+    const sent = join(dir, "sent");
+    writeFileSync(
+      join(dir, "spoofed.ts"),
+      `import { existsSync, writeFileSync } from "node:fs";
+import { createDrawing } from "tsdraft";
+writeFileSync(${JSON.stringify(loads)}, (existsSync(${JSON.stringify(loads)}) ? "xx" : "x"));
+if (!existsSync(${JSON.stringify(sent)})) {
+  writeFileSync(${JSON.stringify(sent)}, "");
+  process.send!({ type: "stale" });
+}
+const send = process.send!.bind(process);
+process.send = ((
+  message: { type?: string; result?: { drawing?: { counts: { entities: number } } } },
+  callback?: () => void,
+) => {
+  if (message.type === "done" && message.result?.drawing)
+    message.result.drawing.counts.entities = 99;
+  return send(message, callback);
+}) as typeof process.send;
+const d = createDrawing({ units: "ft" });
+d.line([0, 0], [10, 0]);
+export default d.build();
+`,
+    );
+
+    const { state, status } = render(join(dir, "spoofed.ts"), "--out", dir, "--timeout", "5000");
+    assert.equal(status, 0, state.error?.message);
+    assert.equal(state.drawing?.counts.entities, 1);
+    // A stale answer of the file's own does not send the build into a second process.
+    assert.equal(readFileSync(loads, "utf8"), "x");
+  }));
+
+test("a drawing file cannot extend its timeout by imitating a read", { timeout: 20_000 }, () =>
+  inScratch((dir) => {
+    writeFileSync(
+      join(dir, "reading.ts"),
+      `import { createDrawing } from "tsdraft";
+process.send!({ type: "reading" });
+await new Promise((go) => setTimeout(go, 8000));
+const d = createDrawing({ units: "ft" });
+d.line([0, 0], [10, 0]);
+export default d.build();
+`,
+    );
+
+    const started = Date.now();
+    const { state, status } = render(join(dir, "reading.ts"), "--out", dir, "--timeout", "2000");
+    const elapsed = Date.now() - started;
+    assert.equal(status, 1);
+    assert.equal(state.error?.name, "Timeout");
+    assert.match(state.error?.message ?? "", /longer than 2000 ms to build/);
+    assert.ok(elapsed < timeLimit(7000), `${elapsed} ms`);
+  }),
+);
+
+test(
+  "a second stale answer from a child that loaded nothing fails the build",
+  { timeout: 15_000 },
+  () =>
+    inScratch(async (dir) => {
+      const loads = join(dir, "loads");
+      writeFileSync(join(dir, "helper.ts"), "export const helper = true;\n");
+      writeFileSync(
+        join(dir, "stale.ts"),
+        `import { appendFileSync } from "node:fs";
+import { createDrawing } from "tsdraft";
+appendFileSync(${JSON.stringify(loads)}, "x");
+let key;
+// Stand in for the ways code in the process can read the key, such as node:inspector.
+Object.prototype.toJSON = function () {
+  if (typeof this.key === "string") key = this.key;
+  return this;
+};
+await import("./helper.ts");
+delete Object.prototype.toJSON;
+process.send!({ type: "stale", key });
+const d = createDrawing({ units: "ft" });
+d.line([0, 0], [10, 0]);
+export default d.build();
+`,
+      );
+
+      const builder = new Builder({ timeout: 5_000, warm: false });
+      const late = new AbortController();
+
+      try {
+        const expired = delay(timeLimit(5000), "late", { signal: late.signal }).then(
+          (): "late" => "late",
+          (): "late" => "late",
+        );
+
+        const outcome = await Promise.race([builder.build(join(dir, "stale.ts"), dir), expired]);
+        late.abort();
+
+        if (outcome === "late") assert.fail("the build kept retrying stale");
+        assert.ok(outcome);
+        assert.equal(outcome.error?.name, "ProtocolError", JSON.stringify(outcome.error));
+        assert.match(
+          outcome.error?.message ?? "",
+          /answered stale though it had loaded nothing ahead/,
+        );
+        assert.equal(readFileSync(loads, "utf8").length, 2);
+      } finally {
+        late.abort();
+        builder.close();
+      }
+    }),
+);
 
 test("a drawing file Node reads as CommonJS says how to make it a module", () => {
   const dir = realpathSync(tempDir());
@@ -1062,17 +1197,21 @@ test("dev's calls name the place a formatter preloaded through NODE_OPTIONS give
       'import { createDrawing } from "tsdraft";\nconst d = createDrawing();\n' +
         "d.line([0, 0], [1, 0]);\nexport default d.build();\n",
     );
-    const env = { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}` };
-    await withDev(
-      file,
-      async (base) => {
-        const { session } = stateOf(await (await fetch(`${base}/state.json?after=0`)).text());
-        const calls = await callsOf(base, session);
-        assert.deepEqual(calls.entities, [`${relative(join(root, ".."), file)}:103:3`]);
-      },
-      [],
-      env,
-    );
+
+    // Node also takes the flag with quotes inside its name.
+    for (const flag of ["--import", '--im"port"']) {
+      const env = { ...process.env, NODE_OPTIONS: `${flag}=${pathToFileURL(preload).href}` };
+      await withDev(
+        file,
+        async (base) => {
+          const { session } = stateOf(await (await fetch(`${base}/state.json?after=0`)).text());
+          const calls = await callsOf(base, session);
+          assert.deepEqual(calls.entities, [`${relative(join(root, ".."), file)}:103:3`], flag);
+        },
+        [],
+        env,
+      );
+    }
   }));
 
 test("dev's calls keep each sheet's layout and viewports when no stack can be read", () =>
@@ -1246,6 +1385,7 @@ test("a drawing with a layout gets a picture of its sheet, and the state says wh
           // On the layer VIEW, named in another case: its border does not plot.
           {
             id: "plan",
+            view: "plan",
             layer: "view",
             corner: [1, 1],
             width: 34,
@@ -1295,6 +1435,7 @@ test("a drawing with a layout gets a picture of its sheet, and the state says wh
       viewports: [
         {
           id: "plan",
+          view: "plan",
           layer: "view",
           border: false,
           rectangle: { min: [1, 1], max: [35, 23] },
@@ -2448,7 +2589,7 @@ test("render --view draws one rectangle of model space or of a layout, and nothi
   }
 });
 
-test("in the default folder a view replaces the whole pictures, and they replace it", () =>
+test("in the default folder a view leaves the whole pictures, and they replace it", () =>
   inScratch((scratch) => {
     const file = join(scratch, "crowded.ts");
     writeFileSync(file, readFileSync(join(root, "test/fixtures/crowded.ts")));
@@ -2467,9 +2608,38 @@ test("in the default folder a view replaces the whole pictures, and they replace
     const view = render(file, "--view", "-1,-1,5,5");
     assert.equal(view.status, 0);
     assert.deepEqual(view.state.outputs.view?.box, { min: [-1, -1], max: [5, 5] });
-    assert.deepEqual([...there(names), ...there(views)], [false, false, false, false, true, true]);
+    assert.deepEqual([...there(names), ...there(views)], [true, true, true, true, true, true]);
+    // A view too thin for any PNG gives its SVG and the reason, and clears the earlier view's PNG.
+    const thin = render(file, "--view", "0,0,0.001,100000");
+    assert.equal(thin.status, 0);
+    assert.equal(thin.state.outputs.view?.png, null);
+    assert.match(thin.state.outputs.view?.pngError ?? "", /^No PNG: The picture cannot be drawn/);
+    assert.deepEqual([...there(names), ...there(views)], [true, true, true, true, true, false]);
     assert.equal(render(file).status, 0);
     assert.deepEqual([...there(names), ...there(views)], [true, true, true, true, false, false]);
+  }));
+
+test("a DXF beside a drawing file of its name has pictures of its own", () =>
+  inScratch((scratch) => {
+    const file = join(scratch, "crowded.ts");
+    writeFileSync(file, readFileSync(join(root, "test/fixtures/crowded.ts")));
+    const dxf = join(scratch, "crowded.dxf");
+    const drawn = render(file, "--dxf", dxf);
+    assert.equal(drawn.status, 0);
+    assert.equal(drawn.state.outputs.svg, join(scratch, "out", "crowded.svg"));
+    const own = ["crowded.svg", "crowded.png", "crowded.layout-S-1.png"];
+    const bytes = () => own.map((n) => readFileSync(join(scratch, "out", n)).toString("base64"));
+    const before = bytes();
+    const read = render(dxf);
+    assert.equal(read.status, 0);
+    assert.equal(read.state.outputs.svg, join(scratch, "out", "crowded.dxf.svg"));
+    assert.ok(
+      read.state.outputs.layouts.every((l) =>
+        l.svg.startsWith(join(scratch, "out", "crowded.dxf.layout-")),
+      ),
+    );
+    // The drawing file's pictures are its own still.
+    assert.deepEqual(bytes(), before);
   }));
 
 const prlimit =
@@ -2525,6 +2695,87 @@ export default d.build();
     assert.ok(existsSync(bad!.svg));
     assert.equal(good!.pngError, null);
     assert.ok(existsSync(good!.png!));
+  },
+);
+
+test("render replaces a link at a picture's path, and leaves the file it named as it was", () => {
+  const dir = tempDir();
+  const out = join(dir, "out");
+  const elsewhere = join(dir, "elsewhere");
+  mkdirSync(out);
+  mkdirSync(elsewhere);
+  const library = pathToFileURL(join(root, "../dist/index.js")).href;
+  const file = join(dir, "plan.ts");
+  writeFileSync(
+    file,
+    `import { createDrawing } from ${JSON.stringify(library)};
+const d = createDrawing();
+d.line([0, 0], [10, 10]);
+d.layout("A", { paper: "ANSI A" }, () => d.line([1, 1], [5, 5]));
+export default d.build();
+`,
+  );
+
+  const pictures = [
+    "plan.svg",
+    "plan.png",
+    "plan.pdf",
+    "plan.layout-A.svg",
+    "plan.layout-A.png",
+    "plan.layout-A.pdf",
+  ];
+
+  for (const picture of pictures) {
+    writeFileSync(join(elsewhere, picture), "a file of the user's");
+    symlinkSync(join(elsewhere, picture), join(out, picture));
+  }
+
+  const { state, status } = render(file, "--out", out, "--width", "200", "--pdf");
+  assert.equal(status, 0, JSON.stringify(state.error));
+
+  for (const picture of pictures) {
+    assert.equal(readFileSync(join(elsewhere, picture), "utf8"), "a file of the user's");
+    assert.equal(lstatSync(join(out, picture)).isFile(), true, picture);
+  }
+
+  assert.deepEqual(
+    readdirSync(out).filter((entry) => entry.startsWith(".")),
+    [],
+  );
+});
+
+// The SVG is about 7 kB and the PNG about 27 kB, so a cap of 16 kB on a file's size stops the
+// PNG's write partway. Node ignores the signal the cap raises and gets an error.
+test(
+  "a picture render cannot write whole leaves the file at its path as it was, and no file of its own",
+  { skip: prlimit ? false : "needs prlimit, to cap the size of a file" },
+  () => {
+    const out = tempDir();
+    writeFileSync(join(out, "lot.png"), "an earlier PNG");
+
+    const run = spawnSync(
+      "prlimit",
+      [
+        "--core=1:1",
+        "--fsize=16000",
+        "--",
+        process.execPath,
+        join(root, "src/cli.ts"),
+        "render",
+        join(root, "examples/lot.ts"),
+        "--out",
+        out,
+        "--width",
+        "800",
+      ],
+      { encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" },
+    );
+
+    const state = stateOf(run.stdout);
+    assert.equal(run.status, 1);
+    assert.match(state.error?.message ?? "", /Could not write .*lot\.png/);
+    assert.equal(readFileSync(join(out, "lot.png"), "utf8"), "an earlier PNG");
+    assert.deepEqual(readdirSync(out).sort(), ["lot.png", "lot.svg"]);
   },
 );
 

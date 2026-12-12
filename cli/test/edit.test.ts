@@ -2,22 +2,34 @@
 // edit, a second picture of what the edit changes, and each statement with its call and its box.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
+  closeSync,
+  constants,
   existsSync,
   mkdirSync,
   readdirSync,
+  lstatSync,
+  openSync,
   readFileSync,
+  realpathSync,
   renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
 import fs, { chmodSync } from "node:fs";
+import { open } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { createDrawing, readDXF, toDXF } from "tsdraft";
+import { Builder } from "../src/build.ts";
 import type { BuildState } from "../src/state.ts";
+import { timeLimit } from "../../test/time-limit.ts";
 import { inScratch } from "./scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -293,6 +305,279 @@ const renderDxf = (file: string, to: string, ...more: string[]) => {
   return { status, state: json as BuildState };
 };
 
+/** What the edits of `overBackground` do by default: place a note by the xrefs, and say what they were. */
+const PLACES = [
+  `const [p] = drawCallouts(d, read, [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }], { xrefs });`,
+  `const bg = xrefs.BG.read.model.entities.length;`,
+  `d.text([20, 20], \`GIVEN \${Object.keys(xrefs).join()} \${bg} \${p.placed}\`, { height: 0.1 });`,
+];
+
+/**
+ * A sheet that shows the xref `BG`, `bg.dxf`, which holds a line and the text `BACKGROUND`, and an
+ * edit of it whose function names `params` and draws in model space by `body`.
+ */
+async function overBackground(dir: string, params = "e, read, xrefs", body = PLACES) {
+  const background = createDrawing({ units: "in" });
+  background.line([-5, 0.5], [5, 0.5]);
+  background.text([-5, 5], "BACKGROUND", { height: 0.1 });
+  writeFileSync(join(dir, "bg.dxf"), toDXF(background.build()));
+  const d = createDrawing({ units: "in" });
+  d.leaderStyle({ name: "N", textHeight: 0.1, arrowSize: 0.05, landing: 0.1, gap: 0.05 });
+  d.xref("BG", "bg.dwg", { attach: true });
+  d.insert("BG", [0, 0]);
+  // The builder names only a DWG, which a test cannot read, so the file's path names the DXF.
+  const bytes = toDXF(d.build()).replace("bg.dwg", "bg.dxf");
+  writeFileSync(join(dir, "plan.dxf"), bytes);
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  const file = join(dir, "notes.edit.ts");
+  writeFileSync(
+    file,
+    [
+      `import { drawCallouts, editDrawing } from "tsdraft";`,
+      `export default editDrawing({ file: "./plan.dxf", sha256: "${sha}", name: "notes", ratio: 1 }, (${params}) =>`,
+      `  e.model((d) => {`,
+      ...body.map((line) => `    ${line}`),
+      `  }),`,
+      `);`,
+    ].join("\n"),
+  );
+
+  return file;
+}
+
+/**
+ * Runs `tsdraft write` in a new project, `project`, whose read cache starts empty, and gives its exit
+ * code and JSON.
+ */
+function writeCold(project: string, ...args: string[]) {
+  mkdirSync(join(project, "node_modules"), { recursive: true });
+  writeFileSync(join(project, "package.json"), '{ "dependencies": { "tsdraft": "*" } }');
+  symlinkSync(join(root, ".."), join(project, "node_modules", "tsdraft"), "dir");
+
+  const done = spawnSync(process.execPath, [join(root, "src/cli.ts"), "write", ...args], {
+    cwd: project,
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+
+  return { status: done.status, job: JSON.parse(done.stdout) };
+}
+
+test("an edit's function that takes the xrefs is given the render's reads of them, in render and in write", () =>
+  inScratch(async (dir) => {
+    const file = await overBackground(dir);
+    const { status, state } = render(file, dir);
+    assert.equal(status, 0, JSON.stringify(state.error ?? state.diagnostics));
+    assert.match(readFileSync(state.outputs.svg!, "utf8"), />GIVEN BG 2 true</);
+
+    // The written copy is made in `write`'s own process, which reads the xrefs the same way.
+    const to = join(dir, "copy", "plan.dxf");
+    const written = renderDxf(file, to);
+    assert.equal(written.status, 0, JSON.stringify(written.state));
+    const copy = await readDXF(readFileSync(to), { geometry: true });
+    const texts = (copy.model.entities ?? []).flatMap((e) => (e.kind === "text" ? [e.value] : []));
+    assert.deepEqual(texts, ["GIVEN BG 2 true"]);
+
+    // An xref whose file is gone is not given, so the notes are refused rather than placed.
+    renameSync(join(dir, "bg.dxf"), join(dir, "bg.dxf.gone"));
+    const gone = render(file, dir);
+    assert.notEqual(gone.status, 0);
+    assert.match(gone.state.error?.message ?? "", /model space shows the xref "BG", and no read/);
+  }));
+
+test("write reads an edit's xrefs cold within a time limit under the default read's, and a function of two parameters reads none", () =>
+  inScratch(async (dir) => {
+    const file = await overBackground(dir);
+
+    const bg = createHash("sha256")
+      .update(readFileSync(join(dir, "bg.dxf")))
+      .digest("hex");
+
+    /** The SHA-256 of each file whose read the cache of `project` keeps. */
+    const kept = (project: string) => {
+      const reads = join(project, "node_modules", ".cache", "tsdraft", "reads");
+
+      return readdirSync(reads)
+        .filter((name) => name.endsWith(".json"))
+        .map((name) => JSON.parse(readFileSync(join(reads, name), "utf8")).sha256);
+    };
+
+    // Each read's CPU limit must fit under the one `write` sets its edit's process from this.
+    const cold = join(dir, "cold");
+    const written = writeCold(cold, file, "--timeout", "60000", "--out", join(dir, "copy"));
+    assert.equal(written.status, 0, JSON.stringify(written.job));
+    assert.ok(kept(cold).includes(bg));
+
+    const two = await overBackground(dir, "e, read", [`d.text([20, 20], "TWO", { height: 0.1 });`]);
+    const fresh = join(dir, "fresh");
+    const twoWritten = writeCold(fresh, two, "--out", join(dir, "two"));
+    assert.equal(twoWritten.status, 0, JSON.stringify(twoWritten.job));
+    // `write` reads the source and the copy, and the xref only for a function that takes it.
+    assert.equal(kept(fresh).includes(bg), false);
+  }));
+
+test("write skips an xref over its file size limit", () =>
+  inScratch(async (dir) => {
+    const file = await overBackground(dir, "e, read, xrefs", [
+      'd.text([20, 20], xrefs.BG ? "GIVEN" : "SKIPPED", { height: 0.1 });',
+    ]);
+
+    const background = createDrawing({ units: "in" });
+
+    for (let n = 0; n < 400; n++) background.line([n, 0], [n, 1]);
+    const bg = toDXF(background.build());
+    const maxFileBytes = 32_000;
+    assert.ok(Buffer.byteLength(bg) > maxFileBytes);
+    writeFileSync(join(dir, "bg.dxf"), bg);
+
+    const { findReaders } = await import("../src/readers.ts");
+    const { writeEdits } = await import("../src/write.ts");
+    const readers = findReaders({ cwd: dir, inputs: [file] });
+    const out = join(dir, "out");
+    const to = join(out, "copy.dxf");
+    const job = await writeEdits([file], { readers, cwd: dir, out, to, limits: { maxFileBytes } });
+    assert.equal(job.files[0]?.written, true, JSON.stringify(job.files));
+    const copy = await readDXF(readFileSync(to), { geometry: true });
+    const texts = (copy.model.entities ?? []).flatMap((e) => (e.kind === "text" ? [e.value] : []));
+    assert.deepEqual(texts, ["SKIPPED"]);
+  }));
+
+test("write's xref reads share the edit's deadline, skipping those out of time", () =>
+  inScratch(async (dir) => {
+    const d = createDrawing({ units: "in" });
+    d.xref("ONE", "silent-one.dwg", { attach: true });
+    d.insert("ONE", [0, 0]);
+    d.xref("TWO", "silent-two.dwg", { attach: true });
+    d.insert("TWO", [10, 0]);
+    const bytes = toDXF(d.build());
+    writeFileSync(join(dir, "plan.dxf"), bytes);
+
+    for (const name of ["silent-one.dwg", "silent-two.dwg"])
+      writeFileSync(join(dir, name), randomUUID());
+
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    const file = join(dir, "notes.edit.ts");
+    writeFileSync(
+      file,
+      [
+        `import { editDrawing } from "tsdraft";`,
+        // The reads' deadline is the edit's 200 s less its reserve of a quarter, 150 s. This edit
+        // runs its clock ahead to just before that, so the first hanging read ends in about a
+        // second and the second gets no time. The edit then draws the time on its clock: about
+        // 150 s with the reserve, 170 s with only 30 s of it, and 200 s with none.
+        `const realNow = Date.now;`,
+        `let shift;`,
+        `Date.now = () => {`,
+        `  const now = realNow();`,
+        `  shift ??= performance.timeOrigin + 149_000 - now;`,
+        `  return now + shift;`,
+        `};`,
+        `const at = () => "AT " + Math.round((Date.now() - performance.timeOrigin) / 1000);`,
+        `export default editDrawing({ file: "./plan.dxf", sha256: "${sha}", name: "notes" }, (e, read, xrefs) =>`,
+        `  e.model((d) => {`,
+        `    d.text([0, 0], "XREFS " + Object.keys(xrefs).length, { height: 0.1 });`,
+        `    d.text([0, 1], at(), { height: 0.1 });`,
+        `  }),`,
+        `);`,
+      ].join("\n"),
+    );
+
+    const project = join(dir, "project");
+    const started = Date.now();
+
+    const written = writeCold(
+      project,
+      file,
+      "--reader",
+      join(root, "test/fixtures/read/reader-a"),
+      "--timeout",
+      "200000",
+      "--out",
+      join(dir, "copy"),
+    );
+
+    assert.equal(written.status, 0, JSON.stringify(written.job));
+    assert.ok(Date.now() - started < timeLimit(30_000), `${Date.now() - started} ms`);
+
+    const [result] = written.job.files;
+    assert.equal(result.written, true);
+    assert.deepEqual(result.warnings, [
+      `The xref "ONE", ${join(dir, "silent-one.dwg")}, is skipped: ran out of the edit's time for xref reads`,
+      `The xref "TWO", ${join(dir, "silent-two.dwg")}, is skipped: ran out of the edit's time for xref reads`,
+    ]);
+    const copy = await readDXF(readFileSync(join(dir, "copy", "plan.dxf")), { geometry: true });
+    const texts = (copy.model.entities ?? []).flatMap((e) => (e.kind === "text" ? [e.value] : []));
+    assert.equal(texts[0], "XREFS 0");
+    // The reads stopped at the edit's deadline less its reserve, by the edit's clock.
+    const at = Number(texts[1]?.replace("AT ", ""));
+    assert.ok(at >= 149 && at < 160, texts[1]);
+  }));
+
+test("an edit's function with a default among its parameters is told to name all three, in render and in write", () =>
+  inScratch(async (dir) => {
+    const file = await overBackground(dir, "e, read, xrefs = {}");
+
+    const told =
+      /name all three parameters of the edit function, with no defaults, to be given the xrefs/;
+
+    const { status, state } = render(file, dir);
+    assert.notEqual(status, 0);
+    assert.match(state.error?.message ?? "", told);
+    // `write` makes the edit in a process of its own, which gives the same.
+    const written = writeRun(file, "--out", join(dir, "copy"));
+    assert.notEqual(written.status, 0);
+    assert.match(written.job.files[0].reason, told);
+  }));
+
+test("dev draws an xref whose file appears after a build that found none, as the edit's function is given it", () =>
+  inScratch(async (dir) => {
+    const file = await overBackground(dir, "e, read, xrefs", [
+      `d.text([20, 20], \`GIVEN \${Object.keys(xrefs).join()}\`, { height: 0.1 });`,
+    ]);
+
+    const background = readFileSync(join(dir, "bg.dxf"));
+    rmSync(join(dir, "bg.dxf"));
+
+    const server = spawn(process.execPath, [join(root, "src/cli.ts"), "dev", file], {
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+
+    try {
+      const base = await new Promise<string>((resolve) =>
+        server.stdout.on("data", (b: Buffer) => {
+          const url = /http:\/\/\S+/.exec(b.toString())?.[0];
+
+          if (url) resolve(url);
+        }),
+      );
+
+      // SAFETY: the server answers state.json with the JSON of a BuildState.
+      let state = (await (await fetch(`${base}/state.json?after=0`)).json()) as BuildState;
+      assert.equal(state.ok, true, JSON.stringify(state.error));
+      let svg = await (await fetch(state.outputs.svg!)).text();
+      assert.doesNotMatch(svg, /BACKGROUND/);
+
+      // The file appears, and the edit is saved again: each build that gives the function the
+      // xref draws it too.
+      writeFileSync(join(dir, "bg.dxf"), background);
+      writeFileSync(`${file}.new`, `${readFileSync(file, "utf8")}\n// saved\n`);
+      renameSync(`${file}.new`, file);
+
+      for (let builds = 0; !/>GIVEN BG</.test(svg); builds++) {
+        assert.ok(builds < 10, "no build gave the edit the xref");
+        const asked = `${base}/state.json?after=${state.build}&session=${state.session}`;
+        // SAFETY: as above.
+        state = (await (await fetch(asked)).json()) as BuildState;
+        assert.equal(state.ok, true, JSON.stringify(state.error));
+        svg = await (await fetch(state.outputs.svg!)).text();
+      }
+
+      assert.match(svg, />BACKGROUND</);
+    } finally {
+      server.kill();
+    }
+  }));
+
 test("render --dxf of an edit file of a DXF writes the copy tsdraft write makes, and exits 0", () =>
   inScratch(async (dir) => {
     const { sha, circle } = await plan(dir);
@@ -352,7 +637,7 @@ test("render --dxf of an edit file never replaces a file a write did not make, n
     assert.equal(itself.status, 1);
     assert.match(
       itself.state.outputs.dxfError ?? "",
-      /is the source itself, which a write never replaces/,
+      /is the source itself, which a write never replaces: give --dxf <another path>/,
     );
     assert.deepEqual(readFileSync(source), before);
   }));
@@ -488,13 +773,21 @@ test("render --dxf of an edit file never replaces a project's own file at the re
 
 test("render --dxf of an edit file never replaces a file at the path it cannot read", (t) =>
   inScratch(async (dir) => {
-    if (process.getuid?.() === 0) return t.skip("root reads any file");
-    const { sha, circle } = await plan(dir);
-    const file = join(dir, "rev-1.edit.ts");
-    writeFileSync(file, editFile(sha, `e.move(["${circle}"], { by: [20, 0] });`));
     const to = join(dir, "other.dxf");
     writeFileSync(to, "the firm's other file");
     chmodSync(to, 0o200);
+
+    try {
+      readFileSync(to);
+
+      return t.skip("this process can read a write-only file");
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "EACCES")) throw error;
+    }
+
+    const { sha, circle } = await plan(dir);
+    const file = join(dir, "rev-1.edit.ts");
+    writeFileSync(file, editFile(sha, `e.move(["${circle}"], { by: [20, 0] });`));
     const { status, state } = renderDxf(file, to);
     chmodSync(to, 0o600);
     assert.equal(status, 1);
@@ -526,14 +819,24 @@ test("a write to a path of its own keeps its copy when the record beside it cann
     try {
       const { findReaders } = await import("../src/readers.ts");
       const { writeEdits } = await import("../src/write.ts");
+      const { editHash } = await import("../src/edit-hash.ts");
       const readers = findReaders({ cwd: dir, inputs: [file] });
+      const { default: edited } = await import(pathToFileURL(file).href);
+      const source = realpathSync(join(dir, "plan.dxf"));
+      const { dev, ino } = statSync(source);
 
       const job = await writeEdits([file], {
         readers,
         cwd: dir,
         out: join(dir, "pictures"),
         to,
-        expect: { source: join(dir, "plan.dxf"), sha256: sha, sheets: [] },
+        expect: {
+          source,
+          sha256: sha,
+          sheets: [],
+          found: { real: source, file: `${dev}:${ino}` },
+          plan: editHash(edited.build(await readDXF(readFileSync(source), { geometry: true }))),
+        },
       });
 
       const [result] = job.files;
@@ -577,7 +880,7 @@ test("render --dxf of an edit file writes nothing when the edit names another SH
     assert.equal(existsSync(to), false);
   }));
 
-test("render --dxf of an edit file never replaces a sheet its build named, though a later load names none", () =>
+test("render --dxf of an edit file writes nothing when a later load drops a sheet its build named", () =>
   inScratch(async (dir) => {
     const { sha, circle } = await plan(dir);
     const sheet = createDrawing({ units: "ft" });
@@ -603,9 +906,113 @@ test("render --dxf of an edit file never replaces a sheet its build named, thoug
     assert.equal(status, 1, JSON.stringify(state.outputs));
     assert.match(
       state.outputs.dxfError ?? "",
-      /A-101\.dxf, a file of the job, which a write never replaces/,
+      /another edit now than the one its build previewed: it changed since, so build it again/,
     );
     assert.equal(readFileSync(a101, "utf8"), sheetBytes);
+  }));
+
+test("render --dxf of an edit file writes nothing when the edit it loads again is not the one it previewed", () =>
+  inScratch(async (dir) => {
+    const { sha, circle } = await plan(dir);
+    const file = join(dir, "rev-1.edit.ts");
+    // The build previews a move of 20; the write's loads, as if the file were saved since, one of 40.
+    writeFileSync(
+      file,
+      countedEdit(sha, "", `e.move(["${circle}"], { by: [n === 0 ? 20 : 40, 0] });`),
+    );
+    const to = join(dir, "copy.dxf");
+    const { status, state } = renderDxf(file, to);
+    assert.equal(status, 1);
+    assert.match(state.outputs.dxfError ?? "", /another edit now than the one its build previewed/);
+    assert.match(state.outputs.dxfError ?? "", /not the same on each run/);
+    assert.equal(existsSync(to), false);
+  }));
+
+test("render --dxf of an edit file writes nothing when its source is a link pointed elsewhere after the build", async () => {
+  // Pointed at b.dxf, the same bytes, on the write's first load, or on the load that reads it to
+  // edit. As if a write had made `to`: only the build's own read keeps it.
+  for (const [load, to] of [
+    [1, "a.dxf"],
+    [2, "b.dxf"],
+  ] as const)
+    await inScratch(async (dir) => {
+      const { sha, circle } = await plan(dir);
+      renameSync(join(dir, "plan.dxf"), join(dir, "a.dxf"));
+      writeFileSync(join(dir, "b.dxf"), readFileSync(join(dir, "a.dxf")));
+      symlinkSync("a.dxf", join(dir, "plan.dxf"));
+      writeFileSync(join(dir, ".tsdraft-write.json"), JSON.stringify({ copies: { [to]: sha } }));
+      const file = join(dir, "rev-1.edit.ts");
+      writeFileSync(
+        file,
+        countedEdit(
+          sha,
+          [
+            `import { symlinkSync, unlinkSync } from "node:fs";`,
+            `const link = new URL("./plan.dxf", import.meta.url);`,
+            `if (n === ${load}) { unlinkSync(link); symlinkSync("b.dxf", link); }`,
+          ].join("\n"),
+          `e.move(["${circle}"], { by: [20, 0] });`,
+        ),
+      );
+      const before = readFileSync(join(dir, to));
+      const { status, state } = renderDxf(file, join(dir, to));
+      assert.equal(status, 1, `load ${load}`);
+      assert.match(state.outputs.dxfError ?? "", /is not the file the build read, .*a\.dxf/);
+      assert.deepEqual(readFileSync(join(dir, to)), before);
+    });
+});
+
+test("render --dxf of an edit file takes no link, nor a record whose copies or pictures are not of a write, for a write's", () =>
+  inScratch(async (dir) => {
+    const { sha, circle } = await plan(dir);
+    const file = join(dir, "rev-1.edit.ts");
+    writeFileSync(file, editFile(sha, `e.move(["${circle}"], { by: [20, 0] });`));
+    mkdirSync(join(dir, "copy"));
+    const to = join(dir, "copy", "plan.dxf");
+    const record = join(dir, "copy", ".tsdraft-write.json");
+    const noRecord = /is there and is no record of a write/;
+    writeFileSync(record, JSON.stringify({ copies: { "plan.dxf": "a project's own value" } }));
+    const hashless = renderDxf(file, to);
+    assert.equal(hashless.status, 1);
+    assert.match(hashless.state.outputs.dxfError ?? "", noRecord);
+    assert.equal(existsSync(to), false);
+    // Pictures that are not each a SHA-256 and a sheet.
+    writeFileSync(record, JSON.stringify({ copies: {}, pictures: { "plan.png": "a value" } }));
+    const pictureless = renderDxf(file, to);
+    assert.equal(pictureless.status, 1);
+    assert.match(pictureless.state.outputs.dxfError ?? "", noRecord);
+    assert.equal(existsSync(to), false);
+    // A picture with a field a write never gives.
+    const someSha = "a".repeat(64);
+    const extra = { "plan.png": { sha256: someSha, sheet: "plan.dxf", owner: "a project" } };
+    writeFileSync(record, JSON.stringify({ copies: {}, pictures: extra }));
+    const extraField = renderDxf(file, to);
+    assert.equal(extraField.status, 1);
+    assert.match(extraField.state.outputs.dxfError ?? "", noRecord);
+    assert.equal(existsSync(to), false);
+    // A link at the record's path, to a record of another folder.
+    writeFileSync(join(dir, "record.json"), JSON.stringify({ copies: {} }));
+    rmSync(record);
+    symlinkSync("../record.json", record);
+    const linked = renderDxf(file, to);
+    assert.equal(linked.status, 1);
+    assert.match(linked.state.outputs.dxfError ?? "", noRecord);
+    assert.equal(lstatSync(record).isSymbolicLink(), true);
+    // A link at the copy's path, to a file whose bytes the record names.
+    rmSync(record);
+    const firm = join(dir, "firm.dxf");
+    writeFileSync(firm, "the firm's file");
+    symlinkSync("../firm.dxf", to);
+    const firmSha = createHash("sha256").update("the firm's file").digest("hex");
+    writeFileSync(record, JSON.stringify({ copies: { "plan.dxf": firmSha } }));
+    const copy = renderDxf(file, to);
+    assert.equal(copy.status, 1);
+    assert.match(
+      copy.state.outputs.dxfError ?? "",
+      /plan\.dxf is a link, which a write never replaces/,
+    );
+    assert.equal(lstatSync(to).isSymbolicLink(), true);
+    assert.equal(readFileSync(firm, "utf8"), "the firm's file");
   }));
 
 test("render of a DWG with --dxf says to change it with an edit file and tsdraft write", () =>
@@ -674,6 +1081,27 @@ test("render --dxf of an edit file of a DWG names the tsdraft write that writes 
     assert.equal(ran.status, 0, ran.stdout + ran.stderr);
     assert.equal(JSON.parse(ran.stdout).files[0].copy, join(dir, "out", "plan.dwg"));
     assert.ok(existsSync(join(dir, "out", "plan.dwg")));
+
+    // An edit file beside out/plan.dwg that edits it: write's own out folder is the source's.
+    const copied = join(dir, "out", "plan.dwg");
+    const next = join(dir, "rev-2.edit.ts");
+    writeFileSync(
+      next,
+      editFile(
+        createHash("sha256").update(readFileSync(copied)).digest("hex"),
+        `e.move(["${circle}"], { by: [20, 0] });`,
+      )
+        .replace("./plan.dxf", "./out/plan.dwg")
+        .replace(`name: "rev-1"`, `name: "rev-2"`),
+    );
+    const onSource = renderDxf(next, to, "--reader", reader);
+    assert.equal(onSource.state.drawing?.counts.errors, 0);
+    assert.match(
+      onSource.state.outputs.dxfError ?? "",
+      new RegExp(
+        `write it with \`npx tsdraft write ${next} --reader ${reader} --out <another folder>\`$`,
+      ),
+    );
   }));
 
 test("render --dxf of an edit file whose build fails leaves the source as it was, and exits 1", () =>
@@ -947,4 +1375,159 @@ test("render warns of a dimension an edit adds that measures blank paper, and ne
       [["to", [112, 0]]],
     );
     assert.ok(warned[0]!.handle);
+  }));
+
+// Its own limit bounds the wait for the read, which the mocked clock would not.
+test(
+  "an edit's build that reads its source has as long as the build of a drawing file read",
+  { timeout: 120_000 },
+  (t) =>
+    inScratch(async (dir) => {
+      // A reader whose read waits until the test closes the pipe `held`, once.
+      const core = JSON.stringify(pathToFileURL(join(root, "../dist/index.js")).href);
+      const reader = join(dir, "held-reader");
+      const [held, opened] = [join(reader, "held"), join(reader, "opened")];
+      mkdirSync(reader);
+      writeFileSync(
+        join(reader, "package.json"),
+        JSON.stringify({
+          name: "held-reader",
+          type: "module",
+          tsdraft: { readers: { ".dwg": "./read.js" } },
+        }),
+      );
+      writeFileSync(
+        join(reader, "read.js"),
+        `import { existsSync, readFileSync } from "node:fs";\nimport { readDXF } from ${core};\n` +
+          `export const readDrawingFile = (chunks, _name, options) => {\n` +
+          `  if (!existsSync(${JSON.stringify(opened)})) readFileSync(${JSON.stringify(held)});\n` +
+          `  return readDXF(chunks, options);\n};\n`,
+      );
+
+      if (spawnSync("mkfifo", [held]).status !== 0) return t.skip("needs mkfifo, to hold the read");
+
+      // An open for writing that no read met would hold the test's process open after a timeout.
+      t.after(() => {
+        try {
+          closeSync(openSync(held, constants.O_RDONLY | constants.O_NONBLOCK));
+        } catch {
+          // Gone with its folder.
+        }
+      });
+
+      // Its own bytes, so that no read kept from another run is found for it.
+      const d = createDrawing({ units: "ft" });
+      d.text([0, 0], randomUUID(), { height: 1 });
+      const bytes = toDXF(d.build());
+      writeFileSync(join(dir, "plan.dwg"), bytes);
+      const sha = createHash("sha256").update(bytes).digest("hex");
+      const file = join(dir, "rev-1.edit.ts");
+      writeFileSync(
+        file,
+        editFile(sha, `e.model((m) => m.text([5, 5], "NOTE", { height: 1 }));`).replace(
+          "./plan.dxf",
+          "./plan.dwg",
+        ),
+      );
+
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const builder = new Builder({ timeout: 10_000, warm: false, reader });
+
+      try {
+        const building = builder.build(file, dir);
+        // The pipe opens once the read has begun, which the build said before it began.
+        const pipe = await open(held, "w");
+        await new Promise((resolve) => setImmediate(resolve));
+        t.mock.timers.tick(10_000);
+        writeFileSync(opened, "");
+        await pipe.close();
+        const outcome = await building;
+        assert.equal(outcome!.ok, true, JSON.stringify(outcome!.error));
+
+        // With a longer --timeout, the reads have it all: what the edit file took to load is not theirs.
+        rmSync(opened);
+        const second = createDrawing({ units: "ft" });
+        second.text([0, 0], randomUUID(), { height: 1 });
+        const bytes2 = toDXF(second.build());
+        writeFileSync(join(dir, "plan2.dwg"), bytes2);
+        const sha2 = createHash("sha256").update(bytes2).digest("hex");
+        const file2 = join(dir, "rev-2.edit.ts");
+        writeFileSync(
+          file2,
+          `await new Promise((go) => setTimeout(go, 50));
+` +
+            editFile(sha2, `e.model((m) => m.text([5, 5], "NOTE", { height: 1 }));`).replace(
+              "./plan.dxf",
+              "./plan2.dwg",
+            ),
+        );
+        const slow = new Builder({ timeout: 200_000, warm: false, reader });
+
+        try {
+          const reading = slow.build(file2, dir);
+          const pipe2 = await open(held, "w");
+          await new Promise((resolve) => setImmediate(resolve));
+          t.mock.timers.tick(200_000);
+          const timedOut = await reading;
+          await pipe2.close();
+          assert.equal(timedOut!.error?.name, "Timeout", JSON.stringify(timedOut!.error));
+          assert.match(timedOut!.error!.message, /longer than 200000 ms to read/);
+        } finally {
+          slow.close();
+        }
+      } finally {
+        builder.close();
+      }
+    }),
+);
+
+test("an edit's function that never returns is ended at --timeout once the reads are done", () =>
+  inScratch(async (dir) => {
+    const { sha } = await plan(dir);
+    const file = join(dir, "loop.edit.ts");
+    writeFileSync(file, editFile(sha, "for (;;);"));
+    const builder = new Builder({ timeout: 2_000, warm: false });
+    // Far short of the read's limit, and far past the build's own on a busy machine.
+    const late = new AbortController();
+
+    try {
+      const outcome = await Promise.race([
+        builder.build(file, dir),
+        delay(60_000, undefined, { signal: late.signal }).then(
+          () => undefined,
+          () => undefined,
+        ),
+      ]);
+
+      assert.ok(outcome, "the build was not ended within 60 s");
+      assert.equal(outcome.error?.name, "Timeout", JSON.stringify(outcome.error));
+      assert.match(outcome.error.message, /longer than 2000 ms to build/);
+    } finally {
+      late.abort();
+      builder.close();
+    }
+  }));
+
+test("an edit with an xref that never returns is ended at --timeout once the reads are done", () =>
+  inScratch(async (dir) => {
+    const file = await overBackground(dir, "e, read, xrefs", ["for (;;);"]);
+    const builder = new Builder({ timeout: 2_000, warm: false });
+    const late = new AbortController();
+
+    try {
+      const outcome = await Promise.race([
+        builder.build(file, dir),
+        delay(60_000, undefined, { signal: late.signal }).then(
+          () => undefined,
+          () => undefined,
+        ),
+      ]);
+
+      assert.ok(outcome, "the build was not ended within 60 s");
+      assert.equal(outcome.error?.name, "Timeout", JSON.stringify(outcome.error));
+      assert.match(outcome.error.message, /longer than 2000 ms to build/);
+    } finally {
+      late.abort();
+      builder.close();
+    }
   }));

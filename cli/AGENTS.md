@@ -119,7 +119,8 @@
   leaves neither the process nor its group, busy or idle. A library that cannot be kept is not
   loaded ahead again until its folder changes: a file or a folder in it, or the folder itself,
   so that one taken away and put back counts. One that missed the deadline once is tried once
-  more after the next build, and after a second miss waits for a change too. A closed `Builder`
+  more after the next build, and after a second miss waits for a change too. A warm-up with no
+  library that misses it leaves every spare cold until the next build. A closed `Builder`
   starts no process again, whatever answer or deadline of a spare comes after the close: two
   spares nobody closes would keep the command, or a test file, from ever ending. What a warm-up
   writes is dropped, since a build's `log` is what the drawing file wrote. A module loaded ahead

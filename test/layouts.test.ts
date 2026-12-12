@@ -20,7 +20,7 @@ import {
   type ViewportOptions,
 } from "../src/index.ts";
 import { layoutNameKey } from "../src/layers.ts";
-import { findLayout } from "../src/layouts.ts";
+import { findLayout, viewReaches } from "../src/layouts.ts";
 import { written } from "../src/format.ts";
 import { pairs, records } from "./dxf-groups.ts";
 import { dataOf, wrong, type Data, type Field } from "./values.ts";
@@ -110,6 +110,18 @@ test("a viewport's ratio gives the view the leading CAD app holds, in every pair
   assert.throws(() => viewportView({ ...viewport, height: Number.NaN }, "in", "ft"), RangeError);
   assert.throws(() => viewportView(viewport, wrong("ft"), "ft"), RangeError);
   assert.throws(() => viewportView(wrong(null), "in", "ft"), RangeError);
+});
+
+test("a turned view reaches no box apart from it along a model-space axis", () => {
+  const view = viewportView(
+    { corner: [0, 0], width: 10, height: 1, layer: "0", center: [0, 0], ratio: 1, twist: 15 },
+    "in",
+    "in",
+  );
+
+  // The tall, narrow box overlaps the turned rectangle's projections on its own sides, but ends
+  // before it along X.
+  assert.equal(viewReaches(view, [5.9, -4, 6.1, 6]), false);
 });
 
 test("the R2018 DXF holds the layout, its page setup, its block and its viewports", () => {

@@ -129,8 +129,19 @@ own, `patternType` is 0 for lines of its own, 1 for a pattern CAD programs ship 
 file, and `patternAngle`, `patternScale`, the spacing of lines of its own, and `crossed` are as the
 file holds them. `patternLines` holds each line as the file holds it, placed in the drawing: its
 angle with the pattern's added, its base point scaled, turned and moved to the origin, its offset
-scaled and turned to the line, and its dashes scaled. A firm's patterns can be read back from its
-drawings this way.
+scaled and turned to the line, and its dashes scaled.
+
+Use `hatchPatternOf(hatch)` to draw a read hatch's pattern again. Pass the returned `pattern`, if
+present, to `d.patterns([pattern])` and the returned `choice` as the `pattern` option of `d.hatch`.
+For a named pattern the definition keeps the saved placement with the choice's origin at `[0, 0]`.
+For lines of its own the choice gives their spacing, angle, origin and whether they cross.
+A solid hatch or one whose pattern data is missing or cannot be drawn, including a zero or
+negative scale, gives `undefined`. With `const found = hatchPatternOf(hatch)`:
+
+```ts
+if (found?.pattern) d.patterns([found.pattern]);
+if (found) d.hatch(hatch.loops, { pattern: found.choice });
+```
 
 ## Gradients
 

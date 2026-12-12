@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   createDrawing,
+  hatchPatternOf,
   readDXF,
   toDXF,
   toSVG,
@@ -73,6 +74,134 @@ test("a pattern is cut to the loops as the file holds them, far from the origin 
     strokes([{ points: circle, bulges: [1, 1] }], { spacing: 0.2, origin: [0, 8.00004] }),
     21,
   );
+});
+
+test("a read hatch's pattern builds the same pattern lines again", async () => {
+  const d = createDrawing({ units: "in" });
+
+  const loop: Point[] = [
+    [0, 0],
+    [10, 0],
+    [10, 10],
+    [0, 10],
+  ];
+
+  d.patterns("*FIRM\n15, 1, 2, 0.5, 2, 1, -0.5, 0, -0.5");
+  d.hatch(loop, { pattern: { name: "FIRM", angle: 30, scale: 2, origin: [3, -4] } });
+  d.hatch(loop, { pattern: { spacing: 0.75, angle: 30, crossed: true, origin: [3, -4] } });
+  const read = await readDXF(toDXF(d.build()), { geometry: true });
+  const [named, own] = read.model.entities ?? [];
+
+  assert.ok(named?.kind === "hatch" && own?.kind === "hatch");
+  const namedPattern = hatchPatternOf(named);
+  const ownPattern = hatchPatternOf(own);
+
+  assert.ok(namedPattern?.pattern && "name" in namedPattern.choice);
+  assert.deepEqual(namedPattern.choice, { name: "FIRM", angle: 30, scale: 2, origin: [0, 0] });
+  assert.ok(ownPattern);
+  const rebuilt = createDrawing({ units: "in" });
+  rebuilt.patterns([namedPattern.pattern]);
+  rebuilt.hatch(named.loops, { pattern: namedPattern.choice });
+  rebuilt.hatch(own.loops, { pattern: ownPattern.choice });
+  const back = await readDXF(toDXF(rebuilt.build()), { geometry: true });
+  const [namedBack, ownBack] = back.model.entities ?? [];
+
+  assert.ok(namedBack?.kind === "hatch" && ownBack?.kind === "hatch");
+  assert.deepEqual(namedBack.patternLines, named.patternLines);
+  assert.deepEqual(ownBack.patternLines, own.patternLines);
+  assert.deepEqual(ownPattern, {
+    choice: { spacing: 0.75, angle: 30, crossed: true, origin: [3, -4] },
+  });
+});
+
+test("a named hatch uses the written scale and angle without moving the base", async () => {
+  const d = createDrawing({ units: "in" });
+  d.patterns("*ANSI31\n45, 0, 0, 0, 0.125");
+  d.hatch(
+    [
+      [10000, 10000],
+      [10001, 10000],
+      [10001, 10001],
+    ],
+    {
+      pattern: { name: "ANSI31", scale: 1 / 36, angle: 33.3333333333333, origin: [10000, 10000] },
+    },
+  );
+
+  const dxf = toDXF(d.build()).replace(
+    "52\r\n33.333333\r\n41\r\n0.027778\r\n",
+    `52\r\n33.3333333333333\r\n41\r\n${1 / 36}\r\n`,
+  );
+
+  const read = await readDXF(dxf, { geometry: true });
+  const hatch = read.model.entities?.[0];
+
+  assert.ok(hatch?.kind === "hatch");
+  assert.equal(hatch.patternScale, 1 / 36);
+  assert.equal(hatch.patternAngle, 33.3333333333333);
+  const found = hatchPatternOf(hatch);
+
+  assert.ok(found?.pattern && "name" in found.choice);
+  const rebuilt = createDrawing({ units: "in" });
+  rebuilt.patterns([found.pattern]);
+  rebuilt.hatch(hatch.loops, { pattern: found.choice });
+  const back = await readDXF(toDXF(rebuilt.build()), { geometry: true });
+  const copy = back.model.entities?.[0];
+
+  assert.ok(copy?.kind === "hatch");
+  assert.deepEqual(copy.patternLines?.[0]?.base, [10000, 10000]);
+  assert.equal(found.choice.scale, 0.027778);
+  assert.equal(found.choice.angle, 33.333333);
+
+  for (const patternScale of [0, -1, 1e-10, NaN, Infinity, 1e100])
+    assert.equal(hatchPatternOf({ ...hatch, patternScale }), undefined);
+
+  for (const patternAngle of [NaN, Infinity, -1e100])
+    assert.equal(hatchPatternOf({ ...hatch, patternAngle }), undefined);
+});
+
+test("a mirrored hatch's own crossed lines use their read directions", async () => {
+  const d = createDrawing({ units: "in" });
+  d.hatch(
+    [
+      [0, 0],
+      [1, 0],
+      [1, 1],
+    ],
+    { pattern: { spacing: 0.75, angle: 30, crossed: true } },
+  );
+  const dxf = toDXF(d.build()).replace("230\r\n1\r\n2\r\n_U", "230\r\n-1\r\n2\r\n_U");
+  const read = await readDXF(dxf, { geometry: true });
+  const hatch = read.model.entities?.[0];
+
+  assert.ok(hatch?.kind === "hatch");
+  assert.deepEqual(
+    hatch.patternLines?.map((line) => line.angle),
+    [150, 60],
+  );
+  const found = hatchPatternOf(hatch);
+
+  assert.ok(found);
+  const rebuilt = createDrawing({ units: "in" });
+  rebuilt.hatch(hatch.loops, { pattern: found.choice });
+  const back = await readDXF(toDXF(rebuilt.build()), { geometry: true });
+  const copy = back.model.entities?.[0];
+
+  assert.ok(copy?.kind === "hatch");
+  // Each family has the same direction modulo a half turn.
+  assert.deepEqual(
+    copy.patternLines?.map((line) => line.angle % 180),
+    [150, 60],
+  );
+
+  // Own lines whose first line no hatch could draw give no choice.
+  const [line, ...rest] = hatch.patternLines!;
+
+  for (const bad of [{ angle: NaN }, { base: [NaN, 0] }, { base: [0, -1e100] }] as const)
+    assert.equal(
+      hatchPatternOf({ ...hatch, patternLines: [{ ...line!, ...bad }, ...rest] }),
+      undefined,
+    );
 });
 
 test("a pattern's lines that do not follow their counts make the hatch malformed", async () => {

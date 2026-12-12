@@ -393,8 +393,11 @@ export function firstDifferenceNear(
     // The text of a text's fields comes from FIELD objects an edit copies as they are, and an
     // erasure can change which texts the reader's budget for them reaches.
     const mtext = !Array.isArray(x) && x.kind === "mtext";
-    const xs = mtext ? Object.keys(x).filter((k) => k !== FIELD_TEXT) : Object.keys(x);
-    const ys = mtext ? Object.keys(y).filter((k) => k !== FIELD_TEXT) : Object.keys(y);
+    // A changed hatch loop drops its stated edges: the edit predicts only points and bulges.
+    const hatchLoop = /\.loops\.\d+$/.test(path);
+    const skip = mtext ? FIELD_TEXT : hatchLoop ? "edges" : undefined;
+    const xs = Object.keys(x).filter((k) => k !== skip);
+    const ys = Object.keys(y).filter((k) => k !== skip);
 
     if (xs.length !== ys.length) return `${path}: ${xs.length} and ${ys.length} items`;
 

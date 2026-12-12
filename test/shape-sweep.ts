@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { basename } from "node:path";
 import { test } from "node:test";
 import { inspect, isDeepStrictEqual } from "node:util";
-import { Script } from "node:vm";
 import { without } from "../cli/src/omit.ts";
 import {
   BUILT_IN_STANDARD,
@@ -39,7 +38,7 @@ import {
   type FitSpline,
 } from "../src/index.ts";
 import { isNumber, isObjectOrArray, isString } from "../src/guards.ts";
-import { timeLimit } from "./time-limit.ts";
+import { within } from "./time-limit.ts";
 import { dataOf, fieldOf, isData, recordsIn, wrong, type Data, type Field } from "./values.ts";
 
 const styled = {
@@ -780,6 +779,7 @@ export const full: Required<Drawing> & {
           ratio: 12,
           frozenLayers: ["WALL"],
           twist: 30,
+          view: "view",
         },
       ],
       // One of each kind of entity on the sheet, each with an id of its own.
@@ -910,37 +910,35 @@ const treeStandard = defineStandard({
 export const errors = (drawing: Drawing, version?: "R12" | "R2018") =>
   lint(drawing, version ? { version } : {}).filter((d) => d.severity === "error");
 
-/**
- * Runs `toSVG` for model space and for each layout, as the command does, and stops it after a
- * second, so a drawing that never finishes fails the test.
- */
-const draw = new Script(
-  "toSVG(drawing); if (Array.isArray(drawing?.layouts)) for (const layout of drawing.layouts) toSVG(drawing, { layout: layout.name });",
-);
-
-Object.assign(globalThis, { toSVG });
+const hung = new Error("toSVG does not finish");
 
 /** What `toSVG` does with a drawing: the error it throws, or undefined when it draws it. */
 function drawn(drawing: Drawing): Error | undefined {
-  Object.assign(globalThis, { drawing });
-
   try {
-    draw.runInThisContext({ timeout: timeLimit(1000) });
+    return within(1000, () => {
+      try {
+        toSVG(drawing);
 
-    return undefined;
-  } catch (thrown) {
-    return thrown instanceof Error ? thrown : new Error(String(thrown));
+        const layouts = drawing?.layouts;
+
+        if (Array.isArray(layouts))
+          for (const layout of layouts) toSVG(drawing, { layout: layout.name });
+
+        return undefined;
+      } catch (thrown) {
+        return thrown instanceof Error ? thrown : new Error(String(thrown));
+      }
+    });
+  } catch {
+    return hung;
   }
 }
 
-const hung = (thrown: Error | undefined): boolean =>
-  thrown !== undefined && "code" in thrown && thrown.code === "ERR_SCRIPT_EXECUTION_TIMEOUT";
-
 /**
  * Says what `lint` does wrong with a value: it must return, for every version and standard, and
- * agree with itself, `toSVG` must return or throw in a second, a value `lint` reports no error
- * for must be one the writers, `toSVG` and `fromJSON` take, and a drawing it reports an error for
- * must be one `toSVG` draws, at least once the items the errors name are left out.
+ * agree with itself. `toSVG` must return or throw within its CPU limit. A value `lint` reports no
+ * error for must be one the writers, `toSVG` and `fromJSON` take, and a drawing it reports an
+ * error for must be one `toSVG` draws, at least once the items the errors name are left out.
  */
 function failure(value: Field): string | undefined {
   const drawing = wrong<Drawing>(value);
@@ -971,7 +969,7 @@ function failure(value: Field): string | undefined {
 
   const refused = drawn(drawing);
 
-  if (hung(refused)) return "toSVG does not finish";
+  if (refused === hung) return hung.message;
 
   if (found.length > 0) {
     // A writer refuses what `lint` reports before it reads the drawing.
@@ -990,6 +988,8 @@ function failure(value: Field): string | undefined {
 
     if (refused === undefined) return undefined;
     const rest = drawn(without(drawing, new Set(found.flatMap((d) => d.item ?? []))));
+
+    if (rest === hung) return hung.message;
 
     return rest === undefined
       ? undefined

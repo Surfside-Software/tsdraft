@@ -41,7 +41,13 @@ import { layerKey, layerKeys } from "./layers.ts";
 import { hasArcsOrWidths, mayCurve, polylineBox, PolylineMemo } from "./polylines.ts";
 import { leaderPicture } from "./leaders.ts";
 import { leaderRepeats } from "./leader-walks.ts";
-import { tableBox, tableMeasures, tablePicture } from "./tables.ts";
+import {
+  tableBox,
+  tableMeasures,
+  tablePicture,
+  tableStylesByName,
+  type TableStyleCopies,
+} from "./tables.ts";
 import { tableCost } from "./table-walks.ts";
 import { inStyle, measurer } from "./measure.ts";
 import {
@@ -260,6 +266,7 @@ export function boxer(
   most = MAX_WORK,
   walking = most,
   tableStyles: readonly TableStyle[] = [],
+  styleCopies: TableStyleCopies = new WeakMap(),
 ): Boxer {
   const key = layerKeys();
   const { measure, again: readAgain } = measurer();
@@ -293,7 +300,7 @@ export function boxer(
   ): Names => ({
     xrefs: attached,
     lists: { textStyles: text, blocks, dimensionStyles: dimensions, leaderStyles: leaders },
-    tableStyles: byName(tables),
+    tableStyles: tableStylesByName(tables, styleCopies),
     textStyles: byName(text),
     dimensionStyles: byName(dimensions),
     leaderStyles: byName(leaders),
@@ -747,6 +754,8 @@ export function boxer(
           leaderStyles,
           most,
           walking,
+          undefined,
+          styleCopies,
         ),
         known: new Map(),
       };

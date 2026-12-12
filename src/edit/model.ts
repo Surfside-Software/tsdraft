@@ -11,11 +11,13 @@ import {
   type Entity,
   type Point,
   type Units,
+  type ViewportOptions,
 } from "../drawing.ts";
 import { isFunction, isNumber, isRecord, isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
 import { plotRatioProblem } from "../paper.ts";
 import { canonicalHandle, type DrawingRead, type ReadPart } from "../read/model.ts";
+import type { XrefReads } from "../read/picture.ts";
 import type { Standard } from "../standard/document.ts";
 import { editedRead } from "./edited.ts";
 import { recordEditSpace } from "./spaces.ts";
@@ -176,6 +178,15 @@ export interface ViewportChanges {
   /** Layers frozen in the viewport: to add, and to take out. */
   readonly freeze?: readonly string[];
   readonly thaw?: readonly string[];
+  /**
+   * The frame's new lower-left corner on the paper, in paper units; it stays where it is when
+   * not given. The view keeps its center and its ratio, so a larger frame shows more around it.
+   */
+  readonly corner?: Point;
+  /** The frame's new width on the paper. */
+  readonly width?: number;
+  /** The frame's new height on the paper. */
+  readonly height?: number;
 }
 
 export interface EditAdditions {
@@ -257,7 +268,7 @@ export interface EditBuilder {
    */
   model(draw: (d: EditDrawing) => void): void;
   /** Draws additions on the paper of the file's layout `name`, in the layout's own units. */
-  layout(name: string, draw: (sheet: EditDrawing) => void): void;
+  layout(name: string, draw: (sheet: LayoutAdditions) => void): void;
   /**
    * Stretches each entity as the leading CAD app's STRETCH does by a crossing window: each of its
    * points inside `window`, its edge among it, moves by `by`, and a side whose one end moves keeps
@@ -275,7 +286,10 @@ export interface EditBuilder {
   change(handle: string, changes: EntityChanges): void;
   /** Changes a layer by its name, an xref's `XREF|LAYER` among them, as a host overrides it. */
   layer(name: string, changes: LayerChanges): void;
-  /** Re-aims a viewport, turns it on or off, and freezes or thaws layers in it alone. */
+  /**
+   * Re-aims a viewport, resizes or moves its frame, turns it on or off, and freezes or thaws
+   * layers in it alone. A viewport clipped by an entity keeps its frame.
+   */
   viewport(handle: string, changes: ViewportChanges): void;
   /**
    * Gives the xref the file holds under the block name `name` a new path, written as given. Its
@@ -316,11 +330,30 @@ export interface EditBuilder {
 /** The drawing builder an edit's additions are drawn with, over the file's definitions. */
 export type EditDrawing = DrawingBuilder<"R2018", number, undefined, string, string>;
 
+/** The drawing builder of a layout's additions. */
+type LayoutAdditions = EditDrawing & {
+  /**
+   * Refused: an edit adds no viewport. The first parameter's type is the message `tsc` gives for
+   * a call.
+   */
+  viewport(
+    refused: "an edit adds no viewport. Make the sheet a new drawing that attaches this file as an xref: d.xref and d.insert at [0, 0], then d.layout with its viewports",
+    width: number,
+    height: number,
+    view: ViewportOptions,
+  ): never;
+};
+
 /** What `editDrawing` returns, which the command recognizes as an edit file's default export. */
 export interface EditFile {
   readonly source: EditSource;
-  /** The edit, given the file's read, which the function is handed when it first reads it. */
-  build(read: DrawingRead | (() => DrawingRead)): Edit;
+  /** Present when the function names a third parameter: only then does the command read the xrefs. */
+  readonly takesXrefs?: true;
+  /**
+   * The edit, given the file's read, which the function is handed when it first reads it, and
+   * the reads of its xrefs, none by default.
+   */
+  build(read: DrawingRead | (() => DrawingRead), xrefs?: XrefReads): Edit;
 }
 
 /** Thrown by a writer for an edit it cannot make, naming the statement where there is one. */
@@ -337,15 +370,19 @@ export class EditError extends Error {
 /**
  * An edit of a firm's file: `source` names the file, by its path from the edit file and the
  * SHA-256 of the bytes it was planned on, and `edit` states what changes. `read` is the file's
- * read with geometry, read only when the function first uses it.
+ * read with geometry, read only when the function first uses it. `xrefs` is what the render
+ * draws for the file's xrefs, the reads `drawCallouts` takes, read only for a function that names
+ * it: an xref whose file the render could not find or read is not there, so `drawCallouts`
+ * refuses it.
  */
 export function editDrawing(
   source: EditSource,
-  edit: (e: EditBuilder, read: DrawingRead) => void = () => {},
+  edit: (e: EditBuilder, read: DrawingRead, xrefs: XrefReads) => void = () => {},
 ): EditFile {
   return {
     source,
-    build(read) {
+    ...(edit.length >= 3 && { takesXrefs: true }),
+    build(read, xrefs = {}) {
       const statements: EditStatement[] = [];
       const calls: (HeldCall | undefined)[] = [];
 
@@ -382,6 +419,7 @@ export function editDrawing(
 
       let tables: FileTables | undefined;
       let loaded: DrawingRead | undefined;
+      const layerChanges = new Map<string, LayerChanges[]>();
       const spaces = new Map<string, { readonly name: string; readonly d: EditDrawing }>();
 
       const loadedRead = (): DrawingRead => (loaded ??= isFunction(read) ? read() : read);
@@ -409,9 +447,22 @@ export function editDrawing(
         tables ??= fileTables(r);
 
         const d = createDrawingInFile({ units, standard: source.standard }, tables);
+
+        const advice =
+          "Make the sheet a new drawing that attaches this file as an xref: d.xref and d.insert at [0, 0], then d.layout with its viewports";
+
+        Object.defineProperty(d, "layout", {
+          value: () => fail(`layout: an edit adds no layout. ${advice}`),
+        });
+
+        if (layout !== undefined)
+          Object.defineProperty(d, "viewport", {
+            value: () => fail(`viewport: an edit adds no viewport. ${advice}`),
+          });
         recordEditSpace(d, {
           layout,
           ratio: isNumber(source.ratio) ? source.ratio : undefined,
+          layers: layerChanges,
         });
 
         spaces.set(key, {
@@ -484,7 +535,8 @@ export function editDrawing(
         },
         layout(name, draw) {
           if (!isString(name)) fail("layout takes the name of one of the file's layouts");
-          draw(drawing(name));
+          // SAFETY: the builder of a layout is given its refusing `viewport` where it is made.
+          draw(drawing(name) as LayoutAdditions);
         },
         stretch(handles, stretch) {
           const list = handlesOf(handles, "stretch");
@@ -531,7 +583,13 @@ export function editDrawing(
 
           if (problem !== undefined) fail(`layer: ${problem}`);
           calls.push(holdCall(builder.layer));
-          statements.push({ kind: "layer", name, changes: { ...changes } });
+          const copied = { ...changes };
+          statements.push({ kind: "layer", name, changes: copied });
+          const key = layerKey(name);
+          const held = layerChanges.get(key);
+
+          if (held === undefined) layerChanges.set(key, [copied]);
+          else held.push(copied);
         },
         xref(name, changes) {
           if (!isString(name) || name === "" || name.length > 255)
@@ -599,7 +657,7 @@ export function editDrawing(
         },
       };
 
-      edit(builder, isFunction(read) ? lazy(loadedRead) : read);
+      edit(builder, isFunction(read) ? lazy(loadedRead) : read, xrefs);
       kit.finish(
         () =>
           statements.length === 0
@@ -914,6 +972,7 @@ const copyEntityChanges = (c: EntityChanges): EntityChanges => {
 const copyViewportChanges = (c: ViewportChanges): ViewportChanges => ({
   ...c,
   ...(c.center !== undefined && { center: [c.center[0], c.center[1]] satisfies Point }),
+  ...(c.corner !== undefined && { corner: [c.corner[0], c.corner[1]] satisfies Point }),
   ...(c.freeze !== undefined && { freeze: [...c.freeze] }),
   ...(c.thaw !== undefined && { thaw: [...c.thaw] }),
 });

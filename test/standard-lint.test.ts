@@ -1033,3 +1033,50 @@ test("a viewport that shows what another view of its scale draws is warned of, o
     [],
   );
 });
+
+test("viewports of one view share its annotation", () => {
+  const standard = BUILT_IN_STANDARD;
+  const d = createDrawing({ units: "ft", standard });
+  const plan = d.view("plan", { scale: "1in-10ft" });
+  d.layer("C-ANNO-TEXT", () => d.text([50, 0], "PLAN", { role: "label", view: plan }));
+  d.layout("S-101A", (sheet) =>
+    d.layer("G-ANNO-NPLT", () => sheet.viewport([2, 2], 20, 10, { view: plan, center: [0, 0] })),
+  );
+  d.layout("S-101B", (sheet) =>
+    d.layer("G-ANNO-NPLT", () =>
+      sheet.viewport([2, 2], 20, 10, { view: plan, id: "plan-b", center: [100, 0] }),
+    ),
+  );
+  const drawing = d.build();
+  assert.deepEqual(only(lint(drawing, { standard }), "viewport-shows-other-view"), []);
+  assert.deepEqual(
+    fromJSON(toJSON(drawing)).layouts?.flatMap((sheet) => sheet.viewports.map((v) => v.view)),
+    ["plan", "plan"],
+  );
+
+  const detail = d.view("detail", { scale: "1in-10ft" });
+  d.layer("C-ANNO-TEXT", () => d.text([150, 0], "DETAIL", { role: "label", view: detail }));
+  const warnings = only(lint(d.build(), { standard }), "viewport-shows-other-view");
+  assert.equal(warnings.length, 1);
+  assert.match(
+    warnings[0]!.message,
+    /drawn for the view "detail", and is shown in viewport "plan-b"/,
+  );
+
+  const bare = {
+    ...drawing,
+    layouts: drawing.layouts!.map((sheet) => ({
+      ...sheet,
+      viewports: sheet.viewports.map((v) => {
+        const { view: _, ...viewport } = v;
+
+        return viewport;
+      }),
+    })),
+  };
+
+  const legacy = only(lint(bare, { standard }), "viewport-shows-other-view");
+
+  assert.equal(legacy.length, 1);
+  assert.match(legacy[0]!.message, /drawn for the view "plan", and is shown in viewport "plan-b"/);
+});

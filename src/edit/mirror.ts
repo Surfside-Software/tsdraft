@@ -328,7 +328,7 @@ export function mirroredEntity(e: ReadEntity, t: Applied): ReadEntity {
       };
     case "point": {
       const { rotation, ...rest } = e;
-      // The file's group 50 is reflected, and the read holds the figure's turn the other way.
+      // Whichever way the point faces, a mirror sends the read's rotation r to -t.rotate - r.
       const turned = degrees360(-t.rotate - (rotation ?? 0));
 
       return { ...rest, at: t.point(e.at), ...(turned !== 0 && { rotation: turned }) };

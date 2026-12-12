@@ -265,6 +265,13 @@ function marked(e: ReadEntity): Json {
       }));
     else if (key === "block" && e.kind === "multileader" && e.block)
       value = only(e.block, ["name", "at", "scale", "rotation", "attributes"]);
+    else if (key === "loops" && e.kind === "hatch")
+      value = e.loops.map(({ points, bulges, flags, boundaries }) => ({
+        points,
+        bulges,
+        flags,
+        boundaries,
+      }));
 
     if (value !== undefined) out.set(key, value);
   }

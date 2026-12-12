@@ -67,13 +67,12 @@ function attribute(a: ReadAttribute, t: Applied): ReadAttribute {
           at: t.point(p.at),
           height: t.size(p.height),
           width: t.size(p.width),
-          // A mirrored paragraph holds its direction seen from below.
-          rotation: degrees360(p.mirrored ? p.rotation - t.rotate : t.degrees(p.rotation)),
+          rotation: degrees360(t.degrees(p.rotation)),
         },
       };
 }
 
-const loop = (l: ReadHatchLoop, t: Applied): ReadHatchLoop => ({
+const loop = ({ edges: _edges, ...l }: ReadHatchLoop, t: Applied): ReadHatchLoop => ({
   ...l,
   points: points(l.points, t),
 });
@@ -142,7 +141,7 @@ export function movedEntity(e: ReadEntity, t: Applied): ReadEntity {
       return {
         ...rest,
         at: t.point(e.at),
-        // The file turns its angle with the point, and the read holds the figure's turn the other way.
+        // Whichever way the point faces, the read's rotation turns the other way from the edit.
         ...turned(rotation, t, -1),
       };
     }

@@ -8,6 +8,7 @@ import {
   chmodSync,
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -313,3 +314,21 @@ test("--in-place goes with write", () => {
   assert.equal(run.status, 64);
   assert.match(run.stderr, /--in-place goes with write/);
 });
+
+test("--in-place takes no link at its record's path for a record, and writes nothing", () =>
+  inScratch(async (dir) => {
+    const source = join(dir, "plan.dxf");
+    const { bytes, sha, tag } = await plan(source);
+    writeFileSync(join(dir, "rev-1.edit.ts"), editFile("./plan.dxf", sha, tag));
+    mkdirSync(join(dir, "out"));
+    writeFileSync(join(dir, "record.json"), JSON.stringify({ copies: {} }));
+    const record = join(dir, "out/.tsdraft-write.json");
+    symlinkSync("../record.json", record);
+    const { status, job } = write(dir, "rev-1.edit.ts", "--in-place");
+    assert.equal(status, 2);
+    assert.match(job.files[0].reason, /is there and is no record of a write/);
+    assert.equal(lstatSync(record).isSymbolicLink(), true);
+    assert.deepEqual(readFileSync(source), bytes);
+    assert.deepEqual(readdirSync(join(dir, "out")), [".tsdraft-write.json"]);
+    assert.deepEqual(held(dir), ["plan.dxf", "record.json"]);
+  }));

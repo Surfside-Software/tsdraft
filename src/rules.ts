@@ -20,6 +20,7 @@ import type {
   Leader,
   Point,
   Rgb,
+  TableStyle,
   Units,
 } from "./drawing.ts";
 import { clamped, fitSpline, SPLINE_DEGREE_MOST, type FittedSpline } from "./curves.ts";
@@ -48,7 +49,7 @@ import {
   type LeaderArrowhead,
 } from "./arrowheads.ts";
 import { isPaperUnit, isUnits, modelLength } from "./units.ts";
-import { isTooLarge, sixteenDigits, written, writtenAngle } from "./format.ts";
+import { fifteenDigits, isTooLarge, sixteenDigits, written, writtenAngle } from "./format.ts";
 import { fontInfo, FONTS, STANDARD_TEXT_STYLE, type Font } from "./fonts.ts";
 import {
   parseParagraph,
@@ -6094,6 +6095,15 @@ export const TABLE_IN_BLOCK =
 
 const CELL_COLOR = "a color is a color index, an integer from 1 to 255";
 
+const TABLE_WIDTHS_TOTAL =
+  "A table's column widths, added up, must be under 1e100, because the leading CAD app reads only two exponent digits from DXF";
+
+const TABLE_HEIGHTS_TOTAL =
+  "A table's row heights, added up, must be under 1e100, because the leading CAD app reads only two exponent digits from DXF";
+
+const TABLE_CORNERS =
+  "A table's corners, as turned, must stay under 1e100, because the leading CAD app reads only two exponent digits from DXF";
+
 /** Returns what is wrong with a table style's name, or undefined. */
 export function tableStyleNameProblem(name: unknown): string | undefined {
   if (!isString(name)) return "A table style's name must be a string";
@@ -6376,6 +6386,7 @@ interface TableFields {
 export function tableProblem(
   table: unknown,
   hasBlock: (name: string) => boolean | undefined = () => undefined,
+  style?: TableStyle,
 ): string | undefined {
   if (!isKeyed(table)) return "A table must be an object";
   const t: TableFields = table;
@@ -6400,6 +6411,8 @@ export function tableProblem(
 
   if (columns.length > TABLE_COLUMNS) return `A table has at most ${TABLE_COLUMNS} columns`;
 
+  let widthTotal = 0;
+
   for (let c = 0; c < columns.length; c++) {
     const width = columns[c];
 
@@ -6407,7 +6420,10 @@ export function tableProblem(
     const problem = sizeProblem(width);
 
     if (problem) return `columns[${c}]: ${problem}`;
+    widthTotal += written(width);
   }
+
+  if (isTooLarge(widthTotal)) return TABLE_WIDTHS_TOTAL;
 
   const count = columns.length;
   const rows = t.rows;
@@ -6449,6 +6465,83 @@ export function tableProblem(
 
       if (problem) return problem;
     }
+  }
+
+  let heightTotal = 0;
+
+  for (const height of [
+    t.titleHeight,
+    t.headerHeight,
+    ...(Array.isArray(t.rowHeights) ? t.rowHeights : []),
+  ]) {
+    if (isNumber(height) && Number.isFinite(height)) heightTotal += written(height);
+  }
+
+  if (style !== undefined) {
+    // A row whose height is not given still takes a line of its row style's text, and the
+    // margins the style gives or implies. Cell contents can only make it taller.
+    const baseHeight =
+      isNumber(style.textHeight) && Number.isFinite(style.textHeight) ? style.textHeight : 0;
+
+    const vm =
+      isNumber(style.verticalMargin) && Number.isFinite(style.verticalMargin)
+        ? style.verticalMargin
+        : baseHeight / 3;
+
+    const heights: unknown[] = [];
+
+    if (t.title !== undefined) heights.push(t.titleHeight);
+
+    if (t.header !== undefined) heights.push(t.headerHeight);
+
+    const rowHeights = Array.isArray(t.rowHeights) ? t.rowHeights : [];
+
+    for (let r = 0; r < rows.length; r++) heights.push(rowHeights[r]);
+
+    heightTotal = 0;
+
+    for (let r = 0; r < heights.length; r++) {
+      const kind =
+        t.title !== undefined && r === 0
+          ? style.title
+          : t.header !== undefined && r === (t.title === undefined ? 0 : 1)
+            ? style.header
+            : style.data;
+
+      const kindHeight = kind?.textHeight;
+
+      const textHeight =
+        isNumber(kindHeight) && Number.isFinite(kindHeight) ? kindHeight : baseHeight;
+
+      const least = (4 / 3) * textHeight + 2 * vm;
+      const given = heights[r];
+
+      heightTotal += written(
+        Math.max(isNumber(given) && Number.isFinite(given) ? given : 0, least),
+      );
+    }
+  }
+
+  if (isTooLarge(heightTotal)) return TABLE_HEIGHTS_TOTAL;
+
+  // A corner's coordinates are written after the table's turn, so two totals each under the
+  // limit can still reach it together.
+  const rotation = isNumber(t.rotation) ? t.rotation : 0;
+  const reduced = written(((rotation % 360) + 360) % 360);
+  const degrees = reduced === 360 ? 0 : reduced;
+  const turn = (degrees * Math.PI) / 180;
+  const [cos, sin] = [Number(fifteenDigits(Math.cos(turn))), Number(fifteenDigits(Math.sin(turn)))];
+
+  for (const [x, y] of [
+    [0, 0],
+    [widthTotal, 0],
+    [widthTotal, -heightTotal],
+    [0, -heightTotal],
+  ]) {
+    const px = Number(at[0]) + x! * cos - y! * sin;
+    const py = Number(at[1]) + x! * sin + y! * cos;
+
+    if (isTooLarge(written(px)) || isTooLarge(written(py))) return TABLE_CORNERS;
   }
 
   if (t.title !== undefined) {

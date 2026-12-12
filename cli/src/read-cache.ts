@@ -15,11 +15,18 @@ import {
 } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkDrawingRead, READ_FORMAT, type DrawingRead, type ReadOptions } from "tsdraft";
 import { isNumber, isObject, isString, type Json, type JsonObject } from "./guards.ts";
-import { bare, readDrawingFile, type FileRead, type ReadBy, type ReadLimits } from "./read.ts";
+import {
+  bare,
+  extension,
+  readDrawingFile,
+  type FileRead,
+  type ReadBy,
+  type ReadLimits,
+} from "./read.ts";
 import { OWN_FOLDER, type ReaderPackage } from "./readers.ts";
 
 /** The format of what is kept on disk. A change to it leaves every kept read behind. */
@@ -294,6 +301,19 @@ export class ReadCache {
     }
 
     if (!stamp) return undefined;
+    // A reader is given the file's name and may read each extension its own way, so the
+    // extension and its module join the key. A DXF the core reads keeps the key it had.
+    const kind = extension(file);
+    const reads = reader?.modules[kind];
+
+    const readAs =
+      reader === null && kind === ".dxf"
+        ? undefined
+        : {
+            extension: kind,
+            ...(reader && reads !== undefined && { module: relative(reader.folder, reads) }),
+          };
+
     // A read by layout is a read of its own: its part joins the key.
     const part = geometry ? options.only : undefined;
     // So is a read that keeps blocks apart.
@@ -306,6 +326,7 @@ export class ReadCache {
           READ_FORMAT,
           sha256,
           print ?? by.name,
+          ...(readAs === undefined ? [] : [readAs]),
           geometry,
           ...(part === undefined ? [] : [part]),
           ...(apart === undefined ? [] : [{ blocks: apart }]),

@@ -210,6 +210,9 @@ const VIEWPORT_KEYS: ReadonlySet<string> = new Set([
   "on",
   "freeze",
   "thaw",
+  "corner",
+  "width",
+  "height",
 ]);
 
 /** What is wrong with a value meant as `ViewportChanges`, or undefined. */
@@ -224,20 +227,29 @@ export function viewportChangesProblem(value: ViewportChanges): string | undefin
   }
 
   if (!any) return "the changes change nothing";
-  const c = value.center;
 
-  if (
-    c !== undefined &&
-    !(
-      Array.isArray(c) &&
-      c.length === 2 &&
-      finite(c[0]) &&
-      finite(c[1]) &&
-      Math.abs(c[0]) < 1e15 &&
-      Math.abs(c[1]) < 1e15
+  for (const key of ["center", "corner"] as const) {
+    const c = value[key];
+
+    if (
+      c !== undefined &&
+      !(
+        Array.isArray(c) &&
+        c.length === 2 &&
+        finite(c[0]) &&
+        finite(c[1]) &&
+        Math.abs(c[0]) < 1e15 &&
+        Math.abs(c[1]) < 1e15
+      )
     )
-  )
-    return "center is not a point of two finite numbers";
+      return `${key} is not a point of two finite numbers`;
+  }
+
+  for (const key of ["width", "height"] as const) {
+    const v = value[key];
+
+    if (v !== undefined && !(size(v) && Number(v) > 1e-12)) return `${key} is not a size above 0`;
+  }
 
   if (value.ratio !== undefined && !(size(value.ratio) && Number(value.ratio) > 1e-12))
     return "ratio is not a scale above 0";

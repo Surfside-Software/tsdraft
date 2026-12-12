@@ -97,6 +97,15 @@ const BINARY = "AutoCAD Binary DXF";
 /** The longest line read. A DXF's lines are short: a string value holds at most 2,049. */
 const MAX_LINE = 1 << 20;
 
+/**
+ * The longest header-scan line. The scan holds one Latin-1 character per byte, so it allows the
+ * most bytes a line of `MAX_LINE` UTF-16 code units can take in any code page the reader
+ * decodes: GB18030's four-byte sequences, which `ANSI_936` reads, give one character each,
+ * and UTF-8 and the double-byte pages take fewer. The decoded read then applies `MAX_LINE` in
+ * UTF-16 code units.
+ */
+const HEADER_SCAN_LINE = 4 * MAX_LINE;
+
 /** What a read of the whole input gives once it ends: its SHA-256 and its length in bytes. */
 export interface ReadEnd {
   readonly sha256: string;
@@ -113,8 +122,12 @@ export class GroupReader {
   readonly #hash = new Sha256();
   #bytes = 0;
   #waiting: Uint8Array[] | undefined = [];
-  #scanned = "";
-  #searched = 0;
+  #starts = "";
+  #scanCarry = "";
+  #scanLines = 0;
+  #scanCode: string | undefined;
+  #scanAfter: "version" | "codepage" | undefined;
+  #headerEnded = false;
   #decoder: Decoder | undefined;
   #carry = "";
   #code: string | undefined;
@@ -138,15 +151,20 @@ export class GroupReader {
 
     if (this.#waiting) {
       this.#waiting.push(chunk);
-      this.#scanned += latin1(chunk);
+      const text = latin1(chunk);
 
-      if (this.#scanned.startsWith(BINARY)) {
+      if (this.#starts.length < BINARY.length)
+        this.#starts = (this.#starts + text).slice(0, BINARY.length);
+
+      if (this.#starts.startsWith(BINARY)) {
         throw new ReadError(
           "This is a binary DXF, which tsdraft does not read. Save it as an ASCII DXF",
         );
       }
 
-      if (!this.#headerSaid() && this.#scanned.length < HEADER_WAIT) return;
+      this.#scanHeader(text);
+
+      if (!this.#headerSaid() && this.#bytes < HEADER_WAIT) return;
       this.#start();
     } else if (!this.#ended) this.#text(this.#decoder!.decode(chunk, { stream: true }));
   }
@@ -154,13 +172,13 @@ export class GroupReader {
   /** Ends the input. Returns the SHA-256 and the length of what was read. */
   end(): ReadEnd {
     if (this.#waiting) {
-      if (this.#scanned.startsWith(BINARY)) {
+      if (this.#starts.startsWith(BINARY)) {
         throw new ReadError(
           "This is a binary DXF, which tsdraft does not read. Save it as an ASCII DXF",
         );
       }
 
-      this.#headerSaid();
+      if (this.#scanCarry !== "") this.#scanLine(this.#scanCarry);
       this.#start();
     }
 
@@ -177,18 +195,74 @@ export class GroupReader {
     return { sha256: this.#hash.digest(), bytes: this.#bytes };
   }
 
+  /** Scans the header once as it arrives, a line at a time, before its encoding is known. */
+  #scanHeader(text: string): void {
+    // Text with no line end only grows the line it is in, so the line is split once.
+    if (!text.includes("\n")) {
+      this.#scanCarry += text;
+
+      if (this.#scanCarry.length > HEADER_SCAN_LINE) this.#tooLong(this.#scanLines + 1);
+
+      return;
+    }
+
+    const lines = (this.#scanCarry + text).split("\n");
+    this.#scanCarry = lines.pop()!;
+
+    for (const line of lines) {
+      if (this.#headerEnded) break;
+      this.#scanLine(line);
+    }
+
+    if (!this.#headerEnded && this.#scanCarry.length > HEADER_SCAN_LINE)
+      this.#tooLong(this.#scanLines + 1);
+  }
+
+  /** Reads one header line as ASCII: a group code line, then its value. */
+  #scanLine(line: string): void {
+    if (this.#headerEnded) return;
+    this.#scanLines++;
+
+    if (line.length > HEADER_SCAN_LINE) this.#tooLong(this.#scanLines);
+
+    if (line.endsWith("\r")) line = line.slice(0, -1);
+
+    if (this.#scanCode === undefined) {
+      this.#scanCode = line;
+
+      return;
+    }
+
+    const code = this.#scanCode;
+    this.#scanCode = undefined;
+
+    if (!/^\s*-?\d{1,6}\s*$/.test(code)) return;
+    const group = Number(code);
+    const value = line.trim();
+
+    if (group === 0 && (value === "ENDSEC" || value === "EOF")) {
+      this.#headerEnded = true;
+
+      return;
+    }
+
+    if (this.#scanAfter !== undefined) {
+      if (this.#scanAfter === "version" && group === 1) this.version ??= value;
+
+      if (this.#scanAfter === "codepage" && group === 3) this.codepage ??= value;
+      this.#scanAfter = undefined;
+
+      return;
+    }
+
+    if (group === 9 && value === "$ACADVER") this.#scanAfter = "version";
+
+    if (group === 9 && value === "$DWGCODEPAGE") this.#scanAfter = "codepage";
+  }
+
   /** True once the header has given its version and code page, or has ended without them. */
   #headerSaid(): boolean {
-    // Each search starts a little before the text it has not seen, so the whole is read once.
-    const text = this.#scanned.slice(Math.max(0, this.#searched - 64));
-    this.#searched = this.#scanned.length;
-    this.version ??= /\$ACADVER\r?\n *1\r?\n([^\r\n]*)\r?\n/.exec(text)?.[1]?.trim();
-    this.codepage ??= /\$DWGCODEPAGE\r?\n *3\r?\n([^\r\n]*)\r?\n/.exec(text)?.[1]?.trim();
-
-    return (
-      (this.version !== undefined && this.codepage !== undefined) ||
-      /\n *0\r?\nENDSEC\r?\n/.test(text)
-    );
+    return (this.version !== undefined && this.codepage !== undefined) || this.#headerEnded;
   }
 
   #start(): void {
@@ -196,13 +270,16 @@ export class GroupReader {
     this.#decoder = decoderOf(this.encoding);
     const waiting = this.#waiting!;
     this.#waiting = undefined;
-    this.#scanned = "";
+    this.#scanCarry = "";
+    this.#scanLines = 0;
+    this.#scanCode = undefined;
+    this.#scanAfter = undefined;
 
     for (const chunk of waiting) this.#text(this.#decoder.decode(chunk, { stream: true }));
   }
 
   #tooLong(line: number): never {
-    throw new ReadError(`Line ${line} is longer than ${MAX_LINE} characters`);
+    throw new ReadError(`Line ${line} is longer than ${MAX_LINE} UTF-16 code units`);
   }
 
   #text(text: string): void {

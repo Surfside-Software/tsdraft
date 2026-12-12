@@ -405,6 +405,26 @@ export function viewportChangeProblems(
         ),
       );
 
+  const frame = c.corner !== undefined || c.width !== undefined || c.height !== undefined;
+
+  if (frame && at.viewport.clipBy !== undefined)
+    out.push(
+      error(
+        "edit-viewport",
+        `${h} is clipped by ${at.viewport.clipBy}, whose outline would not change with the frame, so its frame is not resized or moved`,
+        h,
+      ),
+    );
+
+  if (frame && !(at.viewport.height > 0 && at.viewport.ratio > 0))
+    out.push(
+      error(
+        "edit-viewport",
+        `${h}'s frame or view has no height, so it has no scale to keep, and its frame is not resized or moved`,
+        h,
+      ),
+    );
+
   if (
     at.viewport.turnedView &&
     (c.center !== undefined || c.ratio !== undefined || c.twist !== undefined)
@@ -419,7 +439,7 @@ export function viewportChangeProblems(
 
   if (
     read.only !== undefined &&
-    (c.center !== undefined || c.ratio !== undefined || c.twist !== undefined)
+    (frame || c.center !== undefined || c.ratio !== undefined || c.twist !== undefined)
   ) {
     // What the viewport shows after lies inside one area of the read or one window of a layout
     // it keeps, or the preview and the checks would miss what it shows.

@@ -32,6 +32,16 @@ interface Pool {
 const runsOf = (pieces: readonly PicturePiece[]): PictureRun[] =>
   pieces.filter((p): p is PictureRun => !isString(p) && p.kind === "fragments");
 
+test("reading a layout on a paper in PAPERS leaves its SVG unchanged", async () => {
+  const d = createDrawing();
+  d.layout("Sheet", { paper: "ARCH E" }, () => {});
+
+  const drawing = d.build();
+  const read = await readDXF(toDXF(drawing), { geometry: true });
+  const options = { layout: "Sheet" };
+  assert.equal(toSVG(read, options), toSVG(drawing, options));
+});
+
 test("a read's picture joins back from its fragments, one for each entity that shows", () => {
   for (const layout of [undefined, ...read.layouts.map((l) => l.name)]) {
     const options = { images, ...(layout !== undefined && { layout }) };

@@ -597,6 +597,8 @@ function referencesOut(
     else if (braces !== undefined) refuse(`names in its ${braces} group`);
     else if (kind === "GROUP" && g.code === 340) out.push(leftOut(g));
     else if (kind === "SORTENTSTABLE" && g.code === 331) {
+      // The erased entity's pair goes. A sort handle, group 5, is a key and no pointer, so one
+      // that names an erased entity in another entity's pair stays, and is never looked at here.
       out.push(leftOut(g));
       const sort = groups[k + 1];
 
@@ -604,11 +606,6 @@ function referencesOut(
         out.push(leftOut(sort));
         k++;
       }
-    } else if (kind === "SORTENTSTABLE" && g.code === 5) {
-      // A sort handle of an erased entity whose pair keeps another entity: the pair goes with it.
-      const entity = groups[k - 1];
-
-      if (entity?.code !== 331) refuse("names as a sort handle");
     } else if (kind === "FIELDLIST" && g.code === 330) {
       out.push(leftOut(g));
       fieldsOut++;
@@ -782,6 +779,8 @@ function repointedAt(
   }
 
   if (kind === "HATCH" && entity.kind === "hatch") {
+    if (!entity.associative) return one(hatchLoopPoints(groups, entity));
+
     // Each loop is the copy of its one boundary, a polyline the same statement stretches, or one
     // it leaves as it is with the loop.
     const before = index.byHandle.get(handle);

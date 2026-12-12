@@ -2,11 +2,20 @@
 // and stays bounded on any value, as `lint` does: the edit's shape is checked first, each handle is
 // paid for before it is worked, and what goes past the limit is one diagnostic.
 import type { CallSite } from "../callsite.ts";
+import {
+  dimensionDrawnProblem,
+  dimensionPicture,
+  dimensionUsesLeader,
+  isDimension,
+} from "../dimensions.ts";
 import { nearestFont } from "../fonts.ts";
+import { written } from "../format.ts";
 import { layerKey } from "../layers.ts";
 import { fieldReachOf, OUTSIDE_THE_READ, partFilter, type PartFilter } from "../read/part.ts";
 import type { DrawingRead, ReadEntity, ReadTable } from "../read/model.ts";
+import { ANGULAR_TEXT_OUT } from "../rules.ts";
 import { addedOf, readAdditionsFile, type Added } from "./added.ts";
+import { isStandIn } from "./file-tables.ts";
 import { changedEntity } from "./changed.ts";
 import {
   addsNothing,
@@ -19,7 +28,14 @@ import {
 import { replacement, writesAdditions } from "./replaced.ts";
 import { revisionProblems } from "./revision.ts";
 import { movedEntity, NOT_MOVED, NOT_SCALED } from "./moved.ts";
-import { editReach, indexRead, ownPicture, type Located, type ReadIndex } from "./reach.ts";
+import {
+  editReach,
+  indexRead,
+  partedLeaderNote,
+  ownPicture,
+  type Located,
+  type ReadIndex,
+} from "./reach.ts";
 import { looseTexts, notMirrored } from "./mirror.ts";
 import { planKey, stretchPlan, transformOf } from "./stretch.ts";
 import {
@@ -776,16 +792,6 @@ export function lintEdit(
         message: `Statements ${first} and ${second} both reach ${h}: one statement edits an object once`,
       });
     const locked = new Set(read.layers.filter((l) => l.locked).map((l) => layerKey(l.name)));
-    // An old leader's note, by the note's handle, and the leader that names it.
-    const leaderOf = new Map<string, string>();
-
-    for (const at of index.byHandle.values())
-      if (at.kind === "entity" && at.entity.kind === "leader" && at.entity.note && at.entity.handle)
-        leaderOf.set(canonicalHandle(at.entity.note), canonicalHandle(at.entity.handle));
-
-    const statementOf = (h: string): number | undefined =>
-      reach.erased.get(h) ?? reach.moved.get(h);
-
     const kept = stretchPlan(edit, index).kept;
 
     edit.statements.forEach((s, i) => {
@@ -848,38 +854,22 @@ export function lintEdit(
             message: `${h} is on the locked layer ${JSON.stringify(at.entity.layer)}: the edit ${VERBS[s.kind]} it, and the layer stays locked`,
           });
 
-        // An old leader and its note go together: a note erased or moved alone, or a leader moved alone.
-        const note =
-          at.entity.kind === "leader" && at.entity.note
-            ? canonicalHandle(at.entity.note)
-            : undefined;
+        // An old leader and its note go together: a note erased, moved or copied alone, or a leader moved or copied without it.
+        const parted = partedLeaderNote(index, reach, s.kind, i, h);
 
-        const leader = leaderOf.get(h);
-        const other = note ?? leader;
+        if (parted !== undefined) {
+          const verb = s.kind === "copy" ? "copy" : "move";
 
-        if (other === undefined || !index.byHandle.has(other)) continue;
-        const together = (s.kind === "copy" ? reach.copied.get(other) : statementOf(other)) === i;
-
-        const apart =
-          note !== undefined
-            ? (s.kind === "move" || s.kind === "copy") && !together
-            : s.kind === "erase"
-              ? !reach.erased.has(other)
-              : !together;
-
-        const verb = s.kind === "copy" ? "copy" : "move";
-
-        if (apart)
           report({
             rule: "edit-leader-note",
             severity: "error",
             statement: i,
             handle: h,
-            message:
-              note !== undefined
-                ? `${h} is an old leader whose note is ${note}: a ${verb} of it takes the note in the same statement`
-                : `${h} is the note of the old leader ${leader}: ${s.kind === "erase" ? "it is erased only with its leader" : `it ${s.kind === "copy" ? "is copied" : "moves"} with its leader, in the same statement`}`,
+            message: parted.isLeader
+              ? `${h} is an old leader whose note is ${parted.other}: a ${verb} of it takes the note in the same statement`
+              : `${h} is the note of the old leader ${parted.other}: ${s.kind === "erase" ? "it is erased only with its leader" : `it ${s.kind === "copy" ? "is copied" : "moves"} with its leader, in the same statement`}`,
           });
+        }
       }
     });
 
@@ -1009,6 +999,74 @@ function lintAdditions(edit: Edit, read: DrawingRead, report: (d: EditDiagnostic
     });
 
     return;
+  }
+
+  const fileDimensions = new Map(read.dimensionStyles.map((s) => [layerKey(s.name), s]));
+
+  const definitions = added.plan.spaces.map(({ drawing }) => ({
+    styles: new Map(drawing.dimensionStyles?.map((s) => [layerKey(s.name), s])),
+    fonts: new Map(drawing.textStyles?.map((s) => [layerKey(s.name), s])),
+  }));
+
+  for (const { space, addition, handle } of added.plan.transplants) {
+    if (addition === undefined) continue;
+    const mark = added.plan.marked.get(handle);
+    const e = added.plan.spaces[space]!.drawing.entities[addition]!;
+
+    if (mark === undefined || !isDimension(e)) continue;
+    const { styles, fonts } = definitions[space]!;
+    const key = layerKey(e.style);
+    const style = fileDimensions.get(isStandIn(e.style) ? "standard" : key);
+
+    if (style === undefined) continue;
+    const justification = style.textJustification ?? 0;
+    const vertical = style.textVertical ?? 0;
+    const description = `The addition ${mark.id} is in the file's dimension style ${JSON.stringify(style.name)}, which`;
+    let problem: string | undefined;
+
+    if (justification !== 0)
+      problem = `${description} asks for noncentered horizontal text placement (DIMJUST ${justification}); tsdraft does not draw yet`;
+    else if (vertical !== 0 && vertical !== 1)
+      problem = `${description} asks for vertical text placement other than centered or above (DIMTAD ${vertical}); tsdraft does not draw yet`;
+    else if ((style.textInside ?? 0) === 0) {
+      const drawn = styles.get(key);
+
+      if (drawn !== undefined && !dimensionUsesLeader(e, drawn)) {
+        const font =
+          drawn.textStyle === undefined ? undefined : fonts.get(layerKey(drawn.textStyle));
+
+        const withLeader = { ...drawn, textFit: "leader" as const };
+
+        const textOut =
+          e.kind === "linear-dimension" || e.kind === "aligned-dimension"
+            ? dimensionPicture(e, withLeader, font).leader.length > 0
+            : (e.kind === "angular-dimension" || e.kind === "arc-length-dimension") &&
+              dimensionDrawnProblem(e, withLeader, font) === ANGULAR_TEXT_OUT;
+
+        // What keeps the file style's leader from this dimension, in file-tables.ts's order.
+        const why =
+          style.textMove !== 1 || style.lineInside !== 1 || (style.fitOrder ?? 3) !== 3
+            ? `DIMTMOVE ${style.textMove ?? 0}, DIMTOFL ${style.lineInside ?? 0} and DIMATFIT ${style.fitOrder ?? 3}`
+            : style.suppressOutsideLines === 1
+              ? "DIMSOXD 1"
+              : drawn.textPlacement === "centered" && drawn.arrowhead === "closed-filled"
+                ? "centered text (DIMTAD 0) and closed filled arrows"
+                : written(drawn.arrowSize) >= 2 * written(drawn.textHeight)
+                  ? "arrows (DIMASZ) at least twice the text height"
+                  : "level text outside (DIMTOH 1) at this angle";
+
+        if (textOut)
+          report({
+            rule: "edit-addition",
+            severity: "warning",
+            handle,
+            message: `${description} asks to move text that does not fit between the extension lines, which tsdraft cannot place yet with ${why}, so it draws the text inside`,
+          });
+      }
+    }
+
+    if (problem !== undefined)
+      report({ rule: "edit-addition", severity: "error", handle, message: problem });
   }
 
   const layers = new Map([...read.layers, ...added.layers].map((l) => [layerKey(l.name), l]));

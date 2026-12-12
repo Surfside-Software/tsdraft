@@ -14,6 +14,9 @@ import {
   measureMtext,
   lintEdit,
   readDXF,
+  rectangleRoute,
+  sheetShows,
+  spaceShows,
   toDXF,
   type CloudAround,
   type DrawingRead,
@@ -22,6 +25,7 @@ import {
   type ReadEntity,
   type RevisionRowWhere,
 } from "../src/index.ts";
+import { arcPoint, sideArc } from "../src/polylines.ts";
 import { timeLimit } from "./time-limit.ts";
 
 interface FirmOptions {
@@ -240,6 +244,230 @@ test("a cloud through a twisted viewport holds the entity as the sheet shows it"
 
     if (shown) assert.ok(inside(q, cloud.points), `(${q.join(", ")})`);
   }
+});
+
+for (const model of [true, false]) {
+  test(`the default revision cloud grows past text its arcs would cross ${model ? "in model space" : "on a sheet"}`, async () => {
+    const d = createDrawing({ units: "in" });
+    d.layer("A-REV", {});
+    d.text([10, 16.7], "MODEL NOTE", { height: 0.3 });
+    d.layout("A", { paper: "ARCH D" }, (s) => {
+      s.viewport([0, 0], 16, 16, { center: [16, 16], ratio: 2 });
+      d.text([6, 8.35], "PAPER NOTE", { height: 0.15 });
+    });
+    const bytes = bytesOf(d);
+
+    const scale = model ? 2 : 1;
+
+    const around = {
+      window: [
+        [4 * scale, 4 * scale],
+        [8 * scale, 8 * scale],
+      ],
+    } satisfies CloudAround;
+
+    const placement = { ...(model ? { model } : { layout: "A" }), arc: 1, offset: 0.25 };
+
+    const plain = await edited(bytes, (e) =>
+      e.revision(REV).cloud(around, { ...placement, route: rectangleRoute }),
+    );
+
+    const routed = await edited(bytes, (e) => e.revision(REV).cloud(around, placement));
+
+    const cloudOf = (read: DrawingRead) =>
+      (model ? read.model.entities : read.layouts[0]!.entities)?.find((e) => e.kind === "polyline");
+
+    const original = cloudOf(plain.back);
+    const grown = cloudOf(routed.back);
+    assert.deepEqual(routed.diagnostics, []);
+    assert.ok(original?.kind === "polyline" && grown?.kind === "polyline");
+
+    const notes = (model ? spaceShows(plain.read) : sheetShows(plain.read, "A"))!.entities.filter(
+      (e) => e.text !== undefined,
+    );
+
+    const projected = notes.find((e) => e.text === "MODEL NOTE")!;
+    const [x0, y0, x1, y1] = projected.box;
+    assert.equal(projected.viewport, model ? undefined : 0);
+    assert.ok(Math.max(...original.points.map((p) => p[1])) < y0);
+    assert.ok(
+      original.points.some((p, i) => {
+        const curve = sideArc(
+          p,
+          original.points[(i + 1) % original.points.length]!,
+          original.bulges![i]!,
+        );
+
+        if (curve === undefined) return false;
+        const [x, y] = arcPoint(curve, 0.5);
+
+        return x >= x0 && x <= x1 && y >= y0 && y <= y1;
+      }),
+    );
+    assert.equal(notes.length, model ? 1 : 2);
+
+    for (const {
+      box: [left, bottom, right, top],
+    } of notes)
+      assert.ok(inside([left, bottom], grown.points) && inside([right, top], grown.points));
+  });
+}
+
+for (const paragraph of [true, false]) {
+  test(`a cloud crossing ${paragraph ? "a long paragraph" : "a dense schedule"} keeps its original rectangle and warns`, async () => {
+    const d = createDrawing({ units: "in" });
+    d.layer("A-REV", {});
+    d.layout("A", { paper: "ARCH D" }, () => {
+      d.line([0.5, 0.5], [33.5, 23]);
+
+      if (paragraph)
+        d.paragraph(Array.from({ length: 30 }, () => "GENERAL NOTE").join("\\P"), {
+          at: [3, 21],
+          width: 3,
+          height: 0.18,
+        });
+      else
+        for (let i = 0; i < 30; i++) d.text([3, 21 - i * 0.25], "SCHEDULE ROW", { height: 0.08 });
+    });
+
+    const window: CloudAround = {
+      window: paragraph
+        ? [
+            [3, 19.5],
+            [4, 19.85],
+          ]
+        : [
+            [3, 18.69],
+            [4.5, 18.86],
+          ],
+    };
+
+    const bytes = bytesOf(d);
+
+    const options = { layout: "A", arc: paragraph ? 0.375 : 0.55 };
+
+    const plain = await edited(bytes, (e) =>
+      e.revision(REV).cloud(window, { ...options, route: rectangleRoute }),
+    );
+
+    const routed = await edited(bytes, (e) => e.revision(REV).cloud(window, options));
+    assert.deepEqual(cloudsOn(routed.back, "A"), cloudsOn(plain.back, "A"));
+    assert.deepEqual(routed.diagnostics, [
+      {
+        rule: "edit-revision-cloud",
+        severity: "warning",
+        message:
+          'Revision cloud rev-2-cloud-1 crosses text on sheet "A": move or resize the window, or accept the crossing',
+      },
+    ]);
+  });
+}
+
+test("a revision cloud can nudge a side when another side is already at the sheet bounds", async () => {
+  const d = createDrawing({ units: "in" });
+  d.layer("A-REV", {});
+  d.layout("A", { paper: "ARCH D" }, () => {
+    d.line([0, 0], [12, 9]);
+    d.text([5, 3.8], "NOTE", { height: 0.1 });
+  });
+
+  const window: CloudAround = {
+    window: [
+      [4, 4],
+      [8, 8.95],
+    ],
+  };
+
+  const { back, diagnostics } = await edited(bytesOf(d), (e) =>
+    e.revision(REV).cloud(window, { layout: "A" }),
+  );
+
+  const [cloud] = cloudsOn(back, "A");
+  assert.ok(cloud?.kind === "polyline");
+  assert.equal(Math.max(...cloud.points.map((p) => p[1])), 8.8875);
+  assert.ok(Math.min(...cloud.points.map((p) => p[1])) < 3.8);
+  assert.deepEqual(diagnostics, []);
+});
+
+for (const model of [true, false]) {
+  test(`a revision cloud ignores blank text ${model ? "in model space" : "on paper"}`, async () => {
+    const d = createDrawing({ units: "in" });
+    d.layer("A-REV", {});
+    d.block("TB", {}, () => {
+      d.attribute("EMPTY", [0, 0], { value: "", height: 0.2 });
+    });
+
+    if (model) {
+      d.insert("TB", [3.7, 6]);
+      d.text([3.7, 7], " ", { height: 0.2 });
+    } else {
+      d.layout("A", { paper: "ARCH D" }, () => {
+        d.line([0, 0], [12, 12]);
+        d.insert("TB", [3.7, 6]);
+      });
+    }
+
+    const window: CloudAround = {
+      window: [
+        [4, 4],
+        [8, 8],
+      ],
+    };
+
+    const placement = { ...(model ? { model } : { layout: "A" }), arc: 1, offset: 0.25 };
+    const bytes = bytesOf(d);
+
+    const plain = await edited(bytes, (e) =>
+      e.revision(REV).cloud(window, { ...placement, route: rectangleRoute }),
+    );
+
+    const routed = await edited(bytes, (e) => e.revision(REV).cloud(window, placement));
+
+    assert.deepEqual(routed.edit.additions, plain.edit.additions);
+    assert.deepEqual(routed.diagnostics, []);
+  });
+}
+
+test("lint ignores the revision's own delta on its cloud", async () => {
+  const { diagnostics } = await edited(firm(), (e) => {
+    const rev = e.revision(REV);
+    rev.cloud(
+      {
+        window: [
+          [4, 4],
+          [8, 8],
+        ],
+      },
+      { layout: "A-101" },
+    );
+    rev.delta([6, 8.125], { layout: "A-101" });
+  });
+
+  assert.deepEqual(diagnostics, []);
+});
+
+test("a final cloud outline around the whole sheet is refused", async () => {
+  const build = await refusal(firm(), (e) =>
+    e.revision(REV).cloud(
+      {
+        window: [
+          [4, 4],
+          [5, 5],
+        ],
+      },
+      {
+        layout: "A-101",
+        route: () => [
+          [-1, -1],
+          [35, -1],
+          [35, 25],
+          [-1, 25],
+        ],
+      },
+    ),
+  );
+
+  assert.throws(build, /cloud would go around the whole of the sheet "A-101"/);
 });
 
 test("a model entity two sheets show takes the sheet to cloud it on, and a cloud in model space scales by the sheet's view", async () => {
@@ -682,6 +910,32 @@ const gridWhere = (rows: number) =>
       ],
     },
   }) satisfies RevisionRowWhere;
+
+test("a revision row fills the drawn empty row above the top filled row of an upward grid", async () => {
+  const bytes = gridOf([[], ["2", "11/01/26", "EQUIPMENT", "SF"], FIRST, HEADING]);
+
+  const { back, edit } = await edited(bytes, (e) =>
+    e.revision({ ...REV, number: "3" }).row(gridWhere(4)),
+  );
+
+  const texts = (back.layouts[0]!.entities ?? [])
+    .filter((e) => e.kind === "text")
+    .filter((e) => e.at[1] > 2.75)
+    .map((e) => e.value)
+    .sort();
+
+  assert.deepEqual(texts, ["12/01/26", "3", "AI", "MEP COORDINATION"]);
+  assert.deepEqual(edit.statements, []);
+});
+
+test("a full upward revision grid refuses a new row", async () => {
+  const bytes = gridOf([["2", "11/01/26", "EQUIPMENT", "SF"], FIRST, HEADING]);
+
+  assert.throws(
+    await refusal(bytes, (e) => e.revision({ ...REV, number: "3" }).row(gridWhere(3))),
+    refused(/no drawn empty row just above its top filled row/),
+  );
+});
 
 test("a grid row is refused where its place is not clear: a description carried on, an upward grid with none filled, merged cells", async () => {
   const cases: [string, Uint8Array, number, RegExp][] = [

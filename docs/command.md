@@ -48,7 +48,9 @@ default and at most 2147483647 ms; a build that runs longer fails.
 `tsdraft render <file> [--out <dir>] [--width <px>] [--draw-no-plot] [--pdf] [--drawing-json] [--dxf <path>] [--brief] [--check] [--ratio <n>] [--over <file.dxf> [--over-skip <layers>]] [--leader-layers <layers>]` builds once, runs `lint`,
 with the file's export `standard` when it has one,
 `inspectText` and, for a file that exports `intent`, `checkIntent`, writes `<name>.svg` and a `<name>.png` 1600 px wide to `out/` beside the
-file, and prints one JSON object. With `--view`, it writes one rectangle of the drawing and
+file, and prints one JSON object. `<name>` is the file's name without its extension, `plan` for
+`plan.ts`, except that a DXF or a DWG keeps its extension, `plan.dxf`, when its folder also holds
+a drawing file, a DXF or a DWG of the same name, so that each file's pictures are its own. With `--view`, it writes one rectangle of the drawing and
 no other picture: see [A closer look](#a-closer-look). It exits 0 when the drawing built with no lint errors, 2 when `lint` reported
 errors, and 1 when the build failed before `lint` could report or a picture could not be
 written. Wrong usage prints help to stderr
@@ -60,9 +62,12 @@ a reader of its log that has gone ends it with exit code 0, and it writes nothin
 any other failed write to stdout ends it with the error on stderr and exit code 1; and a failed
 write to stderr alone leaves it serving.
 Read the pictures at the paths in
-`outputs`. A
+`outputs`. Each is written to a temporary name beside it and then renamed, so it is never found
+half written, and a link at its path is replaced, never written through. A
 picture this run does not write, because the build failed or there is no PNG renderer, is
-removed from the default `out/` folder, so a file there is never from an earlier run. In a
+removed from the default `out/` folder, so a file there is never from an earlier run. A run with
+`--view` is the exception: it removes only an earlier view, and leaves the whole pictures as they
+were. In a
 folder named with `--out` the command removes nothing: a `<name>.svg` or `<name>.png` it did not
 write this run stays as it was, and `outputs` gives `null` for it. The pictures show the drawing
 as it plots: a layer that does not plot is left out, as one that is off or frozen is, and
@@ -81,8 +86,12 @@ file holds it. A build of such a file may take as long as its read, at least 150
 drawing file: they draw the file it edits as it will plot after the edit, model space and each
 layout, as they draw a DXF, from the read the file will hold, `editedRead`'s. The file is read
 through [the read cache](#the-read-cache), with the edit's `only`, and drawn at its own pens, with
-the xrefs, images and pages found beside it. A file of another format needs its reader, not its
-editor. The edit of a model file draws through each sheet its `sheets` names as well, with the
+the xrefs, images and pages found beside it. An edit's function that names a third parameter is
+given those reads of the xrefs, in `write` too. Those reads may take as long as the build of the file
+read, at least 150 s, and the rest of the build has `--timeout` as any drawing file's does. In
+`write` they share the edit process's own time instead, as
+[Editing a firm's drawing](editing.md#tsdraft-write) says. A file of another format needs its
+reader, not its editor. The edit of a model file draws through each sheet its `sheets` names as well, with the
 edited read in place of the sheet's xref of the file: each such entry of `outputs.layouts` is named
 `<sheet's file name>/<layout>` and gives the sheet's `file`, and `--view` with `--layout` takes
 that name. A second picture of each, the picture of changes, draws every entity the edit does not
@@ -154,20 +163,22 @@ build's, or 1 when the file cannot be written. Without the flag both fields are 
 For an edit file of a DXF, `--dxf <path>` writes the edited copy to the path, made by
 [`tsdraft write`](#writing-an-edited-copy)'s own code once the build reported no error and the
 render wrote its other outputs: the same checks, the same refusals and the same bytes as the copy
-`tsdraft write <edit file>` writes, of the source and SHA-256 the build drew. Its pictures of the
+`tsdraft write <edit file>` writes, of the source file, the SHA-256 and the edit the build drew. Its pictures of the
 changed sheets are drawn for the check and not kept; the picture of changes shows the edit. As
 `tsdraft write` does, it replaces a file at the path only when `.tsdraft-write.json` in the path's
 folder lists it with the bytes it holds, and lists the copy there: so a render replaces its own
 copy and one `tsdraft write --out` made in that folder, and the other way round, but never another
-file, a copy a person changed, a file it cannot read, the source, or a sheet the edit names, and
-never a file at the record's path that is no record. A render that replaces a copy `tsdraft write`
+file, a copy a person changed, a link, a file it cannot read, the source, or a sheet the edit
+names, and never a file at the record's path that is no record, such as a link. A render that replaces a copy `tsdraft write`
 made leaves write's pictures in that folder as they were. When write refuses, as for those, or an
-edit file that names another source or SHA-256 than the build drew on any of its loads,
+edit file that names another source or SHA-256 than the build drew on any of its loads, gives
+another edit, or names a source that no longer leads to the file the build read,
 `outputs.dxfError` is its reason and the run exits 1. The path is left as it was whenever no copy
 is written. A copy written whose record cannot be saved is left at the path, and `outputs.dxfError`
 says so: no later write replaces it. A copy
 is in its source's format, so the edit of a DWG writes no DXF: `outputs.dxfError` gives the
-`tsdraft write` command that writes its copy to an out folder beside the edit file. `tsdraft write`
+`tsdraft write` command that writes its copy to an out folder beside the edit file, with
+`--out <another folder>` when that folder's copy would be the source itself. `tsdraft write`
 also writes the copies of many edits as one job, and into the firm's file with `--in-place`.
 
 With `--brief`, `render` prints the brief that [the MCP server](#the-mcp-server)'s `render`
@@ -241,7 +252,8 @@ programs load no overlay of a referenced drawing. At most 64 reads of xrefs are 
 each place a file is attached at, and at most 16 deep, and past either the JSON says `xrefsCapped`. The JSON gives the file, its reader, `from`, which is
 `memory`, `disk` or `file` for where its read came from, the xrefs followed, `skipped` for an
 xref's file that could not be read, the `entities` and `capped`. It exits 0 with an answer, 1 for
-a file that could not be read or a layout the file does not have, and 64 for wrong usage.
+a file that could not be read or a layout the file does not have, and 64 for wrong usage, such as
+a second file or a flag of another command.
 
 ```sh
 tsdraft shows A-102.dwg --sheet A-102 --xref "FLOOR PLAN=../1_Model/FLOOR PLAN.dwg"
@@ -446,9 +458,11 @@ Without `--layout` it is a rectangle of model space, and with it one of that lay
 Write `--view=-5,0,10,10` when the first number is negative. The run writes
 `<name>.view.svg` and `<name>.view.png`, with no margin around the rectangle, and its JSON has
 them in `outputs.view`, with the `layout` and the `box`. It draws no other picture:
-`outputs.svg` and `outputs.png` are `null` and `outputs.layouts` is empty, and in the default
-`out/` folder the whole pictures of an earlier run are removed, as a later run without
-`--view` removes the view's. The rest of the JSON is as in any run. A viewport is drawn where
+`outputs.svg` and `outputs.png` are `null` and `outputs.layouts` is empty. In the default
+`out/` folder it leaves the whole pictures of an earlier run as they were, so the paths an
+earlier JSON gave still hold them, and a later run without `--view` removes the view's. A
+rectangle so thin that no PNG of at most 16,000,000 pixels holds it gets its SVG, with
+`"png": null` and a `pngError` that says so. The rest of the JSON is as in any run. A viewport is drawn where
 the rectangle shows it, and a rectangle that misses every viewport shows the sheet's own
 entities alone. A layout the drawing does not have fails the build, with exit code 1.
 
@@ -556,7 +570,8 @@ any depth. One with an error is not drawn, its `shown` is false, and each error 
 and of `drawing.extents`. `drawing.layouts` gives each layout: its `name`, its `paper`, its `paperUnits`, `width` and
 `height`, its `plotStyle`, how many `entities` are on its sheet, and each viewport, with its
 `id`, its `layer`, whether its `border` plots, its `rectangle` on the sheet, its `ratio`, the
-`center` of its view and `shows`, the box of model space it frames. What lies outside `shows`
+`center` of its view and `shows`, the box of model space it frames. Under a standard, a viewport
+that shows a view also has `view`, the view's id. What lies outside `shows`
 is cut off, so compare it with `drawing.extents`. A layout's `inserts` lists each insert on
 its sheet as `drawing.inserts` lists those of model space, with `entity` as its index among
 the sheet's entities, `at` on the sheet in paper units, and the value it shows for each
@@ -866,7 +881,7 @@ takes, in order:
 
 ## Writing an edited copy
 
-`tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>] [--reader <package>]` makes
+`tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>] [--reader <package>] [--timeout <ms>]` makes
 the edited copy of the file each edit file names, runs the checks of every job on it, and writes it
 only when they pass. With `--in-place` it writes into the firm's file itself, keeping the file it
 replaces as `<name>.bak`, and writes every file of the job or none. The last check draws each sheet whose picture the job changes as a PNG and a PDF
@@ -874,7 +889,8 @@ beside the copies, and lists them in the check's `sheets`. Each file's `diagnost
 `lintEdit` gives for its edit, errors first, as `render` gives the edit file's: the errors that
 refused it, and the warnings of any edit, which do not change the exit code. [Editing a firm's drawing](editing.md#tsdraft-write) says how, and gives its
 limits. It finds the editor of a file of another format in the package that reads it, by the
-rules below, where that package names an editor too.
+rules below, where that package names an editor too. A flag of another command is wrong usage,
+and exits 64.
 
 ## Reading drawing files
 

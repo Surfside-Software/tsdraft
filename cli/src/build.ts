@@ -105,6 +105,8 @@ export interface Outcome extends WorkerResult {
 interface Child {
   readonly process: ChildProcess;
   readonly spawnedAt: number;
+  /** The key the worker gave before user code ran, which its build messages carry. */
+  key: string | undefined;
   readonly ready: Promise<number>;
   isReady: boolean;
   /**
@@ -114,6 +116,7 @@ interface Child {
   holds: string | null | undefined;
   /** Settles when the warming this child was asked for is over, or the child is. */
   warmed: Promise<void> | undefined;
+  warmTimer?: NodeJS.Timeout;
   /** The files a warmed child holds, with the versions it will compare with the disk. */
   held: readonly FileVersion[];
   /** True once the parent ended it because it cannot build: the build goes to another. */
@@ -168,6 +171,12 @@ export class Builder {
     string,
     { readonly files: readonly FileVersion[]; retries: number; trying: boolean }
   >();
+  /**
+   * Set when a warm-up with no library missed its deadline. No spare warms up again until the
+   * next build: another warm-up would add to the load that made that one late. One late during a
+   * build sets it after the build has cleared it, so the build after starts cold.
+   */
+  #lateUntilBuild = false;
 
   constructor(options: {
     timeout: number;
@@ -210,6 +219,7 @@ export class Builder {
    */
   async build(file: string, root: string, width?: number): Promise<Outcome | undefined> {
     const started = now();
+    this.#lateUntilBuild = false;
     // A spare that died while it waited is replaced; so is any child the request cannot reach.
     // A build that a warmed spare must not run goes to the spare that holds nothing.
     // The first spare is asked only when what it holds is on disk as it loaded it. It checks
@@ -244,6 +254,7 @@ export class Builder {
           started,
           // A read has its own time limit, as the read of any drawing file has.
           /\.(dxf|dwg)$/i.test(file) ? Math.max(this.#timeout, READ_TIMEOUT) : this.#timeout,
+          plain,
         );
 
         // Starting the next child takes time, so a child that is ready is sent the file first.
@@ -313,12 +324,13 @@ export class Builder {
     this.#refill();
     const first = this.#spares[0];
 
-    if (first && first.holds === undefined) this.#warmUp(first, library);
+    if (first && first.holds === undefined && !this.#lateUntilBuild) this.#warmUp(first, library);
   }
 
   /** Ends a spare that must not build. */
   #drop(spare: Child): void {
     spare.dropped = true;
+    clearTimeout(spare.warmTimer);
     end(spare.process);
     const at = this.#spares.indexOf(spare);
 
@@ -336,6 +348,8 @@ export class Builder {
           // A first time late is tried again. A second, or a library that cannot be kept, waits.
           const retries = late && !this.#unkept.has(library) ? 1 : 0;
           this.#unkept.set(library, { files, retries, trying: false });
+        } else {
+          this.#lateUntilBuild = true;
         }
 
         this.#drop(spare);
@@ -344,11 +358,9 @@ export class Builder {
         resolve(this.warmed());
       };
 
-      let deadline: NodeJS.Timeout | undefined;
-
       const done = (m?: WorkerMessage) => {
         if (m && m.type !== "warmed") return;
-        clearTimeout(deadline);
+        clearTimeout(spare.warmTimer);
         spare.process.off("message", done);
 
         if (m?.kept === false) return refuse(false);
@@ -364,9 +376,11 @@ export class Builder {
       // at twice it, should this process be gone or unable to end it.
       void spare.ready.then(
         () => {
+          if (spare.dropped) return done();
+
           const request: WarmRequest = { type: "warm", library, deadline: this.#warmDeadline * 2 };
           spare.process.send(request);
-          deadline = setTimeout(() => refuse(true), this.#warmDeadline);
+          spare.warmTimer = setTimeout(() => refuse(true), this.#warmDeadline);
         },
         () => done(),
       );
@@ -505,6 +519,7 @@ export class Builder {
 
     if (!this.#running) return;
     this.#running.cancelled = true;
+    clearTimeout(this.#running.warmTimer);
     end(this.#running.process);
     this.#running = undefined;
   }
@@ -516,7 +531,7 @@ export class Builder {
     if (this.#previewer) end(this.#previewer.process);
     this.#previewer = undefined;
 
-    for (const spare of this.#spares.splice(0)) end(spare.process);
+    for (const spare of this.#spares.splice(0)) this.#drop(spare);
   }
 }
 
@@ -576,6 +591,7 @@ function spawn(serialization: "json" | "advanced" = "json"): Child {
     spawnedAt,
     log: "",
     cancelled: false,
+    key: undefined,
     holds: undefined,
     warmed: undefined,
     held: [],
@@ -585,6 +601,7 @@ function spawn(serialization: "json" | "advanced" = "json"): Child {
       proc.once("message", (m: WorkerMessage) => {
         if (m.type !== "ready") return;
         child.isReady = true;
+        child.key = m.key;
         resolve(m.at);
       });
       proc.once("exit", () => reject(new Error("The build process ended before it was ready")));
@@ -609,13 +626,15 @@ function spawn(serialization: "json" | "advanced" = "json"): Child {
 /**
  * Runs one build in a child. Resolves `"unreached"` when the child ended before the request
  * reached it, and `"stale"` when the child holds a library that is no longer the one on disk,
- * so the caller can try another.
+ * so the caller can try another. Once the build has gone to a child that loaded nothing ahead,
+ * `staleIsFailure` makes that answer the protocol failure it is.
  */
 function run(
   child: Child,
   request: BuildRequest,
   started: number,
   timeout: number,
+  staleIsFailure: boolean,
 ): Promise<Outcome | undefined | "unreached" | "stale"> {
   const proc = child.process;
 
@@ -629,21 +648,58 @@ function run(
     /** The files the child said it loaded, for when it dies before it answers. */
     const files: FileVersion[] = [];
     let doneAt: number | undefined;
+    let staleFailed = false;
     let timedOut = false;
     let sent = false;
+    const armed = now();
+    /**
+     * An edit file's reads of its source and xrefs, each said once: while they run they have a read's
+     * time limit, and the time they took is not the drawing file's.
+     */
+    let reads: { readonly from: number; readonly limit: number; done: boolean } | undefined;
 
-    const timer = setTimeout(() => {
+    const expire = () => {
       timedOut = true;
       end(proc);
-    }, timeout);
+    };
+
+    let timer = setTimeout(expire, timeout);
 
     proc.on("message", (m: WorkerMessage) => {
-      if (m.type === "file") files.push(m.file);
-      else if (m.type === "stale") {
-        // No need to wait for it to leave: another child takes the build now.
+      if (m.type === "file" && m.key === child.key) files.push(m.file);
+      // Once the time is up, a late `reading` or `read` would only relabel the timeout.
+      else if (m.type === "reading" && m.key === child.key && reads === undefined && !timedOut) {
         clearTimeout(timer);
-        resolve("stale");
-      } else if (m.type === "done") {
+        const from = now();
+        reads = { from, limit: Math.max(READ_TIMEOUT, timeout), done: false };
+        timer = setTimeout(expire, reads.limit);
+      } else if (m.type === "read" && m.key === child.key && reads?.done === false && !timedOut) {
+        clearTimeout(timer);
+        reads.done = true;
+        // What the drawing file had left of its own time when the reads began.
+        timer = setTimeout(expire, timeout - (reads.from - armed));
+      } else if (m.type === "stale" && m.key === child.key) {
+        clearTimeout(timer);
+
+        if (!staleIsFailure) {
+          // No need to wait for it to leave: another child takes the build now.
+          resolve("stale");
+
+          return;
+        }
+
+        // A child that loaded nothing ahead can never truly answer stale.
+        sent = true;
+        staleFailed = true;
+        result = failure(
+          request.file,
+          "ProtocolError",
+          "The drawing file's process answered stale though it had loaded nothing ahead",
+          files,
+        );
+        doneAt = now();
+        end(proc);
+      } else if (m.type === "done" && m.key === child.key && !staleFailed) {
         result = m.result;
         doneAt = now();
       }
@@ -665,7 +721,9 @@ function run(
           ? failure(
               request.file,
               "Timeout",
-              `The drawing file took longer than ${timeout} ms to build. Look for a loop that never ends`,
+              reads?.done === false
+                ? `The edit's file and its xrefs took longer than ${Math.round(reads.limit)} ms to read`
+                : `The drawing file took longer than ${timeout} ms to build. Look for a loop that never ends`,
               files,
             )
           : failure(

@@ -143,6 +143,8 @@ import {
   tableMeasures,
   tableParagraph,
   tablePicture,
+  tableStylesByName,
+  type TableStyleCopies,
   type TablePicture,
 } from "./tables.ts";
 import { builtInLinetype, LINEWEIGHTS, lineweightCode } from "./linetypes.ts";
@@ -911,7 +913,7 @@ export function svgWithin(
 ): string {
   const xrefs = referencedByKey(drawing, options.xrefs);
 
-  const { tablesOf, layerOf, hidden, frozen, styleOf, key } = visibility(
+  const { tablesOf, layerOf, hidden, frozen, styleOf, key, styleCopies } = visibility(
     drawing,
     options.drawNoPlot,
   );
@@ -970,6 +972,7 @@ export function svgWithin(
       most,
       most,
       drawing.tableStyles,
+      styleCopies,
     ));
 
   const boxOf = (entities: readonly Entity[], at: (e: Entity) => string) => {
@@ -1044,6 +1047,7 @@ export function svgWithin(
           most,
           most,
           of.tableStyles,
+          styleCopies,
         ),
         known: new Map(),
       };
@@ -2574,7 +2578,8 @@ export function svgWithin(
     const layout = findLayout(drawing, options.layout);
     // SAFETY: only the picture of a read sets `READ_PAPER`, as the layout's paper; no caller can
     // name it.
-    const paper = layout && ((layout as ReadPaperLayout)[READ_PAPER] ?? paperInfo(layout.paper));
+    const readPaper = layout && (layout as ReadPaperLayout)[READ_PAPER];
+    const paper = readPaper ?? (layout && paperInfo(layout.paper));
 
     if (!layout || !paper) {
       throw new RangeError(`The drawing has no layout named ${JSON.stringify(options.layout)}`);
@@ -2836,8 +2841,13 @@ export function svgWithin(
     if (paperRun === undefined) for (const element of onSheet) parts.push(element);
     else parts.push({ ...paperRun, open: "\n    ", between: "\n    " });
 
+    const readMedium =
+      readPaper && readPaper !== paperInfo(layout.paper)
+        ? ` data-paper-units="${readPaper.units}" data-medium-rotation="${readPaper.medium.rotation}"`
+        : "";
+
     const head = [
-      `<svg xmlns="http://www.w3.org/2000/svg" data-picture="${SHEET_PICTURE}" viewBox="${frame.join(" ")}" data-layout="${esc(layout.name)}" data-paper="${esc(layout.paper)}">`,
+      `<svg xmlns="http://www.w3.org/2000/svg" data-picture="${SHEET_PICTURE}" viewBox="${frame.join(" ")}" data-layout="${esc(layout.name)}" data-paper="${esc(layout.paper)}"${readMedium}>`,
       `  <rect x="0" y="${fmt(-paper.height)}" width="${fmt(paper.width)}" height="${fmt(paper.height)}" fill="#ffffff" data-paper-sheet=""/>`,
       `  <g transform="scale(1 -1)" fill="none" stroke-width="${fmt(base * perHundredth)}" stroke-linecap="round" stroke-linejoin="round">`,
     ];
@@ -3024,7 +3034,7 @@ interface Tables {
   readonly hatchPatterns: ReadonlyMap<string, HatchPattern>;
 }
 
-function tablesFor(drawing: Drawing): Tables {
+function tablesFor(drawing: Drawing, styleCopies: TableStyleCopies): Tables {
   const hatchPatterns = new Map<string, HatchPattern>();
 
   for (const pattern of filled(drawing.patterns)) {
@@ -3040,7 +3050,7 @@ function tablesFor(drawing: Drawing): Tables {
     textStyles: byName(drawing.textStyles),
     dimensionStyles: byName(drawing.dimensionStyles),
     leaderStyles: byName(drawing.leaderStyles),
-    tableStyles: byName(drawing.tableStyles),
+    tableStyles: tableStylesByName(drawing.tableStyles, styleCopies),
     hatchPatterns,
   };
 }
@@ -3052,6 +3062,8 @@ function tablesFor(drawing: Drawing): Tables {
  * @param drawNoPlot - Draws the layers that do not plot too.
  */
 export function visibility(drawing: Drawing, drawNoPlot: boolean | undefined) {
+  const styleCopies: TableStyleCopies = new WeakMap();
+
   // The tables of the drawing and of each drawing it references, made when first asked for.
   const tables = new Map<Drawing, Tables>();
 
@@ -3059,7 +3071,7 @@ export function visibility(drawing: Drawing, drawNoPlot: boolean | undefined) {
     const source = from?.drawing ?? drawing;
     let found = tables.get(source);
 
-    if (!found) tables.set(source, (found = tablesFor(source)));
+    if (!found) tables.set(source, (found = tablesFor(source, styleCopies)));
 
     return found;
   };
@@ -3089,7 +3101,7 @@ export function visibility(drawing: Drawing, drawNoPlot: boolean | undefined) {
       ? tablesOf(from).textStyles.get(key(e.style))
       : undefined;
 
-  return { tablesOf, layerOf, hidden, frozen, styleOf, key };
+  return { tablesOf, layerOf, hidden, frozen, styleOf, key, styleCopies };
 }
 
 type ClipBox = readonly [minX: number, minY: number, maxX: number, maxY: number];

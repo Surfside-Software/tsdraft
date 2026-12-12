@@ -1,23 +1,15 @@
 // `tsdraft render`, as a function: builds a drawing file once, writes its pictures and gives the
 // BuildState and the exit code. The command prints it, and `tsdraft mcp` serves it.
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { type Builder, projectRoot, round, toState } from "./build.ts";
 import { CHECK_TIMEOUT, check } from "./check.ts";
 import { faces, pdfFonts, pngFonts } from "./fonts.ts";
+import { editHash } from "./edit-hash.ts";
 import { isString } from "./guards.ts";
-import { RendererCrashed } from "./png-errors.ts";
+import { PngTooLarge, RendererCrashed } from "./png-errors.ts";
 import { pngUnavailable, startRenderer, toPNG } from "./png.ts";
 import type {
   BuildError,
@@ -27,6 +19,8 @@ import type {
   TypescriptCheck,
   ViewOutput,
 } from "./state.ts";
+import type { EditPlan } from "./worker.ts";
+import { writeWhole } from "./write-whole.ts";
 
 export interface RenderOptions {
   /** Builds the file. It must have been made with `view` when `view` is given. */
@@ -182,8 +176,9 @@ async function rendered(
   const layouts: Mutable<LayoutOutput>[] = [];
 
   /**
-   * Draws a picture's PNG and writes it. When the renderer dies on the picture, gives the
-   * reason, and the rest of the run goes on: the SVG is written, and so is every other picture.
+   * Draws a picture's PNG and writes it. When the renderer dies on the picture, or no PNG can
+   * hold it, gives the reason, and the rest of the run goes on: the SVG is written, and so is
+   * every other picture.
    */
   const drawPng = async (svg: string, to: string): Promise<string | null> => {
     // A cancelled render draws no picture after the one in flight.
@@ -193,14 +188,21 @@ async function rendered(
 
     try {
       const { png } = await toPNG(svg, width);
-      writeFileSync(to, png);
+      writeWhole(to, png);
 
       return null;
     } catch (error) {
-      if (!(error instanceof RendererCrashed)) throw error;
-      process.stderr.write(`tsdraft: ${error.message}.\n`);
+      const why =
+        error instanceof RendererCrashed
+          ? error.message
+          : error instanceof PngTooLarge
+            ? `No PNG: ${error.message}. Use the SVG`
+            : undefined;
 
-      return error.message;
+      if (why === undefined) throw error;
+      process.stderr.write(`tsdraft: ${why}.\n`);
+
+      return why;
     } finally {
       pngMs = (pngMs ?? 0) + performance.now() - t;
     }
@@ -220,7 +222,7 @@ async function rendered(
 
   let failed: BuildError | null = null;
   const dir = resolve(options.out ?? join(file, "..", "out"));
-  const name = basename(file, extname(file));
+  const name = pictureName(file);
   let path = dir;
   const given = options.drawingJson && outcome.ok ? outcome.drawingJson : undefined;
 
@@ -238,7 +240,7 @@ async function rendered(
   }
 
   // An edit file's DXF is its edited copy, which `tsdraft write`'s own code makes once it built.
-  const edit = options.dxf !== undefined && outcome.ok ? outcome.edit : undefined;
+  const edit = options.dxf !== undefined && outcome.ok ? outcome.plan : undefined;
   const dxfGiven = options.dxf !== undefined && outcome.ok && !edit ? outcome.dxf : undefined;
 
   if (options.dxf !== undefined) {
@@ -261,7 +263,7 @@ async function rendered(
       // A view is the one picture of its run.
       mkdirSync(dir, { recursive: true });
       path = join(dir, `${name}.view.svg`);
-      writeFileSync(path, outcome.view.svg);
+      writeWhole(path, outcome.view.svg);
       const unavailable = pngUnavailable();
 
       const made: ViewOutput = {
@@ -287,7 +289,7 @@ async function rendered(
     } else if (outcome.ok && outcome.svg) {
       mkdirSync(dir, { recursive: true });
       path = join(dir, `${name}.svg`);
-      writeFileSync(path, outcome.svg);
+      writeWhole(path, outcome.svg);
       outputs.svg = path;
       outputs.pngFonts = pngFonts(outcome.fonts, outcome.svg);
       // Without the optional renderer the drawing still built: the JSON says why no PNG.
@@ -312,7 +314,7 @@ async function rendered(
       for (const [i, sheet] of outcome.layouts.entries()) {
         const stem = layoutFile(name, sheet.name, taken);
         path = join(dir, `${stem}.svg`);
-        writeFileSync(path, sheet.svg);
+        writeWhole(path, sheet.svg);
 
         const made: Mutable<LayoutOutput> = {
           name: sheet.name,
@@ -345,7 +347,7 @@ async function rendered(
       if (outcome.changes) {
         const write = async (svg: string, stem: string, key: string) => {
           path = join(dir, `${stem}.svg`);
-          writeFileSync(path, svg);
+          writeWhole(path, svg);
           const svgPath = path;
           let pngError = unavailable === null && !drawn.has(key) ? PNG_SKIPPED : unavailable;
           let png: string | null = null;
@@ -410,7 +412,7 @@ async function rendered(
 
             if (plotted.pdf) {
               path = join(dir, `${sheet.stem}.pdf`);
-              writeFileSync(path, plotted.pdf);
+              writeWhole(path, plotted.pdf);
               made.pdf = path;
               made.pdfMissing = plotted.missing[0] ?? "";
             }
@@ -428,7 +430,7 @@ async function rendered(
 
             if (plotted.pdf) {
               path = join(dir, `${name}.pdf`);
-              writeFileSync(path, plotted.pdf);
+              writeWhole(path, plotted.pdf);
               outputs.pdf = path;
             }
           }
@@ -444,21 +446,11 @@ async function rendered(
     const to = join(dir, `${name}.drawing.json`);
 
     if (given !== undefined && "json" in given) {
-      const temporary = join(dir, `.${name}.drawing.json.${randomUUID().slice(0, 8)}`);
-
       try {
         mkdirSync(dir, { recursive: true });
-        writeFileSync(temporary, given.json);
-        renameSync(temporary, to);
+        writeWhole(to, given.json);
         outputs.drawingJson = to;
       } catch (error) {
-        try {
-          rmSync(temporary, { force: true });
-        } catch {
-          // Where the file could not be written, as in an out folder that is a file, there is
-          // none to remove, and the error that says why is the write's.
-        }
-
         const written = outputError(`Could not write ${to}`, error);
         failed ??= written;
         outputs.drawingJsonError = written.message;
@@ -493,12 +485,7 @@ async function rendered(
             dxf: null,
             error: `The render's own outputs failed, so the edited copy is not written: ${failed.message}`,
           }
-        : await writeCopy(
-            file,
-            { source: edit.source, sha256: edit.sha256, sheets: outcome.plan?.sheets ?? [] },
-            resolve(options.dxf),
-            options,
-          );
+        : await writeCopy(file, edit, resolve(options.dxf), options);
 
     outputs.dxf = written.dxf;
     outputs.dxfError = written.error;
@@ -506,20 +493,11 @@ async function rendered(
     const to = resolve(options.dxf);
 
     if (dxfGiven !== undefined && "text" in dxfGiven) {
-      const temporary = join(dirname(to), `.${basename(to)}.${randomUUID().slice(0, 8)}`);
-
       try {
         mkdirSync(dirname(to), { recursive: true });
-        writeFileSync(temporary, dxfGiven.text);
-        renameSync(temporary, to);
+        writeWhole(to, dxfGiven.text);
         outputs.dxf = to;
       } catch (error) {
-        try {
-          rmSync(temporary, { force: true });
-        } catch {
-          // Where the file could not be written there is none to remove, and the write says why.
-        }
-
         const written = outputError(`Could not write ${to}`, error);
         failed ??= written;
         outputs.dxfError = written.message;
@@ -557,10 +535,13 @@ async function rendered(
       pdf: outputs.pdf,
       "drawing.json": outputs.drawingJson ?? null,
     })) {
+      // A view clears only an earlier view: the whole pictures may be what an earlier brief names.
+      if (view !== undefined && !kind.startsWith("view.")) continue;
+
       if (written === null) removeOld(join(dir, `${name}.${kind}`));
     }
 
-    if (existsSync(dir)) {
+    if (view === undefined && existsSync(dir)) {
       const kept = new Set([
         ...layouts.flatMap((made) => [made.svg, made.png, made.pdf]),
         ...(outputs.changes?.layouts ?? []).flatMap((made) => [made.svg, made.png]),
@@ -610,29 +591,32 @@ async function rendered(
 
 /**
  * Writes the edited copy of an edit file's source to `to` with `tsdraft write`'s own code: the
- * same checks, refusals and bytes, of the source and the SHA-256 the build previewed. Its pictures
+ * same checks, refusals and bytes, of the source, the file and the edit the build previewed. Its pictures
  * of the changed sheets and their record go to a folder of their own, removed after, or should the
  * command end first; the render's pictures of changes show the edit. A copy is in its source's
  * format, so the copy of a DWG is left to `tsdraft write`. Never throws: a failure is the error.
  */
 async function writeCopy(
   file: string,
-  edit: { readonly source: string; readonly sha256: string; readonly sheets: readonly string[] },
+  plan: EditPlan,
   to: string,
   options: RenderOptions,
 ): Promise<{ dxf: string | null; error: string | null }> {
   const { reader, signal } = options;
 
-  if (!/\.dxf$/i.test(edit.source)) {
-    // Without --out the copy goes to an out folder beside the edit file, never onto the source.
+  if (!/\.dxf$/i.test(plan.source)) {
+    const { copyOnSource } = await import("./write.ts");
+
+    // Without --out the copy goes to an out folder beside the edit file, unless that is the source.
     const command = ["npx tsdraft write", file]
       .concat(reader === undefined ? [] : ["--reader", reader])
       .map((word, i) => (i === 0 ? word : shellWord(word)))
+      .concat(copyOnSource(file, plan.source, plan.sheets) ? ["--out <another folder>"] : [])
       .join(" ");
 
     return {
       dxf: null,
-      error: `The edit's source, ${edit.source}, is no DXF, and an edited copy is in its source's format, so it is not written as DXF: write it with \`${command}\``,
+      error: `The edit's source, ${plan.source}, is no DXF, and an edited copy is in its source's format, so it is not written as DXF: write it with \`${command}\``,
     };
   }
 
@@ -664,7 +648,13 @@ async function writeCopy(
       cwd: process.cwd(),
       out,
       to,
-      expect: edit,
+      expect: {
+        source: plan.source,
+        sha256: plan.edit.sha256,
+        sheets: plan.sheets,
+        found: plan.found,
+        plan: editHash(plan.edit),
+      },
       signal,
     });
 
@@ -726,6 +716,36 @@ async function typescriptOf(file: string, signal: AbortSignal): Promise<Typescri
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/**
+ * The name of a drawing file's pictures, without an extension: the file's name without its own,
+ * `plan` for `plan.ts`. A DXF or a DWG keeps its extension, `plan.dxf`, when its folder holds
+ * another file the command draws by that name, such as `plan.ts`, so their pictures stay apart.
+ */
+function pictureName(file: string): string {
+  const stem = basename(file, extname(file));
+
+  if (!/\.(?:dxf|dwg)$/i.test(file)) return stem;
+  let others: string[];
+
+  try {
+    others = readdirSync(dirname(file));
+  } catch {
+    return stem;
+  }
+
+  // Without case, as a disk that ignores it would name the file itself.
+  const own = basename(file).toLowerCase();
+
+  const twin = others.some(
+    (other) =>
+      other.toLowerCase() !== own &&
+      /\.(?:[cm]?[jt]sx?|dxf|dwg)$/i.test(other) &&
+      basename(other, extname(other)).toLowerCase() === stem.toLowerCase(),
+  );
+
+  return twin ? basename(file) : stem;
 }
 
 /**

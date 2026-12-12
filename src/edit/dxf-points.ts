@@ -1,6 +1,6 @@
 // New points of one DXF record, as a stretch or a vertices statement gives them: a light
 // polyline's vertices and bulges, a 2D polyline's vertex records, an arc through its new ends,
-// and an associative hatch's loops. Only the values that change are written again, but for a
+// and a hatch's loops. Only the values that change are written again, but for a
 // light polyline given another number of vertices, whose vertices are written anew.
 import type { Point } from "../drawing.ts";
 import type { ReadArc, ReadHatch, ReadPolyline } from "../read/model.ts";
@@ -160,7 +160,7 @@ export function arcPoints(groups: readonly HeldGroup[], e: ReadArc): Splice[] | 
 }
 
 /**
- * An associative hatch's loops: a polyline loop's points and bulges, or the ends of a loop of
+ * A hatch's loops: a polyline loop's points and bulges, or the ends of a loop of
  * lines, each loop as the read holds it after the stretch.
  */
 export function hatchLoopPoints(groups: readonly HeldGroup[], e: ReadHatch): Splice[] | string {
@@ -182,11 +182,19 @@ export function hatchLoopPoints(groups: readonly HeldGroup[], e: ReadHatch): Spl
     return g;
   };
 
-  const point = (code: number, p: Point): boolean => {
+  const point = (code: number, p: Point): Point | undefined => {
     const x = next(code);
     const y = next(code + 10);
 
-    return set(out, x, p[0]) && set(out, y, p[1]);
+    if (x === undefined || y === undefined) return undefined;
+    const px = Number(x.value);
+    const py = Number(y.value);
+
+    if (px !== p[0]) out.push(numberAs(x, p[0]));
+
+    if (py !== p[1]) out.push(numberAs(y, p[1]));
+
+    return [px, py];
   };
 
   for (const loop of e.loops) {
@@ -213,12 +221,27 @@ export function hatchLoopPoints(groups: readonly HeldGroup[], e: ReadHatch): Spl
     } else {
       if (Number(next(93)?.value) !== n) return "a loop of the HATCH holds another number of sides";
 
+      let first: Point | undefined;
+      let end: Point | undefined;
+
       for (let i = 0; i < n; i++) {
         if (Number(next(72)?.value) !== 1)
-          return "a loop of the HATCH holds an edge that is not a line";
+          return "a loop of the HATCH holds an edge that is not a line: move the hatch whole, or erase it and draw it again";
+        const start = point(10, loop.points[i]!);
+        const nextEnd = point(11, loop.points[(i + 1) % n]!);
 
-        if (!point(10, loop.points[i]!) || !point(11, loop.points[(i + 1) % n]!))
+        if (start === undefined || nextEnd === undefined)
           return "a line of a loop of the HATCH is not 10, 20, 11 and 21";
+        first ??= start;
+
+        if (
+          (end !== undefined &&
+            (Math.abs(end[0] - start[0]) > 1e-6 || Math.abs(end[1] - start[1]) > 1e-6)) ||
+          (i === n - 1 &&
+            (Math.abs(nextEnd[0] - first[0]) > 1e-6 || Math.abs(nextEnd[1] - first[1]) > 1e-6))
+        )
+          return "a line in a loop of the HATCH does not end at the next line's start: move the hatch whole, or erase it and draw it again";
+        end = nextEnd;
       }
     }
 

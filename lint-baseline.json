@@ -8,9 +8,6 @@
   "src/edit/dxf-change.ts": {
     "eslint(no-control-regex)": 1
   },
-  "src/edit/dxf.ts": {
-    "eslint(no-unused-vars)": 1
-  },
   "src/edit/edited.ts": {
     "eslint(no-unused-vars)": 2
   },

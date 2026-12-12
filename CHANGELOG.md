@@ -2,6 +2,164 @@
 
 ## Unreleased
 
+## 0.7.0
+
+This release helps you revise an existing drawing and check the sheet before you send it.
+`drawCallouts` places notes and labels around the drawing's text and linework. An edit can
+read the backgrounds the preview shows, resize a viewport, repath an xref and route a revision
+cloud around text. `tsdraft render` can check the TypeScript, give a short report and write a
+DXF in one run.
+
+**Upgrading from 0.6**
+
+- If you handle every `ReadEntity.kind`, add cases for `"ray"` (including construction lines)
+  and `"mline"`. A switch over `EditStatement.kind` also needs `"xref"`.
+- If you save reads or construct them yourself, read the original file again or update the
+  multileaders. Each needs `textDirection`, `lineSpacing`, `lineSpacingStyle` and
+  `overallScale`. Each root needs one entry in `shaftColors` per shaft, with `null` for
+  a shaft without its own color. `checkDrawingRead` rejects a read missing these fields.
+- Pass each command only its own flags. `render`, `write` and `shows` now reject misplaced
+  options with exit code 64. An edit that tried to add a layout now reports an error where
+  earlier versions silently dropped the layout.
+- The built-in standard remains at version 3. If an older drawing records version 1, keep
+  its original standard to reproduce it. To adopt the current one, rebuild the drawing and
+  check it with the new standard. Version 2 added the `arrows` dimension style and version 3
+  added the `notes` leader style.
+
+**Changes in detail**
+
+- `e.stretch` moves the loop points inside the window for a named hatch with no boundary.
+  A partial hatch stretch refuses a loop whose stored lines do not join end to start or that has
+  an arc, ellipse or spline edge.
+  A partial dimension stretch still refuses, but gives a `d.linearDimension` or
+  `d.alignedDimension` replacement call when it can keep the dimension's own properties.
+- When `placeCallouts` and `drawCallouts` place the callouts again after a first pass left some
+  out, and the work left is three times what the first pass took, they hold each note clear of
+  the tip of each callout still to be placed whose tip has only one place, so a note no longer
+  takes the point a later callout's tip must touch and leaves it `tip-on-text`. Of two placed callouts that the checks warn of together, only the later in the
+  list comes back `warned`; before, both did. Their refusals of a curved leader style and of one
+  that draws no leader lines say what to do instead.
+- `hatchPatternOf` turns a read hatch's pattern into a definition and choice for drawing it again,
+  or just a choice for a hatch with lines of its own.
+- `uprightTurns` plans half turns for upside-down labels in a viewport of a read drawing. The
+  guide lists sheet checks for cut text, upside-down labels and additions over viewport content.
+- An edit refuses a leader in a file style that draws no leader lines. A multileader read
+  with its shaft set to `none` no longer previews a landing. Refusals for file-held dimension
+  and leader styles that cannot be drawn explain why and suggest a different style.
+  `placeCallouts` and `drawCallouts` no longer accept an empty object as an xref read, and a
+  missing-xref refusal names at most three xrefs and counts the rest. If the file freezes layer
+  `0`, the result says why the measurement preview cannot be written.
+- `tsdraft write` plots changed layouts whose paper names are not in `PAPERS`, using the
+  read paper's units and medium rotation.
+- `e.viewport(handle, { corner, width, height })` resizes or moves a viewport's frame on its paper,
+  in both the DXF and the DWG editor. The view keeps its center and its ratio, and a viewport an
+  entity clips is refused a new frame. An edit refuses `d.layout` inside `e.model` and
+  `sheet.viewport` inside `e.layout`, and says to draw such a sheet as a new drawing that attaches
+  the file as an xref. Before, `d.layout` passed `lintEdit` and the layout was dropped from the
+  copy with everything drawn on it, and `sheet.viewport` was not a function.
+- `rev.row` fills a drawn empty row above the top filled row when a revision grid grows upward.
+  Revision clouds nudge their outlines clear of text, including text shown through a sheet's
+  viewports. If a small nudge cannot clear the text, the original rectangle stays and
+  `lintEdit` warns. Pass `route: rectangleRoute` to keep a fixed rectangle.
+- `inspectReadText` with `handles` warns when a layout's text lies over or within 1/32 in of
+  linework drawn on that layout.
+- Under a standard, several viewports can show the same view. One may take the view's id;
+  the others give their own `id`. A plan split across sheets can use one view and draw shared
+  annotation once.
+
+- `readDXF` caps an attribute's paragraph text and a solid's modeler text at 1,048,576
+  characters, as it already caps an MTEXT. It settles a streamed header's encoding as the
+  header's lines arrive, so nothing after `ENDSEC` can decide it. A linetype table entry whose
+  handle or name another entry has is counted as malformed, and entries of the image, PDF and style
+  dictionaries are read as those dictionaries' own before keys of the root dictionary. A table
+  whose rows' style-driven heights add up to 1e100 or more is refused, as is one whose turned
+  corners reach it. A text wholly off a layout's paper warns even when it is narrow enough to
+  fit within the edge tolerance, and a linetype conflict message names marks beside the pattern
+  and description.
+
+- An edit's leader in a curved leader style the file holds is written curved; before, it was
+  written straight and drawn straight in the preview. Under a standard, a leader in the firm's own
+  style of the file refuses a view the builder did not declare, or any view on a sheet, as a
+  leader in any other style does; before, the view was dropped without a word. `placeCallouts`
+  and `drawCallouts` need no read for an xref model space inserts on a frozen layer, or on a layer
+  that does not plot unless `drawNoPlot` is given, since the render draws none of it; refuse an
+  xref given as `null` as one not given; cut a long xref name to 255 characters in the refusal,
+  and say so; and refuse a
+  file's leader style that draws no leader lines as `bad-input`. A copy whose block's sort table
+  names its block twice writes one table, and a copy counts the sort tables of a block record
+  whose handle is its group 105 against what a read keeps, as a read does. The command reads a
+  read file's xrefs down a chain as far as the pictures follow one, 16 drawings, where it read
+  only the file's own xrefs and theirs.
+- An edit file's build reads the DXF or DWG it edits, and its xrefs, with as long as the build of
+  that file has, at least 150 s, where `--timeout`'s 10 s ended a first read of a large file as a
+  loop that never ends. The edit's own code still has `--timeout`, counted without the reads. An xref whose path leads through a link to the file that holds it is not drawn in
+  it, as one named by that file's own path is not. `tsdraft mcp` ends the programs it runs before
+  it exits when its client closes its output, as it does on a signal.
+- `tsdraft write` holds its copies and pictures to more. It reads a source through the one open
+  file it takes the file's identity from, and never replaces the file its edit read, though the
+  source's path led elsewhere when the job began. A record whose `pictures` are not each a SHA-256
+  and a sheet is no record, and a write takes away no old picture through a link, nor saves its
+  record over a link made at the record's path as it ran. A sheet whose PDF cannot be written
+  leaves no PNG of it behind, and a picture whose write fails part way is taken away with its
+  record entry, so the next write is not refused. A picture or file written whole keeps the mode
+  of the file it replaces, and one whose name is up to 255 bytes long is written again, where its
+  temporary file's longer name failed. A sheet's
+  pictures take a number after their name, `-2`, where the out folder holds pictures of another
+  file by that name, such as `A-101.dwg` beside `A-101.dxf`, which a write replaced before.
+  `render --dxf` says why an edit that is not the same on each run, as one that reads the time,
+  is always refused. `tsdraft write` and `tsdraft shows` refuse a flag of another command, and
+  `shows` a second file, with exit code 64, as `render` does.
+- `tsdraft write` records the sheet a picture is of by its path from the out folder, so a project
+  folder copied with its out folder keeps its pictures' names in the copy. A record written before
+  this change, which names the sheet by its absolute path, still reads as before.
+- `tsdraft render` and `tsdraft write` write each picture, the SVG, the PNG and the PDF, to a file
+  of its own beside it and rename that over the path, as the JSON and the DXF already were. A write
+  that fails partway leaves the file at the path as it was, with no part of the picture and no file
+  of its own beside it. `render` replaces a link at a picture's path, where before it wrote the
+  picture into the file the link named.
+
+- An edit's function that names a third parameter, `(e, read, xrefs)`, is given the reads of the
+  file's xrefs that `render`, `dev` and `write` draw, ready for `drawCallouts(d, read, callouts,
+  { xrefs })`, so an edit over a DWG background needs no reader of its own. An xref whose file is
+  not found or not read is left out, and `drawCallouts` refuses it. In `write` the xref reads
+  share one deadline inside the edit's time limit, keeping 30 s or a quarter of it, whichever is
+  more, for the edit and its checks. A read that runs out of that shared time is skipped with a
+  warning and the edit goes on without that xref, rather than one slow read ending the whole edit
+  as too slow. A
+  function of two parameters reads nothing more, and in one with a default or a rest parameter
+  among its first three, a look into `xrefs` throws, saying to name all three with no defaults.
+  `EditFile.build` takes the xrefs as its second argument.
+- A point whose extrusion is 0, 0, -1 reads its figure's turn as its group 50, which it holds in
+  its own coordinates, where it read the turn the other way. A turn or a mirror of such a point
+  changes group 50 in those coordinates, as CAD programs do. An insert that mirrors its block
+  turns its paragraph attributes' direction as it turns any other: `editedRead` turned it the
+  other way, and the DXF editor wrote it so.
+- `tsdraft write` and `render --dxf` hold a copy to more. Two writes into one folder at once each
+  keep their copy in `.tsdraft-write.json`, where one could drop the other's, which a later write
+  then refused. A link at a copy's path or at the record's is not the write's to replace, and a
+  record whose `copies` are not each a SHA-256 is no record. `render --dxf` writes only the edit
+  its build previewed, of the file its build read: an edit file that gives another edit when it is
+  loaded again, or whose source now leads to another file, is refused with "build it again". A
+  copy that would land on the source names `--out <another folder>`, in write's refusal and in the
+  `tsdraft write` command `render --dxf` gives for a DWG.
+
+- `placeCallouts` and `drawCallouts` refuse an xref the sheet shows with no read given wherever
+  the render draws one: inserted in a block, or attached inside a given xref's read, whose read
+  goes under its host's, `{ CHILD: { read, xrefs: { SUB: read } } }`. An xref's overlays are not
+  loaded inside it, and need none. The error names the chain and the `xrefs` to pass, and says to
+  give the read of an empty drawing for an xref whose file cannot be found. A curved leader style
+  the file holds is refused as `bad-input`, as the edit's or the standard's already was; before,
+  it was placed as if straight. A note or label given as more than 64 lines is `bad-input`.
+  `drawCallouts` no longer declares a callout's view on the builder it is given: a view that
+  builder did not declare is that callout's `bad-input`, where drawing it threw.
+- A table whose column widths or row heights add up to 1e100 or more is refused, as one such
+  value already was. Bold text in a standard font plots in a PDF at the bold face's widths, no
+  longer stretched to the regular face's. A PNG whose zlib checksum is wrong is refused as
+  broken. An inline linetype whose marks list the same fields in another order is the same
+  linetype. `inspectText` measures a leaning or turned text against an upright outline or the
+  paper by its plotted box less a tenth of its height on each side: a text leaning past 45° and
+  turned along an upright edge no longer warns while inside, and a text turned near 45° now warns
+  a tenth of its height past the edge, where before it took about 0.14.
 - The readers keep more of a multileader, an old leader and a dimension style. A multileader a
   file spells `MLEADER` reads as a multileader; before, it was only counted. A multileader has its
   `overallScale`, its note's `textDirection`, `lineSpacing`, `lineSpacingStyle` and `textColor`,
@@ -397,6 +555,23 @@
   only the part the edit works on, with the edit's `only` by `areas` or `layouts`, settles a
   difference in model space or a layout. Where the difference is in a block's entities, the
   file's blocks are past their limit, and `only` does not change that.
+- `tsdraft render --view` leaves the whole pictures of an earlier run in the default `out/`
+  folder, where it removed them, so the paths an earlier JSON gave still hold them. It removes
+  only an earlier view.
+- A picture too thin for any PNG, as a `--view` of a narrow strip, gets its SVG with
+  `"png": null` and a `pngError` that says why. Before, the render failed with exit code 1.
+- A DXF or a DWG whose folder also holds a drawing file, a DXF or a DWG of the same name, such as
+  `plan.dxf` beside `plan.ts`, names its pictures with its extension, `plan.dxf.svg`, so the two
+  no longer write over each other's pictures. A file alone in its name keeps `plan.svg`.
+- The command's cache of reads keeps apart byte-identical files that one reader reads with a
+  module for each extension.
+- `tsdraft dev --port` above 65535, a second file to `render` or `dev`, `--port` to `render`, and
+  `--out` or `--width` to `dev` are misuse, with exit code 64, where they failed with a stack or
+  were ignored.
+- `tsdraft dev` counts a preload flag in `NODE_OPTIONS` written with quotes or a backslash inside
+  its name as a preload, and so names a call's place by the formatter it sets.
+- `render --view` of an edit file with `--layout "<sheet>/<layout>"`, for a sheet the edit names
+  that has no such layout, says so and lists the sheet's layouts.
 
 ## 0.6.2
 

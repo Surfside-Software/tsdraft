@@ -9,6 +9,7 @@
 // module loaded ahead only when every file loaded ahead, every link on the way to one and
 // every package.json above one is on disk as it was read. Otherwise the process answers
 // `stale` and the parent builds in one that loaded nothing.
+import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createRequire, isBuiltin, registerHooks } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -35,7 +36,6 @@ import type {
   PaperUnit,
   Point,
   ReadEntity,
-  ReadOptions,
   TextWarning,
   Units,
   Viewport,
@@ -65,7 +65,15 @@ import { fileVersion } from "./version.ts";
 import { isFunction, isNumber, isObject, isString } from "./guards.ts";
 import { formatSteps, librarySteps, stripSteps, type Library as OwnLibrary } from "./warmup.ts";
 import { fieldsMove, SAVED_FIELD } from "./fields-preview.ts";
-import { realPath, XREF_NOT_DRAWN, xrefFile } from "./xref-file.ts";
+import { realPath, XREF_NOT_DRAWN } from "./xref-file.ts";
+import {
+  editXrefs,
+  readShown,
+  walkXrefs,
+  XREFS_NOT_TAKEN,
+  XREFS_READ,
+  type CachedRead,
+} from "./xref-reads.ts";
 
 export interface BuildRequest {
   readonly type: "build";
@@ -136,6 +144,8 @@ export interface EditPlan {
   readonly source: string;
   /** The sheets the edit names, which show the file through an xref, by their absolute paths. */
   readonly sheets: readonly string[];
+  /** The file the build read for the source: its real path, and its device and inode. */
+  readonly found: { readonly real: string; readonly file: string };
   readonly edit: Edit;
   /** The call in the edit file that made each statement, its `file` an absolute path. */
   readonly calls: readonly (CallSite | null)[];
@@ -217,11 +227,14 @@ export interface WarmRequest {
  * `stale` answers a build this process must not run.
  */
 export type WorkerMessage =
-  | { readonly type: "ready"; readonly at: number }
+  | { readonly type: "ready"; readonly at: number; readonly key: string }
   | { readonly type: "warmed"; readonly kept: boolean; readonly held: readonly FileVersion[] }
-  | { readonly type: "stale" }
-  | { readonly type: "file"; readonly file: FileVersion }
-  | { readonly type: "done"; readonly result: WorkerResult }
+  | { readonly type: "stale"; readonly key: string }
+  /** An edit file reads its source and xrefs, which have a read's time limit, until `read`. */
+  | { readonly type: "reading"; readonly key: string }
+  | { readonly type: "read"; readonly key: string }
+  | { readonly type: "file"; readonly key: string; readonly file: FileVersion }
+  | { readonly type: "done"; readonly key: string; readonly result: WorkerResult }
   | { readonly type: "previewed"; readonly id: number; readonly result: WorkerResult }
   | { readonly type: "sheeted"; readonly id: number; readonly sheets: readonly DrawnSheet[] }
   | {
@@ -488,6 +501,29 @@ const [writeOut, writeErr] = [process.stdout.write, process.stderr.write];
 /** The streams themselves, which a drawing may replace, end or cork. */
 const [stdout, stderr] = [process.stdout, process.stderr];
 
+// The IPC send primitive, captured before the drawing file can replace it or `process.send`.
+// SAFETY: a child forked with IPC has Node's private `_send`, which `process.send` itself calls,
+// so this depends on Node internals. Once the channel has closed, `_send` throws Node's internal
+// assertion rather than returning false as `process.send` does.
+const sendProcess = (
+  process as NodeJS.Process & {
+    _send: (
+      message: WorkerMessage,
+      handle: undefined,
+      options: { readonly swallowErrors: boolean },
+      callback?: () => void,
+    ) => boolean;
+  }
+)._send.bind(process);
+
+/** The key of this process's protocol, which user code never sees sent. */
+const key = randomUUID();
+
+/** Sends the worker's own protocol message, whatever the drawing file does to `process`. */
+function say(message: WorkerMessage, callback?: () => void): void {
+  sendProcess(message, undefined, { swallowErrors: false }, callback);
+}
+
 // Deep enough that a drawing calling helpers several levels down still has its own frame.
 Error.stackTraceLimit = 100;
 
@@ -574,7 +610,7 @@ function track(path: string, version: string | null): void {
 
   if (versions.has(version)) return;
   versions.add(version);
-  process.send!({ type: "file", file: [path, version] } satisfies WorkerMessage);
+  say({ type: "file", key, file: [path, version] });
 }
 
 /** Notes every package.json above a path, and above the file it leads to, before Node reads one. */
@@ -766,7 +802,7 @@ process.on(
           })),
         );
 
-        process.send!({ type: "sheeted", id: message.id, sheets } satisfies WorkerMessage);
+        say({ type: "sheeted", id: message.id, sheets });
       });
 
       return;
@@ -783,7 +819,7 @@ process.on(
           // Drawn as the edited pictures were, which did not throw: none is given.
         }
 
-        process.send!({ type: "changed", id: message.id, changes } satisfies WorkerMessage);
+        say({ type: "changed", id: message.id, changes });
       });
 
       return;
@@ -801,7 +837,7 @@ process.on(
           ),
         );
 
-        process.send!({ type: "previewed", id: message.id, result } satisfies WorkerMessage);
+        say({ type: "previewed", id: message.id, result });
       });
 
       return;
@@ -820,13 +856,13 @@ process.on(
       building = true;
 
       if (stale()) {
-        process.send!({ type: "stale" } satisfies WorkerMessage, leave);
+        say({ type: "stale", key }, leave);
 
         return;
       }
 
       void build(message).then((result) => {
-        process.send!({ type: "done", result } satisfies WorkerMessage, leave);
+        say({ type: "done", key, result }, leave);
       });
     });
   },
@@ -845,7 +881,7 @@ function endSelf(): void {
 
 process.once("disconnect", endSelf);
 
-process.send!({ type: "ready", at: now() } satisfies WorkerMessage);
+say({ type: "ready", at: now(), key });
 
 /**
  * Ends this process once all it wrote has left it: a build's log is whole. It then ends at
@@ -969,11 +1005,8 @@ async function warm(library: string | null, deadline: number): Promise<void> {
     ...(ahead.size === 0 ? [] : scopes),
   ];
 
-  process.send!({ type: "warmed", kept: closed, held } satisfies WorkerMessage);
+  say({ type: "warmed", kept: closed, held });
 }
-
-/** The most xrefs of a read file whose drawings a build reads. */
-const XREFS_READ = 32;
 
 /** A file a reader reads, which the command draws as the leading CAD app shows it. */
 export const READ_FILE = /\.(dxf|dwg)$/i;
@@ -990,8 +1023,7 @@ const caches = new Map<string, InstanceType<typeof import("./read-cache.ts").Rea
  * reader of each extension, `--reader`'s or the project's.
  */
 async function readersOf(file: string, named: string | undefined, cwd: string | undefined) {
-  const { findProject, findReaders, noReader, readerFor, ReaderRefusal } =
-    await import("./readers.ts");
+  const { findProject, findReaders, readerOrRefuse, ReaderRefusal } = await import("./readers.ts");
 
   const { cacheFolder, ReadCache } = await import("./read-cache.ts");
   const { NOT_LOADED } = await import("./read.ts");
@@ -1003,21 +1035,11 @@ async function readersOf(file: string, named: string | undefined, cwd: string | 
 
   // Never from the drawing's own folder, or a drawing from elsewhere would pick the code that reads it.
   // A file no package reads is refused with the places looked.
-  const readerOf = (extension: string) => {
-    const readers = findReaders({
-      cwd: at,
-      inputs: [file],
-      ...(named !== undefined && { reader: named }),
-    });
-
-    const reader = readerFor(readers, extension);
-
-    if (reader === null && extension.toLowerCase() !== ".dxf") {
-      throw new ReaderRefusal(noReader(readers, extension, "reads"));
-    }
-
-    return reader;
-  };
+  const readerOf = (extension: string) =>
+    readerOrRefuse(
+      findReaders({ cwd: at, inputs: [file], ...(named !== undefined && { reader: named }) }),
+      extension,
+    );
 
   return { cache, readerOf, ReaderRefusal, NOT_LOADED };
 }
@@ -1104,24 +1126,11 @@ async function readContext(
     }
   }
 
-  type Given = {
-    read: DrawingRead;
-    xrefs: typeof xrefs;
-    images?: Record<string, Uint8Array>;
-  };
-
   // The bytes of the images of every drawing, the host's and its xrefs', count against one budget.
   const budget = { total: 0 };
   const diagnostics: BuildDiagnostic[] = [];
-  const xrefs: Record<string, Given> = Object.create(null);
   const foundAs = new Map<string, string>();
-  const named = new Set<string>();
   const parts = how.byArea ? xrefParts(library, read) : undefined;
-
-  let level: { readonly list: DrawingRead["xrefs"]; readonly from: string }[] = [
-    { list: read.xrefs, from: file },
-  ];
-
   let reads = 0;
   // The host's xrefs whose warning says why they are not drawn, by name as the library keys it.
   const refused = new Set<string>();
@@ -1136,90 +1145,80 @@ async function readContext(
     });
   };
 
-  for (let depth = 0; depth < 2 && level.length > 0; depth++) {
-    const next: typeof level = [];
+  const xrefs = await walkXrefs(
+    file,
+    read,
+    library.layerKey,
+    async ({ name, key, found, depth }) => {
+      if (reads >= XREFS_READ) return undefined;
+      // Of the host's own xrefs, by area: what its layouts show, or nothing when none does.
+      const part = depth === 0 ? parts?.(name) : undefined;
 
-    for (const { list, from } of level) {
-      for (const xref of list) {
-        // One drawing for each name, compared as CAD programs compare block names.
-        const key = library.layerKey(xref.name);
+      // Attached, and shown by no layout: found, and nothing of it is drawn.
+      if (part === null) {
+        foundAs.set(name, found);
 
-        if (named.has(key) || reads >= XREFS_READ) continue;
-        const found = xrefFile(from, xref.path);
-
-        if (found === undefined || !/\.(dxf|dwg)$/i.test(found) || found === file) continue;
-        // Of the host's own xrefs, by area: what its layouts show, or nothing when none does.
-        const part = depth === 0 ? parts?.(xref.name) : undefined;
-
-        // Attached, and shown by no layout: found, and nothing of it is drawn.
-        if (part === null) {
-          foundAs.set(xref.name, found);
-          continue;
-        }
-
-        const given = how.readFor?.(found);
-        const actual = how.fileFor?.(found) ?? found;
-        track(actual, fileVersion(actual));
-        let got: { read: DrawingRead } | { skipped: string };
-
-        if (given !== undefined) got = { read: given };
-        else {
-          let xrefReader;
-
-          try {
-            xrefReader = readerOf(/\.[^.]*$/.exec(actual)![0]);
-          } catch (error) {
-            // The xref is not drawn, and the warning says why: no reader, or two.
-            if (error instanceof ReaderRefusal)
-              notDrawn(depth, xref.name, key, actual, error.message);
-
-            continue;
-          }
-
-          reads++;
-          got = await readShown(
-            library,
-            (options) => cache.read(actual, xrefReader, {}, options),
-            {
-              geometry: true,
-              ...(part !== undefined && { only: { areas: part } }),
-            },
-            how.blocksFor?.(found),
-          );
-        }
-
-        if (!("read" in got)) {
-          // A reader that could not be loaded says why, as `shows` does.
-          if (got.skipped.startsWith(NOT_LOADED))
-            notDrawn(depth, xref.name, key, actual, got.skipped);
-
-          continue;
-        }
-
-        foundAs.set(xref.name, found);
-
-        // Its images, from its own folder.
-        const rasters = rasterFiles(
-          library,
-          library.pictureDrawing(got.read).drawing,
-          found,
-          budget,
-          xref.name,
-        );
-
-        diagnostics.push(...rasters.diagnostics);
-        named.add(key);
-        xrefs[xref.name] = {
-          read: got.read,
-          xrefs,
-          ...(rasters.images !== undefined && { images: rasters.images }),
-        };
-        next.push({ list: got.read.xrefs, from: found });
+        return undefined;
       }
-    }
 
-    level = next;
-  }
+      const given = how.readFor?.(found);
+      const actual = how.fileFor?.(found) ?? found;
+      track(actual, fileVersion(actual));
+      let got: { read: DrawingRead } | { skipped: string };
+
+      if (given !== undefined) got = { read: given };
+      else {
+        let xrefReader;
+
+        try {
+          xrefReader = readerOf(/\.[^.]*$/.exec(actual)![0]);
+        } catch (error) {
+          // The xref is not drawn, and the warning says why: no reader, or two.
+          if (error instanceof ReaderRefusal) notDrawn(depth, name, key, actual, error.message);
+
+          return undefined;
+        }
+
+        reads++;
+        got = await readShown(
+          library,
+          (options) => cache.read(actual, xrefReader, {}, options),
+          {
+            geometry: true,
+            ...(part !== undefined && { only: { areas: part } }),
+          },
+          how.blocksFor?.(found),
+        );
+      }
+
+      if (!("read" in got)) {
+        // A reader that could not be loaded says why, as `shows` does.
+        if (got.skipped.startsWith(NOT_LOADED)) notDrawn(depth, name, key, actual, got.skipped);
+
+        return undefined;
+      }
+
+      foundAs.set(name, found);
+
+      // Its images, from its own folder.
+      const rasters = rasterFiles(
+        library,
+        library.pictureDrawing(got.read).drawing,
+        found,
+        budget,
+        name,
+      );
+
+      diagnostics.push(...rasters.diagnostics);
+
+      return {
+        read: got.read,
+        ...(rasters.images !== undefined && { images: rasters.images }),
+      };
+    },
+    // A place looked where no file was: one that appears there is drawn.
+    (at) => track(at, fileVersion(at)),
+  );
 
   // The fields of a title block show the file's name: an xref's fields show its host's.
   const made = library.pictureDrawing(read, { pageSizes, xrefs, file: basename(file) });
@@ -2142,11 +2141,14 @@ const NODE_FORMATTER = Error.prepareStackTrace;
 /**
  * Whether that is Node's own. Only a preload of `NODE_OPTIONS` runs before the worker loads, and
  * one may replace it, or wrap it under its name, so with any preload, quoted or not, it is not
- * taken for Node's.
+ * taken for Node's. Node takes a flag with quotes or backslashes inside its name, as
+ * `--im"port"=…`, so those go before the test.
  */
 const NODE_OWN =
   ![process.env["NODE_OPTIONS"] ?? "", ...process.execArgv].some((flags) =>
-    /--(?:import|require|loader|experimental-loader)\b|(?:^|[\s"'])-r(?:[=\s"']|$)/.test(flags),
+    /--(?:import|require|loader|experimental-loader)\b|(?:^|[\s"'])-r(?:[=\s"']|$)/.test(
+      flags.replaceAll(/["\\]/g, ""),
+    ),
   ) &&
   (NODE_FORMATTER === undefined ||
     (isFunction(NODE_FORMATTER) &&
@@ -2428,6 +2430,7 @@ async function buildEdit(
     return failed(
       atExport(file, `The edit names ${editFile.source.file}, which is not a DXF or a DWG`),
     );
+  say({ type: "reading", key });
   const readers = await readersOf(source, named, cwd);
   let reader;
 
@@ -2448,10 +2451,32 @@ async function buildEdit(
   );
 
   if ("skipped" in kept) return failed(atExport(file, `${source} was not read: ${kept.skipped}`));
+  let found: EditPlan["found"];
+
+  try {
+    const real = realpathSync.native(source);
+    const { dev, ino } = statSync(real, { bigint: true });
+    found = { real, file: `${dev}:${ino}` };
+  } catch (error) {
+    return failed(
+      atExport(
+        file,
+        `${source} was not read: ${error instanceof Error ? error.message : String(error)}`,
+      ),
+    );
+  }
+
   let edit: Edit;
 
   try {
-    edit = editFile.build(() => kept.read());
+    // Only a function that names the xrefs is given them, as the render reads them.
+    const xrefs =
+      editFile.takesXrefs === true
+        ? await xrefsOfSource(source, kept.read(), readers)
+        : XREFS_NOT_TAKEN;
+
+    say({ type: "read", key });
+    edit = editFile.build(() => kept.read(), xrefs);
   } catch (thrown) {
     timings.load = now() - started;
 
@@ -2476,10 +2501,26 @@ async function buildEdit(
     plan: {
       source,
       sheets: (editFile.source.sheets ?? []).map((sheet) => resolve(dirname(file), sheet)),
+      found,
       edit: JSON.parse(JSON.stringify(edit)) as Edit,
       calls,
     },
   };
+}
+
+/**
+ * The reads of an edit's source's xrefs, as `editXrefs` gives them, by the command's own copy of
+ * tsdraft, which reads them for the pictures, each file read watched.
+ */
+async function xrefsOfSource(
+  source: string,
+  read: DrawingRead,
+  readers: Readers,
+): Promise<GivenXrefReads> {
+  // SAFETY: the command's own copy of tsdraft has each function Library names.
+  const library = (await import("tsdraft")) as CoreLibrary;
+
+  return editXrefs(library, source, read, readers, (path) => track(path, fileVersion(path)));
 }
 
 /** What the process that keeps the reads holds of the last source it drew, for the next edit. */
@@ -2787,7 +2828,7 @@ async function preview({
           ? []
           : namedSheets.flatMap(({ label, drawn }) =>
               asked.startsWith(`${label}/`)
-                ? [{ drawn, layout: asked.slice(label.length + 1) }]
+                ? [{ label, drawn, layout: asked.slice(label.length + 1) }]
                 : [],
             );
 
@@ -2799,6 +2840,19 @@ async function preview({
       const unread = matched.find(({ drawn }) => isString(drawn))?.drawn;
 
       if (sheet === undefined && isString(unread)) throw new Error(unread);
+
+      // A sheet that was read and lacks the layout names the layouts it has.
+      const lacking = matched.flatMap(({ label, drawn, layout }) =>
+        isString(drawn) ? [] : [{ label, layout, has: pictured(drawn.read) }],
+      )[0];
+
+      if (sheet === undefined && lacking !== undefined) {
+        throw new Error(
+          `The sheet ${lacking.label} has no layout ${JSON.stringify(lacking.layout)}; it has ${
+            lacking.has.map((name) => JSON.stringify(name)).join(", ") || "none"
+          }`,
+        );
+      }
 
       const one =
         sheet === undefined
@@ -2968,61 +3022,6 @@ async function preview({
   } finally {
     collecting = undefined;
   }
-}
-
-/** A read of a file with the options given, from the cache. */
-type CachedRead = (
-  options: ReadOptions,
-) => Promise<{ readonly read: DrawingRead } | { readonly skipped: string }>;
-
-/**
- * A read with `blocks` kept apart, read again with the blocks its kept entities draw that came past
- * the limit kept apart too, as a dimension's picture in a large detail file, so its pictures draw
- * what it keeps. At most `MOST_OWN_BLOCKS` in all.
- */
-async function readShown(
-  library: CoreLibrary,
-  read: CachedRead,
-  options: ReadOptions,
-  blocks: readonly string[] = [],
-): Promise<{ readonly read: DrawingRead } | { readonly skipped: string }> {
-  const first = await read(blocks.length > 0 ? { ...options, blocks } : options);
-
-  if (!("read" in first)) return first;
-  const more = pastBlocks(first.read).filter((h) => !blocks.includes(h));
-
-  if (more.length === 0) return first;
-
-  return read({ ...options, blocks: [...blocks, ...more].slice(0, library.MOST_OWN_BLOCKS) });
-}
-
-/** The handles of the blocks the read's spaces draw that the read left past its limit. */
-function pastBlocks(read: DrawingRead): string[] {
-  const past = new Map<string, string>();
-  const byName = new Map<string, string>();
-
-  for (const b of read.blocks) {
-    if (!isString(b.handle) || (b.other["past the limit"] ?? 0) === 0) continue;
-    past.set(b.handle, b.handle);
-    byName.set(b.name, b.handle);
-  }
-
-  if (past.size === 0) return [];
-  const out = new Set<string>();
-
-  for (const list of [read.model.entities, ...read.layouts.map((l) => l.entities)])
-    for (const e of list ?? []) {
-      const h =
-        e.kind === "insert"
-          ? byName.get(e.block)
-          : "blockHandle" in e && isString(e.blockHandle)
-            ? past.get(e.blockHandle)
-            : undefined;
-
-      if (h !== undefined) out.add(h);
-    }
-
-  return [...out];
 }
 
 /** True when a read left something of model space out past its limit. */
@@ -4150,6 +4149,7 @@ function layoutSummaries(library: Library, drawing: Drawing): LayoutSummary[] {
           return [
             {
               id: viewport.id ?? null,
+              ...(viewport.view !== undefined && { view: viewport.view }),
               layer: viewport.layer,
               border: borders.includes(`data-viewport-border="${index}"`),
               rectangle: box.rectangle,

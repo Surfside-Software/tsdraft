@@ -23,8 +23,9 @@ Rules for agents who change layouts, viewports, papers, dimensions or leaders.
   own, and few enough that the double that app reads from them can be worked out exactly. Every
   number of a picture must stay under 1e100, which `dimensionDrawnProblem` checks for the builder
   and `lint` alike. A style's sizes are paper sizes and its `scale` is that app's overall scale. The
-  text is always above the line and between the extension lines, so the one case that depends on a
-  font's widths, closed filled arrowheads that may not fit, is refused by `arrowRoom`. The keys of
+  text can be above the line or centered in it. For a linear or aligned dimension in a leader-fit
+  style, it moves out on a leader when its width and two gaps exceed the space between the
+  extension lines. `arrowRoom` refuses closed filled arrowheads that may not fit. The keys of
   the handles are `dimension-style:NAME`, with A to Z in lower case, `arrowhead:NAME` for the stroke
   in an arrowhead's block, whose own handles are the block's, and `dimension-picture:WHO/PART` for
   the block of a picture and what it holds, where WHO is the dimension's id with A to Z in

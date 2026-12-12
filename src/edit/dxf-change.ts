@@ -556,6 +556,12 @@ export function layerSplices(
 /** What a viewport's change writes: its view in the coordinates of its display, its state and its frozen layers. */
 export interface ViewportValues {
   readonly center?: readonly [number, number];
+  /** The frame on the paper: its center, width and height. */
+  readonly frame?: {
+    readonly center: readonly [number, number];
+    readonly width: number;
+    readonly height: number;
+  };
   readonly viewHeight?: number;
   readonly twist?: number;
   readonly on?: boolean;
@@ -583,6 +589,10 @@ export function viewportSplices(
   }
 
   for (const [code, value] of [
+    [10, v.frame?.center[0]],
+    [20, v.frame?.center[1]],
+    [40, v.frame?.width],
+    [41, v.frame?.height],
     [45, v.viewHeight],
     [51, v.twist],
   ] as const) {

@@ -339,6 +339,7 @@ export function changeSplices(r: ChangeRecords, edit: Edit, read: DrawingRead): 
     const groups = r.groups(i);
     const num = (code: number): number => Number(groups.find((g) => g.code === code)?.value ?? 0);
     const turn = c.center !== undefined || c.twist !== undefined;
+    const frame = c.corner !== undefined || c.width !== undefined || c.height !== undefined;
     // The view's center in the coordinates of its display, which turn with its twist from its target.
     const t = (after.twist * Math.PI) / 180;
     const [dx, dy] = [after.viewCenter[0] - num(17), after.viewCenter[1] - num(27)];
@@ -373,7 +374,10 @@ export function changeSplices(r: ChangeRecords, edit: Edit, read: DrawingRead): 
             dx * Math.sin(t) + dy * Math.cos(t),
           ] as const,
         }),
-        ...(c.ratio !== undefined && { viewHeight: after.viewHeight }),
+        ...(frame && {
+          frame: { center: after.center, width: after.width, height: after.height },
+        }),
+        ...((c.ratio !== undefined || frame) && { viewHeight: after.viewHeight }),
         ...(c.twist !== undefined && { twist: after.twist }),
         ...(c.on !== undefined && { on: c.on }),
         ...(list !== undefined && { frozen: list }),

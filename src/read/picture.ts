@@ -281,7 +281,7 @@ const nameKey = (name: string): string =>
     : layerKey(name);
 
 /** A name as the picture's drawing holds it: as the file does, or a key for one too long. */
-const drawnName = (name: string): string => (name.length > NAME_MOST ? nameKey(name) : name);
+export const drawnName = (name: string): string => (name.length > NAME_MOST ? nameKey(name) : name);
 
 /** A counter of names, with no prototype, so any name is a key. */
 const counter = (): Record<string, number> => Object.create(null);

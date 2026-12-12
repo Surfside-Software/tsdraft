@@ -889,11 +889,11 @@ test("linetype mistakes the compiler cannot see are checked when the code runs",
   d.linetype({ name: "FENCE", pattern: [1, -1] }).line([0, 0], [1, 1], { linetype: fence });
   assert.throws(
     () => d.line([0, 0], [1, 1], { linetype: { ...fence, pattern: [2, -1] } }),
-    /another pattern or description/,
+    /another pattern, description or marks/,
   );
   assert.throws(
     () => d.layer("A", { linetype: { ...fence, description: "x" } }),
-    /another pattern or description/,
+    /another pattern, description or marks/,
   );
 });
 

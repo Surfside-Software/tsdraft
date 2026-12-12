@@ -280,12 +280,7 @@ test("under a standard the builder refuses a role, a view or a dimension style i
       "viewport",
       /^Under a standard a viewport shows a view/,
     );
-    refused(
-      // @ts-expect-error: the view gives the viewport's id.
-      () => sheet.viewport([1, 1], 10, 10, { view: plan, center: [0, 0], id: "other" }),
-      "viewport",
-      /has the view's id/,
-    );
+    sheet.viewport([1, 1], 10, 10, { view: plan, center: [0, 0], id: "other" });
   });
   // Each member of a union of styles is checked, also where the standard may be any.
   const anyStandard: DrawingBuilder<"R2018", number, Standard> = d;
@@ -350,12 +345,18 @@ test("under a standard the builder refuses a role, a view or a dimension style i
     "dimension-style",
     /^A dimension of model space under a standard names the view/,
   );
+  d.line([0, 0], [1, 0], { id: "line" });
   d.layout("C-2", (sheet) => {
     sheet.viewport([1, 1], 10, 10, { view: plan, center: [0, 0] });
     refused(
       () => sheet.viewport([12, 1], 10, 10, { view: plan, center: [0, 0] }),
       "duplicate-id",
-      /^The id "plan" is already used/,
+      /^The view "plan" is already shown by a viewport that took its id\. Give this viewport an id of its own, as \{ view: plan, id: "plan-2", center \}$/,
+    );
+    refused(
+      () => sheet.viewport([12, 1], 10, 10, { view: plan, id: "line", center: [0, 0] }),
+      "duplicate-id",
+      /^The id "line" is already used/,
     );
     refused(
       () => d.linearDimension([0, 0], [1, 0], [0, 1], { view: plan }),
@@ -453,6 +454,7 @@ test("a role and a view size a text, a symbol and a dimension where each is draw
   const [page] = drawing.layouts!;
   assert.deepEqual(page!.viewports[0], {
     id: "plan",
+    view: "plan",
     layer: "0",
     corner: [1, 1],
     width: 10,
@@ -965,6 +967,31 @@ test("a layout is on a sheet format of the standard, laid out by its zones", () 
   plain.layout("STRASSE", { paper: "ARCH D" }, () => {});
 });
 
+test("a failed layout releases only the view ids its viewports took", () => {
+  const d = createDrawing({ units: "ft", standard });
+  const plan = d.view("plan", { scale: "1in-10ft" });
+  const detail = d.view("detail", { scale: "1in-10ft" });
+  d.layout("C-1", (sheet) => sheet.viewport([1, 1], 10, 10, { view: detail, center: [0, 0] }));
+  assert.throws(
+    () =>
+      d.layout("C-2", (sheet) => {
+        sheet.viewport([1, 1], 10, 10, { view: plan, center: [0, 0] });
+        sheet.viewport([12, 1], 10, 10, { view: detail, id: "detail-b", center: [0, 0] });
+        throw new Error("Layout unfinished");
+      }),
+    /Layout unfinished/,
+  );
+  d.layout("C-2", (sheet) => {
+    refused(
+      () => sheet.viewport([12, 1], 10, 10, { view: detail, center: [0, 0] }),
+      "duplicate-id",
+      /^The view "detail" is already shown by a viewport that took its id\. Give this viewport an id of its own, as \{ view: detail, id: "detail-2", center \}$/,
+    );
+    sheet.viewport([1, 1], 10, 10, { view: plan, center: [0, 0] });
+    sheet.viewport([12, 1], 10, 10, { view: detail, id: "detail-b", center: [0, 0] });
+  });
+});
+
 test("the title block is the standard's, filled from the sheet, the drawing and the builder", () => {
   const d = createDrawing({
     units: "ft",
@@ -974,14 +1001,13 @@ test("the title block is the standard's, filled from the sheet, the drawing and 
 
   const plan = d.view("plan", { scale: "1in-10ft" });
   const detail = d.view("detail", { scale: "1in-20ft" });
-  const lot = d.view("lot", { scale: "1in-10ft" });
   d.layout("C-101", (sheet) => {
     // Placed before the viewports, it gets their scale when draw returns.
     sheet.titleBlock({ title: "SITE PLAN" });
     refused(() => sheet.titleBlock(), "layout", /^A layout has one title block/);
     d.layer("G-ANNO-NPLT", () => {
-      sheet.viewport([1, 3], 10, 10, { view: plan, center: [0, 0] });
-      sheet.viewport([12, 3], 10, 10, { view: lot, center: [0, 0] });
+      sheet.viewport([1, 3], 10, 10, { view: plan, id: "plan-a", center: [0, 0] });
+      sheet.viewport([12, 3], 10, 10, { view: plan, id: "plan-b", center: [0, 0] });
     });
   });
   d.layout("C-102", (sheet) => {

@@ -20,6 +20,9 @@ import {
   type JsonObject,
 } from "./guards.ts";
 import { lookup, OWN_FOLDER, type ReaderPackage } from "./readers.ts";
+import { READ_TIMEOUT } from "./read-timeout.ts";
+
+export { READ_TIMEOUT };
 
 const childPath = realpathSync.native(
   fileURLToPath(
@@ -157,7 +160,7 @@ export function readDrawingFile(
   const {
     maxFileBytes = 1024 * MB,
     maxMemoryMb = 2048,
-    timeoutMs = 120_000,
+    timeoutMs = READ_TIMEOUT,
     maxAnswerBytes = 128 * MB,
   } = limits;
 
@@ -206,7 +209,9 @@ export function readDrawingFiles(
   );
 }
 
-const extension = (file: string): string => /\.[^./\\]*$/.exec(file)?.[0].toLowerCase() ?? "";
+/** A file's extension as `ReaderPackage.modules` keys it: `.dwg` for `A-101.DWG`. */
+export const extension = (file: string): string =>
+  /\.[^./\\]*$/.exec(file)?.[0].toLowerCase() ?? "";
 
 function run(
   file: string,

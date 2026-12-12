@@ -79,3 +79,11 @@ test("a variable that holds elapsed time is followed", () => {
 
   assert.equal(reports(source), 1);
 });
+
+test("a bound on CPU time with a bare limit is reported", () => {
+  const source =
+    'import { cpuMs } from "./time-limit.ts";\n' +
+    "const s = cpuMs();\nconsole.log(cpuMs() - s < 2000);\n";
+
+  assert.equal(reports(source), 1);
+});

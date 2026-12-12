@@ -7,7 +7,7 @@
 // out.
 import { layerKey } from "../layers.ts";
 import type { DxfDocument } from "../read/document.ts";
-import { CENSUS_LIMIT, GEOMETRY_ITEMS } from "../read/model.ts";
+import { CENSUS_LIMIT, GEOMETRY_ITEMS, handleKey } from "../read/model.ts";
 import { refersBy } from "./additions.ts";
 import { copyKey, isContext, Refusals, type CopyPlan } from "./copy.ts";
 import { withCount, withListed, type AddedRecords } from "./dxf-additions.ts";
@@ -29,6 +29,8 @@ export interface CopiedRecords extends AddedRecords {
 }
 
 const hexOf = (n: bigint): string => n.toString(16).toUpperCase();
+
+const HANDLE = /^[0-9A-Fa-f]{1,16}$/;
 
 /** The records a copy writes for one entity it names: the source's places, in the file's order. */
 interface Taken {
@@ -60,6 +62,7 @@ export function copiedRecords(
   plan: CopyPlan,
   from: bigint,
   base: ReadonlyMap<number, Uint8Array> = new Map(),
+  erased: ReadonlySet<number> = new Set(),
 ): CopiedRecords {
   const utf8 = new TextDecoder("utf-8", { fatal: true });
   const kind = (i: number): string => doc.names[doc.kinds[i]!] ?? "";
@@ -588,6 +591,7 @@ export function copiedRecords(
       let inData = false;
       let inMark = false;
       let subclass = "";
+      let sorted = false;
       // The group 102 that opens a list, held until an item of it is written; a list whose every
       // item is left out is left out whole.
       let opened: string | undefined;
@@ -633,12 +637,14 @@ export function copiedRecords(
           out += line;
         };
 
-        // A copied block's sort table is written anew, after the block it orders.
+        // A copied block's sort table is written anew, after the block it orders: its first 330,
+        // which the reader takes for the table's block, as a malformed table may hold more.
         if (k0 === "SORTENTSTABLE" && subclass === "AcDbSortentsTable" && !inData) {
           if (g.code === 331 || g.code === 5) continue;
 
           if (g.code === 330) {
-            emit(lineOf(g, newOf(t, v) ?? v) + sortedAnew(t, k, v));
+            emit(lineOf(g, newOf(t, v) ?? v) + (sorted ? "" : sortedAnew(t, k, v)));
+            sorted = true;
             continue;
           }
         }
@@ -678,7 +684,7 @@ export function copiedRecords(
         }
 
         // Extended data is copied as it is.
-        if (refersBy(g.code) && !inData && /^[0-9A-Fa-f]{1,16}$/.test(v) && !/^0+$/.test(v)) {
+        if (refersBy(g.code) && !inData && HANDLE.test(v) && !/^0+$/.test(v)) {
           const to = newOf(t, v);
 
           // A reactor naming a record outside the copy is left out, and so is one of what it
@@ -767,18 +773,71 @@ export function copiedRecords(
   }
 
   // A read keeps sort tables and their entries only up to its limits, past which the copies'
-  // tables would read otherwise than they are written.
+  // tables would read otherwise than they are written. This is the reader's rule, mirrored for
+  // the records as the edit writes them.
   if (tablesAdded > 0) {
-    let [tables, entries] = [tablesAdded, entriesAdded];
+    const blockRecords = new Set<string>();
 
     for (let i = 0; i < doc.count; i++) {
-      if (kind(i) !== "SORTENTSTABLE") continue;
-      tables++;
-      const gs = groups(i);
+      if (erased.has(i) || section(i) !== "TABLES" || kind(i) !== "BLOCK_RECORD") continue;
 
-      for (let j = 0; j + 1 < gs.length; j++)
-        if (gs[j]!.code === 331 && gs[j + 1]!.code === 5) entries++;
+      // Its first raw group 5, or its 105 where that is no handle, as the reader takes a table
+      // record's handle.
+      const raw = (c: number) => groups(i).find((g) => g.code === c)?.value;
+      const handle = handleKey(raw(5)) ?? handleKey(raw(105));
+
+      if (handle !== undefined) blockRecords.add(handle);
     }
+
+    const owners = new Set<string>();
+    let entries = entriesAdded;
+
+    for (let i = 0; i < doc.count; i++) {
+      if (erased.has(i) || section(i) !== "OBJECTS" || kind(i) !== "SORTENTSTABLE") continue;
+      const patchedTable = base.get(i);
+
+      const gs =
+        patchedTable === undefined ? groups(i) : groupsOf(patchedTable, 0, patchedTable.length);
+
+      if (gs === undefined)
+        throw new EditError(
+          `The record ${doc.handle(i) ?? `at byte ${doc.starts[i]}`} does not read as groups`,
+        );
+
+      let inTable = false;
+      let ownerSeen = false;
+      let owner: string | undefined;
+      let before: HeldGroup | undefined;
+      let held = 0;
+
+      for (const g of gs) {
+        if (g.code === 100) {
+          inTable = g.value === "AcDbSortentsTable";
+          continue;
+        }
+
+        if (!inTable) continue;
+
+        if (!ownerSeen && g.code === 330) {
+          ownerSeen = true;
+          owner = handleKey(g.value.trim());
+        }
+
+        if (before?.code === 331 && g.code === 5) {
+          const [entity, sort] = [before.value.trim(), g.value.trim()];
+
+          if (HANDLE.test(entity) && HANDLE.test(sort)) held++;
+        }
+
+        before = g;
+      }
+
+      if (owner === undefined || !blockRecords.has(owner)) continue;
+      owners.add(owner);
+      entries += held;
+    }
+
+    const tables = tablesAdded + owners.size;
 
     if (tables > CENSUS_LIMIT || entries > GEOMETRY_ITEMS)
       throw new EditError(

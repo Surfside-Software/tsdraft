@@ -773,6 +773,33 @@ export function dimensionMeasure(dimension: Dimension): DimensionMeasure {
   return { angle, measurement: Math.abs((x2 - x1) * cos + (y2 - y1) * sin) };
 }
 
+/** File styles that keep text level when it moves out. */
+export const levelLeaderText = new WeakSet<DimensionStyle>();
+
+/** Whether this dimension can use its style's leader. */
+export function dimensionUsesLeader(dimension: Dimension, style: DimensionStyle): boolean {
+  if (style.textFit !== "leader") return false;
+
+  if (!levelLeaderText.has(style)) return true;
+  const { angle } = dimensionMeasure(dimension);
+
+  const turned =
+    dimension.kind === "angular-dimension" || dimension.kind === "arc-length-dimension"
+      ? angle - 90
+      : angle;
+
+  return written(turned) % 180 === 0;
+}
+
+/** The style as drawn, with a dimension's own scale and only a leader it can use. */
+function dimensionStyleAt(dimension: Dimension, given: DimensionStyle): DimensionStyle {
+  const style = dimension.scale === undefined ? given : { ...given, scale: dimension.scale };
+
+  return given.textFit === "leader" && !dimensionUsesLeader(dimension, given)
+    ? { ...style, textFit: "inside" }
+    : style;
+}
+
 /**
  * What the leading CAD app draws for a dimension in a style, for a dimension and a style the rules
  * have passed. The dimension line runs through the definition point along the direction measured.
@@ -790,8 +817,7 @@ export function dimensionPicture(
   given: DimensionStyle,
   textStyle?: DimensionFont,
 ): DimensionPicture {
-  // A dimension's own scale is its override of its style's.
-  const style = dimension.scale === undefined ? given : { ...given, scale: dimension.scale };
+  const style = dimensionStyleAt(dimension, given);
 
   if (isRadial(dimension)) return radialPicture(dimension, style, textStyle);
 
@@ -2556,8 +2582,7 @@ export function dimensionDrawnProblem(
   textStyle: TextStyle | undefined,
 ): string | undefined {
   const { measurement } = dimensionMeasure(dimension);
-  // Its own scale sizes its text and arrowheads, as its picture draws them.
-  const style = dimension.scale === undefined ? given : { ...given, scale: dimension.scale };
+  const style = dimensionStyleAt(dimension, given);
 
   if (isRadial(dimension)) return radialDrawnProblem(dimension, measurement, style, textStyle);
 

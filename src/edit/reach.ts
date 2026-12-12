@@ -301,3 +301,69 @@ export function editReach(edit: Edit, index: ReadIndex): EditReach {
 
   return { erased, moved, changed, copied, twice };
 }
+
+const leadersOf = new WeakMap<ReadIndex, ReadonlyMap<string, string>>();
+
+/** Each old leader's note, by the note's handle, and the leader that names it. */
+function leaderOf(index: ReadIndex): ReadonlyMap<string, string> {
+  const held = leadersOf.get(index);
+
+  if (held !== undefined) return held;
+  const made = new Map<string, string>();
+
+  for (const at of index.byHandle.values())
+    if (at.kind === "entity" && at.entity.kind === "leader" && at.entity.note && at.entity.handle)
+      made.set(canonicalHandle(at.entity.note), canonicalHandle(at.entity.handle));
+  leadersOf.set(index, made);
+
+  return made;
+}
+
+/** The other half of an old leader and its note a statement parts. */
+export interface PartedLeaderNote {
+  /** True where the handle is the leader's, and `other` its note; false where it is the note's. */
+  readonly isLeader: boolean;
+  /** The other half's handle. */
+  readonly other: string;
+}
+
+/**
+ * The other half of the old leader or note `handle` is of when the statement parts them:
+ * a note erased, moved or copied alone, or a leader moved or copied without it.
+ */
+export function partedLeaderNote(
+  index: ReadIndex,
+  reach: EditReach,
+  kind: "erase" | "move" | "copy" | "stretch" | "vertices",
+  statement: number,
+  handle: string,
+): PartedLeaderNote | undefined {
+  const h = canonicalHandle(handle);
+  const at = index.byHandle.get(h);
+
+  if (at?.kind !== "entity") return undefined;
+
+  const note =
+    at.entity.kind === "leader" && at.entity.note ? canonicalHandle(at.entity.note) : undefined;
+
+  const leader = note === undefined ? leaderOf(index).get(h) : undefined;
+  const other = note ?? leader;
+
+  if (other === undefined || !index.byHandle.has(other)) return undefined;
+
+  const together =
+    (kind === "copy"
+      ? reach.copied.get(other)
+      : (reach.erased.get(other) ?? reach.moved.get(other))) === statement;
+
+  const apart =
+    note !== undefined
+      ? (kind === "move" || kind === "copy") && !together
+      : kind === "erase"
+        ? !reach.erased.has(other)
+        : !together;
+
+  if (!apart) return undefined;
+
+  return { isLeader: note !== undefined, other };
+}

@@ -371,6 +371,20 @@ export function readerFor(readers: Readers, extension: string): ReaderPackage | 
 }
 
 /**
+ * The package that reads files of an extension, or `null` for a DXF, which the core reads when no
+ * package does. Refuses any other extension no package reads.
+ */
+export function readerOrRefuse(readers: Readers, extension: string): ReaderPackage | null {
+  const reader = readerFor(readers, extension);
+
+  if (reader === null && extension.toLowerCase() !== ".dxf") {
+    throw new ReaderRefusal(noReader(readers, extension, "reads"));
+  }
+
+  return reader;
+}
+
+/**
  * The package that edits files of an extension, such as `.dwg`, or `null` when none does. The
  * reader of the extension is the one package asked, so the edit and its read come from one place.
  */

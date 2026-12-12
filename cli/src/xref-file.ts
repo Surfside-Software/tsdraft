@@ -5,17 +5,32 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 
-/** The file an xref of `from` finds by `path`, or undefined when there is none. */
-export function xrefFile(from: string, path: string): string | undefined {
+/**
+ * The file an xref of `from` finds by `path`, or undefined when there is none. `passed` is told
+ * each place looked before it, every place when there is none, so a watcher sees one appear.
+ */
+export function xrefFile(
+  from: string,
+  path: string,
+  passed: (at: string) => void = () => {},
+): string | undefined {
   const forward = path.replaceAll("\\", "/");
   const drive = /^[A-Za-z]:/.test(forward);
   // A drive's path with no folder, `C:plan.dwg`, names the file after the drive's colon.
   const name = forward.slice(Math.max(forward.lastIndexOf("/"), drive ? 1 : -1) + 1);
 
-  return [
+  // A bare name finds the same place both ways, which is looked at once.
+  const places = new Set([
     ...(isAbsolute(forward) || drive ? [] : [join(dirname(from), forward)]),
     join(dirname(from), name),
-  ].find((at) => existsSync(at) && statSync(at).isFile());
+  ]);
+
+  return [...places].find((at) => {
+    if (existsSync(at) && statSync(at).isFile()) return true;
+    passed(at);
+
+    return false;
+  });
 }
 
 /** A path as the file system resolves it, through every link, or as given where it resolves to none. */
@@ -27,9 +42,20 @@ export function realPath(path: string): string {
   }
 }
 
-/** True when `found`, the file an xref's path finds, is `file` itself, through any link. */
-export const isFileItself = (found: string, file: string): boolean =>
-  realPath(found) === realPath(file);
+/** True when `found`, the file an xref's path finds, is `file` itself, through any link or hard link. */
+export const isFileItself = (found: string, file: string): boolean => {
+  if (realPath(found) === realPath(file)) return true;
+
+  try {
+    const a = statSync(found, { bigint: true });
+    const b = statSync(file, { bigint: true });
+
+    // Some Windows file systems and shares give every file an inode of 0.
+    return a.ino !== 0n && a.dev === b.dev && a.ino === b.ino;
+  } catch {
+    return false;
+  }
+};
 
 /** The warning for an xref an edit gives a path that finds no file. */
 export const xrefNotFound = (name: string, path: string): string =>

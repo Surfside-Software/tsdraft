@@ -8,11 +8,12 @@ import { decipherSat, satEdges } from "./modeler.ts";
 import { oleDataOf, type OleData } from "./ole.ts";
 import { ellipsePoint, splinePoint, SPLINE_DEGREE_MOST } from "../curves.ts";
 import { readAlpha } from "../transparency.ts";
-import { isString } from "../guards.ts";
+import { isNumber, isObjectOrArray, isString } from "../guards.ts";
 import { wholeImageClip } from "../images.ts";
 import { UNDERLAY_CONTRAST_DEFAULT, UNDERLAY_FADE_DEFAULT } from "../underlays.ts";
 import type {
   ReadAttribute,
+  Point3,
   ReadAttributeParagraph,
   ReadDimension,
   ReadEdge,
@@ -104,6 +105,12 @@ export function handleAt(r: Rec, code: number): string | undefined {
 
 /** The most tags of one insert, and labels of one multileader's block, that are kept. */
 export const MAX_TAGS = 1000;
+
+/** The most characters an MTEXT's value holds. */
+export const MTEXT_CHARACTERS = 1 << 20;
+
+/** The most characters a solid's modeler text holds. */
+export const SAT_CHARACTERS = 1 << 20;
 
 /**
  * A color of a book as DXF group 430 holds it, the book's name and the color's with a `$` between
@@ -297,6 +304,48 @@ export function readingOf(
   later: Later,
   r12 = false,
 ): Reading | undefined {
+  const reading = readingOfKind(r, base, face, later, r12);
+
+  // An operation on finite numbers can make one past the doubles: radians as degrees, a point
+  // from a centre and a radius, or two ends averaged.
+  if (reading && "entity" in reading && pastDoubles(reading.entity))
+    return { malformed: `${r.type} with a number past the doubles` };
+
+  return reading;
+}
+
+/** A value an entity read can hold. */
+type HeldValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | readonly HeldValue[]
+  | { readonly [key: string]: HeldValue };
+
+/** True when an entity holds a number that is not finite. */
+function pastDoubles(entity: ReadEntity): boolean {
+  return Object.values(entity).some((value) => pastValue(value));
+}
+
+function pastValue(value: HeldValue): boolean {
+  if (isNumber(value)) return !Number.isFinite(value);
+
+  if (Array.isArray(value)) return value.some((item) => pastValue(item));
+
+  if (isObjectOrArray(value)) return Object.values(value).some((item) => pastValue(item));
+
+  return false;
+}
+
+function readingOfKind(
+  r: Rec,
+  base: ReadEntityBase,
+  face: Facing,
+  later: Later,
+  r12: boolean,
+): Reading | undefined {
   // A frame is placed by its data alone, so groups 10 and 11 are neither read nor judged, and one
   // left unread is listed to erase whatever else it holds.
   if (r.type === "OLE2FRAME") {
@@ -316,8 +365,10 @@ export function readingOf(
     case "LINE":
       return { entity: { ...base, kind: "line", from: point(r, 10), to: point(r, 11) } };
     case "POINT": {
-      // Group 50 is the angle the figure is turned clockwise by.
-      const rotation = degrees(-(num(r, 50) ?? 0));
+      // Group 50 is the angle the figure is turned clockwise by in its own coordinates, which turn
+      // the other way seen from below.
+      const turn = num(r, 50) ?? 0;
+      const rotation = degrees(face === -1 ? turn : -turn);
 
       return {
         entity:
@@ -458,15 +509,29 @@ function modeler(r: Rec, base: ReadEntityBase): Reading {
   // A long line is held as groups 3, its first parts, and then a group 1, its end.
   const lines: string[] = [];
   let start = "";
+  let length = 0;
+  let past = false;
 
   for (let i = 0; i < s.codes.length && s.codes[i] !== 1001; i++) {
     const code = s.codes[i];
 
-    if (code === 3) start += decipherSat(carets(s.values[i]!));
-    else if (code === 1) {
-      lines.push(start + decipherSat(carets(s.values[i]!)));
+    if (code !== 3 && code !== 1) continue;
+    const piece = decipherSat(carets(s.values[i]!));
+    length += piece.length;
+    past ||= length > SAT_CHARACTERS;
+
+    if (past) continue;
+
+    if (code === 3) start += piece;
+    else {
+      lines.push(start + piece);
       start = "";
+      length++;
     }
+  }
+
+  if (past || length > SAT_CHARACTERS) {
+    return { malformed: `${r.type} of more than ${SAT_CHARACTERS} characters of modeler text` };
   }
 
   if (lines.length === 0) {
@@ -656,6 +721,8 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
   const loops: ReadHatchLoop[] = [];
   const mirror = (p: Point): Point => placed(p, face);
   const associative = num(s, 71) === 1;
+  const elevation = face * (num(s, 30) ?? 0);
+  const world = (p: Point): Point3 => [...mirror(p), elevation];
 
   for (let loop = 0; loop < count && i < codes.length; loop++) {
     const flags = take(92);
@@ -663,6 +730,8 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
     if (flags === undefined) return { malformed: "HATCH whose loops do not follow its count" };
     const points: Point[] = [];
     const bulges: number[] = [];
+
+    const edges: ReadEdge[] = [];
 
     if ((flags & 2) !== 0) {
       const bulged = take(72) === 1;
@@ -684,8 +753,8 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
 
         if (type === 1) {
           const [x0, y0] = [take(10) ?? 0, take(20) ?? 0];
-          take(11);
-          take(21);
+          const end: Point = [take(11) ?? 0, take(21) ?? 0];
+          edges.push({ kind: "line", from: world([x0, y0]), to: world(end) });
           points.push(mirror([x0, y0]));
           bulges.push(0);
         } else if (type === 2) {
@@ -708,6 +777,16 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
             ]);
 
           const sign = face === -1 ? -1 : 1;
+          const whole = start === end || Math.abs(Math.abs(end - start) - 360) <= 1e-9;
+          edges.push({
+            kind: "ellipse",
+            center: world([cx, cy]),
+            majorAxis: [sign * radius, 0, 0],
+            normal: [0, 0, ccw ? face : -face],
+            ratio: 1,
+            startParameter: start,
+            endParameter: whole ? start + 360 : end,
+          });
 
           // A whole circle is two halves, since one side cannot end where it starts.
           if (Math.abs(sweep) >= 360 - 1e-9) {
@@ -727,6 +806,29 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
           let sweep = (((end - start) % turn) + turn) % turn;
 
           if (sweep === 0 && end !== start) sweep = turn;
+
+          const parameter = (a: number) => {
+            const r = ((a % turn) * Math.PI) / 180;
+            const t = (Math.atan2(Math.sin(r), ratio * Math.cos(r)) * 180) / Math.PI;
+
+            return t + turn * Math.round((a - t) / turn);
+          };
+
+          const startParameter = parameter(start);
+
+          edges.push({
+            kind: "ellipse",
+            center: world([cx, cy]),
+            majorAxis: [...mirror(major), 0],
+            normal: [0, 0, ccw ? face : -face],
+            ratio,
+            startParameter,
+            endParameter:
+              Math.abs(Math.abs(end - start) - turn) <= 1e-9
+                ? startParameter + turn
+                : parameter(end),
+          });
+
           const steps = Math.max(1, Math.ceil((HATCH_ELLIPSE_STEPS * sweep) / turn));
           const sign = ccw ? 1 : -1;
           const from = ccw ? start : -start;
@@ -785,6 +887,14 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
                 "HATCH with a spline edge whose knots do not match its degree and control points",
             };
 
+          edges.push({
+            kind: "spline",
+            degree,
+            knots,
+            controlPoints: controlPoints.map(world),
+            ...(rational && { weights }),
+          });
+
           for (const point of curve) {
             points.push(mirror(point));
             bulges.push(0);
@@ -804,6 +914,7 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
       ...(bulges.some((b) => b !== 0) && { bulges: bulges.map((b) => b + 0) }),
       flags,
       ...(associative && boundaries.length > 0 && { boundaries }),
+      ...((flags & 2) === 0 && { edges }),
     });
   }
 
@@ -1355,16 +1466,38 @@ export function sidesOf(
   return parts;
 }
 
+/** An MTEXT's value, its groups 3 and 1 joined, or undefined past `MTEXT_CHARACTERS`. */
+export function mtextValue(record: Rec): string | undefined {
+  const pieces: string[] = [];
+  let length = 0;
+
+  const end = record.codes.indexOf(101);
+  const count = end < 0 ? record.codes.length : end;
+
+  for (let i = 0; i < count; i++) {
+    const code = record.codes[i]!;
+
+    if (code !== 1 && code !== 3) continue;
+    const piece = record.values[i]!;
+
+    length += piece.length;
+
+    if (length > MTEXT_CHARACTERS) return undefined;
+    pieces.push(piece);
+  }
+
+  return pieces.join("");
+}
+
 function mtext(record: Rec, base: ReadEntityBase): Reading {
   const face = facing(record);
 
   if (face !== 1) return { other: face === -1 ? "MTEXT seen from below" : "MTEXT in 3D" };
   const r = ownGroups(record);
-  let value = "";
+  const value = mtextValue(record);
 
-  for (let i = 0; i < r.codes.length; i++) {
-    if (r.codes[i] === 3 || r.codes[i] === 1) value += r.values[i];
-  }
+  if (value === undefined)
+    return { malformed: `MTEXT of more than ${MTEXT_CHARACTERS} characters` };
 
   const dx = num(r, 11);
   const dy = num(r, 21);
@@ -2035,7 +2168,10 @@ export function attributeOf(
   const face = facing(r);
 
   if (face === 0) return { other: "ATTRIB in 3D" };
-  const { text, paragraph } = attributeParts(r);
+  const { text, paragraph, malformed } = attributeParts(r);
+
+  if (malformed === true)
+    return { malformed: `ATTRIB of more than ${MTEXT_CHARACTERS} characters` };
 
   if (paragraph === null) return { other: "ATTRIB of paragraph text in 3D" };
   const value = paragraph ? paragraph.value : textTwice(first(text, 1) ?? "");
@@ -2063,6 +2199,8 @@ export interface AttributeParts {
     | { readonly paragraph: ReadAttributeParagraph; readonly value: string }
     | undefined
     | null;
+  /** True when the paragraph value passes `MTEXT_CHARACTERS`. */
+  readonly malformed?: true;
 }
 
 /**
@@ -2106,10 +2244,18 @@ export function attributeParts(r: Rec): AttributeParts {
   }
 
   let value = "";
+  let length = 0;
+  let past = false;
 
   for (let i = 0; i < after.codes.length; i++) {
-    if (after.codes[i] === 3 || after.codes[i] === 1) value += after.values[i];
+    if (after.codes[i] !== 3 && after.codes[i] !== 1) continue;
+    length += after.values[i]!.length;
+    past ||= length > MTEXT_CHARACTERS;
+
+    if (!past) value += after.values[i];
   }
+
+  if (past) return { text, paragraph: undefined, malformed: true };
 
   const dx = num(after, 11);
   const dy = num(after, 21);
@@ -2304,7 +2450,11 @@ export function costOf(e: ReadEntity): number {
     case "hatch": {
       let points = 0;
 
-      for (const loop of e.loops) points += 1 + loop.points.length + (loop.bulges?.length ?? 0);
+      for (const loop of e.loops) {
+        points += 1 + loop.points.length + (loop.bulges?.length ?? 0);
+
+        for (const edge of loop.edges ?? []) points += edgeCost(edge);
+      }
 
       for (const line of e.patternLines ?? []) points += 3 + (line.dashes?.length ?? 0);
 
