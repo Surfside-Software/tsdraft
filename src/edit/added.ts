@@ -27,6 +27,8 @@ import {
   type DrawnSpace,
 } from "./additions.ts";
 import { isStandIn } from "./file-tables.ts";
+import { textFontOf } from "../text-font.ts";
+import { placedText } from "./text-change.ts";
 import { MARK_FORMAT, markHash } from "./marks.ts";
 import { canonicalHandle, EditError, handleNumber, type Edit } from "./model.ts";
 import { indexRead } from "./reach.ts";
@@ -93,11 +95,23 @@ function inFile<T>(value: T, space: DrawnSpace, depth = 0): T {
  * A justified text, or an insert's attribute, as the copy stores it: where it starts, worked out
  * from the widths of its font, as a writer of another format works it out, in both formats.
  */
-function started(e: ReadEntity): ReadEntity {
+function started(e: ReadEntity, fonts: ReadonlyMap<string, ReadTextStyle>): ReadEntity {
   const start = <T extends ReadTextPlacement>(t: T): T =>
     t.startFrom === "widths" ? { ...t, startFrom: "file", stored: t.at } : t;
 
-  if (e.kind === "text") return start(e);
+  if (e.kind === "text") {
+    // The temporary drawing uses a stand-in for a style that only the source defines.
+    // Resolve its baseline in the real style before the writers mark the addition.
+    const style = fonts.get(layerKey(e.style));
+
+    if (style && e.alignAt !== undefined) {
+      const placed = placedText(e, e.value, e.height, [style]);
+
+      if (placed) return { ...e, at: placed.stored, stored: placed.stored, startFrom: "file" };
+    }
+
+    return start(e);
+  }
 
   if (e.kind === "insert" && e.attributes !== undefined)
     return { ...e, attributes: e.attributes.map((a) => start(a)) };
@@ -141,6 +155,11 @@ const recordHash = (record: {
 export function addedOf(read: DrawingRead, edit: Edit, file: AdditionsFile): Added {
   const replaced = replacement(read, edit);
   const plan = planAdditions(read, edit, file, replaced.reuse);
+
+  const fonts = new Map(
+    read.textStyles.filter((s) => textFontOf(s)).map((s) => [layerKey(s.name), s]),
+  );
+
   const marks = new Map<string, ReadMark>();
   const record: { id: string; handle: string }[] = [];
   const taken = new Set(plan.transplants.map((t) => t.handle));
@@ -167,7 +186,7 @@ export function addedOf(read: DrawingRead, edit: Edit, file: AdditionsFile): Add
     const entities: ReadEntity[] = [];
 
     for (const e of w.model.entities ?? []) {
-      const own = started(inFile(e, space));
+      const own = started(inFile(e, space), fonts);
       const handle = own.handle;
       const marked = handle === undefined ? undefined : plan.marked.get(handle);
 

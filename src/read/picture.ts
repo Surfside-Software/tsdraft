@@ -32,6 +32,7 @@ import { nearestFont, FONTS } from "../fonts.ts";
 import { isObjectOrArray, isString } from "../guards.ts";
 import { layerKey, layoutNameKey } from "../layers.ts";
 import { measureText } from "../measure.ts";
+import { textFontOf, withFace } from "../text-font.ts";
 import { paperInfo, PAPERS, PLOT_STYLE_TABLES, type PaperInfo } from "../papers.ts";
 import { pointStyleOf } from "../points.ts";
 import { imageFrame } from "../images.ts";
@@ -373,14 +374,22 @@ function drawingOf(
     const near =
       named === undefined || named === "" ? { font: "txt.shx", exact: true } : nearestFont(named);
 
-    if (!near.exact) fonts.push({ style: style.name, font: named!, drawnIn: near.font });
-    textStyles.set(key, {
-      name: drawnName(style.name),
-      font: near.font,
-      ...(style.widthFactor !== undefined &&
-        style.widthFactor !== 1 && { widthFactor: style.widthFactor }),
-      ...(style.oblique !== undefined && style.oblique !== 0 && { obliqueAngle: style.oblique }),
-    });
+    if (!near.exact && !textFontOf(style))
+      fonts.push({ style: style.name, font: named!, drawnIn: near.font });
+    textStyles.set(
+      key,
+      withFace(
+        {
+          name: drawnName(style.name),
+          font: near.font,
+          ...(style.widthFactor !== undefined &&
+            style.widthFactor !== 1 && { widthFactor: style.widthFactor }),
+          ...(style.oblique !== undefined &&
+            style.oblique !== 0 && { obliqueAngle: style.oblique }),
+        },
+        style,
+      ),
+    );
   }
 
   const fontOf = (style: string): string => textStyles.get(nameKey(style))?.font ?? "txt.shx";
@@ -398,12 +407,18 @@ function drawingOf(
     const key = nameKey(name);
 
     if (!textStyles.has(key)) {
-      textStyles.set(key, {
-        name,
-        font,
-        ...(widthFactor !== 1 && { widthFactor }),
-        ...(oblique !== 0 && { obliqueAngle: oblique }),
-      });
+      textStyles.set(
+        key,
+        withFace(
+          {
+            name,
+            font,
+            ...(widthFactor !== 1 && { widthFactor }),
+            ...(oblique !== 0 && { obliqueAngle: oblique }),
+          },
+          base,
+        ),
+      );
     }
 
     return name;
@@ -491,6 +506,7 @@ function drawingOf(
     let height = t.height;
     let widthFactor = t.widthFactor ?? 1;
     let rotation = t.rotation;
+    const fileFont = textFontOf(readStyles.get(nameKey(t.style)));
 
     if ((t.align === "fit" || t.align === "aligned") && t.alignAt !== undefined) {
       // Fitted between its two points: wider for `fit`, taller too for `aligned`.
@@ -500,6 +516,7 @@ function drawingOf(
         value,
         height,
         font: fontOf(t.style),
+        ...(fileFont && { fileFont }),
         widthFactor,
         obliqueAngle: t.oblique ?? 0,
       }).length;
@@ -527,6 +544,29 @@ function drawingOf(
     const style = styleFor(t.style, widthFactor, t.oblique ?? 0);
 
     if (t.startFrom === "alignment" && t.alignAt !== undefined) {
+      if (fileFont && !t.backward && !t.upsideDown && t.align !== "fit" && t.align !== "aligned") {
+        const label = {
+          kind: "text" as const,
+          ...pen,
+          ...(id !== undefined && { id }),
+          at: t.alignAt,
+          height,
+          value,
+          rotation,
+          style,
+          ...(t.align && { align: t.align }),
+          ...(t.valign && { valign: t.valign }),
+        };
+
+        if (!measureText({ ...label, widthFactor, fileFont }).approximate) {
+          // The glyph box in the file can differ from the plotted ink by a few
+          // design units. A start stored separately in the drawing always wins.
+          count(approximate, "a justified label placed from a supplied TrueType file");
+
+          return label;
+        }
+      }
+
       // Its start is not known: it is justified to its alignment point.
       count(approximate, "a text justified to its alignment point");
       const middle = t.align === "middle";
@@ -665,6 +705,8 @@ function drawingOf(
       };
     }
 
+    if (textFontOf(readStyles.get(nameKey(p.style))))
+      count(approximate, "a paragraph laid out in a substitute font");
     const a = p.attachment >= 1 && p.attachment <= 9 ? p.attachment - 1 : 0;
     const align = (["left", "center", "right"] as const)[a % 3]!;
     const valign = (["top", "middle", "bottom"] as const)[Math.floor(a / 3)]!;
@@ -759,6 +801,9 @@ function drawingOf(
 
       return undefined;
     }
+
+    if (e.block === undefined && e.text && textFontOf(readStyles.get(nameKey(e.textStyle))))
+      count(approximate, "a multileader laid out in a substitute font");
 
     const vertical = e.vertical === true;
     const [dx, dy] = first.direction;

@@ -27,6 +27,10 @@
   is built. A test that makes the renderer abort runs the command under
   `prlimit --core=1:1 --`, which keeps the kernel from writing a core, and is skipped where
   there is no `prlimit`.
+- `src/fonts.ts` also takes regular TrueType files from the project's `fonts/` folder
+  and `TSDRAFT_FONTS`. Resolve them from the project for the edit and every sheet check.
+  A drawing can name a style, never a path to open. Attach measurements after a read
+  leaves the cache. Keep font bytes and project choices out of shared reads.
 - The renderer consults no system font by name. `src/fonts.ts` looks in the machine's font
   folders, once for the life of the command, for the file of each TrueType font of `FONTS`,
   or of a font made to its widths, and of its bold beside it, and takes a file only when the

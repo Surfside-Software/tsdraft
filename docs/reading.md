@@ -404,7 +404,8 @@ from:
   `%%`, and a centered or right-justified text neither starts nor ends with a space. A text
   justified `middle` also needs the ink heights described below.
 - `alignment`: `alignAt` itself, for such a text whose layout is not exact. Its start is not
-  known.
+  known. With a [supplied TrueType file](text.md#using-a-truetype-file) the picture can
+  calculate the start of a single line without changing the points in the read.
 
 Middle (`align: "middle"`) centers the ink of the actual letters on the point. Middle Center
 (`align: "center", valign: "middle"`) puts the baseline half a capital height below the point.

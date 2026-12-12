@@ -49,6 +49,42 @@ In Times New Roman, Georgia and Trebuchet MS that `A` is taller than a flat capi
 A text holds its style's width factor and oblique angle from the moment it is written. Change
 a style with `textStyle()` and the files tsdraft writes change with it.
 
+## Using a TrueType file
+
+You can supply the regular face of a font for labels in an existing drawing. The
+[command](command.md#supplying-a-projects-fonts) looks in the project's `fonts`
+folder and on `TSDRAFT_FONTS`. In a script you give it the bytes yourself.
+
+```ts
+import { readFileSync } from "node:fs";
+import { measureText, pictureDrawing, readDXF, readTextFont, withTextFonts } from "tsdraft";
+
+const face = readTextFont("notes.ttf", readFileSync("fonts/notes.ttf"));
+const file = await readDXF(readFileSync("plan.dxf"), { geometry: true });
+const read = withTextFonts(file, [face]);
+const picture = pictureDrawing(read);
+const size = measureText({ value: "LEVEL 2", height: 0.125, fileFont: face });
+```
+
+Use the returned read to build, check and write the edit. Supply the faces again after
+reading another file or loading a saved read from JSON. The original read stays the
+same. The measurements belong to its copy, leave the global list of fonts alone and
+keep no bytes. To embed the font in a PDF, give `fonts` the same bytes under
+`face.family`. A browser viewing an SVG still needs the font.
+
+The file's family and file name each have to match when present. Case and the path
+before the name do not matter. The supplied face must be a static, regular TrueType
+font that permits embedding a subset. A label's height is the top of a capital A.
+The Windows descent sets bottom alignment. For Middle the letters themselves set
+the height. A CAD program can place the ink a few font units differently. The
+preview flags a label whose start it has to calculate this way. A stored start wins.
+
+`textStartOffset` gives the first point relative to the alignment point before
+rotation, or `undefined` where the text cannot be placed reliably. A missing glyph,
+a control code, a space at either end of a centered value or a spacing accent in a
+Middle label can prevent placement. A paragraph or a multileader still uses a
+substitute. New text styles are still limited to `FONTS`.
+
 ## Justification
 
 `align` places a text's point along its line, and `valign` up and down it:

@@ -132,6 +132,7 @@ const markedOpaque = (info: RasterInfo): boolean =>
   info.width * info.height > OPAQUE_PIXELS;
 
 import { fontInfo, STANDARD_FONT, capHeightOf } from "./fonts.ts";
+import { textFontOf } from "./text-font.ts";
 import { fifteenDigits, fmt, written } from "./format.ts";
 import { layerKey, layerKeys } from "./layers.ts";
 import { findLayout, validViewportView } from "./layouts.ts";
@@ -4295,6 +4296,7 @@ function textToSvg(
     : `matrix(${[a, b, c, d].map(precise).join(" ")} ${fmt(ax)} ${fmt(ay)}) ${turn}`;
 
   const named = style?.font ?? STANDARD_FONT;
+  const fileFont = run ? undefined : textFontOf(style);
   const font = fontInfo(named);
   const width = style?.widthFactor ?? 1;
   const oblique = style?.obliqueAngle ?? 0;
@@ -4302,7 +4304,7 @@ function textToSvg(
   // is drawn from its first point and held to its characters' advances, as the leading CAD app's
   // PDF sets its glyphs; in an SHX font, which plots as strokes, from where it starts to plot and
   // held to the length it plots.
-  const trueType = font?.pitchAndFamily !== undefined;
+  const trueType = fileFont !== undefined || font?.pitchAndFamily !== undefined;
   let start: number;
   let end: number;
   let baseline = 0;
@@ -4325,15 +4327,20 @@ function textToSvg(
 
   if (width !== 1) t += ` scale(${fmt(width)} 1)`;
   // A text's height is the height of its capitals, which a font draws smaller than its size.
-  const size = e.height / (capHeightOf(named, run?.bold) ?? SCREEN_CAP_HEIGHT);
+
+  const size =
+    e.height / (fileFont?.capHeight ?? capHeightOf(named, run?.bold) ?? SCREEN_CAP_HEIGHT);
+
   const length = written((end - start) / width);
   const held = length > 0 ? ` textLength="${length}" lengthAdjust="spacingAndGlyphs"` : "";
-  const family = font?.family ?? "monospace";
+  const family = fileFont ? `"${fileFont.family}", sans-serif` : (font?.family ?? "monospace");
   const value = decode ? drawnValue(e.value) : e.value;
   // The font by its name in `FONTS`, and empty for a font that is not one of them.
   const weight = run?.bold ? ` font-weight="bold"` : "";
 
-  return `<text transform="${t}"${weight} font-size="${fmt(size)}" font-family="${esc(family)}" data-height="${fmt(e.height)}"${held} xml:space="preserve" fill="${pen.color}" stroke="none" data-font="${esc(font ? named : "")}" ${mark}>${esc(value)}</text>`;
+  const face = fileFont?.family ?? (font ? named : "");
+
+  return `<text transform="${t}"${weight} font-size="${fmt(size)}" font-family="${esc(family)}" data-height="${fmt(e.height)}"${held} xml:space="preserve" fill="${pen.color}" stroke="none" data-font="${esc(face)}" ${mark}>${esc(value)}</text>`;
 }
 
 /** A circle, or the ellipse an insert that scales unevenly makes of one. */

@@ -30,6 +30,7 @@ import { fileURLToPath } from "node:url";
 import type { EditCheck, EditDiagnostic, EditSheet } from "tsdraft";
 import { isJsonObject, isString, TIMER_MAX, type Json } from "./guards.ts";
 import { plot } from "./pdf.ts";
+import { projectFaces } from "./fonts.ts";
 import { RendererCrashed } from "./png-errors.ts";
 import { pngUnavailable, toPNG } from "./png.ts";
 import { editorFor, noReader, ReaderRefusal, type Readers } from "./readers.ts";
@@ -1053,7 +1054,11 @@ export async function writeEdits(
           ? commonFolder(named.flatMap((p) => [p.source, ...p.sheets]))
           : process.cwd();
 
-    const out = resolve(options.out ?? join(commonFolder(edits.map((e) => resolve(e))), "out"));
+    // All five checks must see the same fonts as the edits, even when the source
+    // drawings and output files live outside the project.
+    const folder = commonFolder(edits.map((e) => resolve(e)));
+    const fontRoot = options.readers.project ?? folder;
+    const out = resolve(options.out ?? join(folder, "out"));
     const seen = new Map<string, string>();
 
     // Every source and sheet of the job, which no copy may replace.
@@ -1167,6 +1172,7 @@ export async function writeEdits(
         p.say({
           ...(editor !== undefined && { editor }),
           readers: options.readers,
+          fontRoot,
           timeoutMs: limits.timeoutMs,
           maxMemoryMb: limits.maxMemoryMb,
           maxFileBytes: limits.maxFileBytes,
@@ -1329,12 +1335,14 @@ export async function writeEdits(
                 drawing.map((p) => [p.source, { copy: p.temporary, blocks: p.done.blocks }]),
               ),
               shows: shownBy(drawing),
+              fontRoot,
               reader: options.reader,
               cwd: options.cwd ?? process.cwd(),
               timeoutMs: Math.min(limits.timeoutMs * files.length, TIMER_MAX),
             }),
         swept,
         root,
+        fontRoot,
         out,
         record,
       );
@@ -1719,10 +1727,12 @@ async function sheetPictures(
   drawn: Awaited<ReturnType<typeof drawSheets>>,
   files: readonly string[],
   root: string,
+  fontRoot: string,
   out: string,
   record: Recorded,
 ): Promise<Map<string, FilePictures>> {
   const found = new Map<string, FilePictures>(files.map((f) => [f, { sheets: [], problems: [] }]));
+  const known = projectFaces(fontRoot);
 
   if (isString(drawn)) {
     for (const f of files)
@@ -1797,7 +1807,7 @@ async function sheetPictures(
       let drawnPng;
 
       try {
-        drawnPng = await toPNG(sheet.svg, SHEET_WIDTH);
+        drawnPng = await toPNG(sheet.svg, SHEET_WIDTH, known);
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error);
         throw new Error(error instanceof RendererCrashed ? why : `No PNG: ${why}`, {
@@ -1805,7 +1815,7 @@ async function sheetPictures(
         });
       }
 
-      const plotted = await plot([sheet.svg]);
+      const plotted = await plot([sheet.svg], known);
 
       if (plotted.pdf === null) throw new Error(plotted.error);
 

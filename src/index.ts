@@ -296,6 +296,8 @@ export { FONT_METRICS, FONT_METRICS_RANGES, type FontMetrics } from "./font-metr
 
 export { capHeightOf, FONTS, type Font, type FontInfo } from "./fonts.ts";
 
+export { readTextFont, textFontOf, withTextFonts, type TextFont } from "./text-font.ts";
+
 export { idHandle } from "./handles.ts";
 
 export {
@@ -397,7 +399,13 @@ export {
   PHANTOM,
 } from "./linetypes.ts";
 
-export { lineSpacing, measureText, type TextMeasure, type TextToMeasure } from "./measure.ts";
+export {
+  lineSpacing,
+  measureText,
+  textStartOffset,
+  type TextMeasure,
+  type TextToMeasure,
+} from "./measure.ts";
 
 export {
   bold,

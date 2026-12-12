@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { capHeightOf, createDrawing, FONTS, measureText, toSVG, type Font } from "tsdraft";
 import {
   capHeight,
@@ -13,11 +13,50 @@ import {
   pngFonts,
   shippedCap,
   SHIPPED,
+  suppliedFaces,
   type Face,
 } from "../src/fonts.ts";
 import { RendererCrashed } from "../src/png-errors.ts";
 import { pngUnavailable, toPNG } from "../src/png.ts";
 import { decode, ink } from "./pixels.ts";
+
+test("project fonts come first, and the search skips bad files and links", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tsdraft-faces-"));
+  const before = process.env.TSDRAFT_FONTS;
+
+  try {
+    const own = join(dir, "fonts");
+    const other = join(dir, "other");
+    mkdirSync(own);
+    mkdirSync(other);
+    const bytes = readFileSync(SHIPPED.file);
+    const later = join(other, "later.ttf");
+    const first = join(own, "measured.TTF");
+    writeFileSync(later, bytes);
+    writeFileSync(join(own, "bad.ttf"), "not a font");
+    writeFileSync(join(own, "unknown.otf"), bytes);
+    symlinkSync(other, join(own, "earlier"), "dir");
+    process.env.TSDRAFT_FONTS = [other, SHIPPED.file].join(delimiter);
+    assert.deepEqual(
+      suppliedFaces(dir).map((f) => f.path),
+      [later],
+    );
+    writeFileSync(first, bytes);
+    assert.deepEqual(
+      suppliedFaces(dir).map((f) => f.path),
+      [first],
+    );
+    process.env.TSDRAFT_FONTS = SHIPPED.file;
+    assert.deepEqual(
+      suppliedFaces(other).map((f) => f.path),
+      [SHIPPED.file],
+    );
+  } finally {
+    if (before === undefined) delete process.env.TSDRAFT_FONTS;
+    else process.env.TSDRAFT_FONTS = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 /** A font's family and the height of its capitals, as a face of it has them. */
 const faceOf = (font: "Arial" | "Times New Roman") => ({
