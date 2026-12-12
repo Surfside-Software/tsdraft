@@ -21,9 +21,10 @@ import {
   type ReadEntity,
   type ReadViewport,
 } from "../read/model.ts";
-import { sheetShows, spaceShows, viewportToPaper } from "../read/questions.ts";
+import { sheetShows, spaceShows, viewportToPaper, type ShownEntity } from "../read/questions.ts";
 import { editedRead } from "./edited.ts";
-import { canonicalHandle, type Edit, type EditStatement } from "./model.ts";
+import { handleProblem } from "./lint.ts";
+import { canonicalHandle, EDIT_FORMAT, type Edit, type EditStatement } from "./model.ts";
 import { editReach, indexRead } from "./reach.ts";
 import { transformOf } from "./stretch.ts";
 
@@ -184,8 +185,15 @@ export interface EditPlace {
   readonly layouts: readonly { readonly layout: string; readonly box: Box }[];
 }
 
-/** The boxes of a read's entities at the top of each space, by handle, worked out once. */
+/** A member of a block in the coordinates of the space or sheet that shows its insert. */
+interface Member {
+  model?: Box;
+  readonly sheets: Map<string, Box>;
+}
+
+/** The boxes of a read's entities and of the members of its blocks, worked out once. */
 interface Places {
+  readonly members: ReadonlyMap<string, Member>;
   readonly model: ReadonlyMap<string, Box>;
   readonly layouts: readonly {
     readonly name: string;
@@ -233,11 +241,36 @@ function placesOf(read: DrawingRead): Places {
 
   if (held) return held;
   const model = new Map<string, Box>();
+  const members = new Map<string, Member>();
+
+  const memberOf = (e: ShownEntity, layout?: string) => {
+    if (e.through.length === 0) return;
+    // If the member is itself an insert, all its parts belong to it.
+    const at = e.through[1] ?? e.handle;
+
+    if (at === undefined) return;
+    const h = canonicalHandle(at);
+    const index = indexRead(read);
+    const found = index.byHandle.get(h);
+
+    if (found?.kind !== "entity" || found.space.kind !== "block") return;
+    const name = found.space.name;
+
+    if (index.inserts.get(name) !== 1 || index.insertsInBlocks.has(name)) return;
+    let member = members.get(h);
+
+    if (!member) members.set(h, (member = { sheets: new Map() }));
+
+    if (layout === undefined) member.model = union(member.model, e.box);
+    else member.sheets.set(layout, union(member.sheets.get(layout), e.box));
+  };
 
   for (const e of spaceShows(read)?.entities ?? []) {
+    if (e.xrefs.length > 0) continue;
+    memberOf(e);
     const h = topOf(e);
 
-    if (h !== undefined && e.xrefs.length === 0) model.set(h, union(model.get(h), e.box));
+    if (h !== undefined) model.set(h, union(model.get(h), e.box));
   }
 
   const layouts: Places["layouts"][number][] = [];
@@ -253,6 +286,7 @@ function placesOf(read: DrawingRead): Places {
       const h = topOf(e);
 
       if (h === undefined || e.xrefs.length > 0) continue;
+      memberOf(e, layout.name);
 
       if (e.viewport === undefined) paper.set(h, union(paper.get(h), e.box));
       else {
@@ -266,7 +300,7 @@ function placesOf(read: DrawingRead): Places {
     layouts.push({ name: layout.name, viewports: layout.viewports, paper, shown });
   }
 
-  const made = { model, layouts };
+  const made = { model, layouts, members };
   places.set(read, made);
 
   return made;
@@ -299,11 +333,17 @@ function sizesOf(read: DrawingRead): Map<string, number> {
  * Where a statement of an edit of the read's file is: the box of the entities it names, in model
  * space and on each sheet that shows them, with an insert's whole picture, and for a move where
  * they were and where they go, its turn and scale taken by the corners of the box. What draws
- * nothing, on a layer that is off, frozen or does not plot, has no box. A change's box is its
- * entity's before the change; a layer's, a viewport's or an xref's statement has none. The boxes of the
- * read are worked out once, as `sheetShows` gives them.
+ * nothing, on a layer that is off, frozen or does not plot, has no box. A change to a top-level
+ * entity uses its box before the change. A layer's, a viewport's or an xref's statement has none. The boxes of the
+ * read are worked out once, as `sheetShows` gives them. A member of a block the file inserts
+ * once takes its box through the insert. Pass the edited read to share the work of placing
+ * the members after their moves across all the statements of one preview.
  */
-export function statementPlace(read: DrawingRead, statement: EditStatement): EditPlace {
+export function statementPlace(
+  read: DrawingRead,
+  statement: EditStatement,
+  after?: DrawingRead,
+): EditPlace {
   if (statement.kind === "layer" || statement.kind === "viewport" || statement.kind === "xref")
     return { layouts: [] };
   const p = placesOf(read);
@@ -328,10 +368,47 @@ export function statementPlace(read: DrawingRead, statement: EditStatement): Edi
   if (statement.kind === "vertices" && model !== undefined)
     for (const [x, y] of statement.points) model = union(model, [x, y, x, y]);
 
+  // The statement moves a member in block coordinates. Use the placed geometry
+  // before and after, including a viewport only one of the two reaches.
+  const sheets = new Map<string, Box>();
+  let placed: Places | undefined;
+  let alone: Edit | undefined;
+
+  const include = (member: Member | undefined) => {
+    if (member?.model) model = union(model, member.model);
+
+    for (const [layout, box] of member?.sheets ?? [])
+      sheets.set(layout, union(sheets.get(layout), box));
+  };
+
+  for (const h of handles) {
+    const index = indexRead(read);
+    const at = index.byHandle.get(h);
+
+    if (at?.kind !== "entity" || at.space.kind !== "block") continue;
+
+    // This in-memory edit is only for applying the same rules as a preview.
+    // A partial read can show one insert of a block the file inserts twice.
+    alone ??= {
+      format: EDIT_FORMAT,
+      file: "drawing.dxf",
+      name: "preview",
+      sha256: read.sha256,
+      statements: [statement],
+    };
+
+    if (handleProblem(read, index, alone, 0, h)?.severity === "error") continue;
+    include(p.members.get(h));
+
+    if (statement.kind === "erase") continue;
+    placed ??= placesOf(after ?? editedRead(read, alone));
+    include(placed.members.get(h));
+  }
+
   const layouts: { layout: string; box: Box }[] = [];
 
   for (const layout of p.layouts) {
-    let box: Box | undefined;
+    let box = sheets.get(layout.name);
 
     for (const h of handles) {
       const own = layout.paper.get(h);

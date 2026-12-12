@@ -2987,7 +2987,7 @@ async function preview({
     timings.svg = now() - t;
 
     const statements = edit.statements.map((statement, i) => {
-      const place = library.statementPlace(read, statement);
+      const place = library.statementPlace(read, statement, after);
       const box = place.model;
 
       return {

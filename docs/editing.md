@@ -1208,6 +1208,14 @@ its box in model space and on each sheet, and `lintEdit`'s diagnostics come with
 with the call of its statement. A statement `lintEdit` gives an error for is left out of the
 pictures, as `editedRead` leaves it out. A file whose SHA-256 is not the edit's is drawn as it is.
 
+For a line, label or other entity inside a block inserted once, the statement's box follows
+the insert's base point, scale and rotation. A move is still in the block's own coordinates.
+The box covers the member before and after the move, on each sheet that shows either
+position. Editing the insert itself covers the entire block. A block used more than once
+still refuses an edit to its definition, even if the read shows only one insert.
+When asking about several statements yourself, pass the result of `editedRead` as the
+third argument to `statementPlace(read, statement, after)` to share the placement work.
+
 On a layout, `inspectReadText` with `handles` reports `text-over-linework` when a named text
 lies over or within 1/32 in of linework drawn on the layout itself. This uses the layout's
 paper units. A paper multileader's note is also checked for overlap with text and crossings
