@@ -427,6 +427,8 @@ export const kinds = {
     origin: [1, 2],
     feature: [10, 5],
     leaderEnd: [10, 15],
+    textAt: [11, 18],
+    textMove: "leader",
     text: "<> TYP",
     textBelow: "MIN.",
     id: "h-o",

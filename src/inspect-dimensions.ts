@@ -17,6 +17,7 @@ import { ellipsePoint, fitSpline, splinePolyline } from "./curves.ts";
 import {
   arcLengthArc,
   dimensionSizes,
+  dimensionTextMove,
   isDimension,
   isRadial,
   type Dimension,
@@ -345,7 +346,7 @@ export function inspectDimensionsWithin(
       const tolerance = TOLERANCE * textHeight;
 
       const points = measuredPoints(entity).map(([field, at]): Measured => {
-        const [back, ahead, toLine] = ray(entity, at, tolerance);
+        const [back, ahead, toLine] = ray(entity, at, tolerance, style);
         const reach = REACH * textHeight;
 
         return {
@@ -768,7 +769,12 @@ function stretch(owner: Measured): Stretch {
  * for a linear, an aligned or an ordinate dimension, away from the dimension line, or both ways for
  * a point on that line, and for any other no way at all.
  */
-function ray(d: Dimension, at: Point, tolerance: number): [Point, Point, Point] {
+function ray(
+  d: Dimension,
+  at: Point,
+  tolerance: number,
+  style: DimensionStyle,
+): [Point, Point, Point] {
   const none: [Point, Point, Point] = [
     [0, 0],
     [0, 0],
@@ -796,7 +802,8 @@ function ray(d: Dimension, at: Point, tolerance: number): [Point, Point, Point] 
     v = [-(to[1] - from[1]) / length, (to[0] - from[0]) / length];
     side = d.offset;
   } else if (d.kind === "ordinate-dimension") {
-    const end = pointOf(d.leaderEnd);
+    const free = (d.textMove ?? dimensionTextMove(style)) === "free";
+    const end = pointOf(!free && d.textAt !== undefined ? d.textAt : d.leaderEnd);
 
     if (!end) return none;
     v = d.axis === "x" ? [0, 1] : [1, 0];

@@ -2038,6 +2038,60 @@ test("an ordinate dimension is built, written and read back, its leader jogged o
   );
 });
 
+test("an ordinate leader follows its placed text, even back across the feature, unless it is free", async () => {
+  const d = createDrawing({ units: "in" });
+  d.dimensionStyle({ ...sizes, name: "S", textMove: "free" });
+  const x = { axis: "x", style: "S", textAt: [3, -8] } as const;
+  d.ordinateDimension([3, 2], [3, 12], x);
+  d.ordinateDimension([3, 2], [18, 3], { ...x, textMove: "line", textPlacement: "centered" });
+  d.ordinateDimension([3, 2], [18, 3], { ...x, textMove: "leader", textBelow: "MIN" });
+  d.ordinateDimension([3, 2], [3, 12], { ...x, axis: "y", textAt: [3.125, 7], textMove: "line" });
+  const made = d.build();
+  assert.deepEqual(fromJSON(toJSON(made)), made);
+
+  const pictures = made.entities.map((e) =>
+    dimensionPicture(dimension(e), made.dimensionStyles![0]!),
+  );
+
+  const [free, line, leader, short] = pictures;
+  assert.equal(free!.ordinateEnd, undefined);
+  assert.deepEqual(free!.extensionLines, [
+    [
+      [3, 2.5],
+      [3, 12],
+    ],
+  ]);
+  assert.deepEqual(line!.ordinateEnd, [3, -8 + (0.5 + line!.textWidth / 2)]);
+  assert.deepEqual(line!.extensionLines, [[[3, 1.5], line!.ordinateEnd]]);
+  assert.deepEqual(leader!.textPoint, x.textAt);
+  assert.ok(leader!.textMiddle[0] < 3 && leader!.below!.middle[0] > 3);
+  // Even though the gap puts the end to the left of the feature, the jog starts to its right.
+  assert.ok(short!.ordinateEnd![0] < 3);
+  assert.deepEqual(short!.extensionLines[0], [
+    [3.5, 2],
+    [5, 2],
+  ]);
+  assert.deepEqual(
+    lint(made).map((w) => [w.rule, w.severity]),
+    [["dimension", "warning"]],
+  );
+  const read = await readDXF(toDXF(made), { geometry: true });
+  const dims = read.model.entities!.filter((e) => e.kind === "ordinate-dimension");
+  assert.deepEqual(
+    dims.map((e) => [e.axis, e.placed, e.textAt, e.overrides?.textMove]),
+    [
+      ["x", true, [3, -8], undefined],
+      ["x", true, [3, -8], 0],
+      ["x", true, [3, -8], 1],
+      ["y", true, [3.125, 7], 0],
+    ],
+  );
+  assert.deepEqual(
+    dims.map((e) => e.leaderEnd),
+    pictures.map((p) => p.ordinateEnd?.map((n) => +n.toFixed(6)) ?? [3, 12]),
+  );
+});
+
 test("an ordinate dimension needs an axis and a leader, and lint warns of one whose leader runs across", () => {
   const d = createDrawing({ units: "in" });
   d.dimensionStyle({ ...sizes, name: "S" });

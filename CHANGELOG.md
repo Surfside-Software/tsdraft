@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Place an ordinate measurement with `textAt` in a drawing or an edit. The leader follows
+  the text by default. Use `textMove: "free"` to keep its original end.
+
 - Under a standard, give model linework a `view` to hear when another
   view shows it. Leave the option out for geometry the views share.
 

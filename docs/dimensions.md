@@ -172,7 +172,8 @@ A dimension's own `textMove` overrides its style for this dimension alone, even 
 - `"line"` moves the dimension line through the point. Past either end, the text leaves
   room for the mark and a gap. An above-line style still puts the text above the line.
 
-Omit `textAt` to let the style fit the text. A placed measurement cannot also have `textBelow`.
+Omit `textAt` to let the style fit the text. A placed linear or aligned measurement cannot also
+have `textBelow`. An [ordinate](#ordinate) can have both.
 
 ## The kinds
 
@@ -324,6 +325,13 @@ const datum = { style: "DIMS", origin: [4, 16] } as const;
 d.ordinateDimension([7, 13], [7, 17.5], { ...datum, axis: "x" }); // 3.00
 d.ordinateDimension([7, 7.5], [2.5, 8.25], { ...datum, axis: "y" }); // 8.50
 ```
+
+Use `textAt` to move the measurement in a drawing or an edit. For example, to keep the
+leader at its original end while moving the label clear of linework, pass
+`{ ...datum, axis: "x", textAt: [6.5, 19], textMove: "free" }`. The leader stops at
+`leaderEnd` without extending under the text. Both `"line"` and `"leader"` take the
+leader with the text, even to the other side of the feature. The file then holds the new
+leader end. With `textBelow`, the point lies between the two lines of text.
 
 An X ordinate's leader runs along Y and a Y ordinate's along X, from the style's offset off the
 feature to `leaderEnd`, then on past it under the text. The text stands a gap beyond the end, reads

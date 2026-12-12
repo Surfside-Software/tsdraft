@@ -1056,10 +1056,7 @@ function lintAdditions(
       problem = `${description} asks for noncentered horizontal text placement (DIMJUST ${justification}); tsdraft does not draw yet`;
     else if (e.textPlacement === undefined && vertical !== 0 && vertical !== 1)
       problem = `${description} asks for vertical text placement other than centered or above (DIMTAD ${vertical}); tsdraft does not draw yet`;
-    else if (
-      (style.textInside ?? 0) === 0 &&
-      !((e.kind === "linear-dimension" || e.kind === "aligned-dimension") && e.textAt !== undefined)
-    ) {
+    else if ((style.textInside ?? 0) === 0 && !("textAt" in e && e.textAt !== undefined)) {
       const drawn = styles.get(key);
 
       if (drawn === undefined) continue;

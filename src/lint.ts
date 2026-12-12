@@ -23,7 +23,6 @@ import { callOf, type CallSite } from "./callsite.ts";
 import {
   arrowheadEntityHandle,
   dimensionDrawnProblem,
-  ordinateLeader,
   pictureHandleList,
   pictureOwner,
   validDimensionPictureHandles,
@@ -246,7 +245,6 @@ import {
   patternLineProblem,
   patternLinesProblem,
   undefinedHatchPatternProblem,
-  ORDINATE_ACROSS,
   ORDINATE_AXIS,
   type PatternLineFields,
 } from "./rules.ts";
@@ -1722,10 +1720,7 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
       }
     }
 
-    if (
-      (dimension.kind === "linear-dimension" || dimension.kind === "aligned-dimension") &&
-      dimension.textMove !== undefined
-    ) {
+    if ("textMove" in dimension && dimension.textMove !== undefined) {
       const problem = textMoveProblem(dimension.textMove);
 
       if (problem) {
@@ -1752,12 +1747,6 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
         add("dimension", "error", ORDINATE_AXIS);
 
         return;
-      }
-
-      if (sound) {
-        const { length, across } = ordinateLeader(dimension);
-
-        if (Math.abs(across) > length) add("dimension", "warning", ORDINATE_ACROSS);
       }
     }
 
@@ -4119,6 +4108,8 @@ function geometryProblems(e: Entity): string[] {
       break;
     case "ordinate-dimension":
       finite("its points", ...e.origin, ...e.feature, ...e.leaderEnd);
+
+      if (e.textAt !== undefined) finite("its text position", ...e.textAt);
       break;
     case "arc-length-dimension":
       finite(
