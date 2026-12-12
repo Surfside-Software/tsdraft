@@ -2,7 +2,7 @@
 // edit file's function are given the same reads, so notes placed in an edit keep clear of what the
 // pictures draw.
 import { extname } from "node:path";
-import type { DrawingRead, ReadOptions, XrefReads } from "tsdraft";
+import type { DrawingRead, ReadOptions, ReadPart, XrefReads } from "tsdraft";
 import { isString } from "./guards.ts";
 import type { ReadLimits } from "./read.ts";
 import type { ReadCache } from "./read-cache.ts";
@@ -201,6 +201,76 @@ export interface XrefLibrary {
   readonly MOST_OWN_BLOCKS: number;
 }
 
+/** The extent to try first on the sheet reader's own bytes. Never drawing data. */
+export type SheetHint =
+  | "whole"
+  | {
+      readonly layouts: readonly string[];
+      readonly blocks: readonly string[];
+      readonly areas?: ReadPart["areas"];
+    };
+
+const overLimit = (read: DrawingRead): boolean => (read.model.other?.["past the limit"] ?? 0) > 0;
+
+export function sheetHint(read: DrawingRead, most: number): SheetHint | undefined {
+  if (read.only === undefined) return overLimit(read) ? undefined : "whole";
+  const blocks = pastBlocks(read);
+
+  if (blocks.length === 0 || blocks.length > most) return undefined;
+
+  return { layouts: read.layouts.map((layout) => layout.name), blocks };
+}
+
+/** A sheet and its attachment can ask for the same combined read. Limit each picture to
+ * its own windows, as two separate reads would. Leave the cache's answer untouched. */
+async function within(read: DrawingRead, only: ReadPart): Promise<DrawingRead | undefined> {
+  const { fieldReachOf, partFilter, OUTSIDE_THE_READ, ReadError } = await import("tsdraft");
+  const all = read.model.entities;
+
+  if (!all || read.fileFormat === undefined) return undefined;
+  // When the field budget ran out, ask the reader. It can see the original field codes.
+
+  if ((read.otherFields["field text past the limit"] ?? 0) > 0) return undefined;
+  // The pass that finds the windows has no anonymous dimension pictures yet, nor
+  // table pictures in a DXF. Keep entities whose reach that pass could not know.
+  const anonymous = read.fileFormat === "dxf" ? /^\*[DT]\d*$/i : /^\*D\d*$/i;
+  const first = { ...read, blocks: read.blocks.filter((b) => !anonymous.test(b.name)) };
+  let filter;
+
+  try {
+    filter = partFilter(first, only, fieldReachOf(read));
+  } catch (error) {
+    if (error instanceof ReadError) return undefined;
+    throw error;
+  }
+
+  const entities = all.filter(filter.keeps);
+  const other = { ...read.model.other };
+  const left = all.length - entities.length;
+
+  if (left) other[OUTSIDE_THE_READ] = (other[OUTSIDE_THE_READ] ?? 0) + left;
+  const kept = read.model.drawOrder && new Set(entities.map((e) => e.handle));
+
+  const layouts = read.layouts.map((layout) => {
+    if (filter.keepsLayout(layout.name)) return layout;
+    const { entities: _e, other: _o, drawOrder: _d, unread: _u, ...paper } = layout;
+
+    return paper;
+  });
+
+  return {
+    ...read,
+    only: filter.part,
+    layouts,
+    model: {
+      ...read.model,
+      entities,
+      other,
+      ...(kept && { drawOrder: read.model.drawOrder!.filter((h) => kept.has(h)) }),
+    },
+  };
+}
+
 /**
  * A read with `blocks` kept apart, read again with the blocks its kept entities draw that came past
  * the limit kept apart too, as a dimension's picture in a large detail file, so its pictures draw
@@ -211,8 +281,58 @@ export async function readShown(
   read: CachedRead,
   options: ReadOptions,
   blocks: readonly string[] = [],
+  hint?: SheetHint,
 ): Promise<{ readonly read: DrawingRead } | { readonly skipped: string }> {
   const shown = { ...options, olePictures: true };
+
+  // The sheet check has its own reader. Ask it for the windows of the host, or the
+  // xref's areas, with the blocks the edit needed. If it misses anything, start over
+  // normally, including the retry for a file that ran out of geometry.
+  if (hint === "whole" && options.only !== undefined) {
+    // This edited attachment has its own sheets in the job. Request exactly their
+    // read so the cache can share it, keyed by reader, bytes and options.
+    const { only: _, ...whole } = shown;
+    const tried = await readShown(library, read, whole, blocks);
+
+    if (
+      "read" in tried &&
+      tried.read.only === undefined &&
+      tried.read.model.entities !== undefined &&
+      !overLimit(tried.read) &&
+      pastBlocks(tried.read).length === 0
+    ) {
+      const part = await within(tried.read, options.only);
+
+      if (part) return { read: part };
+    }
+  } else if (hint && hint !== "whole" && (options.only !== undefined || hint.layouts.length > 0)) {
+    const apart = [...new Set([...blocks, ...hint.blocks])];
+
+    if (apart.length <= library.MOST_OWN_BLOCKS) {
+      const areas = options.only?.areas ?? hint.areas;
+
+      const tried = await read({
+        ...shown,
+        only: { layouts: hint.layouts, ...(areas && { areas }) },
+        blocks: apart,
+      });
+
+      if (
+        "read" in tried &&
+        !overLimit(tried.read) &&
+        tried.read.model.entities !== undefined &&
+        (options.only !== undefined || tried.read.layouts.length > 0) &&
+        tried.read.layouts.every((l) => l.entities !== undefined && !l.other?.["past the limit"]) &&
+        pastBlocks(tried.read).length === 0
+      ) {
+        if (!areas || hint.layouts.length === 0) return tried;
+        const part = await within(tried.read, options.only ?? { layouts: hint.layouts });
+
+        if (part) return { read: part };
+      }
+    }
+  }
+
   const first = await read(blocks.length > 0 ? { ...shown, blocks } : shown);
 
   if (!("read" in first)) return first;

@@ -39,7 +39,14 @@ import { isFunction, isObject, isString } from "./guards.ts";
 import { locks } from "./locks.ts";
 import { cacheFolder, ReadCache } from "./read-cache.ts";
 import { ReaderRefusal, readerOrRefuse, type Readers } from "./readers.ts";
-import { editXrefs, xrefDeadline, XREF_OUT_OF_TIME, XREFS_NOT_TAKEN } from "./xref-reads.ts";
+import {
+  editXrefs,
+  sheetHint,
+  xrefDeadline,
+  XREF_OUT_OF_TIME,
+  XREFS_NOT_TAKEN,
+  type SheetHint,
+} from "./xref-reads.ts";
 import { isFileItself, xrefFile, xrefNotFound, xrefOfItself } from "./xref-file.ts";
 
 /** What the command says to go on: the editor of the source's format, and the readers. */
@@ -78,6 +85,7 @@ export type WriteMessage =
       readonly bytes: number;
       /** The blocks the edit adds, by handle, which a read of the copy keeps apart. */
       readonly blocks: readonly string[];
+      readonly hint: SheetHint | undefined;
       /** Whether the edit holds `e.xref`. */
       readonly xref: boolean;
       /** The warnings `lintEdit` gives for the edit, when it gives any. */
@@ -369,6 +377,7 @@ try {
       sha256: createHash("sha256").update(written).digest("hex"),
       bytes: written.length,
       blocks: addedBlocks(read, after),
+      hint: sheetHint(read, MOST_OWN_BLOCKS),
       xref,
       ...(warned.length > 0 && { diagnostics: warned }),
     },
