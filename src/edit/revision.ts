@@ -4,6 +4,7 @@
 // statements an edit already has, so the writers know nothing of it.
 import { mapPoint } from "../blocks.ts";
 import type { Entity, Point } from "../drawing.ts";
+import { nearestFont } from "../fonts.ts";
 import { isFunction, isNumber, isRecord, isString } from "../guards.ts";
 import type { Box } from "../inspect.ts";
 import { layerKey, layoutNameKey } from "../layers.ts";
@@ -2125,7 +2126,9 @@ function newTextBox(
       ),
     );
 
-  if (e.align === "aligned" || e.align === "fit" || e.align === "middle") return undefined;
+  if (e.align === "aligned" || e.align === "fit") return undefined;
+
+  const face = nearestFont(style?.family ?? style?.font ?? "txt.shx");
 
   return boxOf(
     measureText({
@@ -2135,7 +2138,7 @@ function newTextBox(
       rotation: e.rotation,
       ...(e.align !== undefined && { align: e.align }),
       ...(e.valign !== undefined && { valign: e.valign }),
-      ...(style?.font !== undefined && { font: style.font }),
+      ...(face.exact && { font: face.font }),
       ...(e.widthFactor !== undefined && { widthFactor: e.widthFactor }),
       ...(e.oblique !== undefined && { obliqueAngle: e.oblique }),
     }).corners,

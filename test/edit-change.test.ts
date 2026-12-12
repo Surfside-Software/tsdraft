@@ -557,11 +557,41 @@ test("an aligned or fit text whose two points are one takes no size", () => {
   }
 });
 
+test("a Middle text sits by its ink when read and after a change of value", async () => {
+  const d = createDrawing({ units: "in" });
+  d.textStyle({ name: "NOTES", font: "Arial", widthFactor: 0.7 });
+  d.text([10, 5], "Dog", { style: "NOTES", height: 2, align: "center", rotation: 90 });
+
+  const bytes = new TextEncoder().encode(
+    toDXF(d.build()).replace("NOTES\r\n72\r\n1\r\n", "NOTES\r\n72\r\n4\r\n"),
+  );
+
+  const read = await readDXF(bytes, { geometry: true });
+  const text = read.model.entities![0]!;
+  assert.ok(text.kind === "text" && text.align === "middle");
+  assert.equal(text.startFrom, "widths");
+  assert.deepEqual(text.alignAt, [10, 5]);
+  // At height 1 the baseline in the saved file lies 0.3530013643 below Dog's
+  // anchor. Turn it a quarter turn at a height of 2 and a width factor of 0.7.
+  assert.ok(Math.abs(text.at[0] - (10 + 2 * 0.3530013643)) < 1e-9);
+  assert.ok(Math.abs(text.at[1] - (5 - 1.4 * 1.281377899)) < 1e-9);
+  const edit = editOf(bytes, [{ kind: "change", handle: text.handle!, changes: { text: "go" } }]);
+  assert.deepEqual(lintEdit(edit, read, { format: "dwg" }), []);
+  const back = await readDXF(editDXF(bytes, edit, read), { geometry: true });
+  const after = back.model.entities![0]!;
+  assert.ok(after.kind === "text" && after.align === "middle");
+  assert.equal(after.startFrom, "file");
+  assert.deepEqual(after.alignAt, text.alignAt);
+  assert.ok(Math.abs(after.at[0] - (10 + 2 * 0.2233969986)) < 1e-6);
+  assert.ok(Math.abs(after.at[1] - (5 - 1.4 * 0.7769440655)) < 1e-6);
+});
+
 test("a justified text's start is worked out only in a font tsdraft measures, and a DWG refuses the rest", async () => {
   const styles = [
     { name: "FIRM", font: "GARA.TTF", family: "Garamond" },
     { name: "NOTES", font: "arial.ttf", family: "Arial" },
     { name: "SHX", font: "romans.shx" },
+    { name: "ISO", font: "isocp.shx" },
   ];
 
   const text = {
@@ -584,13 +614,22 @@ test("a justified text's start is worked out only in a font tsdraft measures, an
 
   assert.equal(problem({}), "placed");
   assert.match(problem({ style: "FIRM" }), /does not measure the font "Garamond"/);
-  assert.match(problem({ align: "middle" }), /Middle in the TrueType font Arial/);
+  assert.equal(problem({ align: "middle" }), "placed");
+  assert.equal(problem({ align: "middle" }, "~"), "placed");
+  assert.match(problem({ align: "middle" }, "∅"), /Middle in Arial.*ink/);
   assert.match(problem({ backward: true }), /drawn backward/);
   assert.match(problem({}, "90%%d"), /"%%"/);
   assert.match(problem({}, "NEW "), /starts or ends with a space/);
-  // Middle in an SHX font is laid out centered, so a space at its end is what it is refused for.
+  // A Middle text needs an exact horizontal center too.
   assert.match(problem({ style: "SHX", align: "middle" }, " NEW"), /starts or ends with a space/);
   assert.equal(problem({ style: "SHX", align: "middle" }), "placed");
+  const shx = placedText({ ...text, style: "SHX", align: "middle" }, "Dog", 1, wrong(styles));
+  assert.ok(shx && Math.abs(shx.stored[1] - (5 - 1 / 3)) < 1e-9);
+  const iso = { ...text, style: "ISO", align: "middle" } as const;
+  const dash = placedText(iso, "-", 1, wrong(styles));
+  assert.ok(dash && Math.abs(dash.stored[1] - 4.65) < 1e-9);
+  assert.equal(problem(iso, "50%"), "placed");
+  assert.match(problem(iso, "50% MAX"), /Middle in isocp.shx.*ink/);
   assert.equal(placedText({ ...text, style: "FIRM" }, "NEW", 1, wrong(styles)), undefined);
 
   // The refusal names the text's style and font, what changed, and what an edit can do instead.

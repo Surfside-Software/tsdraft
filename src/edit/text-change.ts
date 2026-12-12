@@ -543,29 +543,23 @@ export function placingText(
       : { problem: "its two points or its value give it no size" };
   }
 
-  // Middle, in an SHX font, is centered both ways as middle-center is; a TrueType font's sits by its ink.
-  if (align === "middle" && !font.font.endsWith(".shx"))
-    return {
-      problem: `it is justified Middle in the TrueType font ${font.font}, which centers it on its ink, whose extent tsdraft does not measure`,
-    };
-  const laid = align === "middle" ? "center" : align;
-  const middle = align === "middle" ? "middle" : valign;
-
   const layout = layoutText({
     value,
     height,
     font: font.font,
     widthFactor,
-    align: laid,
-    valign: middle,
+    align,
+    valign,
   });
 
   if (layout.approximate)
     return {
       problem:
-        laid !== "left" && /^[ \u00a0]|[ \u00a0]$/.test(value)
+        align !== "left" && /^[ \u00a0]|[ \u00a0]$/.test(value)
           ? "its value starts or ends with a space, which tsdraft does not place a centered or right-justified text by"
-          : uncovered,
+          : align === "middle"
+            ? `it is justified Middle in ${font.font}, and tsdraft does not know the ink height of this value`
+            : uncovered,
     };
   const [along, up] = [layout.end - layout.advance, layout.baseline];
 

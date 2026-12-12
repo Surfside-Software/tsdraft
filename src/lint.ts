@@ -199,6 +199,7 @@ import {
   sizeProblem,
   textAlignProblem,
   hasParagraphCode,
+  MIDDLE_VERTICAL,
   textProblem,
   lineSpacingProblem,
   paragraphChoiceProblem,
@@ -1418,11 +1419,13 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
       }
     }
 
+    const align = text.align;
+
     for (const [field, plain] of [
       ["align", "left"],
       ["valign", "baseline"],
     ] as const) {
-      const value: unknown = text[field];
+      const value: unknown = field === "align" ? align : text.valign;
 
       if (value === undefined) continue;
 
@@ -1430,6 +1433,8 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
         textAlignProblem(field, value) ?? (r12 && value !== plain ? R12_ONLY.text : undefined);
 
       if (problem) found.push(["text-align", problem]);
+      else if (field === "valign" && value !== "baseline" && align === "middle")
+        found.push(["text-align", MIDDLE_VERTICAL]);
     }
 
     return found;

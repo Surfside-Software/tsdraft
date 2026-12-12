@@ -398,12 +398,19 @@ from:
 
 - `file`: the point the file stores. A DXF that the leading CAD app writes stores where a justified
   text starts apart from its alignment point.
-- `widths`: worked out from `alignAt` with `layoutText`, for a justified text whose file stores
+- `widths`: worked out from `alignAt`, for a justified text whose file stores
   its alignment point as its start too, as tsdraft's DXF does. That is done where the layout is
   exact: the style's font is one of `FONTS`, every character is in its widths, the text holds no
-  `%%`, and a centered or right-justified text neither starts nor ends with a space.
+  `%%`, and a centered or right-justified text neither starts nor ends with a space. A text
+  justified `middle` also needs the ink heights described below.
 - `alignment`: `alignAt` itself, for such a text whose layout is not exact. Its start is not
   known.
+
+Middle (`align: "middle"`) centers the ink of the actual letters on the point. Middle Center
+(`align: "center", valign: "middle"`) puts the baseline half a capital height below the point.
+For example, changing `Dog` to `go` in Arial raises the baseline of a Middle text. For a
+TrueType text with `∅`, a substitute glyph can change its size. Some SHX strokes can move
+the following letters. In these cases the start stays unresolved unless the file supplies it.
 
 `backward` and `upsideDown` say a text is drawn mirrored along its baseline or across it. A text
 seen from below reads backward.

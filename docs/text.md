@@ -56,13 +56,19 @@ a style with `textStyle()` and the files tsdraft writes change with it.
 ```ts
 d.text([50, 20], "LOT 12", { height: 2, align: "center", valign: "middle" });
 d.text([100, 0], "CENTERLINE", { height: 1, align: "right" });
+d.text([50, 10], "Dog", { height: 1, style: "NOTES", align: "middle" });
 ```
 
-| `align`    | The point is                          |
-| ---------- | ------------------------------------- |
-| `"left"`   | The left end of the text. The default |
-| `"center"` | Half way along the text               |
-| `"right"`  | The right end of the text             |
+| `align`    | The point is                                    |
+| ---------- | ----------------------------------------------- |
+| `"left"`   | The left end of the text. The default           |
+| `"center"` | Half way along the text                         |
+| `"right"`  | The right end of the text                       |
+| `"middle"` | Half way along the text and half way up its ink |
+
+Use `align: "middle"` alone when the point should stay in the middle of the letters as the
+words change. Omit `valign` or leave it at its default. Use `align: "center", valign: "middle"`
+to keep one baseline through a row of labels with different letters.
 
 | `valign`     | The point is                                     |
 | ------------ | ------------------------------------------------ |

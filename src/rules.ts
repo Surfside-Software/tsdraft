@@ -3356,7 +3356,10 @@ export function polylineSidesProblems(
 }
 
 /** How a text is justified across its line, and up and down it. The first of each is the default. */
-export const TEXT_ALIGNS = ["left", "center", "right"] as const;
+export const TEXT_ALIGNS = ["left", "center", "right", "middle"] as const;
+
+export const MIDDLE_VERTICAL =
+  'A text with align "middle" centers its ink both ways. Omit valign or use "baseline".';
 
 /** How a linetype's mark may be turned. */
 export const MARK_ORIENTS = ["relative", "absolute", "upright"] as const;

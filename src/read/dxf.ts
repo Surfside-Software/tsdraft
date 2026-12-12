@@ -3268,7 +3268,7 @@ class DxfReader {
     for (const { placement, value, own, rotation, face, flags } of this.#starts) {
       const { align = "left", valign = "baseline" } = placement;
 
-      if (align !== "left" && align !== "center" && align !== "right") continue;
+      if (align === "aligned" || align === "fit") continue;
 
       // A text mirrored in its own coordinates is placed by a rule the widths do not hold.
       if ((flags & 6) !== 0 || placement.style.length > LONGEST_NAME) continue;
