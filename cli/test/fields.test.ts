@@ -60,7 +60,7 @@ function sheets(dir = mkdtempSync(join(temp, "case-"))): string {
 }
 
 /** Renders `file` in `dir`, and checks each sheet's title block shows its names; the run. */
-function rendered(dir: string, file: string) {
+function rendered(dir: string, file: string, added?: string) {
   const out = mkdtempSync(join(temp, "out-"));
 
   const run = spawnSync(process.execPath, [cli, "render", file, "--out", out, "--width", "200"], {
@@ -77,6 +77,8 @@ function rendered(dir: string, file: string) {
     assert.ok(found, JSON.stringify(svgs));
     const svg = readFileSync(join(out, found), "utf8");
     assert.ok(svg.includes(">A-101<") && svg.includes(`>Sheet ${name}<`), svg.slice(0, 300));
+
+    if (added !== undefined) assert.ok(svg.includes(`>${added}<`));
   }
 
   return run;
@@ -118,6 +120,25 @@ test("the preview of an edit of the host draws its sheets with the host's names"
     );
 
     rendered(dir, "rev-1.edit.ts");
+  }));
+
+test("a model addition on a named sheet keeps each layout's fields beside the new text", () =>
+  inScratch(async (dir) => {
+    sheets(dir);
+    const bytes = readFileSync(join(dir, "tb.dxf"));
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    writeFileSync(
+      join(dir, "stamp.edit.ts"),
+      [
+        'import { editDrawing } from "tsdraft";',
+        `export default editDrawing({ file: "./tb.dxf", sha256: "${sha}", name: "stamp",`,
+        '  sheets: ["./a-101.dxf"] }, (e) => {',
+        '  e.model(m => m.layer("STAMP", { color: 3 }, () =>',
+        '    m.text([2, 5], "ISSUED", { height: 0.2 })));',
+        "});",
+      ].join("\n"),
+    );
+    rendered(dir, "stamp.edit.ts", "ISSUED");
   }));
 
 test("the preview keeps fragments only while no picture ran out of its work on fields, and no text of fields is new", async () => {
