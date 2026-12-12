@@ -16,11 +16,31 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { createDrawing, toDXF } from "tsdraft";
 import { codePrint, ReadCache } from "../src/read-cache.ts";
+import { frameData, frameFile } from "../../test/ole-drawing.ts";
 import { inScratch } from "./scratch.ts";
 
 const temp = realpathSync(mkdtempSync(join(tmpdir(), "tsdraft-read-cache-")));
 
 after(() => rmSync(temp, { recursive: true, force: true }));
+
+test("requesting the pictures of frames has its own read, in memory and on disk", async () => {
+  const file = join(temp, "frame.dxf");
+  const folder = join(temp, "cache-frame");
+  save(file, frameFile(frameData()));
+  const cache = new ReadCache(folder);
+  const plain = await cache.read(file, null, {}, { geometry: true });
+  const options = { geometry: true, olePictures: true };
+  const shown = await cache.read(file, null, {}, options);
+  const again = await new ReadCache(folder).read(file, null, {}, options);
+
+  assert.ok("read" in plain && "read" in shown && "read" in again);
+  assert.equal(shown.from, "file");
+  const frame = shown.read.model.entities![0]!;
+  assert.ok(frame.kind === "ole-frame" && frame.bitmap?.width === 31);
+  assert.equal("bitmap" in plain.read.model.entities![0]!, false);
+  assert.equal(again.from, "disk");
+  assert.deepEqual(again.read.model.entities, shown.read.model.entities);
+});
 
 function dxf(text: string): string {
   const d = createDrawing({ units: "ft" });

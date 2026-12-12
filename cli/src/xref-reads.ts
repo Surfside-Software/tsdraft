@@ -133,14 +133,15 @@ export async function readShown(
   options: ReadOptions,
   blocks: readonly string[] = [],
 ): Promise<{ readonly read: DrawingRead } | { readonly skipped: string }> {
-  const first = await read(blocks.length > 0 ? { ...options, blocks } : options);
+  const shown = { ...options, olePictures: true };
+  const first = await read(blocks.length > 0 ? { ...shown, blocks } : shown);
 
   if (!("read" in first)) return first;
   const more = pastBlocks(first.read).filter((h) => !blocks.includes(h));
 
   if (more.length === 0) return first;
 
-  return read({ ...options, blocks: [...blocks, ...more].slice(0, library.MOST_OWN_BLOCKS) });
+  return read({ ...shown, blocks: [...blocks, ...more].slice(0, library.MOST_OWN_BLOCKS) });
 }
 
 /** The handles of the blocks the read's spaces draw that the read left past its limit. */

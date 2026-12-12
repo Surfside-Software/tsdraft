@@ -1581,7 +1581,7 @@ async function buildRead({
     throw error;
   }
 
-  const outcome = await readers.cache.read(file, reader, {}, { geometry: true });
+  const outcome = await readers.cache.read(file, reader, {}, { geometry: true, olePictures: true });
   timings.load = now() - t;
 
   if ("skipped" in outcome) return failed(`${file} was not read: ${outcome.skipped}`);
@@ -2634,7 +2634,7 @@ async function preview({
       source,
       reader,
       {},
-      { geometry: true, ...(edit.only !== undefined && { only: edit.only }) },
+      { geometry: true, olePictures: true, ...(edit.only !== undefined && { only: edit.only }) },
     );
 
     if ("skipped" in got)

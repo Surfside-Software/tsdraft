@@ -27,6 +27,7 @@ const options: ReadOptions = {
   ...(asked.only !== undefined && { only: asked.only }),
   ...(asked.blocks !== undefined && { blocks: asked.blocks }),
   ...(asked.fieldText === true && { fieldText: true }),
+  ...(asked.olePictures === true && { olePictures: true }),
 };
 
 const message = (cause: unknown): string =>

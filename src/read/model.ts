@@ -199,6 +199,8 @@ export interface ReadOptions {
    * older core, which refuses a field it does not know, is given none.
    */
   readonly fieldText?: boolean;
+  /** With geometry, read supported static pictures in OLE frames. Off unless asked for. */
+  readonly olePictures?: boolean;
 }
 
 /** A part of a file a read keeps: layouts by name, and areas of model space. */
@@ -1262,6 +1264,11 @@ export interface ReadOleFrame extends ReadEntityBase {
   readonly kind: "ole-frame";
   /** Its upper-left and lower-right corners, in the world's coordinates. */
   readonly corners: readonly [upperLeft: Point, lowerRight: Point];
+  /**
+   * A static bitmap, when requested and understood. The pixels are rows from the top, each
+   * pixel three bytes (red, green, blue), the bytes together encoded in base 64.
+   */
+  readonly bitmap?: { readonly width: number; readonly height: number; readonly rgb: string };
 }
 
 /**

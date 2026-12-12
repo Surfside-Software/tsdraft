@@ -234,6 +234,7 @@ function run(
       ...(options.blocks !== undefined && { blocks: options.blocks }),
       // This command's core takes each MTEXT's `fieldText`, so every reader is asked for it.
       fieldText: true,
+      ...(options.geometry === true && options.olePictures === true && { olePictures: true }),
     }),
     ...(module ? [module] : []),
   ];

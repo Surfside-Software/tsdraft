@@ -527,7 +527,12 @@ const ENTITY: EntityFields = {
     points: { list: "point" },
     "trace?": { oneOf: [true] },
   },
-  "ole-frame": { ...BASE, kind: { oneOf: ["ole-frame"] }, corners: "corners" },
+  "ole-frame": {
+    ...BASE,
+    kind: { oneOf: ["ole-frame"] },
+    corners: "corners",
+    "bitmap?": { fields: { width: "count", height: "count", rgb: "string" } },
+  },
   image: {
     ...BASE,
     kind: { oneOf: ["image"] },

@@ -35,12 +35,15 @@ import { measureText } from "../measure.ts";
 import { paperInfo, PAPERS, PLOT_STYLE_TABLES, type PaperInfo } from "../papers.ts";
 import { pointStyleOf } from "../points.ts";
 import { imageFrame } from "../images.ts";
+import { OLE_PIXELS } from "./ole-picture.ts";
 import { leaderPicture } from "../leaders.ts";
 import { MISSING_HEIGHT, missingLines } from "../underlays.ts";
 import { LEADER_ATTACHMENTS, SPLINE_DEGREE_MOST } from "../rules.ts";
 import {
   CELL_TEXT,
   IMAGE_FADE,
+  OLE_BITMAP,
+  type FrameImage,
   MODEL_DASHES,
   LAYER_TRUE_COLOR,
   OWN_LINETYPE_SCALE,
@@ -301,6 +304,7 @@ export function pictureDrawing(
     open: new Set(),
     count: 0,
     cuts: 0,
+    oleLeft: OLE_PIXELS,
     fields,
   });
 
@@ -315,6 +319,8 @@ export function pictureDrawing(
 
 /** The xrefs a picture has converted, each once whatever shares it, and those being converted. */
 interface XrefWalk {
+  /** The work of checking and decoding frame pictures across all these files. */
+  oleLeft: number;
   readonly made: WeakMap<object, PictureDrawing>;
   readonly open: Set<object>;
   count: number;
@@ -1350,9 +1356,42 @@ function drawingOf(
       case "hatch":
         return [own(hatchOf(e, pen, named))];
       case "ole-frame": {
-        // The object itself is another program's to draw: its frame shows where it sits.
-        count(approximate, "an OLE frame, drawn as its outline");
         const [[x0, y0], [x1, y1]] = e.corners;
+        const b = e.bitmap;
+
+        if (
+          b &&
+          x1 > x0 &&
+          y0 > y1 &&
+          Number.isInteger(b.width) &&
+          b.width > 0 &&
+          Number.isInteger(b.height) &&
+          b.height > 0 &&
+          b.width * b.height <= walk.oleLeft &&
+          b.rgb.length === 4 * b.width * b.height
+        ) {
+          walk.oleLeft -= b.width * b.height;
+
+          // Three bytes a pixel make four digits with no padding.
+          if (/^[A-Za-z0-9+/]+$/.test(b.rgb)) {
+            const image: Image & FrameImage = {
+              kind: "image",
+              ...pen,
+              ...named,
+              // An absolute path keeps the command from looking for a file beside the drawing.
+              path: "/tsdraft/ole.png",
+              [OLE_BITMAP]: b,
+              pixels: [b.width, b.height],
+              at: [x0, y1],
+              width: x1 - x0,
+              height: y0 - y1,
+            };
+
+            return [image];
+          }
+        }
+
+        count(approximate, "an OLE frame, drawn as its outline");
 
         return [
           own({
