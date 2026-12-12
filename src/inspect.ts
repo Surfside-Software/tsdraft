@@ -70,6 +70,7 @@ export type TextRule =
   | "leader-crosses-leader"
   | "text-over-linework"
   | "text-mask-covers-linework"
+  | "text-too-small"
   | "text-check-capped";
 
 /** What names a text, or the outline it left, among the entities of its space. */
@@ -127,6 +128,12 @@ interface WarningMade {
 }
 
 export interface InspectOptions {
+  /**
+   * Warn once per entity when any of its letters plot below 3/32 in on a full-size sheet.
+   * Checks layout text, the model scale given here and each viewport that shows the text.
+   * For a drawing with a standard, use the standard's own height checks in `lint` instead.
+   */
+  readonly checkTextSize?: boolean;
   /** Also warn when a paper multileader's mask screens linework in a viewport. */
   readonly warnOnScreening?: boolean;
   /** Counts the layers whose `plot` is false too, as `toSVG` draws them with the same option. */
@@ -327,6 +334,7 @@ interface Outline extends Placed {
 /**
  * Looks at the text of a drawing as it plots, and warns about:
  *
+ * - `text-too-small` with `checkTextSize`: a text that plots below 3/32 in on paper.
  * - `text-overlaps-text`: two texts whose boxes overlap by more than a tenth of the smaller
  *   one's height. The warning is on the later text, and `other` names the earlier.
  * - `text-leaves-boundary`: a text whose point is inside a closed polyline, or on it, and
@@ -1108,6 +1116,12 @@ export function inspectWithin(
   // each note against it. Every visit uses this call's budget and measurement caches.
   let checkView: ((view: NoteView) => void) | undefined;
 
+  let checkSizesIn:
+    | ((viewport: Viewport, paper: PaperInfo, layout: string, index: number) => void)
+    | undefined;
+
+  const reportSizes: (() => void)[] = [];
+
   const space = (
     entities: readonly Entity[],
     layout?: string,
@@ -1531,6 +1545,8 @@ export function inspectWithin(
 
     // Under a plot scale the lines of one place of an entity, a paragraph's, are one box around
     // them all, as a sheet's note is read.
+    const lines = texts;
+
     if (clear) texts = joinedLines(texts);
     // What model space holds under a plot scale, for a caller that collects it.
     const collect = clear && layout === undefined ? judged.collect : undefined;
@@ -1604,6 +1620,169 @@ export function inspectWithin(
       texts.map((t) => t.box),
       spend,
     );
+
+    if (options.checkTextSize) {
+      // Use the answers for whole paragraphs for their lines, too. An edit can touch
+      // one attribute of an insert without touching the rest of its text.
+      const wantedTags = new Map<number, Set<string | undefined>>();
+
+      if (textConcerned) {
+        for (const [i, text] of texts.entries()) {
+          if (!textConcerned[i]) continue;
+          const tags = wantedTags.get(text.entity) ?? new Set<string | undefined>();
+          tags.add(text.attribute);
+          wantedTags.set(text.entity, tags);
+        }
+      }
+
+      // A text seen in several viewports needs the largest model height of the scales
+      // that actually show it. For an insert or a paragraph report its smallest line.
+      const small = new Map<
+        number,
+        {
+          text: PlacedText;
+          minimum: number;
+          units: Units;
+          at: string;
+        }
+      >();
+
+      const consider = (text: PlacedText, minimum: number, units: Units, at: string) => {
+        if (text.entity >= ownCount || written(text.height) >= written(minimum)) return;
+
+        if (textConcerned && !wantedTags.get(text.entity)?.has(text.attribute)) return;
+        const held = small.get(text.entity);
+
+        if (!held || text.height / minimum < held.text.height / held.minimum)
+          small.set(text.entity, { text, minimum, units, at });
+      };
+
+      const scale =
+        layout === undefined ? options.scale : paper && { ratio: 1, units: paper.units };
+
+      if (scale !== undefined) {
+        const minimum = fromPaper(3 / 32, "in", scale);
+        const at = layout === undefined ? `at 1:${scale.ratio}` : "on the layout";
+
+        for (const line of lines) consider(line, minimum, scale.units, at);
+      }
+
+      if (layout === undefined && lines.length) {
+        const near =
+          lines === texts
+            ? nearText
+            : grid(
+                lines.map((t) => t.box),
+                spend,
+              );
+
+        checkSizesIn = (viewport, paper, name, index) => {
+          const layers: unknown = viewport?.frozenLayers;
+
+          if (!spend(1 + name.length + (Array.isArray(layers) ? layers.length : 0))) return;
+
+          if (viewportProblem(viewport, paper.units, drawing.units) !== undefined) return;
+          const projection = noteProjection(viewport, paper, drawing.units);
+
+          if (!projection) return;
+          const { box, sheet, clip } = projection;
+          const here = `in viewport #${index} of layout ${shown(name)} at 1:${viewport.ratio}`;
+          const minimum = fromPaper(3 / 32, "in", { ratio: viewport.ratio, units: drawing.units });
+          const keys = new Set(filled(viewport.frozenLayers).map(key));
+
+          const freezes = (ref: LayerRef) =>
+            keys.has(key(ref.of ? `${ref.of.name}|${ref.name}` : ref.name));
+
+          const visited = new Set<number>();
+
+          const visible = (line: PlacedText) => {
+            if (written(line.height) >= written(minimum) || !spend(CROSSING, here)) return;
+            const clipped = clippedTo(line.corners.map(sheet), clip);
+
+            if (clipped.length >= 3 && Math.abs(shoelace(clipped)) > 0)
+              consider(line, minimum, drawing.units, here);
+          };
+
+          near(box, (i) => {
+            const text = lines[i]!;
+
+            if (text.entity >= ownCount || !spend(1, here)) return;
+
+            if (keys.size === 0) return visible(text);
+
+            if (freezes({ name: text.layer })) return;
+            const entity = entityAt(text.entity);
+
+            if (entity.kind !== "insert") return visible(text);
+
+            if (visited.has(text.entity)) return;
+            visited.add(text.entity);
+
+            // The insert can be on while one nested insert or attribute is frozen here.
+            eachDrawn(
+              entity,
+              blocks,
+              (ref) => frozen(ref) || freezes(ref),
+              (drawn, place) => {
+                if (
+                  capped ||
+                  hidden(place.layer) ||
+                  freezes(place.layer) ||
+                  drawn.kind === "polyline"
+                )
+                  return;
+
+                if (
+                  (drawn.kind === "text" || drawn.kind === "paragraph") &&
+                  isString(drawn.value) &&
+                  !walk(Math.ceil(drawn.value.length / 32))
+                )
+                  return;
+
+                if (!wanted(drawn)) return;
+                const found: PlacedText[] = [];
+                keep(
+                  found,
+                  drawn,
+                  text.entity,
+                  place.matrix,
+                  place.from,
+                  place.attribute,
+                  place.made,
+                );
+
+                for (const line of found) visible(line);
+              },
+              xrefs,
+              walk,
+              key,
+            );
+          });
+        };
+      } else if (layout !== undefined && paper && checkSizesIn && Array.isArray(viewports)) {
+        if (spend(viewports.length, where)) {
+          const list = filled<Viewport>(viewports);
+
+          for (let i = 0; i < list.length && !capped; i++) checkSizesIn(list[i]!, paper, layout, i);
+        }
+      }
+
+      const report = () => {
+        for (const { text, minimum, units, at } of small.values()) {
+          if (capped) break;
+          warn(
+            "text-too-small",
+            text,
+            () =>
+              `${named(text)} is ${written(text.height)} ${units} tall. It needs at least ${written(minimum)} ${units} to plot at 3/32 in ${at}`,
+            quotes(text) + at.length,
+          );
+        }
+      };
+
+      // Only model space can gain another warning when a later layout shows it.
+      if (small.size > 0 || (layout === undefined && checkSizesIn)) reportSizes.push(report);
+    }
 
     const nearOutline = grid(
       outlines.map((o) => o.box),
@@ -2695,6 +2874,8 @@ export function inspectWithin(
 
   for (const check of lineworkChecks) if (!capped) check();
 
+  for (const report of reportSizes) if (!capped) report();
+
   if (judged.collect && clearance && collected) {
     judged.collect.take({ ...collected, gap: clearance.gap, slack: clearance.slack, capped });
   }
@@ -3190,7 +3371,7 @@ function noteProjection(viewport: Viewport, paper: PaperInfo, units: Units) {
     return [x + u * cos - v * sin, y + u * sin + v * cos];
   };
 
-  return { model, sheet, clip, scale: view.scale };
+  return { model, sheet, clip, scale: view.scale, box: view.box };
 }
 
 /** Cut a convex text or mask outline against each side of a viewport on paper. */

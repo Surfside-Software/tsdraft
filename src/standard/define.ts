@@ -180,7 +180,7 @@ const plainDrawing = (): Drawing => (plain ??= remember(frozen(plainTitleBlock()
  * standard. A change to what it states needs a new version, which the CHANGELOG gives, and then
  * this hash.
  */
-const BUILT_IN_HASH = "8b06bfddcddd73c7256c66c35f94a2446709c22939b303a0e6daaf19ba2e05ae";
+const BUILT_IN_HASH = "b797794ab9138e045620cc25078a99017b81ad5369bba21f46d1d37fc476759f";
 
 let builtIn: Standard | undefined;
 

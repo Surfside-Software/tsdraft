@@ -12,7 +12,7 @@ export const PLAIN_TITLE_BLOCK_NAME = "TITLE BLOCK";
 
 const PAPER = { width: 36, height: 24, margin: 1 / 2 };
 const SIZE = { width: 6.5, height: 3 };
-const TEXT = { label: 1 / 16, field: 1 / 8, title: 3 / 16, number: 5 / 16 };
+const TEXT = { label: 3 / 32, field: 1 / 8, title: 3 / 16, number: 5 / 16 };
 
 const area = {
   left: PAPER.margin,
@@ -106,22 +106,25 @@ export function plainTitleBlock(): Drawing {
     label(revisions, "REVISIONS");
     const rowHeight = (revisions[3] - revisions[1]) / 5;
 
-    const columns = [
-      { left: revisions[0], name: "NO." },
-      { left: revisions[0] + 0.3, name: "DATE" },
-      { left: revisions[0] + 0.9, name: "DESCRIPTION" },
-    ];
+    const columns = [revisions[0], revisions[0] + 0.3, revisions[0] + 0.9, revisions[2]] as const;
 
     for (let row = 1; row < 5; row++) {
       const y = revisions[3] - rowHeight * row;
       d.line([revisions[0], y], [revisions[2], y]);
     }
 
-    for (const column of columns) {
+    // Center the headings so even the 0.3 in number column has room on both sides.
+    for (const [i, name] of ["NO.", "DATE", "DESCRIPTION"].entries()) {
+      const left = columns[i]!;
       const top = revisions[3] - rowHeight;
 
-      if (column.left > revisions[0]) d.line([column.left, revisions[1]], [column.left, top]);
-      label([column.left, revisions[1], revisions[2], top], column.name);
+      if (i > 0) d.line([left, revisions[1]], [left, top]);
+      d.text([(left + columns[i + 1]!) / 2, top - rowHeight / 2], name, {
+        height: TEXT.label,
+        style,
+        align: "center",
+        valign: "middle",
+      });
     }
 
     field("PROJECT", "Project", TEXT.field);

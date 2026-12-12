@@ -67,7 +67,8 @@ with `--ratio` appear once. Use the largest ratio that shows the text.
 
 The minimum refers to the full-size sheet. A checked standard supplies
 `minTextHeight` and the paper units. A role can call for taller text. With no
-standard the table recommends 3/32 in. It does not check the letters on the sheet.
+standard, `render` warns when letters in a drawing script print below 3/32 in
+on a layout, in a viewport that shows them or at the scale given by `--ratio`.
 The table is absent on a read or an edit, for an invalid or unchecked standard
 and with a library too old to convert a paper length.
 
@@ -637,8 +638,10 @@ copy of tsdraft that writes a view in the drawing's own coordinates, with the re
 `bounds`. It never changes the exit code.
 
 After what `lint` returned come the warnings of `inspectText`, about text as it plots: a rule
-of `text-overlaps-text`, `text-leaves-boundary`, `text-off-paper`, `text-crossed-by-leader` or
-`leader-crosses-leader` or `text-over-linework`, which [Text](text.md#text-as-it-plots) describes.
+of `text-too-small`, `text-overlaps-text`, `text-leaves-boundary`, `text-off-paper`,
+`text-crossed-by-leader`, `leader-crosses-leader` or `text-over-linework`, which
+[Text](text.md#text-as-it-plots) describes. The size check here is for drawing
+scripts without a standard. A standard checks heights in `lint`.
 A paper multileader's note over model text or linework names the leader and the `viewport`
 showing the model entity. They never change the exit code, and
 `drawing.counts.warnings` counts them. Each has `bounds`, the box of the text as it plots,

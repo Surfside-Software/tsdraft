@@ -352,6 +352,7 @@ const standard = defineStandard({
   id: "leaders",
   version: "1",
   extends: BUILT_IN_STANDARD,
+  minTextHeight: 1 / 16,
   textRoles: { small: { font: "Arial", height: 0.0625 } },
   leaderStyles: { notes: { role: "note", arrowSize: 0.125, landing: 0.125, gap: 0.0625 } },
   defaultLeaderStyle: "notes",
