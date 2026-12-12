@@ -2843,11 +2843,18 @@ async function preview({
       const key = (w: BuildDiagnostic) => [w.rule, w.handle, w.otherHandle, w.message].join("\n");
       // The edit's ratio, with the file's units, is the scale its text keeps clear on paper by.
       const scale = scaleOf(edit, read);
-      const textOptions = { ...options, ...(scale !== undefined && { scale }) };
+
+      const textOptions = {
+        ...options,
+        ...(scale !== undefined && { scale }),
+        ...(edit.units !== undefined && { units: edit.units }),
+      };
 
       const before = new Set(editTextWarnings(library, read, touched, drawn, textOptions).map(key));
 
-      for (const warning of editTextWarnings(library, after, touched, drawn, textOptions)) {
+      const checked = { ...textOptions, added: shown.added };
+
+      for (const warning of editTextWarnings(library, after, touched, drawn, checked)) {
         if (warning.rule === "text-check-capped" || !before.has(key(warning))) {
           diagnostics.push(warning);
         }
@@ -3836,6 +3843,8 @@ function editTextWarnings(
   handles: ReadonlySet<string>,
   drawn: ReadonlySet<string>,
   options: {
+    readonly added?: ReadonlySet<string>;
+    readonly units?: Units;
     readonly drawNoPlot?: boolean | undefined;
     readonly xrefs?: GivenXrefReads | undefined;
     readonly pageSizes?: UnderlayPageSizes | undefined;
@@ -3849,6 +3858,8 @@ function editTextWarnings(
       .inspectReadText(after, {
         handles,
         drawn,
+        ...(options.added !== undefined && { added: options.added }),
+        ...(options.units !== undefined && { units: options.units }),
         ...(options.drawNoPlot !== undefined && { drawNoPlot: options.drawNoPlot }),
         ...(options.xrefs !== undefined && { xrefs: options.xrefs }),
         ...(options.pageSizes !== undefined && { pageSizes: options.pageSizes }),

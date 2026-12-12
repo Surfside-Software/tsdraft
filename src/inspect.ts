@@ -71,6 +71,7 @@ export type TextRule =
   | "text-over-linework"
   | "text-mask-covers-linework"
   | "text-too-small"
+  | "text-smaller-than-notes"
   | "text-check-capped";
 
 /** What names a text, or the outline it left, among the entities of its space. */
@@ -584,6 +585,11 @@ export function inspectTextWith(
 
 /** Internal, not part of the library's interface: checks only an edit's render asks for. */
 export interface InternalChecks {
+  /** Size only new text. Count each of the file's own notes once for comparison. */
+  readonly editSize?: (
+    layout: string | undefined,
+    at: TextOccurrence,
+  ) => { readonly added: boolean; readonly note: boolean };
   /** Whether a model-space insert draws the picture of a read dimension. */
   readonly dimension?: (at: TextOccurrence) => boolean;
   /**
@@ -1621,19 +1627,64 @@ export function inspectWithin(
       spend,
     );
 
-    if (options.checkTextSize) {
+    if (options.checkTextSize || judged.editSize) {
       // Use the answers for whole paragraphs for their lines, too. An edit can touch
       // one attribute of an insert without touching the rest of its text.
       const wantedTags = new Map<number, Set<string | undefined>>();
 
-      if (textConcerned) {
+      const sizes = judged.editSize && noteHeights();
+      const notes = new Map<number, PlacedText>();
+
+      if (textConcerned || judged.editSize) {
         for (const [i, text] of texts.entries()) {
-          if (!textConcerned[i]) continue;
+          if (judged.editSize) {
+            if (!spend(1, where)) return;
+            const { added, note } = judged.editSize(layout, occurrence(text));
+
+            // A paragraph has one vote even when it fills the sheet. A block's
+            // attributes, a table and a dimension picture are not stand-alone notes.
+            if (note && !notes.has(text.entity)) {
+              notes.set(text.entity, text);
+
+              if (!added) sizes!.count(key(text.layer), written(text.height));
+            }
+
+            if (!added) continue;
+          }
+
+          if (textConcerned?.[i] === false) continue;
           const tags = wantedTags.get(text.entity) ?? new Set<string | undefined>();
           tags.add(text.attribute);
           wantedTags.set(text.entity, tags);
         }
       }
+
+      if (sizes) {
+        for (const text of notes.values()) {
+          if (!wantedTags.has(text.entity)) continue;
+          const usual = sizes.usual(key(text.layer));
+
+          if (usual === undefined || written(text.height) >= usual.height) continue;
+          const units = paper?.units ?? drawing.units;
+
+          warn(
+            "text-smaller-than-notes",
+            text,
+            () =>
+              `${named(text)} is ${written(text.height)} ${units} tall. Most existing notes ${usual.where} are ${usual.height} ${units} tall`,
+            quotes(text),
+          );
+        }
+      }
+
+      const onlyWanted = textConcerned !== undefined || judged.editSize !== undefined;
+
+      const checkHeight = (line: PlacedText) =>
+        !onlyWanted || wantedTags.get(line.entity)?.has(line.attribute) === true;
+
+      // For an edit, index just the new text for the viewport checks. Thousands
+      // of old notes inside a large viewport need no clipping or insert walks.
+      const toMeasure = onlyWanted ? lines.filter(checkHeight) : lines;
 
       // A text seen in several viewports needs the largest model height of the scales
       // that actually show it. For an insert or a paragraph report its smallest line.
@@ -1650,7 +1701,7 @@ export function inspectWithin(
       const consider = (text: PlacedText, minimum: number, units: Units, at: string) => {
         if (text.entity >= ownCount || written(text.height) >= written(minimum)) return;
 
-        if (textConcerned && !wantedTags.get(text.entity)?.has(text.attribute)) return;
+        if (!checkHeight(text)) return;
         const held = small.get(text.entity);
 
         if (!held || text.height / minimum < held.text.height / held.minimum)
@@ -1664,15 +1715,15 @@ export function inspectWithin(
         const minimum = fromPaper(3 / 32, "in", scale);
         const at = layout === undefined ? `at 1:${scale.ratio}` : "on the layout";
 
-        for (const line of lines) consider(line, minimum, scale.units, at);
+        for (const line of toMeasure) consider(line, minimum, scale.units, at);
       }
 
-      if (layout === undefined && lines.length) {
+      if (layout === undefined && toMeasure.length) {
         const near =
-          lines === texts
+          toMeasure === texts
             ? nearText
             : grid(
-                lines.map((t) => t.box),
+                toMeasure.map((t) => t.box),
                 spend,
               );
 
@@ -1704,7 +1755,7 @@ export function inspectWithin(
           };
 
           near(box, (i) => {
-            const text = lines[i]!;
+            const text = toMeasure[i]!;
 
             if (text.entity >= ownCount || !spend(1, here)) return;
 
@@ -3875,6 +3926,43 @@ function curvePoints(
     // A spline the rules refuse draws nothing here.
     return undefined;
   }
+}
+
+/**
+ * Prefer a layer's notes when it has at least two. A new layer can use
+ * the other notes in the same space. A lone title or a tie sets no size.
+ */
+function noteHeights() {
+  const tally = () => ({ total: 0, counts: new Map<number, number>(), most: 0, height: 0 });
+  const space = tally();
+  const layers = new Map<string, ReturnType<typeof tally>>();
+
+  return {
+    count(layer: string, height: number) {
+      const own = layers.get(layer) ?? tally();
+      layers.set(layer, own);
+
+      for (const record of [own, space]) {
+        record.total++;
+        const count = (record.counts.get(height) ?? 0) + 1;
+        record.counts.set(height, count);
+
+        if (count > record.most) {
+          record.most = count;
+          record.height = height;
+        }
+      }
+    },
+    usual(layer: string) {
+      const own = layers.get(layer);
+      const here = own !== undefined && own.total >= 2;
+      const { total, most, height } = here ? own : space;
+
+      if (total < 2 || most * 2 <= total) return undefined;
+
+      return { height, where: here ? "on this layer" : "in this space" };
+    },
+  };
 }
 
 /** What draws a piece of a symbol, where the insert's matrix puts it. */

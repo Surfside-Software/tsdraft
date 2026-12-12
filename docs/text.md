@@ -273,6 +273,22 @@ render of an edit file hears of the text and leaders it adds or moves landing on
 and linework, and never of the firm's own. `placeCallouts` finds places for an edit's notes that
 these checks pass, as [editing.md](editing.md#callouts-placed-clear) says.
 
+Pass the new handles as `added` to check their printed height in the edited
+file. In `inspectReadText(read, { handles, added })`, only new entities in
+`handles` get size warnings. An insert includes its attributes. A new text
+below 3/32 in on the layout, through a viewport that shows it or at a supplied
+model `scale` gets `text-too-small`. For a unitless model give `units`
+or the units in `scale` so the viewport ratios use them. The render of
+an edit file passes `added` and the edit's own units for you.
+
+An added note can also get `text-smaller-than-notes` even without a known
+scale. Each existing single-line text, paragraph or multileader note counts
+once, by its first line. The check uses the height shared by more than half
+the notes on that layer in the same space. With fewer than two notes there,
+it considers all layers in that space. One example alone or a tie sets no
+height. The check leaves out block labels, attributes, tables and dimensions
+when comparing notes.
+
 `inspectText(drawing, { over: { read, skipLayers } })` holds a new drawing to a file it is drawn
 over and does not include, read with `geometry`, such as a survey under a plan. Model space's texts
 and leaders are held against the file's texts, leaders, linework and symbols as `inspectReadText`
