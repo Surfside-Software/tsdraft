@@ -653,7 +653,9 @@ export {
   SCHEDULE_LIMITS,
   type ReadSchedule,
   type ScheduleCell,
+  type ScheduleInsertion,
   type ScheduleRow,
+  type ScheduleRowOptions,
   type ScheduleWhere,
 } from "./edit/schedule.ts";
 

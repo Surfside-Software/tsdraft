@@ -785,14 +785,24 @@ export function lintEdit(
     const index = indexRead(read);
     const reach = editReach(edit, index);
 
-    for (const [h, first, second] of reach.twice)
+    for (const [h, first, second] of reach.twice) {
+      const a = edit.statements[first]!.kind;
+      const b = edit.statements[second]!.kind;
+
+      const advice =
+        (a === "move" && b === "change") || (a === "change" && b === "move")
+          ? ". To move and change it, erase it and draw it again"
+          : "";
+
       report({
         rule: "edit-twice",
         severity: "error",
         statement: second,
         handle: h,
-        message: `Statements ${first} and ${second} both reach ${h}: one statement edits an object once`,
+        message: `Statements ${first} and ${second} both reach ${h}: one statement edits an object once${advice}`,
       });
+    }
+
     const locked = new Set(read.layers.filter((l) => l.locked).map((l) => layerKey(l.name)));
     const kept = stretchPlan(edit, index).kept;
 

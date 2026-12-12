@@ -200,6 +200,14 @@ test("lintEdit refuses a change the read can tell is wrong, and the DXF writer r
   assert.throws(() => editDXF(bytes, onXref, host), EditError);
   refused(
     [
+      { kind: "move", handles: [text], transform: { by: [1, 0] } },
+      { kind: "change", handle: text, changes: { text: "REVISED" } },
+    ],
+    "edit-twice",
+    /to move and change it, erase it and draw it again/i,
+  );
+  refused(
+    [
       { kind: "change", handle: text, changes: { color: 1 } },
       { kind: "erase", handles: [text] },
     ],

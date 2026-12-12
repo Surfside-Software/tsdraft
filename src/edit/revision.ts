@@ -26,7 +26,14 @@ import type { EditDiagnostic } from "./lint.ts";
 import type { Edit, EditDrawing, EditStatement } from "./model.ts";
 import { copyPlanOf, editedRead } from "./edited.ts";
 import { indexRead } from "./reach.ts";
-import { drawCopy, paragraphWith, readSchedule, textWith, type ScheduleWhere } from "./schedule.ts";
+import {
+  drawCopy,
+  paragraphWith,
+  readSchedule,
+  textWith,
+  type ScheduleInsertion,
+  type ScheduleWhere,
+} from "./schedule.ts";
 
 /** A revision of the file, as its row records it. */
 export interface RevisionRecord {
@@ -152,10 +159,7 @@ export interface RevisionContext {
   /** Records `call` as the call of each statement from `from` on. */
   readonly recall: (from: number, call: HeldCall | undefined) => void;
   readonly hold: (method: (...args: never) => void) => HeldCall | undefined;
-  readonly row: (
-    where: ScheduleWhere,
-    row: { after: number; cells: (string | undefined)[] },
-  ) => void;
+  readonly row: (where: ScheduleWhere, row: ScheduleInsertion) => void;
   readonly change: (handle: string, attributes: Readonly<Record<string, string>>) => void;
 }
 
@@ -1962,7 +1966,7 @@ function gridRow(
   const upward = heading >= 0 && last >= 0 && last < heading;
 
   const byHand = upward
-    ? "write the row by hand"
+    ? "write the row with e.row, before the row it goes above"
     : "write the row with e.row, after the row it goes below";
 
   if (
@@ -1991,11 +1995,6 @@ function gridRow(
     "this grid",
   );
   const blank = next >= 0 && next < rowsOf && spanning(next).length > 0 && !band(next);
-
-  if (upward && !blank)
-    return c.fail(
-      "row: the grid grows up from its heading and has no drawn empty row just above its top filled row",
-    );
 
   /** Refuses a field given whose cell in `row` spans another row, or another field's column. */
   const separate = (row: number): void => {
@@ -2089,7 +2088,7 @@ function gridRow(
   const mine = spanning(template).sort((a, b) => a.column - b.column);
 
   c.row(grid, {
-    after: template,
+    ...(upward ? { before: template } : { after: template }),
     cells: mine.map((cell) => {
       if (cell.rows > 1) return undefined;
 

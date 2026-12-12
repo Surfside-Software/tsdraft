@@ -22,7 +22,13 @@ import type { Standard } from "../standard/document.ts";
 import { editedRead } from "./edited.ts";
 import { recordEditSpace } from "./spaces.ts";
 import { fileTables, type FileTables } from "./file-tables.ts";
-import { drawCopy, rowPlan, type ScheduleRow, type ScheduleWhere } from "./schedule.ts";
+import {
+  drawCopy,
+  rowPlan,
+  type ScheduleInsertion,
+  type ScheduleRowOptions,
+  type ScheduleWhere,
+} from "./schedule.ts";
 import {
   revisionKit,
   revisionProblem,
@@ -298,13 +304,14 @@ export interface EditBuilder {
    */
   xref(name: string, changes: XrefChanges): void;
   /**
-   * Adds a row to the schedule `readSchedule` read, below the row `row.after`: what lies below
-   * moves down by that row's height, what spans the row's bottom edge, such as a frame or a
-   * merged cell, stretches to it, and the row's own lines, polylines, circles and texts are drawn
-   * again in the new row in their own layers, styles and pens, each text with the new row's value.
-   * It makes a move, a stretch and additions, read again from the file by the schedule's window.
+   * Inserts rows above or below their templates, and revises cells of the original rows.
+   * Row numbers count from 0 before the edit. Rows at one edge go top to bottom in list order.
    */
-  row(schedule: ScheduleWhere, row: ScheduleRow): void;
+  row(
+    schedule: ScheduleWhere,
+    rows: ScheduleInsertion | readonly ScheduleInsertion[],
+    options?: ScheduleRowOptions,
+  ): void;
   /**
    * Declares the revision the edit makes, its number and its row's fields, with the firm's
    * revision layer and delta block, found from the file when not given. It returns the revision's
@@ -600,38 +607,21 @@ export function editDrawing(
           calls.push(holdCall(builder.xref));
           statements.push({ kind: "xref", name, changes: { path: changes.path } });
         },
-        row(schedule, row) {
+        row(schedule, rows, options) {
           let plan: ReturnType<typeof rowPlan>;
 
           try {
-            plan = rowPlan(loadedRead(), schedule, row);
+            plan = rowPlan(loadedRead(), schedule, rows, options);
           } catch (error) {
             return fail(error instanceof Error ? `row: ${error.message}` : "row: refused");
           }
 
           const call = holdCall(builder.row);
 
-          const move = (handles: readonly string[], by: Point): void => {
+          for (const statement of plan.statements) {
             calls.push(call);
-            statements.push({ kind: "move", handles: [...handles], transform: { by } });
-          };
-
-          if (plan.below.length > 0) move(plan.below, plan.by);
-
-          if (plan.spanning.length > 0) {
-            calls.push(call);
-            statements.push({
-              kind: "stretch",
-              handles: [...plan.spanning],
-              window: [
-                [plan.window[0][0], plan.window[0][1]],
-                [plan.window[1][0], plan.window[1][1]],
-              ],
-              by: plan.by,
-            });
+            statements.push(statement);
           }
-
-          for (const w of plan.within) move(w.handles, w.by);
 
           if (plan.copies.length > 0) {
             const d = drawing(plan.space);
@@ -639,7 +629,7 @@ export function editDrawing(
 
             for (const c of plan.copies)
               try {
-                drawCopy(d, c.entity, c.by ?? plan.by[1], c.value, styles);
+                drawCopy(d, c.entity, c.by, c.value, styles);
               } catch (error) {
                 fail(
                   `row: ${c.entity.handle} is not copied: ${error instanceof Error ? error.message : "refused"}`,
