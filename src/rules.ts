@@ -766,7 +766,7 @@ export type FitPoints<P extends readonly Point[]> = number extends P["length"]
       : P;
 
 /** Resolves to `T` when it is a tangent with a direction, and to the error message otherwise. */
-export type Tangent<T extends Point> = number extends T[0] | T[1]
+export type Tangent<T extends readonly number[]> = number extends T[0] | T[1]
   ? T
   : [T[0], T[1]] extends [0, 0]
     ? typeof SPLINE_TANGENT_ZERO
@@ -4382,7 +4382,7 @@ export function isWhole(value: unknown): value is number {
 }
 
 /** True for an array of two finite numbers. */
-function isFinitePair(value: unknown): value is Point {
+export function isFinitePair(value: unknown): value is Point {
   if (!Array.isArray(value) || value.length !== 2) return false;
   const x: unknown = value[0];
   const y: unknown = value[1];

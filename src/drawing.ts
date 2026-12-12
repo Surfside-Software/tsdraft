@@ -377,6 +377,9 @@ import { capitals, FILL_KEYS, READS_A_NAME, styleNameAt } from "./standard/rules
 /** A model-space point, in drawing units. Y points up, as in CAD. */
 export type Point = readonly [x: number, y: number];
 
+/** A variable initialized with [x, y] can have type number[]. The builder checks the pair. */
+type PointInput = Point | readonly number[];
+
 /**
  * The unit one drawing unit stands for. It is kept on the drawing for callers;
  * the DXF R12 writer has no field for it, so set units in CAD after opening.
@@ -810,9 +813,9 @@ interface DimensionBase extends Placed, Viewed {
 }
 
 /** The placement a linear or aligned dimension can give its text. */
-interface DimensionTextPosition {
+interface DimensionTextPosition<P extends PointInput = Point> {
   /** The point held for text placed by the drafter. Omit it for automatic placement. */
-  readonly textAt?: Point;
+  readonly textAt?: P;
   /** Override the style's movement for this dimension alone. "free" centers the text at textAt. */
   readonly textMove?: (typeof DIMENSION_TEXT_MOVES)[number];
 }
@@ -2209,8 +2212,8 @@ export interface SplineOptions<
   I extends string = string,
   Z extends Standard | undefined = undefined,
   P extends string = string,
-  S extends Point = Point,
-  E extends Point = Point,
+  S extends PointInput = PointInput,
+  E extends PointInput = PointInput,
   C extends boolean = boolean,
   O extends EntityColorGiven = EntityColor,
   X extends string = never,
@@ -2268,7 +2271,7 @@ export type HatchPatternOf<S extends number = number> =
       readonly scale?: Positive<S>;
       /** Degrees counterclockwise. */
       readonly angle?: number;
-      readonly origin?: Point;
+      readonly origin?: PointInput;
       readonly spacing?: never;
       readonly crossed?: never;
     }
@@ -2277,7 +2280,7 @@ export type HatchPatternOf<S extends number = number> =
       /** Degrees counterclockwise. */
       readonly angle?: number;
       readonly crossed?: boolean;
-      readonly origin?: Point;
+      readonly origin?: PointInput;
       readonly name?: never;
       readonly scale?: never;
     };
@@ -2467,7 +2470,7 @@ export interface ImageOptions<
    * The outline that clips it, in the drawing's coordinates: two opposite corners of a rectangle
    * along its sides, or the points of a polygon, three or more.
    */
-  readonly clip?: readonly Point[];
+  readonly clip?: readonly PointInput[];
   /** True to show the image outside its clip and hide what the clip holds. */
   readonly invertClip?: boolean;
   /** True to show what is behind the transparent pixels of a PNG. */
@@ -2499,7 +2502,7 @@ export interface UnderlayOptions<
    * The outline that clips it, in the drawing's coordinates: two opposite corners of a rectangle
    * along the page's sides, or the points of a polygon, three or more.
    */
-  readonly clip?: readonly Point[];
+  readonly clip?: readonly PointInput[];
   /** True to show the page outside its clip and hide what the clip holds. */
   readonly invertClip?: boolean;
   /** How far its colors are mixed toward white, a whole number from 0 to 80. Defaults to 0. */
@@ -2628,7 +2631,7 @@ export type ParagraphOptions<
 /** Where a paragraph is, how wide, turned and justified, how its lines are spaced, and the view it is read in. */
 interface ParagraphPlacement<Z extends Standard | undefined, N extends number, F extends number> {
   /** The point of the paragraph's box `align` and `valign` name. */
-  readonly at: Point;
+  readonly at: PointInput;
   /** The width its lines wrap at. Missing, its lines break only at a line feed. */
   readonly width?: Positive<N>;
   /** Degrees counterclockwise. */
@@ -2697,7 +2700,7 @@ interface Size<Role, Height, Style> {
 /** What `block()` sets on a block. */
 export interface BlockOptions {
   /** The point of the block that an insert puts at its `at`. Defaults to `[0, 0]`. */
-  readonly base?: Point;
+  readonly base?: PointInput;
 }
 
 /**
@@ -2964,7 +2967,7 @@ export interface LinearDimensionOptions<
   I extends string = string,
   C extends EntityColorGiven = EntityColor,
 >
-  extends DimensionOptions<S, T, I, C>, DimensionTextPosition {
+  extends DimensionOptions<S, T, I, C>, DimensionTextPosition<PointInput> {
   /**
    * The direction it measures along: `"x"`, the default, `"y"`, or an angle in degrees
    * counterclockwise from +X.
@@ -2978,7 +2981,7 @@ export type AlignedDimensionOptions<
   T extends string = string,
   I extends string = string,
   C extends EntityColorGiven = EntityColor,
-> = DimensionOptions<S, T, I, C> & DimensionTextPosition;
+> = DimensionOptions<S, T, I, C> & DimensionTextPosition<PointInput>;
 
 /** The options of `radiusDimension()`. */
 export interface RadiusDimensionOptions<
@@ -3020,7 +3023,7 @@ export interface OrdinateDimensionOptions<
   /** `"x"` gives the feature's X from the origin, with its leader along Y; `"y"` its Y. */
   readonly axis: "x" | "y";
   /** The point it measures from. Defaults to `[0, 0]`. */
-  readonly origin?: Point;
+  readonly origin?: PointInput;
 }
 
 /** The options of `angularDimension()`. */
@@ -3081,7 +3084,7 @@ export interface StandardAlignedDimensionOptions<
   Z extends Standard = Standard,
   C extends EntityColorGiven = EntityColor,
 >
-  extends StandardDimensionOptions<S, T, I, Z, C>, DimensionTextPosition {}
+  extends StandardDimensionOptions<S, T, I, Z, C>, DimensionTextPosition<PointInput> {}
 
 /** The options of `radiusDimension()` and `diameterDimension()` under the standard `Z`. */
 export interface StandardRadiusDimensionOptions<
@@ -3106,7 +3109,7 @@ export interface StandardOrdinateDimensionOptions<
   /** `"x"` gives the feature's X from the origin, with its leader along Y; `"y"` its Y. */
   readonly axis: "x" | "y";
   /** The point it measures from. Defaults to `[0, 0]`. */
-  readonly origin?: Point;
+  readonly origin?: PointInput;
 }
 
 /** The options of `linearDimension()` under the standard `Z`. */
@@ -3176,7 +3179,7 @@ export interface LeaderStyleDefinition<
  * Where a leader's shafts end: the tip of its one shaft, or a list of shafts, each its tip, or
  * its tip and then each point it bends at on its way to the landing.
  */
-export type LeaderTargets = Point | readonly (Point | readonly Point[])[];
+export type LeaderTargets = PointInput | readonly (PointInput | readonly PointInput[])[];
 
 /**
  * A block of the drawing in place of a leader's note, and the value of each of its attributes
@@ -3190,7 +3193,7 @@ export interface LeaderBlockContent {
 /** What every leader is drawn with: where its shafts meet, what they point to and how. */
 interface LeaderPlacement<TO extends LeaderTargets = LeaderTargets> {
   /** Where the shafts meet and the landing starts. */
-  readonly at: Point;
+  readonly at: PointInput;
   /** What the note names: the tip of each shaft, as `LeaderTargets` says, and at least one. */
   readonly to: LeaderTargetsOf<TO>;
   /**
@@ -3299,7 +3302,9 @@ export interface StandardLeaderOptions<
 
 /** What `layout()` sets on a layout. */
 /** The options of `table()`: the table, but for its kind and its layer, which is the current one. */
-export type TableOptions = Omit<Table, "kind" | "layer" | "color" | "transparency"> & {
+export type TableOptions = Omit<Table, "kind" | "layer" | "at" | "color" | "transparency"> & {
+  /** The upper left corner of the table. */
+  readonly at: PointInput;
   /** A table has no color of its own: its style and its cells give its colors. */
   readonly color?: "ByLayer";
   /** A table has no transparency of its own: CAD programs plot its grid opaque. */
@@ -3317,7 +3322,7 @@ export interface LayoutOptions<P extends string = string> {
 /** The view of a viewport: what `viewport()` takes after the rectangle. */
 export interface ViewportOptions<R extends number = number, I extends string = string> {
   /** The point of model space shown at the middle of the viewport, in drawing units. */
-  readonly center: Point;
+  readonly center: PointInput;
   /**
    * How many times larger the model is than its plot, as `fromPaper` takes it: 120 for
    * 1" = 10', 96 for 1/8" = 1'-0", 50 for 1:50.
@@ -3337,7 +3342,7 @@ export interface StandardViewportOptions<I extends string = string> {
   /** The view the viewport shows, which `view()` returns. Its scale gives the ratio. */
   readonly view: View;
   /** The point of model space shown at the middle of the viewport, in drawing units. */
-  readonly center: Point;
+  readonly center: PointInput;
   readonly ratio?: ViewportRatio;
   /** A unique viewport id. One viewport of the view may leave this out to take the view's id. */
   readonly id?: EntityId<I>;
@@ -3519,7 +3524,7 @@ interface ViewportGiven {
   readonly corner?: unknown;
   readonly width?: unknown;
   readonly height?: unknown;
-  readonly center?: Point | undefined;
+  readonly center?: PointInput | undefined;
   readonly ratio?: unknown;
   readonly frozenLayers?: unknown;
   readonly twist?: unknown;
@@ -5189,8 +5194,8 @@ export class DrawingBuilder<
     const L extends LinetypeValue = LinetypeDefinition,
     I extends string = string,
     P extends string = string,
-    const S extends Point = Point,
-    const E extends Point = Point,
+    const S extends PointInput = PointInput,
+    const E extends PointInput = PointInput,
     C extends boolean = false,
     const O extends EntityColorGiven = EntityColor,
   >(fitPoints: FitPoints<F>, options?: SplineOptions<V, T, W, L, I, Z, P, S, E, C, O, X>): this;
@@ -7171,7 +7176,8 @@ export class DrawingBuilder<
         ? STANDARD_FONT
         : this.#textStyles.get(layerKey(name))?.font;
 
-    const texts = tableTexts({ kind: "table", layer: this.#current, ...given }, style!);
+    const at = pt(given.at);
+    const texts = tableTexts({ kind: "table", layer: this.#current, ...given, at }, style!);
     const lettered = tableTextsProblem(texts, fontOf);
 
     if (lettered) refuse("table", lettered);
@@ -7191,7 +7197,7 @@ export class DrawingBuilder<
     table.kind = "table";
     table.layer = this.#current;
     table.style = style!.name;
-    table.at = pt(given.at);
+    table.at = at;
 
     if (given.rotation !== undefined && given.rotation !== 0) table.rotation = given.rotation;
     table.columns = [...given.columns];
@@ -9450,7 +9456,9 @@ function kept(value: number, label: string): number {
 }
 
 /** Copy a placed point so changing the caller's array cannot move the text. */
-function dimensionTextPosition(options: DimensionTextPosition | undefined): DimensionTextPosition {
+function dimensionTextPosition(
+  options: DimensionTextPosition<PointInput> | undefined,
+): DimensionTextPosition {
   const { textAt, textMove } = options ?? {};
 
   if (textMove !== undefined) {
@@ -9468,6 +9476,9 @@ function dimensionTextPosition(options: DimensionTextPosition | undefined): Dime
   };
 }
 
-function pt(point: Point): Point {
-  return [kept(point[0], "x"), kept(point[1], "y")];
+function pt(point: PointInput): Point {
+  if (!Array.isArray(point) || point.length !== 2)
+    refuse("geometry", "A point must have two coordinates, [x, y]");
+
+  return [kept(point[0]!, "x"), kept(point[1]!, "y")];
 }
