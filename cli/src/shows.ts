@@ -53,7 +53,7 @@ export async function shows(request: ShowsRequest): Promise<{ json: unknown; cod
       return { file, skipped: noReader(readers, extension, "reads") };
     }
 
-    return cache.read(file, reader, {}, { geometry: true });
+    return cache.read(file, reader, {}, { geometry: true, oleObjects: true });
   };
 
   const host = await read(resolve(request.file));

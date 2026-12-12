@@ -249,15 +249,30 @@ leader:
   the bytes it holds, is listed under `unread`, as is a DXF frame whose data is not all
   hexadecimal digits.
 
+  With `{ geometry: true, oleObjects: true }`, the frame's `object` identifies its contents
+  when the data supplies a class. Its `kind` is `workbook`, `picture` or `other`, its
+  `classId` is the class of the creating application, and `linked` says whether it points
+  elsewhere. For a link to a file, `source` gives the stored path when understood. It may
+  name a file on a different machine. The reader never opens it. A path alone does not
+  identify a workbook. An unreadable object leaves the frame without `object`.
+
+  `sheetShows`, `spaceShows` and `nearPoint` keep this information on the entity that
+  represents the frame. Its box gives the frame's place. The command's
+  [`shows`](command.md) asks for the information automatically.
+
   With `{ geometry: true, olePictures: true }`, a supported static picture also has
   `bitmap: { width, height, rgb }`. The width and height count pixels. Decode `rgb` from base 64
   to get rows of red, green and blue bytes from the top left, with no padding. The command
-  requests these pictures for rendering. Other reads keep just the placement by default.
+  requests these pictures for rendering. You can ask for both options together. An ordinary
+  geometry read keeps just the placement.
 
   The readers take a static DIB's `CONTENTS` stream of at least 4 KiB in a compound file. They
   draw uncompressed 24- and 32-bit bitmaps with a 40-byte header, including 32-bit bitmaps with
   standard red, green and blue masks. They never start another program or follow a link.
-  One read considers at most 96 MiB of frame objects and keeps at most 16,777,216 pixels.
+  File links can point to a file or a range within it. The reader takes a Unicode or
+  ASCII path from the absolute file reference. It omits the path for other reference
+  types, unknown byte encodings and damaged references. The link stream is limited to
+  1 MiB. One read considers at most 96 MiB of frame objects and keeps at most 16,777,216 pixels.
   One picture shares that pixel limit across the drawing and its xrefs.
 
 - `image`: a raster image, with its definition's `path` and the handle of the `definition`, the

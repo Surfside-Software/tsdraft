@@ -1,7 +1,8 @@
 // The object after an OLE frame's corners. Only a static DIB's own CONTENTS stream is a picture.
 // No application is run, no link followed and no other stream is returned.
 import { base64 } from "../raster.ts";
-import type { ReadOleFrame } from "./model.ts";
+import type { ReadOleFrame, ReadOptions } from "./model.ts";
+import { classIdAt, embeddedObject, linkedObject, OLE_LINK, STATIC_DIB } from "./ole-object.ts";
 
 const END = 0xfffffffe;
 const NONE = 0xffffffff;
@@ -16,15 +17,22 @@ export const OLE_PIXELS = 16_777_216;
 export class OlePictures {
   #left = MAX_BYTES;
   #pixels = OLE_PIXELS;
+  readonly #pictures: boolean;
+  readonly #objects: boolean;
+
+  constructor(options?: Pick<ReadOptions, "olePictures" | "oleObjects">) {
+    this.#pictures = options === undefined || options.olePictures === true;
+    this.#objects = options?.oleObjects === true;
+  }
 
   /** Room for one frame's data after its corners. Each byte is charged once, even on a miss. */
   allocate(length: number): Uint8Array | undefined {
     if (
       !Number.isInteger(length) ||
-      length < PREFIX + 512 + MINI_LIMIT ||
+      length < PREFIX + (this.#objects ? 3 * 512 : 512 + MINI_LIMIT) ||
       length > this.#left ||
       (length - PREFIX) % 512 !== 0 ||
-      this.#pixels === 0
+      (!this.#objects && (!this.#pictures || this.#pixels === 0))
     )
       return undefined;
     this.#left -= length;
@@ -32,12 +40,23 @@ export class OlePictures {
     return new Uint8Array(length);
   }
 
-  /** Give a kept frame its picture if this object holds one we can draw. */
+  /** Give a kept frame only what the read asked for and the class and stream establish. */
   attach(frame: ReadOleFrame, object: Uint8Array): void {
-    const bytes = contents(object);
+    const picture = this.#pictures && this.#pixels > 0;
+    const file = compound(object, picture, this.#objects);
 
-    if (!bytes) return;
-    const bitmap = dib(bytes, this.#pixels);
+    if (!file) return;
+    const { classId, stream } = file;
+
+    if (this.#objects) {
+      const identity =
+        classId === OLE_LINK ? stream && linkedObject(stream) : embeddedObject(classId);
+
+      if (identity) Object.assign(frame, { object: identity });
+    }
+
+    if (!picture || classId !== STATIC_DIB || !stream) return;
+    const bitmap = dib(stream, this.#pixels);
 
     if (bitmap) {
       this.#pixels -= bitmap.width * bitmap.height;
@@ -48,10 +67,14 @@ export class OlePictures {
 
 /**
  * The compound file starts 30 bytes into the object in the frames we read. MS-CFB sections
- * 2.2–2.6 give its header, allocation tables and directory. We take only regular streams. A
- * sector can occur just once among the tables, directory and picture, even in a damaged file.
+ * 2.2–2.6 give its header, allocation tables and directory. A sector can occur just once
+ * among the tables, directory and selected stream, even in a damaged file.
  */
-function contents(bytes: Uint8Array): Uint8Array | undefined {
+function compound(
+  bytes: Uint8Array,
+  picture: boolean,
+  objects: boolean,
+): { classId: string; stream?: Uint8Array } | undefined {
   if (bytes.length < PREFIX + 512 || bytes.length > MAX_BYTES) return undefined;
   const stated = new DataView(bytes.buffer, bytes.byteOffset + PREFIX - 4, 4);
 
@@ -125,16 +148,19 @@ function contents(bytes: Uint8Array): Uint8Array | undefined {
 
   const root = directory[0];
 
-  // The root class of a static DIB is 00000316-0000-0000-c000-000000000046.
-  if (
-    root === undefined ||
-    data[root + 66] !== 5 ||
-    uint(root + 80) !== 0x316 ||
-    uint(root + 84) !== 0 ||
-    uint(root + 88) !== 0xc0 ||
-    uint(root + 92) !== 0x46000000
-  )
-    return undefined;
+  if (root === undefined || data[root + 66] !== 5) return undefined;
+  const classId = classIdAt(view, root + 80);
+
+  if (classId === "00000000-0000-0000-0000-000000000000") return undefined;
+
+  const wanted =
+    classId === OLE_LINK && objects
+      ? "\x01Ole"
+      : classId === STATIC_DIB && picture
+        ? "CONTENTS"
+        : undefined;
+
+  if (wanted === undefined) return { classId };
 
   // Only the root's own children count. Unused entries and nested storages can hold other data.
   const pending = [uint(root + 76)];
@@ -151,31 +177,81 @@ function contents(bytes: Uint8Array): Uint8Array | undefined {
     const pos = directory[Math.floor((128 * id) / size)]! + ((128 * id) % size);
     pending.push(uint(pos + 68), uint(pos + 72));
 
-    if (data[pos + 66] !== 2 || word(pos + 64) !== 18 || word(pos + 16) !== 0) continue;
+    if (
+      data[pos + 66] !== 2 ||
+      word(pos + 64) !== 2 * (wanted.length + 1) ||
+      word(pos + 2 * wanted.length) !== 0
+    )
+      continue;
     let name = "";
 
-    for (let k = 0; k < 8; k++) name += String.fromCharCode(word(pos + 2 * k));
+    for (let k = 0; k < wanted.length; k++) name += String.fromCharCode(word(pos + 2 * k));
 
-    if (name !== "CONTENTS") continue;
+    if (name !== wanted) continue;
 
     if (found !== undefined) return undefined;
     found = pos;
   }
 
-  if (found === undefined) return undefined;
+  if (found === undefined) return { classId };
   const length = uint(found + 120);
 
-  if (uint(found + 124) !== 0 || length < MINI_LIMIT || length > count * size) return undefined;
-  const stream = new Uint8Array(length);
-  let n = uint(found + 116);
+  if (uint(found + 124) !== 0 || !length || length > count * size) return { classId };
 
-  for (let p = 0; p < length; p += size) {
-    if (!take(n)) return undefined;
-    stream.set(data.subarray(at(n), at(n) + Math.min(size, length - p)), p);
-    n = next(n);
+  if (classId === OLE_LINK && length > 1024 * 1024) return { classId };
+  const start = uint(found + 116);
+
+  // A chain of regular sectors. The stream's declared size must match the whole chain.
+  const sectors = (first: number, length: number): number[] | undefined => {
+    if (length > count * size) return undefined;
+    const offsets: number[] = [];
+    let n = first;
+
+    for (let p = 0; p < length; p += size) {
+      if (!take(n)) return undefined;
+      offsets.push(at(n));
+      n = next(n);
+    }
+
+    return n === END ? offsets : undefined;
+  };
+
+  if (length >= MINI_LIMIT) {
+    const offsets = sectors(start, length);
+
+    if (!offsets) return { classId };
+    const stream = new Uint8Array(length);
+
+    for (const [i, offset] of offsets.entries())
+      stream.set(data.subarray(offset, offset + Math.min(size, length - i * size)), i * size);
+
+    return { classId, stream };
   }
 
-  return n === END ? stream : undefined;
+  // A short link sits in 64-byte sectors of the root's mini stream. Index the two
+  // regular chains, copying only the bytes of this link, never all the other objects.
+  if (classId !== OLE_LINK || uint(root + 124) !== 0) return { classId };
+  const room = uint(root + 120);
+  const mini = sectors(uint(root + 116), room);
+  const table = sectors(uint(60), uint(64) * size);
+
+  if (!mini || !table) return { classId };
+  const stream = new Uint8Array(length);
+  const seen = new Set<number>();
+  let n = start;
+
+  for (let p = 0; p < length; p += 64) {
+    const block = n * 64;
+    const page = table[Math.floor(n / per)];
+
+    if (block + 64 > room || page === undefined || seen.has(n)) return { classId };
+    seen.add(n);
+    const offset = mini[Math.floor(block / size)]! + (block % size);
+    stream.set(data.subarray(offset, offset + Math.min(64, length - p)), p);
+    n = uint(page + 4 * (n % per));
+  }
+
+  return n === END ? { classId, stream } : { classId };
 }
 
 /** The bitmap file in CONTENTS. MS-WMF, BitmapInfoHeader and DeviceIndependentBitmap. */

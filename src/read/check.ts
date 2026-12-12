@@ -533,6 +533,14 @@ const ENTITY: EntityFields = {
     ...BASE,
     kind: { oneOf: ["ole-frame"] },
     corners: "corners",
+    "object?": {
+      fields: {
+        kind: { oneOf: ["workbook", "picture", "other"] },
+        classId: "string",
+        linked: "boolean",
+        "source?": "string",
+      },
+    },
     "bitmap?": { fields: { width: "count", height: "count", rgb: "string" } },
   },
   image: {

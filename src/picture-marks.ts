@@ -1,7 +1,7 @@
 // What the picture of a read file gives `toSVG` beside the `Drawing` it draws, under keys no
 // `Drawing` holds, so that a drawing made in code draws as it always has.
 import { isString } from "./guards.ts";
-import type { Point } from "./drawing.ts";
+import type { Entity, Point } from "./drawing.ts";
 import type { PaperInfo } from "./papers.ts";
 import type { ReadMultileader, ReadOleFrame } from "./read/model.ts";
 
@@ -28,6 +28,9 @@ export const IMAGE_FADE: unique symbol = Symbol("tsdraft image fade");
 
 /** On an image made from a frame: the pixels that take the place of a file. */
 export const OLE_BITMAP: unique symbol = Symbol("tsdraft OLE bitmap");
+
+/** The object an image or an outline stands for when answering what a sheet shows. */
+export const frameObjects = new WeakMap<Entity, NonNullable<ReadOleFrame["object"]>>();
 
 export interface FrameImage {
   readonly [OLE_BITMAP]?: ReadOleFrame["bitmap"];

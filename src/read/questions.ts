@@ -23,9 +23,10 @@ import {
   type DrawingRead,
   type ReadEntity,
   type ReadLayer,
+  type ReadOleFrame,
   type ReadViewport,
 } from "./model.ts";
-import { READ_INSERT_CLIP, type ReadInsertClip } from "../picture-marks.ts";
+import { frameObjects, READ_INSERT_CLIP, type ReadInsertClip } from "../picture-marks.ts";
 import { viewportWindow } from "./part.ts";
 import { pictureDrawing, type PictureDrawing, type XrefReads } from "./picture.ts";
 
@@ -51,6 +52,8 @@ export interface ShownEntity {
   readonly text?: string;
   /** For an attribute, its tag. */
   readonly tag?: string;
+  /** For a frame's image or outline, what it holds, if the read asked for it. */
+  readonly object?: ReadOleFrame["object"];
 }
 
 /** What a sheet or a space shows. */
@@ -669,8 +672,10 @@ function walker(
         }
 
         const text = textOf(piece);
+        const object = frameObjects.get(piece);
         out.push({
           ...(handle !== undefined && { handle }),
+          ...(object && { object }),
           through,
           xrefs: along.xrefs,
           kind: piece.kind,

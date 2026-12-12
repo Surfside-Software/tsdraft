@@ -21,6 +21,8 @@ import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createDrawing, toDXF } from "tsdraft";
+import { frameFile, linkedFrame } from "../../test/ole-drawing.ts";
+import { isObject } from "../src/guards.ts";
 import { readDrawingFile, readDrawingFiles } from "../src/read.ts";
 import {
   editorFor,
@@ -836,6 +838,27 @@ test("the core reads a DXF in a process of its own", async () => {
   // The answer's maps have no prototype, as readDXF's own have.
   assert.equal(Object.getPrototypeOf(result.read.model.census.layers), null);
   assert.equal(result.read.model.census.layers["constructor"], undefined);
+});
+
+test("shows identifies a linked workbook by its frame on paper without an available source", async () => {
+  const { shows } = await import("../src/shows.ts");
+  const file = join(tempDir(), "sheet.dxf");
+  const source = "C:\\Office\\Plans.xlsx";
+  writeFileSync(file, frameFile(linkedFrame(source, true)));
+  const { code, json } = await shows({ file, sheet: "A", xrefs: {} });
+  assert.equal(code, 0);
+  assert.ok(isObject(json) && "entities" in json && Array.isArray(json.entities));
+  const frame: unknown = json.entities.find((e) => isObject(e) && "object" in e);
+  assert.ok(isObject(frame) && "object" in frame && isObject(frame.object));
+  assert.deepEqual(
+    { ...frame.object },
+    {
+      kind: "workbook",
+      classId: "00020830-0000-0000-c000-000000000046",
+      linked: true,
+      source,
+    },
+  );
 });
 
 test("shows says when an xref given lies deeper than it follows", async () => {

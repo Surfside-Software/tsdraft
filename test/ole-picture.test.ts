@@ -10,7 +10,7 @@ import {
   type ReadOleFrame,
 } from "../src/index.ts";
 import { storedPng } from "../src/raster.ts";
-import { frameData, frameFile } from "./ole-drawing.ts";
+import { frameData, frameFile, linkedFrame } from "./ole-drawing.ts";
 
 const expected = Buffer.alloc(31 * 45 * 3);
 
@@ -42,6 +42,109 @@ test("a static picture is optional, and its top and bottom plot in the frame on 
     const { svg } = readPicture(read, { layout: "A", images: { [image.path]: new Uint8Array() } });
     assert.ok(svg.includes("data:image/png;base64," + png));
     assert.match(Buffer.from(svgToPDF([svg])).toString("latin1"), /\/Subtype\s*\/Image/);
+  }
+});
+
+test("a frame identifies its class separately from the request for the pixels", async () => {
+  const data = frameData();
+
+  for (const [code, kind] of [
+    [0x316, "picture"],
+    [0x315, "picture"],
+    [0x319, "picture"],
+    [0x20810, "workbook"],
+    [0x20820, "workbook"],
+    [0x20830, "workbook"],
+    [0x20832, "workbook"],
+    [0x20833, "workbook"],
+    [0x20821, "other"],
+  ] as const) {
+    data.writeUInt32LE(code, 128 + 512 + 80);
+    const read = await readDXF(frameFile(data), { geometry: true, oleObjects: true });
+    const frame = read.model.entities![0];
+    assert.ok(frame?.kind === "ole-frame");
+    assert.equal(frame.object?.kind, kind);
+    assert.equal(frame.object?.linked, false);
+    assert.equal(frame.bitmap, undefined);
+    assert.deepEqual(checkDrawingRead(read), []);
+  }
+
+  const both = await readDXF(frameFile(frameData()), { ...options, oleObjects: true });
+  const picture = both.model.entities![0]!;
+  assert.ok(picture.kind === "ole-frame" && picture.object?.kind === "picture");
+  assert.deepEqual(picture.bitmap, bitmap);
+});
+
+test("the source of a link can span short or full sectors, or precede an item", async () => {
+  for (const source of [
+    "C:\\Records\\Data.xlsx",
+    "\\\\share\\Études\\表.xlsx",
+    "X:\\" + "a\\".repeat(2230) + "A.xlsx",
+  ]) {
+    for (const range of [false, true]) {
+      const data = linkedFrame(source, range);
+      const read = await readDXF(frameFile(data), { ...options, oleObjects: true });
+      assert.deepEqual(checkDrawingRead(read), []);
+      const frame = read.model.entities![0]!;
+      assert.ok(frame.kind === "ole-frame");
+      assert.deepEqual(frame.object, {
+        kind: "workbook",
+        classId: "00020830-0000-0000-c000-000000000046",
+        linked: true,
+        source,
+      });
+      assert.equal(frame.bitmap, undefined);
+    }
+  }
+
+  const link = linkedFrame("D:\\Data.xlsx", false, 0x20821);
+  const read = await readDXF(frameFile(link), { geometry: true, oleObjects: true });
+  const frame = read.model.entities![0]!;
+  assert.ok(frame.kind === "ole-frame");
+  assert.equal(frame.object?.kind, "other");
+});
+
+test("a link with an unknown reference type keeps the producer but gives no path", async () => {
+  const bytes = linkedFrame("C:\\test.xlsx");
+  const first = bytes.readUInt32LE(128 + 640 + 116);
+  bytes.writeUInt32LE(0x400, 128 + 2048 + 64 * first + 28);
+  const read = await readDXF(frameFile(bytes), { geometry: true, oleObjects: true });
+  const frame = read.model.entities![0];
+  assert.ok(frame?.kind === "ole-frame");
+  assert.deepEqual(frame.object, {
+    kind: "workbook",
+    classId: "00020830-0000-0000-c000-000000000046",
+    linked: true,
+  });
+});
+
+test("a damaged link keeps the frame and never supplies a file", async () => {
+  const data = linkedFrame("D:\\TypeTest\\example.xlsx", true);
+  const first = data.readUInt32LE(128 + 640 + 116);
+  const head = 2048 + 64 * first;
+
+  for (const [where, value] of [
+    [60, 1],
+    [64, 0xffffffff],
+    [512 + 116, 0],
+    [512 + 120, 32],
+    [640 + 116, first + 1],
+    [1536 + 4 * first, first],
+    [head, 0],
+    [head + 4, 0],
+    [head + 12, 1],
+    [head + 16, 2],
+    [head + 20, 0xffffffff],
+    [head + 24, 0],
+    [head + 24, 0xffffffff],
+  ] as const) {
+    const bad = Buffer.from(data);
+    bad.writeUInt32LE(value, 128 + where);
+    const read = await readDXF(frameFile(bad), { geometry: true, oleObjects: true });
+    const frame = read.model.entities![0];
+    assert.ok(frame?.kind === "ole-frame");
+    assert.equal(frame.object, undefined, String(where));
+    assert.deepEqual(checkDrawingRead(read), []);
   }
 });
 

@@ -38,6 +38,12 @@ test("requesting the pictures of frames has its own read, in memory and on disk"
   const frame = shown.read.model.entities![0]!;
   assert.ok(frame.kind === "ole-frame" && frame.bitmap?.width === 31);
   assert.equal("bitmap" in plain.read.model.entities![0]!, false);
+  assert.equal(frame.object, undefined);
+  const objects = await cache.read(file, null, {}, { geometry: true, oleObjects: true });
+  assert.ok("read" in objects && objects.from === "file");
+  const named = objects.read.model.entities![0]!;
+  assert.ok(named.kind === "ole-frame" && named.object?.kind === "picture");
+  assert.equal(named.bitmap, undefined);
   assert.equal(again.from, "disk");
   assert.deepEqual(again.read.model.entities, shown.read.model.entities);
 });
