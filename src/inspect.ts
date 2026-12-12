@@ -35,7 +35,9 @@ import type {
   Table,
   TextStyle,
   Units,
+  Viewport,
 } from "./drawing.ts";
+import { validViewportView } from "./layouts.ts";
 import { written } from "./format.ts";
 import { layerKey } from "./layers.ts";
 import { inStyle, measurer } from "./measure.ts";
@@ -50,7 +52,7 @@ import { paperInfo, type PaperInfo } from "./papers.ts";
 import { READ_PAPER, type ReadPaperLayout } from "./picture-marks.ts";
 import type { DrawingRead, ReadEntity } from "./read/model.ts";
 import { pictureDrawing, UNITS } from "./read/picture.ts";
-import { shown, tableProblem } from "./rules.ts";
+import { shown, tableProblem, turning, viewportProblem } from "./rules.ts";
 import { filled, isFinitePair, Strings } from "./shape.ts";
 import { visibility } from "./svg.ts";
 import { isNumber, isObjectOrArray, isString } from "./guards.ts";
@@ -66,6 +68,7 @@ export type TextRule =
   | "text-crossed-by-leader"
   | "leader-crosses-leader"
   | "text-over-linework"
+  | "text-mask-covers-linework"
   | "text-check-capped";
 
 /** What names a text, or the outline it left, among the entities of its space. */
@@ -85,6 +88,8 @@ export interface TextWarning extends Partial<TextOccurrence> {
   readonly message: string;
   /** The layout the text is on. Missing for a text of model space. */
   readonly layout?: string;
+  /** The index of the viewport showing `other`. When present, `other` is in model space. */
+  readonly viewport?: number;
   /** The layer the entity names. */
   readonly layer?: string;
   /**
@@ -110,6 +115,7 @@ interface WarningMade {
   severity: "warning";
   message: string;
   layout?: string;
+  viewport?: number;
   entity?: number;
   attribute?: string;
   id?: string;
@@ -120,6 +126,8 @@ interface WarningMade {
 }
 
 export interface InspectOptions {
+  /** Also warn when a paper multileader's mask screens linework in a viewport. */
+  readonly warnOnScreening?: boolean;
   /** Counts the layers whose `plot` is false too, as `toSVG` draws them with the same option. */
   readonly drawNoPlot?: boolean;
   /**
@@ -269,6 +277,15 @@ interface PlacedText extends Placed {
   readonly masked: boolean;
 }
 
+/** The parts of paper notes visible in one viewport, mapped back into model space. */
+interface NoteView {
+  readonly where: string;
+  readonly notes: readonly PlacedText[];
+  readonly freezes: (layer: LayerRef) => boolean;
+  readonly text: (index: number, by: PlacedText) => void;
+  readonly line: (index: number, by: Placed) => void;
+}
+
 /** A shaft of a leader where it is drawn: from its tip, through its bends, to its landing or note. */
 interface Shaft extends Placed {
   /** Which place of a leader drew it, counted from 0 in its space. */
@@ -333,10 +350,11 @@ interface Outline extends Placed {
  * A text's box is the one `measureText` gives: its capitals, turned and leaned as the text
  * is. A dimension's text counts as a text, where the dimension's picture puts it, and so does
  * each line of a leader's note. Only what plots counts, as in `toSVG`: nothing on a layer that is off, frozen or set not
- * to plot. Model space and each layout are looked at apart, and a layout's text is never held
- * against what a viewport shows. An insert counts for the texts, the attributes and the
+ * to plot. A paper multileader's note is also checked against text and linework visible
+ * through each viewport. Its mask screens linework, reported only with `warnOnScreening`.
+ * An insert counts for the texts, the attributes and the
  * closed polylines its block draws, where the insert puts them, and a text with no characters
- * but spaces is left out. Each text gets one warning of a rule at most.
+ * but spaces is left out. Each text gets one warning per rule in its own space and one per viewport.
  *
  * Under `scale`, model space's text keeps 1/32 in on paper clear instead: a text within that of
  * another's box, a leader within it of any text but its own note's, linework within it of a text,
@@ -823,6 +841,7 @@ export function inspectWithin(
   const repeats = leaderRepeats();
 
   interface LeaderParts {
+    readonly mask?: readonly Point[];
     readonly style: LeaderStyle;
     readonly textStyle: TextStyle | undefined;
     /** The blocks its content block was found in. */
@@ -1006,6 +1025,7 @@ export function inspectWithin(
     ];
 
     const result: LeaderParts = {
+      ...(picture.mask && { mask: picture.mask.corners }),
       style,
       textStyle,
       blocks: inner,
@@ -1083,7 +1103,16 @@ export function inspectWithin(
     return { box, sure: placedBoxer.capped === undefined };
   };
 
-  const space = (entities: readonly Entity[], layout?: string, paper?: PaperInfo): void => {
+  // Model space supplies its walk to the sheets, which hold only the visible part of
+  // each note against it. Every visit uses this call's budget and measurement caches.
+  let checkView: ((view: NoteView) => void) | undefined;
+
+  const space = (
+    entities: readonly Entity[],
+    layout?: string,
+    paper?: PaperInfo,
+    viewports?: readonly Viewport[],
+  ): void => {
     const paperBox: Box | undefined = paper && [0, 0, paper.width, paper.height];
     // The plot scale is model space's. Layout clearance applies only to linework.
     const clear = layout === undefined ? clearance : undefined;
@@ -1156,6 +1185,7 @@ export function inspectWithin(
      * leader's shafts. `owner` is the place of the leader whose note a text is.
      */
     const keep = (
+      target: PlacedText[],
       drawn: Exclude<Entity, Insert>,
       index: number,
       matrix?: Matrix,
@@ -1180,7 +1210,7 @@ export function inspectWithin(
         const inner = innerBox(placed);
 
         if (!inner) return;
-        texts.push({
+        target.push({
           entity: index,
           attribute,
           id,
@@ -1220,6 +1250,7 @@ export function inspectWithin(
 
         for (const text of note.texts) {
           keep(
+            target,
             text,
             index,
             matrix,
@@ -1230,6 +1261,8 @@ export function inspectWithin(
             maskOf(drawn.mask) !== undefined,
           );
         }
+
+        if (target !== texts) return;
 
         // Under a plot scale a leader's line runs on through its landing, as a sheet reads it.
         for (const listed of clear ? note.landed : note.shafts) {
@@ -1249,10 +1282,10 @@ export function inspectWithin(
         // Each cell's text is a paragraph where the table's picture puts it.
         const picture = tableOf(drawn, from);
 
-        if (picture === undefined) return;
+        if (picture === undefined || (target !== texts && !walk(picture.texts.length))) return;
 
         for (const text of picture.texts)
-          keep(tableParagraph(drawn, text), index, matrix, from, attribute);
+          keep(target, tableParagraph(drawn, text), index, matrix, from, attribute);
 
         return;
       }
@@ -1419,7 +1452,15 @@ export function inspectWithin(
         }
 
         if (!wanted(drawn) || hidden(placement.layer)) return;
-        keep(drawn, index(), placement.matrix, placement.from, placement.attribute, placement.made);
+        keep(
+          texts,
+          drawn,
+          index(),
+          placement.matrix,
+          placement.from,
+          placement.attribute,
+          placement.made,
+        );
       };
 
     // The file drawn over is walked first, so that a warning of the drawing's own text that comes
@@ -1467,7 +1508,7 @@ export function inspectWithin(
           if (!spend(Math.floor(value.length / 32))) return;
         }
 
-        if (wanted(entity) && !hidden({ name: entity.layer })) keep(entity, index);
+        if (wanted(entity) && !hidden({ name: entity.layer })) keep(texts, entity, index);
 
         return;
       }
@@ -1508,19 +1549,23 @@ export function inspectWithin(
       quoted: number,
       other?: Placed,
       reach?: readonly Point[],
+      viewport?: number,
     ): void => {
       if (!spend(quoted)) return;
       // What is no text, a leader, has its bounds from `reach` alone.
       const corners = isPlacedText(text) ? text.corners : [];
       let box = isPlacedText(text) ? text.box : boxOf(reach ?? []);
 
-      if (other && isPlacedText(other)) box = boxOf([...corners, ...other.corners]);
+      if (viewport === undefined && other && isPlacedText(other))
+        box = boxOf([...corners, ...other.corners]);
       else if (reach) box = boxOf([...corners, ...reach]);
 
       const call = callOf(entities, text.entity);
       const warning: WarningMade = { rule, severity: "warning", message: message() };
 
       if (layout !== undefined) warning.layout = layout;
+
+      if (viewport !== undefined) warning.viewport = viewport;
       warning.entity = text.entity;
 
       if (text.attribute !== undefined) warning.attribute = text.attribute;
@@ -1912,21 +1957,25 @@ export function inspectWithin(
       mine: readonly boolean[],
       checks: LineworkChecks,
       clear: Clearance | undefined,
+      view?: NoteView,
     ): void => {
       // A text with a mask behind it hides what it lies over.
-      const judgedTexts = texts.flatMap((t, i) => (mine[i] && !t.masked ? [i] : []));
+      const judgedTexts = view?.notes ?? texts.filter((t, i) => mine[i] && !t.masked);
 
       if (judgedTexts.length === 0 && !collect) return;
-      at.space = where;
+      at.space = view?.where ?? where;
       /** How near linework may come: under a plot scale the gap, or else not into the text. */
       const reach = clear?.gap ?? 0;
 
       const near = grid(
-        judgedTexts.map((i) => texts[i]!.box),
+        judgedTexts.map((t) => t.box),
         spend,
       );
 
-      const judgedBox = grown(boxOf(judgedTexts.flatMap((i) => texts[i]!.corners)), reach);
+      const judgedBox = grown(
+        boxOf(judgedTexts.flatMap((t) => (view ? [...t.corners, ...t.inner] : t.corners))),
+        reach,
+      );
 
       // Collecting, the linework of the region is read as well.
       const all: Box = collect
@@ -1940,7 +1989,7 @@ export function inspectWithin(
 
       let smallest = Infinity;
 
-      for (const i of judgedTexts) smallest = Math.min(smallest, texts[i]!.height);
+      for (const t of judgedTexts) smallest = Math.min(smallest, t.height);
       /** For each text judged, the first linework of its own under it, and of any other. */
       const own: (Placed | undefined)[] = [];
       const others: (Placed | undefined)[] = [];
@@ -1977,7 +2026,9 @@ export function inspectWithin(
         }
 
         near(grown(box, reach), (k) => {
-          const text = texts[judgedTexts[k]!]!;
+          const text = judgedTexts[k]!;
+
+          if (view && (text.inner.length === 0 || others[k])) return;
 
           if (own[k] !== undefined && others[k] !== undefined) return;
 
@@ -1991,7 +2042,7 @@ export function inspectWithin(
           const d = apart(text);
 
           if (!(clear ? d < clear.gap : d === 0)) return;
-          const found = isOwn(text, by) ? own : others;
+          const found = !view && isOwn(text, by) ? own : others;
 
           if (found[k] === undefined || (found[k] === by && d < apartBy[k]!)) {
             found[k] = by;
@@ -2005,7 +2056,11 @@ export function inspectWithin(
         stroke(
           boxOf([a, b]),
           (text) =>
-            clear ? segmentApart(text.corners, a, b) : reachesInto(text.inner, a, b) ? 0 : Infinity,
+            clear
+              ? segmentApart(text.corners, a, b)
+              : (view ? entersClip(text.inner, a, b) : reachesInto(text.inner, a, b))
+                ? 0
+                : Infinity,
           by,
           false,
           [a, b],
@@ -2034,7 +2089,11 @@ export function inspectWithin(
           stroke(
             box,
             (text) =>
-              clear ? arcApart(text.corners, placed) : arcInto(text.inner, placed) ? 0 : Infinity,
+              clear
+                ? arcApart(text.corners, placed)
+                : arcInto(text.inner, placed, !!view)
+                  ? 0
+                  : Infinity,
             by,
           );
 
@@ -2211,6 +2270,38 @@ export function inspectWithin(
         stroke(boxOf(box), (text) => polygonsApart(text.corners, box), by, true, box);
       };
 
+      // A viewport sees the same texts as the normal walk, but its own freezes apply at
+      // every depth. Keep the lines of just one entity at a time, without its shafts.
+      const seen = new Set<number>();
+
+      const inView = (drawn: Exclude<Entity, Insert>, index: number, place?: Placement): void => {
+        if (!view || drawn.kind === "polyline" || !wanted(drawn)) return;
+
+        if (
+          (drawn.kind === "text" || drawn.kind === "paragraph") &&
+          !walk(Math.ceil(drawn.value.length / 32))
+        )
+          return;
+        const found: PlacedText[] = [];
+        keep(found, drawn, index, place?.matrix, place?.from, place?.attribute, place?.made);
+
+        for (const other of found) {
+          if (capped) break;
+          near(other.box, (k) => {
+            const note = judgedTexts[k]!;
+
+            if (seen.has(k) || !note.corners.length || !spend(CROSSING)) return;
+
+            if (overlap(note, other, true)) {
+              seen.add(k);
+              view.text(k, other);
+            }
+          });
+        }
+      };
+
+      const frozenHere = view ? (ref: LayerRef) => frozen(ref) || view.freezes(ref) : frozen;
+
       filled(entities).forEach((entity, index) => {
         if (capped) return;
         at.insert = entity.kind === "insert";
@@ -2226,14 +2317,18 @@ export function inspectWithin(
         if (checks.counts?.(layout, occurrence(by)) === false) return;
 
         if (entity.kind !== "insert") {
-          const drawn = hidden({ name: entity.layer }) ? undefined : linework(entity);
+          const layer = { name: entity.layer };
+
+          if (hidden(layer) || view?.freezes(layer)) return;
+          const drawn = linework(entity);
 
           if (drawn) lines(drawn, by, undefined);
+          else if (view) inView(entity, index);
 
           return;
         }
 
-        if (frozen({ name: entity.layer })) return;
+        if (frozenHere({ name: entity.layer })) return;
         // An insert whose box misses every text judged is not walked. Under a plot scale its
         // symbol is turned with it, which may reach past the box of what it draws by as much again.
         const placed = placedBox(entity);
@@ -2263,15 +2358,16 @@ export function inspectWithin(
           eachDrawn(
             entity,
             allBlocks,
-            frozen,
+            frozenHere,
             (drawn, placement) => {
-              const curves =
-                capped || hidden(placement.layer) ? undefined : linework(drawn, placement.matrix);
+              if (capped || hidden(placement.layer) || view?.freezes(placement.layer)) return;
+              const curves = linework(drawn, placement.matrix);
 
               if (curves) draw(curves, placement.matrix);
+              else if (view) inView(drawn, index, placement);
             },
             referenced,
-            step,
+            view ? walk : step,
             key,
           );
         };
@@ -2354,11 +2450,15 @@ export function inspectWithin(
         flush();
       }
 
-      judgedTexts.forEach((i, k) => {
-        const text = texts[i]!;
-
+      judgedTexts.forEach((text, k) => {
         for (const by of [own[k], others[k]]) {
           if (by === undefined) continue;
+
+          if (view) {
+            view.line(k, by);
+            continue;
+          }
+
           const apart = apartBy[k] ?? 0;
           const what = symbolBy[k] === true ? "a symbol" : "linework";
 
@@ -2375,6 +2475,113 @@ export function inspectWithin(
         }
       });
     };
+
+    if (layout === undefined) {
+      checkView = (view) => {
+        if (spend(ownCount, view.where)) overLinework([], {}, undefined, view);
+      };
+    } else if (!capped && Array.isArray(viewports) && paper && checkView) {
+      const leaders = texts.filter(
+        (t, i) =>
+          t.owner !== undefined &&
+          textConcerned?.[i] !== false &&
+          entityAt(t.entity).kind === "leader",
+      );
+
+      if (leaders.length > 0) {
+        const check = checkView;
+        lineworkChecks.push(() => {
+          if (!spend(viewports.length, where)) return;
+          const list = filled<Viewport>(viewports);
+
+          for (let index = 0; index < list.length && !capped; index++) {
+            const viewport = list[index]!;
+            const here = `viewport #${index} of ${where}`;
+            const layers: unknown = viewport?.frozenLayers;
+
+            if (
+              !spend(CROSSING * leaders.length + (Array.isArray(layers) ? layers.length : 0), here)
+            )
+              break;
+
+            if (viewportProblem(viewport, paper.units, drawing.units) !== undefined) continue;
+            const projection = noteProjection(viewport, paper, drawing.units);
+
+            if (!projection) continue;
+            const { model, sheet, clip, scale } = projection;
+            const placed: PlacedText[] = [];
+            const originals: PlacedText[] = [];
+            let lastMask: number | undefined;
+
+            for (const note of leaders) {
+              // Clip on paper before undoing the twist. A mask covers the whole paragraph,
+              // including the margin and the space between its lines, once per leader.
+              const corners = clippedTo(note.corners, clip).map(model);
+              let stroke = note.inner;
+
+              if (note.masked) {
+                const leader = entityAt(note.entity);
+                stroke =
+                  options.warnOnScreening && lastMask !== note.owner && leader.kind === "leader"
+                    ? (notes.get(leader)?.mask ?? [])
+                    : [];
+                lastMask = note.owner;
+              }
+
+              const inner = clippedTo(stroke, clip).map(model);
+
+              if (!corners.length && !inner.length) continue;
+              originals.push(note);
+              placed.push({
+                ...note,
+                corners,
+                inner,
+                height: note.height / scale,
+                box: boxOf([...corners, ...inner]),
+              });
+            }
+
+            if (!placed.length) continue;
+            const frozenKeys = new Set(filled(viewport.frozenLayers).map(key));
+            check({
+              where: here,
+              notes: placed,
+              freezes: (ref) =>
+                frozenKeys.size > 0 &&
+                frozenKeys.has(key(ref.of ? `${ref.of.name}|${ref.name}` : ref.name)),
+              text: (k, by) => {
+                const note = originals[k]!;
+                warn(
+                  "text-overlaps-text",
+                  note,
+                  () =>
+                    `${named(note)} plots over ${named(by, false)} in viewport ${index}. Move one of them or make it shorter`,
+                  quotes(note) + quotes(by),
+                  by,
+                  clippedTo(by.corners.map(sheet), clip),
+                  index,
+                );
+              },
+              line: (k, by) => {
+                const note = originals[k]!;
+                warn(
+                  note.masked ? "text-mask-covers-linework" : "text-over-linework",
+                  note,
+                  () =>
+                    note.masked
+                      ? `The mask behind ${named(note, false)} covers linework in viewport ${index}. Check that the linework should be hidden`
+                      : `${named(note)} plots over linework in viewport ${index}. Move the note clear of the lines`,
+                  quotes(note),
+                  by,
+                  note.masked ? placed[k]!.inner.map(sheet) : undefined,
+                  index,
+                );
+              },
+            });
+          }
+        });
+      }
+    }
 
     texts.forEach((text, index) => {
       at.insert = entityAt(text.entity).kind === "insert";
@@ -2482,7 +2689,7 @@ export function inspectWithin(
     // `toSVG` plots it on; no caller can name it.
     const own = (layout as ReadPaperLayout)[READ_PAPER];
     const paper = own ?? (isString(layout.paper) ? paperInfo(layout.paper) : undefined);
-    space(layout.entities, layout.name, paper);
+    space(layout.entities, layout.name, paper, layout.viewports);
   }
 
   for (const check of lineworkChecks) if (!capped) check();
@@ -2973,15 +3180,100 @@ function shoelace(points: readonly Point[]): number {
   return sum;
 }
 
+/** The same paper clip and view as the plot, in both directions. */
+function noteProjection(viewport: Viewport, paper: PaperInfo, units: Units) {
+  const view = validViewportView(viewport, paper.units, units);
+  const [x, y] = view.paperCenter;
+
+  const clip: Box = [
+    written(Math.max(0, x - view.width / 2)),
+    written(Math.max(0, y - view.height / 2)),
+    written(Math.min(paper.width, x + view.width / 2)),
+    written(Math.min(paper.height, y + view.height / 2)),
+  ];
+
+  if (Math.fround(clip[0]) >= Math.fround(clip[2]) || Math.fround(clip[1]) >= Math.fround(clip[3]))
+    return undefined;
+  const [cos, sin] = turning(view.twist);
+
+  const model = ([a, b]: Point): Point => {
+    const u = (a - x) / view.scale;
+    const v = (b - y) / view.scale;
+
+    return [view.center[0] + u * cos + v * sin, view.center[1] + v * cos - u * sin];
+  };
+
+  const sheet = ([a, b]: Point): Point => {
+    const u = (a - view.center[0]) * view.scale;
+    const v = (b - view.center[1]) * view.scale;
+
+    return [x + u * cos - v * sin, y + u * sin + v * cos];
+  };
+
+  return { model, sheet, clip, scale: view.scale };
+}
+
+/** Cut a convex text or mask outline against each side of a viewport on paper. */
+function clippedTo(points: readonly Point[], box: Box): readonly Point[] {
+  for (const edge of [0, 1, 2, 3] as const) {
+    const axis = edge % 2;
+    const out: Point[] = [];
+    let p = points.at(-1);
+
+    if (!p) return [];
+
+    for (const q of points) {
+      const a = p[axis]! - box[edge];
+      const b = q[axis]! - box[edge];
+
+      if (a * b < 0) {
+        const t = a / (a - b);
+        out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+      }
+
+      if (edge < 2 ? b >= 0 : b <= 0) out.push(q);
+      p = q;
+    }
+
+    points = out;
+  }
+
+  return points.length >= 3 && shoelace(points) !== 0 ? points : [];
+}
+
+/** A segment enters a clipped, counterclockwise note if some part lies inside every edge. */
+function entersClip(points: readonly Point[], a: Point, b: Point): boolean {
+  let start = 0;
+  let end = 1;
+
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i]!;
+    const q = points[(i + 1) % points.length]!;
+    const from = side(p, q, a);
+    const to = side(p, q, b);
+
+    if (from <= 0 && to <= 0) return false;
+
+    if (from <= 0) start = Math.max(start, from / (from - to));
+
+    if (to <= 0) end = Math.min(end, from / (from - to));
+  }
+
+  return start < end;
+}
+
 /** Whether two texts' boxes overlap by more than the tolerance, along every side of both. */
-function overlap(a: PlacedText, b: PlacedText): boolean {
+function overlap(a: PlacedText, b: PlacedText, clipped = false): boolean {
   const tolerance = TOLERANCE * Math.min(a.height, b.height);
 
-  // A box is a parallelogram, so two sides of each give every direction across both.
-  for (let side = 0; side < 4; side++) {
-    const corners = side < 2 ? a.corners : b.corners;
-    const p = corners[side % 2]!;
-    const q = corners[(side % 2) + 1]!;
+  // A clipped note can have more than four sides. Otherwise two sides of each suffice.
+  const first = clipped ? a.corners.length : 2;
+
+  for (let side = 0; side < first + (clipped ? b.corners.length : 2); side++) {
+    const corners = side < first ? a.corners : b.corners;
+    const i = side < first ? side : side - first;
+    const p = corners[i]!;
+    const q = corners[(i + 1) % corners.length]!;
     const nx = q[1] - p[1];
     const ny = p[0] - q[0];
     const size = Math.hypot(nx, ny);
@@ -2990,13 +3282,16 @@ function overlap(a: PlacedText, b: PlacedText): boolean {
     let b0 = Infinity;
     let b1 = -Infinity;
 
-    for (let i = 0; i < 4; i++) {
-      const along = (a.corners[i]![0] * nx + a.corners[i]![1] * ny) / size;
+    for (const point of a.corners) {
+      const along = (point[0] * nx + point[1] * ny) / size;
 
       if (along < a0) a0 = along;
 
       if (along > a1) a1 = along;
-      const other = (b.corners[i]![0] * nx + b.corners[i]![1] * ny) / size;
+    }
+
+    for (const point of b.corners) {
+      const other = (point[0] * nx + point[1] * ny) / size;
 
       if (other < b0) b0 = other;
 
@@ -3540,12 +3835,12 @@ function alongArc(arc: Arc, angle: number): boolean {
 }
 
 /** Whether an arc reaches inside a text's box, past its edges: it crosses one, or lies inside. */
-function arcInto(box: readonly Point[], arc: Arc): boolean {
+function arcInto(box: readonly Point[], arc: Arc, clipped = false): boolean {
   const [cx, cy] = arc.center;
 
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < box.length; i++) {
     const p = box[i]!;
-    const q = box[(i + 1) % 4]!;
+    const q = box[(i + 1) % box.length]!;
     const dx = q[0] - p[0];
     const dy = q[1] - p[1];
     const fx = p[0] - cx;
@@ -3567,6 +3862,7 @@ function arcInto(box: readonly Point[], arc: Arc): boolean {
   }
 
   // Crossing no side, it is inside the box wholly or not at all.
+  if (clipped) return inside(onArc(arc, arc.from), box);
   const at = framed(box)?.(onArc(arc, arc.from));
 
   return at !== undefined && at[0] > 0 && at[0] < 1 && at[1] > 0 && at[1] < 1;

@@ -381,6 +381,8 @@ export interface BuildDiagnostic extends Omit<Diagnostic, "rule"> {
    * leader through the text, or of the outline it leaves.
    */
   readonly otherHandle?: string;
+  /** For a paper note over model content, the viewport through which it shows. */
+  readonly viewportHandle?: string;
   /**
    * For a text warning of a render with `--over`, the handle of the entity of that file the
    * drawing's text or leader comes near: its text, linework or symbol.

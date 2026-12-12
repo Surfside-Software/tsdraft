@@ -179,9 +179,19 @@ index. For a text an insert draws it is the insert's index, with the tag in `att
 the text is one of the insert's attributes.
 
 Only what plots is looked at: nothing on a layer that is off, frozen or set not to plot,
-unless `drawNoPlot` is given, as for `toSVG`. Model space and each layout are looked at apart.
+unless `drawNoPlot` is given, as for `toSVG`. Model space and each layout are checked separately
+except for a multileader's note on paper. Each line of the note is also checked against text,
+lines, polylines, circles and arcs visible through each rectangular viewport, at its scale
+and twist and with its layer freezes. `text-overlaps-text` and `text-over-linework` name
+the paper leader, the zero-based `viewport` in the picture and the model entity in `other`.
+The bounds are on paper. A mask hides linework. Pass `warnOnScreening: true` to
+`inspectText` or `inspectReadText` for a separate `text-mask-covers-linework` warning
+when a mask covers a stroke, including in its margin. On a read, `viewportHandle` and
+`otherHandle` name the viewport and the model entity when the file gives them handles.
+
 A text with nothing but spaces in it is left out, so a blank attribute warns of nothing. A
-text gets one warning of each rule at most, and a leader one for each leader it crosses. Its work is bounded: a drawing with more text and
+text gets one warning of each rule at most in its space and one per viewport, and a leader
+one for each leader it crosses. Its work is bounded: a drawing with more text and
 closed polylines near each other than it checks, such as thousands of texts on one spot, gets
 one `text-check-capped` warning, and what is left is not held against other texts or
 polylines. So does a drawing whose inserts draw more than it walks, such as blocks nested to
@@ -206,9 +216,9 @@ of theirs. An insert's attribute counts as its insert, and two texts of one inse
 as its block lays them out, or a text and its block's own leader or outline, are not its warning
 unless `drawn` holds the insert, as one an edit adds, or `handles` names one of them itself, as an
 attribute an edit changed. Two leaders that cross warn when one of them is theirs. With
-`handles` and a `scale` it also gives `text-over-linework`, for a read file alone, as the next
-section says, with `otherHandle` naming the earliest linework near the text; without a `scale` it
-gives none. With `handles`, a text or a leader that none of them names is held only against those
+`handles` and a `scale` it also gives `text-over-linework` for model text, as the next
+section says, with `otherHandle` naming the earliest linework near the text. With `handles`,
+a text or a leader that none of them names is held only against those
 that one of them names, so a crowded sheet of the firm's costs the check little. That is how the
 render of an edit file hears of the text and leaders it adds or moves landing on the firm's text
 and linework, and never of the firm's own. `placeCallouts` finds places for an edit's notes that
