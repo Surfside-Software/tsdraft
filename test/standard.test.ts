@@ -35,6 +35,66 @@ const base = { id: "t", version: "1", extends: BUILT_IN_STANDARD } as const;
 const alone = { id: "t", version: "1", paperUnits: "in", minTextHeight: 0.0625 } as const;
 const shared = { ...base, sheetFiles: "sheet-per-file" } as const;
 
+test("a revision entry can have a lower minimum without lowering ordinary lettering", () => {
+  const revision = { font: "Arial", height: 1 / 16, minTextHeight: 1 / 16 } as const;
+  const standard = defineStandard({ ...base, issueSize: "half", textRoles: { revision } });
+  assert.equal(standard.minTextHeight, 3 / 32);
+  assert.equal(standard.textRoles.revision.minTextHeight, 1 / 16);
+  const d = createDrawing({ units: "ft", standard });
+
+  d.layout("A-1", () => {
+    d.layer("C-ANNO-TEXT", () => {
+      d.text([2, 1], "ISSUED", { role: "revision" });
+      d.text([2, 2], "NOTE", { role: "label" });
+    });
+  });
+  const drawing = d.build();
+
+  const heights = (height: number) => {
+    const layouts = drawing.layouts!.map((sheet) => ({
+      ...sheet,
+      entities: sheet.entities.map((e) => (e.kind === "text" ? { ...e, height } : e)),
+    }));
+
+    return lint({ ...drawing, layouts }, { standard }).filter(
+      (d) => d.rule === "height-below-standard",
+    );
+  };
+
+  assert.deepEqual(
+    lint(drawing, { standard }).filter((d) => d.rule === "height-below-standard"),
+    [],
+  );
+  assert.deepEqual(
+    heights(1 / 16).map((d) => d.entity),
+    [1],
+  );
+  const tiny = heights(1 / 32);
+  assert.equal(tiny.length, 2);
+  assert.match(tiny[0]!.message, /role "revision" of 0.0625 in/);
+  assert.match(tiny[1]!.message, /standard's least height of 0.09375 in/);
+  const child = defineStandard({ id: "child", version: "1", extends: standard });
+  assert.equal(child.issueSize, "half");
+  assert.equal(child.textRoles.revision.minTextHeight, 1 / 16);
+  const whole = defineStandard({ id: "child", version: "1", extends: standard, issueSize: "full" });
+  assert.equal(whole.issueSize, "full");
+  assert.notEqual(whole.hash, child.hash);
+});
+
+test("a role and each discipline check the minimum and height they inherit", () => {
+  const rev = { font: "Arial", height: 1 / 16, minTextHeight: 1 / 16 } as const;
+  const doc = { ...shared, disciplines: { B: { title: "Building" } } };
+
+  const check = (fields: { height?: number; minTextHeight?: number }) =>
+    problems({ ...doc, textRoles: { rev: { ...rev, byDiscipline: { B: fields } } } });
+
+  assert.deepEqual(check({ height: 0.07 }), []);
+  assert.match(check({ height: 0.05 })[0]!, /byDiscipline.*below the role's minTextHeight/);
+  assert.match(check({ minTextHeight: 0.08 })[0]!, /byDiscipline.*below the role's minTextHeight/);
+  assert.match(check({ minTextHeight: 0 })[0]!, /greater than 0/);
+  assert.match(problems({ ...base, issueSize: "small" })[0]!, /"full" or "half"/);
+});
+
 /** A document as a test gives it: of the library's type, or data of any shape. */
 type Given = StandardDocument | Field | GivenData;
 

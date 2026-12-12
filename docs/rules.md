@@ -402,8 +402,9 @@ Errors:
 - `height-off-role`: a text in a role's text style that plots at another height than the
   role's. A line of a leader's note counts as a text, where the leader is shown at its style's
   scale.
-- `height-below-standard`: a text that plots below the standard's `minTextHeight`, a line of a
-  leader's note included.
+- `height-below-standard` applies to text that plots below `minTextHeight`
+  at full size, including a line of a leader's note. A role with its own
+  minimum uses it in place of the standard's general minimum.
 - `dimension-off-scale`: a dimension shown in a viewport at another ratio than its style's
   scale, and one on a layout in a style for model space.
 - `leader-off-scale`: the same for a leader.

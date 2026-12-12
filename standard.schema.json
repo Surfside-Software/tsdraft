@@ -40,7 +40,12 @@
     "minTextHeight": {
       "type": "number",
       "exclusiveMinimum": 0,
-      "description": "The least height a text may plot at, in paper units"
+      "description": "The general minimum for text at full size, in paper units"
+    },
+    "issueSize": {
+      "type": "string",
+      "enum": ["full", "half"],
+      "description": "How the set goes out. At half size each printed height halves. The drawing and its checks stay full size"
     },
     "linetypeScale": {
       "type": "number",
@@ -982,7 +987,12 @@
         "height": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "description": "The plotted height of a capital, in paper units, at least minTextHeight"
+          "description": "The plotted height of a capital at full size, in paper units"
+        },
+        "minTextHeight": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "A minimum for this role in place of the standard's minTextHeight"
         },
         "widthFactor": {
           "type": "number",
@@ -1065,7 +1075,12 @@
         "height": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "description": "The plotted height of a capital, in paper units, at least minTextHeight"
+          "description": "The plotted height of a capital at full size, in paper units"
+        },
+        "minTextHeight": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "A minimum for this role in place of the standard's minTextHeight"
         },
         "widthFactor": {
           "type": "number",

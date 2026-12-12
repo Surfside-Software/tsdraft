@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A text role can set a `minTextHeight` of its own. Use it for a smaller
+  revision entry while keeping the minimum elsewhere. Set `issueSize` to
+  `"half"` or `"full"` on a standard to include the issued height in
+  `drawing.textSizes`. The model and PDF keep their full-size geometry.
+
 - `render` checks the printed size of new text in an edit. A new note can
   also be smaller than the notes already on its layer or in the same space.
   Pass the new handles as `added` to `inspectReadText` to run these checks.
@@ -19,7 +24,7 @@
   Include `"unknown-option"` if you handle every `LintRule`.
 - The built-in standard is now version 4. Its minimum printed height and the fixed
   captions of the plain title block rise from 1/16 in to 3/32 in. If your standard
-  extends it and needs a smaller role, set your own `minTextHeight` explicitly.
+  extends it and needs a smaller role, set `minTextHeight` on that role.
   Regenerate sheets that use the built-in block before checking them against version 4.
 - For a drawing script without a standard, `tsdraft render` warns about text that
   prints below 3/32 in on the full-size sheet. It also checks model space at

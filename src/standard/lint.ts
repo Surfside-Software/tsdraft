@@ -1196,7 +1196,7 @@ export function lintStandard(
 
   const walk = lettering(blocksByName, shownLayers, stylesByKey, index.roleStyles, spend);
   /** The role of a text style as the drawing's discipline resolves it, worked out once a style. */
-  const roles = new Map<Styled, { readonly id: string; readonly height: number } | null>();
+  const roles = new Map<Styled, NonNullable<Lettered["role"]> | null>();
 
   const roleIn = (styled: Styled | undefined) => {
     if (!styled?.role) return undefined;
@@ -1205,13 +1205,15 @@ export function lintStandard(
     if (role === undefined) {
       const [id, entry] = styled.role;
       const fields = resolved(entry, `the text role ${shown(id)}`);
-      roles.set(styled, (role = fields ? { id, height: fields.height } : null));
+      role = fields
+        ? { id, height: fields.height, minimum: fields.minTextHeight ?? standard.minTextHeight }
+        : null;
+      roles.set(styled, role);
     }
 
     return role ?? undefined;
   };
 
-  const minHeight = written(standard.minTextHeight);
   const paperUnits = standard.paperUnits;
 
   /**
@@ -1238,10 +1240,17 @@ export function lintStandard(
       );
     }
 
-    if (height < minHeight) {
+    const minimum = role?.minimum ?? standard.minTextHeight;
+
+    if (height < written(minimum)) {
+      const source =
+        minimum === standard.minTextHeight || !role
+          ? "the standard's least height"
+          : `the least height for the role ${shown(role.id)}`;
+
       report(
         "height-below-standard",
-        `${label} plots ${round(plotted)} ${paperUnits} tall ${at}, below the standard's least height of ${standard.minTextHeight} ${paperUnits}`,
+        `${label} plots ${round(plotted)} ${paperUnits} tall ${at}, below ${source} of ${minimum} ${paperUnits}`,
         text.about,
         text.label,
       );
@@ -1667,7 +1676,7 @@ interface Lettered {
    * the standard's title block has none, since no role sizes it, and nor has a line of a leader's
    * note at the height of a style that is not its role's, which the style's error reports.
    */
-  readonly role?: { readonly id: string; readonly height: number };
+  readonly role?: { readonly id: string; readonly height: number; readonly minimum: number };
   /**
    * For a line of a leader's note, the scale of the leader's style, or null for a layout's. Its
    * height is checked only where it plots at that scale: elsewhere `leader-off-scale` reports it.

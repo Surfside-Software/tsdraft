@@ -6,6 +6,7 @@ import { idKey, isStandardDimensionStyle } from "../rules.ts";
 import type { Section } from "./document.ts";
 
 const PAPER_UNITS = 'paperUnits must be "in" or "mm"';
+const ISSUE_SIZE = 'issueSize must be "full" or "half"';
 const SHEET_FILES = 'sheetFiles must be "one-drawing" or "sheet-per-file"';
 
 const FILLS =
@@ -115,6 +116,10 @@ const oneOf =
 export type PaperUnitsOf<V> = OneOf<V, "in" | "mm", typeof PAPER_UNITS>;
 
 export const paperUnitsProblem = oneOf(["in", "mm"], PAPER_UNITS);
+
+export type IssueSizeOf<V> = OneOf<V, "full" | "half", typeof ISSUE_SIZE>;
+
+export const issueSizeProblem = oneOf(["full", "half"], ISSUE_SIZE);
 
 export type SheetFilesOf<V> = OneOf<V, "one-drawing" | "sheet-per-file", typeof SHEET_FILES>;
 

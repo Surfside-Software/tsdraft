@@ -396,6 +396,7 @@ function resolve<F extends Readonly<Record<string, unknown>>>(
 
   const sheetFiles = fallback("sheetFiles");
   const minTextHeight = fallback("minTextHeight");
+  const issueSize = fallback("issueSize");
   const defaultSheetFormat = doc.defaultSheetFormat ?? parent?.defaultSheetFormat;
   const defaultDimensionStyle = doc.defaultDimensionStyle ?? parent?.defaultDimensionStyle;
   const defaultLeaderStyle = doc.defaultLeaderStyle ?? parent?.defaultLeaderStyle;
@@ -475,10 +476,13 @@ function resolve<F extends Readonly<Record<string, unknown>>>(
   }
 
   const roleHeight = (role: Partial<StandardTextRole>, path: string): void => {
-    if (role.height !== undefined && written(role.height) < written(minTextHeight)) {
+    const minimum = role.minTextHeight ?? minTextHeight;
+
+    if (role.height !== undefined && written(role.height) < written(minimum)) {
+      const owner = role.minTextHeight === undefined ? "standard" : "role";
       add(
         `${path}.height`,
-        `A text role's height, ${role.height}, is below the standard's minTextHeight, ${minTextHeight}`,
+        `A text role's height, ${role.height}, is below the ${owner}'s minTextHeight, ${minimum}`,
       );
     }
   };
@@ -486,7 +490,10 @@ function resolve<F extends Readonly<Record<string, unknown>>>(
   for (const [, role, path] of each<StandardTextRole>("textRoles")) {
     roleHeight(role, path);
     references("textRoles", role, path);
-    byDiscipline("textRoles", role, path, roleHeight);
+    byDiscipline("textRoles", role, path, (fields, at) => {
+      if (fields.height !== undefined || fields.minTextHeight !== undefined)
+        roleHeight({ ...role, ...fields }, at);
+    });
   }
 
   for (const [, scale, path] of each<object>("scales")) references("scales", scale, path);
@@ -860,6 +867,7 @@ function resolve<F extends Readonly<Record<string, unknown>>>(
     title: doc.title ?? doc.id,
     paperUnits,
     minTextHeight,
+    ...(issueSize !== undefined && { issueSize }),
     linetypeScale: fallback("linetypeScale"),
     plotStyle: fallback("plotStyle"),
     sheetFiles,

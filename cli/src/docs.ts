@@ -66,7 +66,7 @@ export function sizesFromReport(file: string): string | undefined {
       !isJsonObject(textSizes)
     )
       return undefined;
-    const { minimum, paperUnits, model } = textSizes;
+    const { minimum, paperUnits, model, issueSize, issuedMinimum } = textSizes;
 
     if (!positive(minimum) || (paperUnits !== "in" && paperUnits !== "mm") || !Array.isArray(model))
       return undefined;
@@ -79,10 +79,21 @@ export function sizesFromReport(file: string): string | undefined {
 
     const label = standard === null ? "Recommended minimum" : "Standard minimum";
 
+    if (issueSize !== undefined || issuedMinimum !== undefined) {
+      if (issueSize !== "full" && issueSize !== "half") return undefined;
+
+      if (issuedMinimum !== (issueSize === "half" ? minimum / 2 : minimum)) return undefined;
+    }
+
     return [
       title,
       "",
-      `${label} on paper is ${minimum} ${paperUnits}. A role may need taller letters.`,
+      `${label} on paper is ${minimum} ${paperUnits} at full size. A role may have its own minimum.`,
+      ...(issueSize === "half"
+        ? [
+            `At half size that prints at ${issuedMinimum} ${paperUnits}. The model heights stay the same.`,
+          ]
+        : []),
       "",
       ...(rows.length === 0
         ? ["No model scale. Add a viewport or give render --ratio."]
