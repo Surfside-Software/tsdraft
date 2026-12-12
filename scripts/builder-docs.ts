@@ -1,5 +1,6 @@
 // The installed command needs only the generated pages. Ask the pinned compiler at
 // build time so an inherited option or a comment changes the reference with the API.
+import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
@@ -11,6 +12,7 @@ import {
   type Type,
 } from "typescript/unstable/sync";
 import type { DrawingBuilder, DrawingOptions, Sheet, Standard } from "../src/index.ts";
+import { OPTION_KEYS } from "../src/builder-options.ts";
 import { DRAWN } from "../src/standard/drawn.ts";
 
 // Instantiating a signature with and without a standard resolves conditional options.
@@ -52,6 +54,7 @@ try {
   const calls = (t: Type) => checker.getSignaturesOfType(t, SignatureKind.Call);
   const described = (s: Symbol) => checker.getDocumentationCommentOfSymbol(s);
   const pages: string[] = [];
+  const checked = new Set<string>();
 
   // A forbidden key has its explanation as the only string it could take. An
   // option of just one variant can be `never` in the other variants.
@@ -111,6 +114,16 @@ try {
     const a = fields(plain);
     const b = fields(styled);
     const names = new Set([...a.keys(), ...b.keys()]);
+    // A title block can also take a firm's own field names. Its check reads
+    // those from the standard. Every other option list must match the types.
+    const call = signature.slice(0, signature.indexOf("(")).replace(/^(d|sheet)\./, "");
+
+    if (names.size && call !== "titleBlock") {
+      const keys: Readonly<Record<string, readonly string[]>> = OPTION_KEYS;
+      assert.deepEqual(new Set(keys[call]), names, `Update ${call} in src/builder-options.ts`);
+      checked.add(call);
+    }
+
     const lines = [`## ${signature}`];
 
     if (description) lines.push("", description);
@@ -205,6 +218,7 @@ try {
     }
   }
 
+  assert.deepEqual(checked, new Set(Object.keys(OPTION_KEYS)));
   writeFileSync(resolve(root, "dist/builder.md"), pages.join("\n\n") + "\n");
 } finally {
   api.close();

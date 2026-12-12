@@ -294,7 +294,7 @@ const only = (found: readonly string[]): string | undefined =>
  * shortens, and none when those are two fields; the field two letters from it, when both have
  * more than four.
  */
-function meant(key: string, known: readonly string[]): string | undefined {
+export function meant(key: string, known: readonly string[]): string | undefined {
   const typed = key.toLowerCase();
   const named = known.map((name): [string, string] => [name, name.toLowerCase()]);
 

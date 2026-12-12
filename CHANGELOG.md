@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A builder call now refuses an unknown top-level option, including an extra key
+  in a variable or a spread. Pass only the options for that call. For example,
+  `d.leader` has no `pen` option. Run `tsdraft docs d.leader` for the list.
+  Include `"unknown-option"` if you handle every `LintRule`.
 - The built-in standard is now version 4. Its minimum printed height and the fixed
   captions of the plain title block rise from 1/16 in to 3/32 in. If your standard
   extends it and needs a smaller role, set your own `minTextHeight` explicitly.

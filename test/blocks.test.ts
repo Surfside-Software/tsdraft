@@ -16,7 +16,6 @@ import {
   toDXF,
   toJSON,
   toSVG,
-  type AttributeOptions,
   type Block,
   type Drawing,
   type Entity,
@@ -143,10 +142,10 @@ test("the builder refuses what a drawing's blocks cannot be, at the call", () =>
     rule("undefined-attribute"),
   );
   assert.throws(() => d.insert("TREE", [0, 0], { attributes: { TAG: "a\nb" } }), rule("text"));
-  // A refused insert keeps none of the handles of its attributes, so it can be placed again.
+  // An unsupported key is refused before taking the handles of an insert's attributes.
   assert.throws(
     () => d.insert("TREE", [0, 0], wrong<{ id: "T1" }>({ id: "T1", linetype: "NOPE" })),
-    /NOPE/,
+    rule("unknown-option"),
   );
   d.insert("TREE", [0, 0], { id: "T1" });
   // An id names one entity of the drawing, in a block or out of one.
@@ -437,9 +436,8 @@ test("an insert gives an attribute of paragraph text the paragraph the leading C
   // its narrower width into more lines, and the mirrored one reads backward.
   const d = createDrawing({ units: "in" });
   d.textStyle(style);
-  d.block("B", {}, () =>
-    d.attribute("NB", [1, 1], wrong<AttributeOptions>({ ...dataOf(definition), tag: undefined })),
-  );
+  const { tag, at, layer: _, ...options } = definition;
+  d.block("B", {}, () => d.attribute(tag, at, options));
   d.insert("B", [0, 0])
     .insert("B", [10, 0], { scale: [2, 0.5] })
     .insert("B", [20, 0], { scale: [-1, 1] });

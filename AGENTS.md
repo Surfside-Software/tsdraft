@@ -37,6 +37,10 @@ own, and each is as binding as these: before you change a part, read its page. A
     stand a type parameter in for `unknown`.
   - Add a field only when it is present with `...(cond && { field })`, not `cond ? {...} : {}`.
   - A type assertion that stays has a one-line `// SAFETY:` comment saying why it holds.
+- Change the keys in `src/builder-options.ts` with a builder call's options.
+  `scripts/builder-docs.ts` checks them against both forms of the call when it
+  writes the offline reference. A title block checks its fields against its
+  standard's own tags.
 - Source files import each other with `.ts` extensions. Node runs them directly,
   and `tsc` rewrites the extensions to `.js` when it builds `dist/`.
 - Keep syntax erasable: no enums, namespaces or parameter properties.

@@ -56,7 +56,10 @@ The tables come from this build's types and comments for R2018. A dash marks an
 option unavailable in that column. A required option is required by the type.
 Which of the other options to give can depend on the drawing. For example,
 under a standard a dimension in model space needs a view, and one on paper takes
-none. Use the project's type check and `render` to check that particular call.
+none. The builder refuses an unknown top-level option with `unknown-option`,
+including a key in an object passed through a variable. The error gives the
+command for that call's table. Use the project's type check and `render` to
+check that particular call.
 
 `tsdraft docs text-sizes` shows how tall to draw a 3/32 in note in model space
 at each built-in scale. To use a drawing script's own scales and minimum,

@@ -264,6 +264,7 @@ import {
 
 export type LintRule =
   | "format"
+  | "unknown-option"
   | "units"
   | "layer-name"
   | "file-definition"
