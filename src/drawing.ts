@@ -56,7 +56,7 @@ import {
 } from "./tables.ts";
 import { fmt, written } from "./format.ts";
 import { validIdHandle } from "./handles.ts";
-import { layerAuditKey, layerKey, layoutNameKey } from "./layers.ts";
+import { layerAuditKey, layerKey, layoutNameKey, type LayerKey } from "./layers.ts";
 import { frozenXrefLayer, validLayoutHandles } from "./layouts.ts";
 import { fromPaper, type PaperUnit } from "./paper.ts";
 import {
@@ -1811,6 +1811,7 @@ export interface DrawingOptions<
   S extends number = number,
   Z extends Standard | undefined = undefined,
   D extends string = string,
+  L extends readonly LinetypeDefinition[] = readonly LinetypeDefinition[],
 > {
   /** Defaults to `"in"`. */
   readonly units?: Units;
@@ -1819,6 +1820,15 @@ export interface DrawingOptions<
    * drawing drawn to a standard is.
    */
   readonly dxf?: Z extends Standard ? (V extends "R12" ? StandardR12 : V) : V;
+  /**
+   * Define these linetypes in order. Pass a literal list to let the compiler
+   * check their names on layers and entities. R2018 without a standard only.
+   */
+  readonly linetypes?: Z extends Standard
+    ? LinetypeDefined
+    : V extends "R12"
+      ? R12Linetypes
+      : L & { readonly [I in keyof L]: CheckedDefinition<L[I]> };
   /**
    * The global linetype scale, which multiplies every linetype's pattern. Defaults to 1. Under a
    * standard it is the standard's, and may not be given.
@@ -2020,7 +2030,7 @@ type DescriptionOf<L> = L extends { readonly description: infer D extends string
 /**
  * A linetype for a layer or an entity: a `LinetypeDefinition`, which is checked as `linetype()`
  * checks one and defined first if the drawing does not have it yet, or the name `T` of a
- * linetype every drawing has or of one of the library's, which the drawing defines on first use.
+ * linetype every drawing has, a declared one, or one of the library's, defined on first use.
  * A name only known when the code runs may be any linetype the drawing has. In an edit, where `X`
  * is `string`, a literal may name any linetype of the file.
  *
@@ -2036,13 +2046,25 @@ export type LinetypeChoice<
 > = [L] extends [LinetypeValue] ? NamedLinetype<T, false, X> | CheckedDefinition<L> : L;
 
 /**
- * A name as `KnownLinetype` holds it, or in an edit, where `X` is `string`, any name whose shape
- * `FormedLinetypeName` finds well formed, each name of a union alone. An intersection keeps the
- * builder of an edit assignable to a `DrawingBuilder`, where a conditional on `X` would not.
+ * Check each literal in a union. In an edit X is string, as the file can hold
+ * any well-formed name. Otherwise it holds the keys of the declared names.
+ * Indexing by the keys in common leaves a builder usable by drawing helpers
+ * whatever names it knows. A conditional on X breaks that assignment.
  */
 type NamedLinetype<T extends string, Layer extends boolean, X extends string> =
   | KnownLinetype<T, Layer>
-  | ((T extends unknown ? FormedLinetypeName<T, Layer> : never) & X);
+  | (T extends unknown ? { [K in X]: FormedLinetypeName<T, Layer> }[X & LayerKey<T>] : never);
+
+/** A definition whose name is known only at run time must not enable every literal. */
+type DeclaredName<N extends string> = {} extends Record<N, never> ? never : LayerKey<N>;
+
+type InitialNames<L extends readonly LinetypeDefinition[]> = {
+  [I in keyof L]: DeclaredName<L[I]["name"]>;
+}[number];
+
+// Keep a subclass's own methods. An ordinary chain needs only the latest
+// builder type, otherwise every call carries all the earlier signatures.
+type BuilderExtension<B> = Exclude<keyof B, keyof DrawingBuilder> extends never ? unknown : B;
 
 /**
  * A linetype on an R12 drawing, which can only be the built-in `Allowed`. Any other literal name,
@@ -3794,8 +3816,8 @@ function recordsCalls(): boolean {
  * `role` names a text role of it, `view(id, { scale })` declares a view at one of its scales,
  * which a viewport shows and the annotation of model space names, and a dimension names a
  * dimension style of it by id. `D` is the drawing's discipline as written, which the compiler
- * checks against the standard's. `X` is `string` for the builder of an edit's additions, where a
- * literal may name any linetype of the file.
+ * checks against the standard's. `X` holds the keys of declared linetypes. In an edit it is
+ * `string`, as a literal may name any linetype of the file.
  */
 export class DrawingBuilder<
   V extends DxfVersion = "R2018",
@@ -3939,6 +3961,29 @@ export class DrawingBuilder<
     this.#standard = standard;
     this.#calls = (options.recordCalls ?? recordsCalls()) ? [] : undefined;
     this.#file = inFile === undefined ? undefined : this.#seed(inFile.file);
+
+    if (options.linetypes !== undefined) {
+      const list: unknown = options.linetypes;
+
+      try {
+        if (dxf === "R12") refuse("linetype", R12_ONLY.linetypes);
+
+        if (standard) refuse("linetype-outside-standard", DRAWN.linetypeDefined);
+
+        if (!Array.isArray(list)) refuse("linetype", "linetypes must be an array of definitions");
+
+        for (const item of list) {
+          if (!isObjectOrArray(item) || Array.isArray(item))
+            refuse("linetype", "Each linetype is a definition with a name and a pattern");
+          checkOptions("linetype", item);
+          this.#define(item);
+        }
+      } catch (thrown) {
+        // SAFETY: the stack locates a constructor by its function, like any method.
+        const constructed = DrawingBuilder.prototype.constructor as Method;
+        throw located(thrown, [createDrawing, constructed], {});
+      }
+    }
   }
 
   /** Takes the file's definitions as the drawing's, each by its name as the file spells it. */
@@ -4022,6 +4067,7 @@ export class DrawingBuilder<
    * Defines a linetype, or updates the one of the same name. `dashed` and
    * `DASHED` are the same linetype, as in CAD, and keep the first spelling.
    * tsdraft exports the linetypes plans use, such as `DASHED` and `HIDDEN`.
+   * Chain this call or keep its return value to use the name in a literal.
    * A drawing drawn to a standard defines none: its linetypes are the standard's.
    */
   linetype<N extends string, const P extends readonly number[], D extends string = string>(
@@ -4030,7 +4076,7 @@ export class DrawingBuilder<
       : V extends "R12"
         ? R12Linetypes
         : LinetypeDefinition<N, P, D>,
-  ): this;
+  ): DrawingBuilder<V, S, Z, D, X | DeclaredName<N>> & BuilderExtension<this>;
   linetype(given: LinetypeDefinition | LinetypeDefined | R12Linetypes): this {
     // SAFETY: the other types are messages that make a literal a compile error, which no value
     // is given for; a value of any other shape is refused by the checks of a definition.
@@ -9214,9 +9260,12 @@ export function createDrawing<
   S extends number = number,
   Z extends Standard | undefined = undefined,
   D extends string = string,
->(options?: DrawingOptions<V, S, Z, D>): DrawingBuilder<V, number, Z> {
+  const L extends readonly LinetypeDefinition[] = readonly LinetypeDefinition[],
+>(options?: DrawingOptions<V, S, Z, D, L>): DrawingBuilder<V, number, Z, string, InitialNames<L>> {
   // SAFETY: the type of the scale checks a literal; the builder takes a scale of any number.
-  return new DrawingBuilder(options as DrawingOptions<V, number, Z>);
+  return new DrawingBuilder<V, number, Z, string, InitialNames<L>>(
+    options as DrawingOptions<V, number, Z>,
+  );
 }
 
 /** A standard as the builder reads it: its entries by the keys the leading CAD app finds them by. */

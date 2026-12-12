@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Give `createDrawing` a `linetypes` array or chain `d.linetype(definition)` to
+  use the declared names on layers and entities. The compiler compares literal
+  names by the same rules as the drawing, including their letter case.
 - A builder call now refuses an unknown top-level option, including an extra key
   in a variable or a spread. Pass only the options for that call. For example,
   `d.leader` has no `pen` option. Run `tsdraft docs d.leader` for the list.

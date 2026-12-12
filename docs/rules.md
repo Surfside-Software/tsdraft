@@ -103,9 +103,10 @@ it would take `1e+100` for `1e+10` and report nothing.
   entity can only use a linetype the drawing defines, or `Continuous`, `ByLayer`
   or `ByBlock`, because the leading CAD app discards a drawing that uses any other. A name of one
   of the library's linetypes, `DASHED`, `HIDDEN`, `CENTER`, `PHANTOM`, `DASHDOT` and `DOT`, defines
-  it when the drawing does not have one of that name. Any other name written as a literal is a
-  compile error, since the types cannot know what a drawing defines: pass the definition, such as
-  `linetype: FENCE`, which defines it on first use. A name known only when the code runs is
+  it when the drawing does not have one of that name. To name your own in a literal, give
+  `createDrawing` a list of `linetypes` or keep the builder returned by `d.linetype(definition)`.
+  A later call cannot change the type of an earlier variable. You can also pass the definition
+  as `linetype: FENCE` to define it on first use. A name known only when the code runs is
   checked then. Under a standard, a name is one of the standard's linetypes. `Continuous`,
   `ByLayer` and `ByBlock` cannot be defined, and a layer's linetype cannot be `ByLayer` or
   `ByBlock`. A name that `AUDIT` would report as a duplicate of one of them,
