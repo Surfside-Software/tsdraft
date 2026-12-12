@@ -1,6 +1,8 @@
 // The installed guide and the tables this package's build wrote from the builder.
 // A topic selects a heading. It is never a file to open or a module to load.
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
+import { BUILT_IN_STANDARD, fromPaper } from "tsdraft";
+import { isJsonObject, isNumber, isString, type Json } from "./guards.ts";
 
 const slug = (name: string) =>
   name
@@ -19,8 +21,82 @@ function sections(text: string) {
     }));
 }
 
+const title = "## Text sizes on a full-size sheet";
+
+/** The ordinary note in the built-in standard at each of its scales. */
+function noteSizes(): string {
+  const ratios = Object.values(BUILT_IN_STANDARD.scales).map((s) => s.ratio);
+
+  return [
+    title,
+    "",
+    "For a 3/32 in note, use these heights in model space. A larger ratio needs taller letters.",
+    "Run tsdraft docs text-sizes report.json with the full JSON from render for your drawing's minimum heights.",
+    "",
+    "| Ratio | Inches | Feet | Millimetres |",
+    "| ---: | ---: | ---: | ---: |",
+    ...ratios
+      .sort((a, b) => a - b)
+      .map((ratio) => {
+        const heights = (["in", "ft", "mm"] as const).map((units) =>
+          fromPaper(3 / 32, "in", { ratio, units }),
+        );
+
+        return `| ${ratio} | ${heights.join(" | ")} |`;
+      }),
+    "",
+  ].join("\n");
+}
+
+const positive = (n: Json | undefined): n is number => isNumber(n) && Number.isFinite(n) && n > 0;
+
+/** Read only the size table of an explicit render report. Never import the drawing. */
+export function sizesFromReport(file: string): string | undefined {
+  try {
+    if (!statSync(file).isFile()) return undefined;
+    const state: Json = JSON.parse(readFileSync(file, "utf8"));
+
+    if (!isJsonObject(state) || !isJsonObject(state.drawing)) return undefined;
+    const { units, textSizes, standard } = state.drawing;
+
+    if (
+      (standard !== null && (!isJsonObject(standard) || standard.checked !== true)) ||
+      !isString(units) ||
+      !["in", "ft", "mm", "cm", "m"].includes(units) ||
+      !isJsonObject(textSizes)
+    )
+      return undefined;
+    const { minimum, paperUnits, model } = textSizes;
+
+    if (!positive(minimum) || (paperUnits !== "in" && paperUnits !== "mm") || !Array.isArray(model))
+      return undefined;
+    const rows: string[] = [];
+
+    for (const row of model) {
+      if (!isJsonObject(row) || !positive(row.ratio) || !positive(row.height)) return undefined;
+      rows.push(`| ${row.ratio} | ${row.height} |`);
+    }
+
+    const label = standard === null ? "Recommended minimum" : "Standard minimum";
+
+    return [
+      title,
+      "",
+      `${label} on paper is ${minimum} ${paperUnits}. A role may need taller letters.`,
+      "",
+      ...(rows.length === 0
+        ? ["No model scale. Add a viewport or give render --ratio."]
+        : [`| Ratio | Model height (${units}) |`, "| ---: | ---: |", ...rows]),
+      "",
+    ].join("\n");
+  } catch {
+    return undefined;
+  }
+}
+
 /** A guide section, a builder call or the list of both. An unknown topic has no answer. */
 export function docs(topic?: string): string | undefined {
+  if (topic?.toLowerCase() === "text-sizes") return noteSizes();
   const guide = readFileSync(new URL("../../docs/guide.md", import.meta.url), "utf8");
 
   if (topic?.toLowerCase() === "guide") return guide;
@@ -34,6 +110,9 @@ export function docs(topic?: string): string | undefined {
       "",
       "Guide sections",
       ...pages.map((p) => "  " + slug(p.title)),
+      "",
+      "Model heights by scale",
+      "  text-sizes",
       "",
       "Builder calls for R2018",
       ...calls.map((c) => "  " + c.title.split("(")[0]),

@@ -35,6 +35,7 @@ const HELP = `Usage:
   tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>]
                 [--reader <package>] [--timeout <ms>]
   tsdraft docs [topic]
+  tsdraft docs text-sizes [report.json]
   tsdraft mcp
   tsdraft feedback --kind <kind> --subject <subject> [--expected <text>]
                    [--actual <text>] [--workaround <text>]
@@ -342,11 +343,19 @@ async function main(): Promise<number | undefined> {
   }
 
   if (command === "docs") {
-    if (positionals.length > 2 || Object.keys(values).length)
+    const sizes = target?.toLowerCase() === "text-sizes";
+
+    if (positionals.length > (sizes ? 3 : 2) || Object.keys(values).length)
       usage("Give one topic to tsdraft docs, or leave it out to list the topics.");
 
-    const { docs } = await import("./docs.ts");
-    const answer = docs(target);
+    const { docs, sizesFromReport } = await import("./docs.ts");
+    const file = positionals[2];
+    const answer = file === undefined ? docs(target) : sizesFromReport(file);
+
+    if (file !== undefined && answer === undefined)
+      usage(
+        "tsdraft docs text-sizes needs a full render report with drawing.textSizes. Run tsdraft render plan.ts > report.json.",
+      );
 
     if (answer === undefined)
       usage(`No topic ${JSON.stringify(target)}. Run tsdraft docs to list the topics.`);

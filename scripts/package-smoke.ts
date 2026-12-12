@@ -428,6 +428,8 @@ try {
   mkdirSync(join(lean.dir, "out"));
   writeFileSync(join(lean.dir, "out", "plan.png"), "an old picture");
   const { state: plain, stderr } = render(lean);
+  writeFileSync(join(lean.dir, "report.json"), JSON.stringify(plain));
+  assert.match(run(lean.bin, ["docs", "text-sizes", "report.json"], lean.dir), /^## Text sizes/);
   assert.equal(plain.outputs.png, null);
   assert.match(plain.outputs.pngError!, /is not installed\. Install it with "npm i -D /);
   assert.match(stderr, /No PNG/);

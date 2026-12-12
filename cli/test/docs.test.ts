@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createDrawing } from "tsdraft";
-import { docs } from "../src/docs.ts";
+import { docs, sizesFromReport } from "../src/docs.ts";
 import { inScratch } from "./scratch.ts";
 
 test("each guide section and every public builder call can be read by name", () => {
@@ -57,6 +57,49 @@ test("the tables include inherited keys, alternatives and the standard's options
   assert.equal(docs("d.leader")!.match(/\| `to` \|/g)?.length, 1);
 });
 
+test("text-sizes prints the model height for a paper note and reads only a render report", () =>
+  inScratch((dir) => {
+    const sizes = docs("text-sizes")!;
+    assert.match(sizes, /\| 48 \| 4\.5 \| 0\.375 \| 114\.3 \|/);
+    assert.match(sizes, /\| 240 \| 22\.5 \| 1\.875 \| 571\.5 \|/);
+    const file = join(dir, "report.json");
+
+    const textSizes = {
+      minimum: 2.5,
+      paperUnits: "mm",
+      model: [{ ratio: 50, height: 0.125 }],
+    };
+
+    const drawing = { units: "m", standard: { id: "office", checked: true }, textSizes };
+    writeFileSync(file, JSON.stringify({ drawing }));
+    const shown = sizesFromReport(file)!;
+    assert.match(shown, /Standard minimum on paper is 2\.5 mm/);
+    assert.match(shown, /Model height \(m\)/);
+    assert.match(shown, /\| 50 \| 0\.125 \|/);
+
+    const run = spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, "../src/cli.ts"), "docs", "text-sizes", file],
+      { cwd: dir, encoding: "utf8" },
+    );
+
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, shown);
+    assert.equal(sizesFromReport(dir), undefined);
+
+    for (const data of [
+      "null",
+      "export default {}",
+      "{}",
+      JSON.stringify({
+        drawing: { ...drawing, textSizes: { ...textSizes, model: [{ ratio: 50, height: -1 }] } },
+      }),
+    ]) {
+      writeFileSync(file, data);
+      assert.equal(sizesFromReport(file), undefined);
+    }
+  }));
+
 test("the command reads the installed reference from an empty folder and refuses misuse", () =>
   inScratch(async (dir) => {
     const cli = join(import.meta.dirname, "../src/cli.ts");
@@ -74,7 +117,12 @@ test("the command reads the installed reference from an empty folder and refuses
     assert.equal(entry.status, 0, entry.stderr);
     assert.equal(entry.stdout, docs("d.leader"));
 
-    for (const args of [["../package.json"], ["line", "arc"], ["--check"]]) {
+    for (const args of [
+      ["../package.json"],
+      ["line", "arc"],
+      ["--check"],
+      ["text-sizes", "missing.json"],
+    ]) {
       const result = run(...args);
       assert.equal(result.status, 64);
       assert.equal(result.stdout, "");
