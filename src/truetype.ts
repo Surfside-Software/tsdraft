@@ -13,6 +13,10 @@ export interface TrueType {
   readonly box: readonly [number, number, number, number];
   readonly ascent: number;
   readonly descent: number;
+  /** Distance from the baseline to the bottom alignment line, in font units. */
+  readonly winDescent: number | undefined;
+  /** True for the regular, static face of a family. */
+  readonly regular: boolean;
   /** The slant of its upright strokes, in degrees counterclockwise from vertical. */
   readonly italicAngle: number;
   /**
@@ -24,6 +28,10 @@ export interface TrueType {
   glyph(code: number): number;
   /** How far a glyph moves the pen, in font units. */
   advance(glyph: number): number;
+  /** The glyph's ink from its origin, or undefined for a space or a missing glyph. */
+  ink(
+    glyph: number,
+  ): readonly [left: number, bottom: number, right: number, top: number] | undefined;
   /**
    * A font program of the glyphs given, which must start with glyph 0 and hold none twice: the
    * glyph at index `i` of `glyphs` is glyph `i` of the program. The glyphs a composite glyph is
@@ -236,10 +244,26 @@ function read(bytes: Uint8Array): TrueType {
     box,
     ascent: i16(hhea.at + 4),
     descent: i16(hhea.at + 6),
+    winDescent: os2 !== undefined && os2.length >= 78 ? u16(os2.at + 76) : undefined,
+    regular:
+      os2 !== undefined &&
+      os2.length >= 64 &&
+      (u16(os2.at + 62) & 0x61) === 0x40 &&
+      (u16(head.at + 44) & 3) === 0 &&
+      italicAngle === 0 &&
+      !tables.has("fvar"),
     italicAngle: Number.isFinite(italicAngle) ? italicAngle : 0,
     capHeight: stated > 0 ? stated / unitsPerEm : undefined,
     glyph,
     advance,
+    ink(g) {
+      if (!Number.isInteger(g) || g <= 0 || g >= glyphs || starts[g] === starts[g + 1])
+        return undefined;
+      // readGlyph checked the ten-byte header of every nonempty glyph.
+      const at = glyf.at + starts[g]!;
+
+      return [i16(at + 2), i16(at + 4), i16(at + 6), i16(at + 8)];
+    },
     subset(wanted) {
       const order = [...wanted];
 

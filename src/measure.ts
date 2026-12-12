@@ -5,6 +5,7 @@ import type { Point, TextAlign, TextStyle, TextVerticalAlign } from "./drawing.t
 import { FONT_METRICS, FONT_METRICS_RANGES, type FontMetrics } from "./font-metrics.ts";
 import { designUnit, fontInfo, isFont, STANDARD_FONT, type Font } from "./fonts.ts";
 import { MIDDLE_INK } from "./middle-ink.ts";
+import { textFontOf, textInk, type LineMetrics, type TextFont, type TextInk } from "./text-font.ts";
 import { written } from "./format.ts";
 import { Strings } from "./shape.ts";
 import { isObjectOrArray } from "./guards.ts";
@@ -16,6 +17,8 @@ export interface TextToMeasure {
   readonly height: number;
   /** One of `FONTS`. Defaults to `txt.shx`, the font of the `Standard` style. */
   readonly font?: string;
+  /** A supplied TrueType face. When present this takes the place of `font`. */
+  readonly fileFont?: TextFont;
   /** Defaults to 1. */
   readonly widthFactor?: number;
   /** Degrees to the right. Defaults to 0. */
@@ -47,9 +50,10 @@ export interface TextMeasure {
   readonly descent: number;
   /**
    * True for an estimate: the text has a character outside U+0020 to U+007E and U+00A0 to
-   * U+00FF, which is taken to be as wide as "?", or it holds "%%", or its font is not one of
-   * `FONTS`, or it is centered or right-justified and starts or ends with a space.
-   * Middle also needs a measured ink height for the value in its font.
+   * U+00FF, which is taken to be as wide as "?", or it holds "%%", lacks measurements for
+   * its font, or is centered or right-justified and starts or ends with a space.
+   * Middle also needs a measured ink height. A supplied face can differ by a few font
+   * units from the marks on a CAD plot even when every measurement is available.
    */
   readonly approximate: boolean;
 }
@@ -139,9 +143,14 @@ interface Read {
   middle?: number | null;
 }
 
-function read(value: string, metrics: FontMetrics): Read {
+function read(value: string, metrics: FontMetrics | TextInk): Read {
   const drawn = drawnValue(value);
   let odd = value.includes("%%");
+  const ink = "available" in metrics ? metrics : undefined;
+  // A mark entirely above the baseline contributes its height and no descent.
+  // An underscore below it contributes its descent and no rise.
+  let low = 0;
+  let high = 0;
   let width = 0;
   let head: number | undefined;
   let tail = 0;
@@ -155,6 +164,12 @@ function read(value: string, metrics: FontMetrics): Read {
       odd = true;
     }
 
+    if (ink) {
+      if (!ink.available[index]) odd = true;
+      low = Math.min(low, ink.low[index]!);
+      high = Math.max(high, ink.high[index]!);
+    }
+
     head ??= metrics.heads[index]!;
     width += metrics.advances[index]!;
     tail = metrics.tails[index]!;
@@ -165,6 +180,7 @@ function read(value: string, metrics: FontMetrics): Read {
     width: width + tail,
     advances: width,
     odd,
+    ...(ink && { middle: (low + high) / 2 }),
     spaced: /^[ \u00a0]|[ \u00a0]$/.test(drawn),
   };
 }
@@ -178,6 +194,16 @@ function read(value: string, metrics: FontMetrics): Read {
  */
 export function layoutText(text: TextToMeasure): TextLayout {
   return layOut(text, read);
+}
+
+/**
+ * A label's first point from its alignment point, along the baseline and up from it,
+ * before rotation. Undefined when the lettering cannot be placed from the font.
+ */
+export function textStartOffset(text: TextToMeasure): [along: number, up: number] | undefined {
+  const layout = layoutText(text);
+
+  return layout.approximate ? undefined : [layout.end - layout.advance, layout.baseline];
 }
 
 /**
@@ -230,20 +256,31 @@ function middleOf(value: string, font: Font): number | null {
 
 function layOut(
   text: TextToMeasure,
-  reading: (value: string, metrics: FontMetrics) => Read,
+  reading: (value: string, metrics: FontMetrics | TextInk) => Read,
 ): TextLayout {
   const font = text.font ?? STANDARD_FONT;
-  const { metrics, known } = fontMetrics(font);
+  const supplied = text.fileFont && textInk(text.fileFont);
+  const { metrics, known } = supplied ? { metrics: supplied, known: true } : fontMetrics(font);
   const value = text.value;
   const chars = reading(value, metrics);
   const { head, width, advances, odd, spaced } = chars;
   const centered = text.align === "center" || text.align === "middle";
 
   // A centered or right-justified text placed by a space at either end may plot elsewhere.
-  let approximate = !known || odd || ((centered || text.align === "right") && spaced);
+  let approximate =
+    !known ||
+    odd ||
+    (text.fileFont !== undefined && !supplied) ||
+    ((centered || text.align === "right") && spaced) ||
+    (centered && supplied !== undefined && (head ?? 0) < 0 && value.charCodeAt(0) > 127);
+
   let baseline = baselineOf(text.valign, text.height, metrics.below);
 
   if (text.align === "middle") {
+    // A font may give a spacing accent an empty point far from its ink, or a CAD
+    // program may take the diameter symbol from another font.
+    if (supplied && /[\p{Sk}∅]/u.test(value)) approximate = true;
+
     if (!approximate && chars.middle === undefined && isFont(font))
       chars.middle = middleOf(value, font);
 
@@ -293,9 +330,9 @@ export interface Measurer {
  * holds those values until it is dropped, so make one for a call.
  */
 export function measurer(): Measurer {
-  const reads = new Strings<Map<FontMetrics, Read>>();
+  const reads = new Strings<Map<LineMetrics, Read>>();
 
-  const reading = (value: string, metrics: FontMetrics): Read => {
+  const reading = (value: string, metrics: FontMetrics | TextInk): Read => {
     if (value.length < LONG) return read(value, metrics);
     let fonts = reads.get(value);
 
@@ -332,6 +369,7 @@ interface Styled {
   readonly align: TextAlign | undefined;
   readonly valign: TextVerticalAlign | undefined;
   readonly font: string | undefined;
+  readonly fileFont?: TextFont;
   readonly widthFactor: number | undefined;
   readonly obliqueAngle: number | undefined;
 }
@@ -346,6 +384,8 @@ export function inStyle(text: TextToMeasure, style: StyleToMeasure | undefined):
   // A caller in plain JavaScript may give a style that is no object.
   if (!isObjectOrArray(style)) return text;
 
+  const fileFont = textFontOf(style) ?? text.fileFont;
+
   const styled: Styled = {
     value: text.value,
     height: text.height,
@@ -354,6 +394,7 @@ export function inStyle(text: TextToMeasure, style: StyleToMeasure | undefined):
     align: text.align,
     valign: text.valign,
     font: Object.hasOwn(style, "font") ? style.font : text.font,
+    ...(fileFont && { fileFont }),
     widthFactor: Object.hasOwn(style, "widthFactor") ? style.widthFactor : text.widthFactor,
     obliqueAngle: Object.hasOwn(style, "obliqueAngle") ? style.obliqueAngle : text.obliqueAngle,
   };

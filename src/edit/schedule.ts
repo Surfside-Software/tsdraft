@@ -4,6 +4,7 @@ import type { EntityColor, EntityTransparency, Point } from "../drawing.ts";
 import { isNumber, isRecord, isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
 import { measureText } from "../measure.ts";
+import { textFontOf } from "../text-font.ts";
 import { plain, stackEnd } from "../paragraph-codes.ts";
 import type {
   DrawingRead,
@@ -538,11 +539,14 @@ function stylesOf(read: DrawingRead): Map<string, ReadTextStyle> {
 /** How long a text is along its line, in its style's font, or undefined where it cannot be told. */
 function lengthOf(e: ReadText, style: ReadTextStyle | undefined): number | undefined {
   try {
+    const fileFont = textFontOf(style);
+
     const m = measureText({
       // Underline, overline and strike codes draw nothing.
       value: e.value.slice(0, 3_000).replace(/%%[uok]/gi, ""),
       height: e.height,
       ...(isString(style?.font) && { font: style.font }),
+      ...(fileFont && { fileFont }),
       widthFactor: isNumber(e.widthFactor) ? e.widthFactor : 1,
     });
 

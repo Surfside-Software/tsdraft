@@ -36,7 +36,8 @@ export interface PdfOptions {
    */
   readonly deflate?: (bytes: Uint8Array) => Uint8Array;
   /**
-   * The TrueType file of each font the texts are set in, by the font's name in `FONTS`, such as
+   * The TrueType file of each font the texts are set in, by the family of a supplied face
+   * or the font's name in `FONTS`, such as
    * `{ Arial: bytes }`: the font's own file, or one made to its widths. The PDF embeds each, cut
    * to the letters it uses. A run of a paragraph in bold is set in the file of its font's bold
    * face, by the font's name and ` Bold`, such as `{ "Arial Bold": bytes }`, which `boldFontKey`
@@ -572,13 +573,18 @@ function standIn(font: string | undefined, bold = false): Face {
   return bold ? BOLD_OF.get(face)! : face;
 }
 
-/** The font of a file, when it is a TrueType font for a TrueType font of `FONTS` a PDF can embed. */
+/** A font the PDF can embed for a built-in typeface or a supplied regular face. */
 function embeddable(font: string, file: Uint8Array): TrueType | undefined {
   // A caller in plain JavaScript may give a file that is no bytes.
-  if (fontInfo(font)?.capHeight === undefined || !(file instanceof Uint8Array)) return undefined;
+  if (!isString(font) || font.length > 127 || !(file instanceof Uint8Array)) return undefined;
+  const info = fontInfo(font);
+
+  if (info && info.capHeight === undefined) return undefined;
   const read = readTrueType(file);
 
-  return isString(read) ? undefined : read;
+  if (isString(read) || (!info && (read.family !== font || !read.regular))) return undefined;
+
+  return read;
 }
 
 /** The characters Windows-1252 puts at 0x80 to 0x9F, by their code there. */
@@ -1168,7 +1174,7 @@ class PdfWriter {
       const own = capHeightOf(font, bold);
 
       const file =
-        this.files !== undefined && own !== undefined && Object.hasOwn(this.files, named)
+        this.files !== undefined && (own !== undefined || !bold) && Object.hasOwn(this.files, named)
           ? this.files[named]
           : undefined;
 
@@ -1176,7 +1182,13 @@ class PdfWriter {
       // The leading CAD app makes the capital `A` of a font as tall as the text, by the number
       // `FONTS` holds for the font's own file. A file that stands in is sized by the cap height it
       // states, as the command's PNG sizes it, so the preview and the plot agree.
-      const capital = read?.family === font ? own : (read?.capHeight ?? own);
+      const top = read?.ink(read.glyph(65))?.[3];
+
+      const capital =
+        read?.family === font
+          ? (own ?? (top && top > 0 ? top / read.unitsPerEm : undefined))
+          : (read?.capHeight ?? own);
+
       found =
         read === undefined || capital === undefined
           ? null

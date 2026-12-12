@@ -4,11 +4,11 @@
 // have their own shapes, and a PDF embeds that file cut to the letters it uses. `toSVG` holds
 // every text to the length it plots, whatever the typeface, and the renderer sizes each by the
 // cap height of the typeface it draws, which is read here.
-import { readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { boldFontKey, capHeightOf, FONTS, pdfFace } from "tsdraft";
+import { boldFontKey, capHeightOf, FONTS, pdfFace, readTextFont, type TextFont } from "tsdraft";
 import type { PngFont } from "./state.ts";
 
 /** The font the command ships: JetBrains Mono, under the OFL in assets/fonts/OFL.txt. */
@@ -307,6 +307,80 @@ export function faces(): ReadonlyMap<string, Face> {
   return (found ??= findFaces());
 }
 
+/** A file supplied by this project. A drawing can name a style, never a path to open. */
+export interface SuppliedFace {
+  readonly path: string;
+  readonly font: TextFont;
+}
+
+/**
+ * Measurements for this project alone. Look in its fonts folder first, then each file or
+ * folder on TSDRAFT_FONTS in order. Only regular files count. Do not follow links in a
+ * project, descend indefinitely or try to read an entire drive into the build.
+ */
+export function suppliedFaces(root: string): SuppliedFace[] {
+  const sources = (process.env.TSDRAFT_FONTS ?? "").split(delimiter).filter(Boolean);
+  const supplied: SuppliedFace[] = [];
+  const seen = new Set<string>();
+  let left = 64 * 1024 * 1024;
+  let entries = 4096;
+
+  function visit(path: string, depth: number): void {
+    if (left === 0 || --entries < 0) return;
+
+    try {
+      const stat = lstatSync(path);
+
+      if (stat.isDirectory() && depth <= 4) {
+        for (const name of readdirSync(path).sort()) {
+          if (entries <= 0 || left === 0) break;
+          visit(join(path, name), depth + 1);
+        }
+
+        return;
+      }
+
+      if (!stat.isFile() || !/\.ttf$/i.test(path) || stat.size > left || stat.size === 0) return;
+      left -= stat.size;
+      const font = readTextFont(basename(path), readFileSync(path));
+      const key = font.family.toLowerCase();
+
+      if (seen.has(key)) return;
+      seen.add(key);
+      supplied.push({ path, font });
+    } catch {
+      // Absent or unusable. The read reports a substitute and the edit keeps its refusal.
+    }
+  }
+
+  visit(join(root, "fonts"), 0);
+
+  for (const source of sources) visit(resolve(source), 0);
+
+  return supplied;
+}
+
+/** The files of a project take precedence over the system and the shipped face. */
+export function projectFaces(root: string): ReadonlyMap<string, Face> {
+  const known = new Map(faces());
+
+  for (const { path, font } of suppliedFaces(root)) {
+    const name = font.family;
+    const standard = FAMILIES.get(name);
+    const bold = known.get(name)?.bold;
+
+    known.set(name, {
+      face: name,
+      family: standard ?? `"${name}", sans-serif`,
+      file: path,
+      capHeight: capHeightOf(name) ?? font.capHeight,
+      ...(bold && { bold }),
+    });
+  }
+
+  return known;
+}
+
 /** A value as `toSVG` writes it in an attribute. */
 const attribute = (value: string): string =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
@@ -335,7 +409,7 @@ export function pngFonts(
   const used = pictureFaces(svg, known);
 
   return fonts.map((font) => {
-    const family = FAMILIES.get(font);
+    const family = known.get(font)?.family ?? FAMILIES.get(font);
     const face = used.find((one) => one.family === family);
 
     return { font, face: face?.face ?? SHIPPED.face };

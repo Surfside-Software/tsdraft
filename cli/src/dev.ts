@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { dirname, join, relative, sep } from "node:path";
 import { Builder, projectRoot, toState, type Outcome } from "./build.ts";
-import { pdfFonts, pngFonts } from "./fonts.ts";
+import { pdfFonts, pngFonts, projectFaces } from "./fonts.ts";
 import { endOnFailedStdout } from "./guards.ts";
 import { plot } from "./pdf.ts";
 import { pngUnavailable, startRenderer, toPNG } from "./png.ts";
@@ -64,6 +64,7 @@ export async function dev(
   options: { port: number | undefined; timeout: number; drawNoPlot?: boolean; reader?: string },
 ): Promise<void> {
   const root = projectRoot(file);
+  let known: ReturnType<typeof projectFaces>;
   const session = randomUUID().slice(0, 8);
 
   const builder = new Builder({
@@ -243,6 +244,8 @@ export async function dev(
       return;
     }
 
+    if (outcome.ok) known = projectFaces(root);
+
     if (outcome.ok && outcome.svg) {
       pngs = [];
       pdfs.clear();
@@ -291,18 +294,18 @@ export async function dev(
             png: noPng ? null : picture("png"),
             pngError: noPng,
             pngFonts: outcome.ok
-              ? pngFonts(outcome.fonts, outcome.svg ?? "")
-              : pngFonts(shown?.fonts ?? [], shown?.svg ?? ""),
+              ? pngFonts(outcome.fonts, outcome.svg ?? "", known)
+              : pngFonts(shown?.fonts ?? [], shown?.svg ?? "", known),
             layouts: sheets.map(({ name, fonts, svg, file }) => ({
               name,
               ...(file !== undefined && { file }),
               svg: picture("svg", name),
               png: noPng ? null : picture("png", name),
               pngError: noPng,
-              pngFonts: pngFonts(fonts, svg),
+              pngFonts: pngFonts(fonts, svg, known),
               pdf: noPdf ? null : picture("pdf", name),
               pdfError: noPdf,
-              pdfFonts: pdfFonts(fonts),
+              pdfFonts: pdfFonts(fonts, known),
               pdfMissing: null,
             })),
             view: null,
@@ -536,7 +539,10 @@ export async function dev(
           let made = pdfs.get(key);
 
           if (!made) {
-            made = plot(sheets.map((sheet) => sheet.svg));
+            made = plot(
+              sheets.map((sheet) => sheet.svg),
+              known,
+            );
             // A plot that failed, as at its deadline, is tried again when asked again.
             const failed = made;
             void made.then(
@@ -622,7 +628,14 @@ export async function dev(
           );
 
           if (!entry) {
-            const made = { build: on.build, width, layout, changes, png: toPNG(source, width) };
+            const made = {
+              build: on.build,
+              width,
+              layout,
+              changes,
+              png: toPNG(source, width, known),
+            };
+
             made.png.catch(() => (pngs = pngs.filter((p) => p !== made)));
             entry = made;
           }

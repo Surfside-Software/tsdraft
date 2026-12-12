@@ -26,12 +26,14 @@ import {
   layerKey,
   lintEdit,
   MOST_OWN_BLOCKS,
+  withTextFonts,
   type EditDiagnostic,
   type EditFile,
   type EditorModule,
   type FileEditor,
 } from "tsdraft";
 import { editHash } from "./edit-hash.ts";
+import { suppliedFaces } from "./fonts.ts";
 import { isFunction, isObject, isString } from "./guards.ts";
 import { locks } from "./locks.ts";
 import { cacheFolder, ReadCache } from "./read-cache.ts";
@@ -43,6 +45,7 @@ import { isFileItself, xrefFile, xrefNotFound, xrefOfItself } from "./xref-file.
 export interface GoMessage {
   readonly editor?: string;
   readonly readers: Readers;
+  readonly fontRoot: string;
   /** The edit's time limit, which this process's CPU limit is set from. */
   readonly timeoutMs: number;
   /** When the edit's time limit ends, as `Date.now` gives it. */
@@ -292,7 +295,12 @@ let warned: readonly EditDiagnostic[] = [];
 
 try {
   // The same marks of fields as the preview's read, which the command reads with `fieldText`.
-  const read = await editor.read(bytes, file.source.only, undefined, true);
+  const faces = suppliedFaces(go.fontRoot);
+
+  const read = withTextFonts(
+    await editor.read(bytes, file.source.only, undefined, true),
+    faces.map((f) => f.font),
+  );
 
   // The xrefs as the render reads them, for a function that takes them. Their reads share what
   // is left of the edit's time, less the reserve the edit and its checks need.

@@ -9,6 +9,7 @@ import { isFunction, isNumber, isRecord, isString } from "../guards.ts";
 import type { Box } from "../inspect.ts";
 import { layerKey, layoutNameKey } from "../layers.ts";
 import { measureText } from "../measure.ts";
+import { textFontOf } from "../text-font.ts";
 import { arcPoint, CLOUD_BULGE, sideArc } from "../polylines.ts";
 import {
   canonicalHandle,
@@ -2129,6 +2130,7 @@ function newTextBox(
   if (e.align === "aligned" || e.align === "fit") return undefined;
 
   const face = nearestFont(style?.family ?? style?.font ?? "txt.shx");
+  const fileFont = textFontOf(style);
 
   return boxOf(
     measureText({
@@ -2139,6 +2141,7 @@ function newTextBox(
       ...(e.align !== undefined && { align: e.align }),
       ...(e.valign !== undefined && { valign: e.valign }),
       ...(face.exact && { font: face.font }),
+      ...(fileFont && { fileFont }),
       ...(e.widthFactor !== undefined && { widthFactor: e.widthFactor }),
       ...(e.oblique !== undefined && { obliqueAngle: e.oblique }),
     }).corners,

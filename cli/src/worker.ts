@@ -140,6 +140,8 @@ export interface CallTable {
 
 /** What the build of an edit file gives: its edit, as data, and the file it names. */
 export interface EditPlan {
+  /** Where the edit's project supplies its fonts. */
+  readonly root: string;
   /** The file the edit names, by its absolute path. */
   readonly source: string;
   /** The sheets the edit names, which show the file through an xref, by their absolute paths. */
@@ -175,6 +177,7 @@ export interface PreviewRequest {
  */
 export interface SheetsRequest {
   readonly type: "sheets";
+  readonly fontRoot: string;
   readonly id: number;
   /** The files whose layouts are drawn, by their paths in the project. */
   readonly files: readonly string[];
@@ -477,6 +480,7 @@ interface Library extends OlderShxKey {
   readonly PAPERS?: Readonly<Record<string, PaperInfo>>;
   /** The fonts a text style may have. A copy of tsdraft from before text styles has none. */
   readonly FONTS?: Readonly<Record<string, { readonly family: string }>>;
+  readonly textFontOf?: typeof import("tsdraft").textFontOf;
   /** The layout of a name, as `toSVG` finds it. A copy of tsdraft from before it has none. */
   readonly findLayout?: (drawing: Drawing, name: string) => Layout | undefined;
   /** The block an insert of a name places. A copy of tsdraft from before blocks has none. */
@@ -1022,13 +1026,19 @@ const caches = new Map<string, InstanceType<typeof import("./read-cache.ts").Rea
  * What reads a drawing file and the files it names: the cache of the project's reads, and the
  * reader of each extension, `--reader`'s or the project's.
  */
-async function readersOf(file: string, named: string | undefined, cwd: string | undefined) {
+async function readersOf(
+  file: string,
+  named: string | undefined,
+  cwd: string | undefined,
+  root?: string,
+) {
   const { findProject, findReaders, readerOrRefuse, ReaderRefusal } = await import("./readers.ts");
 
   const { cacheFolder, ReadCache } = await import("./read-cache.ts");
   const { NOT_LOADED } = await import("./read.ts");
   const at = cwd ?? process.cwd();
-  const folder = cacheFolder(findProject(at, [file]));
+  const project = findProject(at, [file]);
+  const folder = cacheFolder(project);
   let cache = caches.get(folder);
 
   if (!cache) caches.set(folder, (cache = new ReadCache(folder)));
@@ -1041,7 +1051,18 @@ async function readersOf(file: string, named: string | undefined, cwd: string | 
       extension,
     );
 
-  return { cache, readerOf, ReaderRefusal, NOT_LOADED };
+  // Keep font measurements out of the disk cache. Another project can read the same file
+  // with other fonts, or without any of them.
+  const { suppliedFaces } = await import("./fonts.ts");
+  const { withTextFonts } = await import("tsdraft");
+  const supplied = suppliedFaces(root ?? project ?? at);
+  const fonts = supplied.map(({ font }) => font);
+
+  for (const { path } of supplied) track(path, fileVersion(path));
+
+  const measured = (read: DrawingRead) => (fonts.length ? withTextFonts(read, fonts) : read);
+
+  return { cache, readerOf, ReaderRefusal, NOT_LOADED, measured };
 }
 
 type Readers = Awaited<ReturnType<typeof readersOf>>;
@@ -1088,7 +1109,7 @@ interface XrefReads {
  */
 async function readContext(
   library: CoreLibrary,
-  { cache, readerOf, ReaderRefusal, NOT_LOADED }: Readers,
+  { cache, readerOf, ReaderRefusal, NOT_LOADED, measured: inFonts }: Readers,
   file: string,
   read: DrawingRead,
   drawNoPlot: boolean,
@@ -1201,9 +1222,11 @@ async function readContext(
       foundAs.set(name, found);
 
       // Its images, from its own folder.
+      const referenced = inFonts(got.read);
+
       const rasters = rasterFiles(
         library,
-        library.pictureDrawing(got.read).drawing,
+        library.pictureDrawing(referenced).drawing,
         found,
         budget,
         name,
@@ -1212,7 +1235,7 @@ async function readContext(
       diagnostics.push(...rasters.diagnostics);
 
       return {
-        read: got.read,
+        read: referenced,
         ...(rasters.images !== undefined && { images: rasters.images }),
       };
     },
@@ -1558,6 +1581,7 @@ function readFailed(
  */
 async function buildRead({
   file,
+  root,
   textCheck,
   drawNoPlot,
   view,
@@ -1571,7 +1595,7 @@ async function buildRead({
   track(file, fileVersion(file));
   // SAFETY: the command's own copy of tsdraft has each function Library names.
   const library = (await import("tsdraft")) as CoreLibrary;
-  const readers = await readersOf(file, named, cwd);
+  const readers = await readersOf(file, named, cwd, root);
   let reader;
 
   try {
@@ -1585,7 +1609,7 @@ async function buildRead({
   timings.load = now() - t;
 
   if ("skipped" in outcome) return failed(`${file} was not read: ${outcome.skipped}`);
-  const read = outcome.read;
+  const read = readers.measured(outcome.read);
   t = now();
 
   try {
@@ -2456,7 +2480,7 @@ async function buildEdit(
       atExport(file, `The edit names ${editFile.source.file}, which is not a DXF or a DWG`),
     );
   say({ type: "reading", key });
-  const readers = await readersOf(source, named, cwd);
+  const readers = await readersOf(source, named, cwd, root);
   let reader;
 
   try {
@@ -2501,7 +2525,7 @@ async function buildEdit(
         : XREFS_NOT_TAKEN;
 
     say({ type: "read", key });
-    edit = editFile.build(() => kept.read(), xrefs);
+    edit = editFile.build(() => readers.measured(kept.read()), xrefs);
   } catch (thrown) {
     timings.load = now() - started;
 
@@ -2524,6 +2548,7 @@ async function buildEdit(
     library: entry,
     // SAFETY: an Edit is plain data, so its copy through JSON is the same Edit.
     plan: {
+      root,
       source,
       sheets: (editFile.source.sheets ?? []).map((sheet) => resolve(dirname(file), sheet)),
       found,
@@ -2559,8 +2584,8 @@ interface KeptPreview {
   readonly model: ReturnType<CoreLibrary["readPicture"]>;
   readonly layouts: ReadonlyMap<string, ReturnType<CoreLibrary["readPicture"]>>;
   /**
-   * The fonts of each picture before the edit, model space's by `""`. An edit erases and moves,
-   * so the pictures after it draw text in no other.
+   * The fonts of each picture before the edit, model space's by `""`. An added label
+   * can bring a style into view for the first time.
    */
   readonly fonts: ReadonlyMap<string, string[]>;
   /** Each file the context read, with its version: one changed since makes it again. */
@@ -2619,7 +2644,7 @@ async function preview({
     track(source, fileVersion(source));
     // SAFETY: the command's own copy of tsdraft has each function Library names.
     const library = (await import("tsdraft")) as CoreLibrary;
-    const readers = await readersOf(source, named, cwd);
+    const readers = await readersOf(source, named, cwd, plan.root);
     let reader;
 
     try {
@@ -2642,7 +2667,7 @@ async function preview({
         ...readFailed(source, timings, `${source} was not read: ${got.skipped}`),
         files,
       };
-    const read = got.read;
+    const read = readers.measured(got.read);
     let kept = keptPreview;
 
     const current =
@@ -2813,6 +2838,10 @@ async function preview({
 
     const changed = after !== read;
     const { fontsOf } = context;
+
+    const usedFonts = (name: string, picture: string) =>
+      shown.added.size ? fontsOf(picture) : (fonts.get(name) ?? fontsOf(picture));
+
     const change = { erased: shown.erased, changed: shown.moved };
     const marks = { erased: shown.erased, moved: shown.moved, added: shown.added, read };
     let svg: string | null = null;
@@ -2935,7 +2964,7 @@ async function preview({
             ? wholeSheet.svg
             : library.editedPicture(before, { ...change, drawn: drawn! });
 
-        sheets.push({ name, svg: sheet, fonts: fonts.get(name) ?? fontsOf(sheet) });
+        sheets.push({ name, svg: sheet, fonts: usedFonts(name, sheet) });
         toDraw.push({ name, before, drawn });
       }
 
@@ -3024,7 +3053,7 @@ async function preview({
       },
       diagnostics,
       svg,
-      fonts: svg === null ? [] : (fonts.get("") ?? []),
+      fonts: svg === null ? [] : usedFonts("", svg),
       layouts: sheets,
       view: viewed,
       swatches: {},
@@ -3062,6 +3091,7 @@ const pastTheLimit = (read: DrawingRead): boolean =>
  */
 async function drawSheets({
   files,
+  fontRoot,
   copies: given,
   shows,
   reader: named,
@@ -3081,7 +3111,7 @@ async function drawSheets({
   /** The sheets of one file: its pictures from the project and with the copies, drawn at once. */
   const ofFile = async (file: string): Promise<DrawnSheet[]> => {
     const out: DrawnSheet[] = [];
-    const readers = await readersOf(file, named, cwd);
+    const readers = await readersOf(file, named, cwd, fontRoot);
 
     /**
      * The picture of each layout of the file, from the project or with the copies, and with the
@@ -3114,7 +3144,7 @@ async function drawSheets({
       }
 
       if ("skipped" in got) return `${file} was not read: ${got.skipped}`;
-      const read = got.read;
+      const read = readers.measured(got.read);
 
       const context = await readContext(library, readers, file, read, false, {
         byArea: true,
@@ -3254,12 +3284,19 @@ async function keptSheets(
       if ("skipped" in got) return `The sheet ${file} was not read: ${got.skipped}`;
 
       // A file the edit reads in part is read as the sheet shows it, and the edit laid over it.
-      const context = await readContext(library, readers, file, got.read, drawNoPlot, {
-        byArea: true,
-        ...(edit.only === undefined && {
-          readFor: (path: string) => (realPath(path) === realPath(source) ? read : undefined),
-        }),
-      });
+      const context = await readContext(
+        library,
+        readers,
+        file,
+        readers.measured(got.read),
+        drawNoPlot,
+        {
+          byArea: true,
+          ...(edit.only === undefined && {
+            readFor: (path: string) => (realPath(path) === realPath(source) ? read : undefined),
+          }),
+        },
+      );
 
       const real = realPath(source);
       const shows = [...context.found].flatMap(([n, path]) => (realPath(path) === real ? [n] : []));
@@ -4115,10 +4152,14 @@ function viewportBox(
  */
 function fontsIn(library: Library, drawings: readonly Drawing[]): (svg: string) => string[] {
   const fonts = new Set(["txt.shx"]);
+  const supplied = new Map<string, string>();
 
   for (const drawing of drawings) {
     for (const style of Array.isArray(drawing.textStyles) ? drawing.textStyles : []) {
       if (isString(style?.font)) fonts.add(style.font);
+      const face = library.textFontOf?.(style);
+
+      if (face) supplied.set(face.family, `"${face.family}", sans-serif`);
     }
   }
 
@@ -4127,6 +4168,8 @@ function fontsIn(library: Library, drawings: readonly Drawing[]): (svg: string) 
 
     return family === undefined ? [] : [[font, family] as const];
   });
+
+  for (const entry of supplied) families.push(entry);
 
   return (svg) => {
     const drawn = new Set<string>();

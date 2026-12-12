@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { type Builder, projectRoot, round, toState } from "./build.ts";
 import { CHECK_TIMEOUT, check } from "./check.ts";
-import { faces, pdfFonts, pngFonts } from "./fonts.ts";
+import { projectFaces, pdfFonts, pngFonts } from "./fonts.ts";
 import { editHash } from "./edit-hash.ts";
 import { isString } from "./guards.ts";
 import { PngTooLarge, RendererCrashed } from "./png-errors.ts";
@@ -138,9 +138,10 @@ async function rendered(
   const checking = options.check ? typescriptOf(file, stopCheck) : undefined;
 
   let pngMs: number | undefined;
-  const building = builder.build(file, projectRoot(file), width);
+  const root = projectRoot(file);
+  const building = builder.build(file, root, width);
   // The machine's fonts are looked for while the drawing is built.
-  faces();
+  const known = projectFaces(root);
   const outcome = await building;
 
   if (options.closeBuilder) builder.close();
@@ -187,7 +188,7 @@ async function rendered(
     const t = performance.now();
 
     try {
-      const { png } = await toPNG(svg, width);
+      const { png } = await toPNG(svg, width, known);
       writeWhole(to, png);
 
       return null;
@@ -272,7 +273,7 @@ async function rendered(
         svg: path,
         png: null,
         pngError: unavailable,
-        pngFonts: pngFonts(outcome.view.fonts, outcome.view.svg),
+        pngFonts: pngFonts(outcome.view.fonts, outcome.view.svg, known),
       };
 
       outputs.view = made;
@@ -291,7 +292,7 @@ async function rendered(
       path = join(dir, `${name}.svg`);
       writeWhole(path, outcome.svg);
       outputs.svg = path;
-      outputs.pngFonts = pngFonts(outcome.fonts, outcome.svg);
+      outputs.pngFonts = pngFonts(outcome.fonts, outcome.svg, known);
       // Without the optional renderer the drawing still built: the JSON says why no PNG.
       const unavailable = pngUnavailable();
       outputs.pngError = unavailable;
@@ -323,10 +324,10 @@ async function rendered(
           svg: path,
           png: null,
           pngError: unavailable,
-          pngFonts: pngFonts(sheet.fonts, sheet.svg),
+          pngFonts: pngFonts(sheet.fonts, sheet.svg, known),
           pdf: null,
           pdfError: null,
-          pdfFonts: pdfFonts(sheet.fonts),
+          pdfFonts: pdfFonts(sheet.fonts, known),
           pdfMissing: null,
         };
 
@@ -407,7 +408,7 @@ async function rendered(
               continue;
             }
 
-            const plotted = await plot([sheet.svg]);
+            const plotted = await plot([sheet.svg], known);
             made.pdfError = plotted.error;
 
             if (plotted.pdf) {
@@ -425,7 +426,11 @@ async function rendered(
           } else if (unplotted) {
             outputs.pdfError = `The sheet ${JSON.stringify(unplotted.name)} could not be plotted, so the set is not`;
           } else {
-            const plotted = await plot(sheets.map((sheet) => sheet.svg));
+            const plotted = await plot(
+              sheets.map((sheet) => sheet.svg),
+              known,
+            );
+
             outputs.pdfError = plotted.error;
 
             if (plotted.pdf) {

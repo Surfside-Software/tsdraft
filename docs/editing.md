@@ -409,9 +409,10 @@ and every format its text does not replace.
   more heights are as before.
 - A justified single-line text whose value or height changes starts where the widths of its
   font's characters put it, and an aligned or a fitted one takes the height or the width factor
-  that keeps it between its points. tsdraft works these out from the widths of the font of `FONTS`
-  the style names, by its family or else its file. [Middle](reading.md) sits by the ink of
-  the new letters. It needs their heights too. A font outside `FONTS`, a centered or
+  that keeps it between its points. tsdraft uses the widths of the font of `FONTS`
+  the style names or of a [supplied TrueType file](text.md#using-a-truetype-file).
+  [Middle](reading.md) sits by the ink of the new letters. It needs their heights too.
+  A font without measurements, a centered or
   right-justified value with a space at either end, a value with `%%` codes or unmeasured
   characters, and a text drawn backward or upside down give no reliable start.
 - A DXF stores the start too. Where tsdraft works it out, a change writes it; elsewhere the change
@@ -660,6 +661,9 @@ A style of the file whose font tsdraft does not hold, such as a firm's Firm Seri
 text justified left and a paragraph of one column, which the leading CAD app lays out itself; a
 justified text or attribute, a paragraph in columns, a multileader, a dimension and a table in it
 are refused, since tsdraft would work out where they go from another font's widths.
+With the [regular TrueType file](text.md#using-a-truetype-file) an edit may add a
+justified single-line label in a named style of the file, except `Standard`. The
+other limits still apply.
 
 An entity takes its own `linetypeScale`, group 48, and a dimension its own `scale`, `DIMSCALE`,
 which the writers write as the dimension's override of its style's, the extended data `ACAD`,

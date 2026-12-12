@@ -11,6 +11,8 @@ import {
   linearTextOutside,
 } from "../dimensions.ts";
 import { nearestFont } from "../fonts.ts";
+import { textFontOf } from "../text-font.ts";
+import { placingText } from "./text-change.ts";
 import { written } from "../format.ts";
 import { layerKey } from "../layers.ts";
 import { fieldReachOf, OUTSIDE_THE_READ, partFilter, type PartFilter } from "../read/part.ts";
@@ -1129,6 +1131,12 @@ function lintAdditions(edit: Edit, read: DrawingRead, report: (d: EditDiagnostic
       .map((t) => [layerKey(t.name), t.name]),
   );
 
+  const supplied = new Map(
+    read.textStyles
+      .filter((t) => textFontOf(t) && layerKey(t.name) !== "standard")
+      .map((t) => [layerKey(t.name), t]),
+  );
+
   // Of those, the styles in a stand-in font, where every width the writers work out from the
   // font would be the stand-in's: what the leading CAD app lays out itself is all they take.
   const standIn = (name: string | undefined): string | undefined =>
@@ -1219,10 +1227,21 @@ function lintAdditions(edit: Edit, read: DrawingRead, report: (d: EditDiagnostic
           message,
         });
 
-      if (e.kind === "text" && e.alignAt !== undefined && style !== undefined)
-        refuse(
-          `The addition ${id} is a justified text in the file's ${style}, whose font tsdraft does not measure it in: justify it left, or name another of the file's styles`,
-        );
+      if (e.kind === "text" && e.alignAt !== undefined && style !== undefined) {
+        const measured = supplied.get(layerKey(style));
+
+        if (measured) {
+          const placement = placingText(e, e.value, e.height, [measured]);
+
+          if ("problem" in placement)
+            refuse(
+              `The addition ${id} cannot be placed in the file's ${style} because ${placement.problem}`,
+            );
+        } else
+          refuse(
+            `The addition ${id} is a justified text in the file's ${style}, whose font tsdraft does not measure it in: justify it left, or name another of the file's styles`,
+          );
+      }
 
       const laidOut = laidOutIn(e);
 

@@ -81,6 +81,60 @@ interface Check {
 const sheetsCheck = (job: { files: { checks?: Check[] }[] }) =>
   job.files[0]!.checks!.find((c) => c.check === "sheets")!;
 
+test("render and the changed sheets check use the project's TrueType file for a new label", () =>
+  inScratch(async (dir) => {
+    mkdirSync(join(dir, "node_modules"));
+    symlinkSync(join(root, ".."), join(dir, "node_modules/tsdraft"), "dir");
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({ type: "module", dependencies: { tsdraft: "*" } }),
+    );
+    const d = createDrawing({ units: "ft" });
+    d.textStyle({ name: "LABEL", font: "Arial" });
+    d.layer("NOTES", { color: 7 }, () => d.line([0, 0], [100, 0]));
+    d.layout("Sheet", { paper: "ARCH D" }, (sheet) =>
+      sheet.viewport([2, 2], 20, 16, { center: [50, 30], ratio: 120 }),
+    );
+    const file = "JetBrainsMono-Regular.ttf";
+    const source = toDXF(d.build()).replace("arial.ttf", file).replace("Arial", "JetBrains Mono");
+    mkdirSync(join(dir, "plans"));
+    writeFileSync(join(dir, "plans", "plan.dxf"), source);
+    writeFileSync(
+      join(dir, "rev.edit.ts"),
+      editFile(
+        sha256(source),
+        [],
+        'e.model(d => d.layer("NOTES", () => d.text([50,30], "Dog", { height: 2, align: "center", valign: "bottom", style: "LABEL", id: "tag" })));',
+      ).replace("./plan.dxf", "./plans/plan.dxf"),
+    );
+
+    const missing = run(dir, "write", "rev.edit.ts");
+    assert.notEqual(missing.status, 0);
+    assert.match(JSON.stringify(missing.json), /justify it left/);
+
+    mkdirSync(join(dir, "fonts"));
+    cpSync(join(root, "assets/fonts", file), join(dir, "fonts", file));
+    const preview = run(dir, "render", "rev.edit.ts", "--out", "preview", "--width", "640");
+    assert.equal(preview.status, 0, JSON.stringify(preview.json).slice(0, 1200));
+    assert.deepEqual(preview.json.outputs.pngFonts, [
+      { font: "JetBrains Mono", face: "JetBrains Mono" },
+    ]);
+
+    const { status, json } = run(dir, "write", "rev.edit.ts");
+    assert.equal(status, 0, JSON.stringify(json));
+    const check = sheetsCheck(json);
+    assert.ok(check.passed);
+    const pdf = readFileSync(check.sheets![0]!.pdf, "latin1");
+    assert.match(pdf, /JetBrainsMono/);
+    const after = await readDXF(readFileSync(json.files[0].copy), { geometry: true });
+    const tag = after.model.entities!.find((e) => e.kind === "text");
+
+    assert.ok(tag?.kind === "text");
+    assert.deepEqual(tag.alignAt, [50, 30]);
+    assert.ok(Math.abs(tag.at[0] - (50 - 1800 / 730)) < 1e-9);
+    assert.ok(Math.abs(tag.at[1] - (30 + 600 / 730)) < 1e-9);
+  }));
+
 test("write draws a layout an edit changes as a PNG and a PDF, and takes it away once it does not", () =>
   inScratch(async (dir) => {
     const { plan, tag } = await project(dir);

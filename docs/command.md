@@ -772,6 +772,25 @@ This is the loop from the shell, with `tsdraft dev`. Through MCP, the guide's lo
 `?after=` waits up to the build timeout plus 5 s; `&timeout=<ms>` changes that, up to 120 s. A
 plain `/state.json` right after a save may still show the old build, with `pending` set.
 
+## Supplying a project's fonts
+
+When a drawing already has a text style whose font tsdraft lacks, put the regular
+`.ttf` file in the project's `fonts/` folder. For example, if the style names
+`notes.ttf`, keep that file name. Alternatively set `TSDRAFT_FONTS` to a file or
+folder, or a list of them separated as for `PATH`. The project comes first, then
+the list in order. The first usable regular file for a family wins.
+
+`render`, `dev` and `write` use those measurements to place single-line labels
+in the file's style. The PNG and the PDF of a changed sheet use the same files.
+The PDF embeds just the glyphs it needs. Use files licensed for this. The drawing
+keeps the style name. It carries no font file.
+
+The search reads regular files only, down four folder levels, up to 4,096 entries
+and 64 MiB of font data. It skips links, collections, variable fonts and files
+that forbid embedding or subsetting. A path inside a drawing never tells the
+command where to open a font. Check `pngFonts` and `pdfFonts` for the faces used.
+See [text measurements](text.md#using-a-truetype-file) for what still needs a substitute.
+
 ## Fonts in a PNG
 
 `toSVG` holds each text to the length it plots at, whatever typeface draws it, and sets it in

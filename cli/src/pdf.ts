@@ -5,7 +5,7 @@
 // plot too large for its time or for the machine's memory costs that plot alone.
 import { fork } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { pdfFiles } from "./fonts.ts";
+import { pdfFiles, type Face } from "./fonts.ts";
 import type { PdfAnswer, PdfRequest } from "./pdf-child.ts";
 
 const childPath = fileURLToPath(
@@ -33,14 +33,17 @@ export type Plotted =
 /** The plot running, which the next waits for: plots run one at a time. */
 let running: Promise<unknown> = Promise.resolve();
 
-export function plot(pictures: readonly string[]): Promise<Plotted> {
-  const next = running.then(() => plotNow(pictures));
+export function plot(
+  pictures: readonly string[],
+  known?: ReadonlyMap<string, Face>,
+): Promise<Plotted> {
+  const next = running.then(() => plotNow(pictures, known));
   running = next.catch(() => {});
 
   return next;
 }
 
-function plotNow(pictures: readonly string[]): Promise<Plotted> {
+function plotNow(pictures: readonly string[], known?: ReadonlyMap<string, Face>): Promise<Plotted> {
   const failed = (why: string): Plotted => ({
     pdf: null,
     missing: null,
@@ -93,7 +96,7 @@ function plotNow(pictures: readonly string[]): Promise<Plotted> {
     );
 
     try {
-      child.send({ pictures, fonts: pdfFiles() } satisfies PdfRequest, (error) => {
+      child.send({ pictures, fonts: pdfFiles(known) } satisfies PdfRequest, (error) => {
         if (error) settle(failed(error.message));
       });
     } catch (error) {

@@ -2,6 +2,7 @@
 // paragraph's, keeping every code it does not replace, and where a justified text starts after its
 // value or its height changes. `lintEdit`, `editedRead` and both writers make the same value.
 import { nearestFont } from "../fonts.ts";
+import { textFontOf } from "../text-font.ts";
 import { isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
 import { layoutText } from "../measure.ts";
@@ -510,8 +511,12 @@ export function placingText(
   const named = style.family ?? style.font ?? "";
   const font = nearestFont(named);
 
-  if (!font.exact) return { problem: `tsdraft does not measure the font ${JSON.stringify(named)}` };
-  const uncovered = `its value holds "%%" or a character the widths of ${font.font} do not cover`;
+  const fileFont = textFontOf(style);
+
+  if (!font.exact && !fileFont)
+    return { problem: `tsdraft does not measure the font ${JSON.stringify(named)}` };
+  const family = fileFont?.family ?? font.font;
+  const uncovered = `its value holds "%%" or a character the widths of ${family} do not cover`;
   const turn = (text.rotation * Math.PI) / 180;
   const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
 
@@ -521,6 +526,7 @@ export function placingText(
       value,
       height: 1,
       font: font.font,
+      ...(fileFont && { fileFont }),
       widthFactor: 1,
       align: "left",
       valign: "baseline",
@@ -547,6 +553,7 @@ export function placingText(
     value,
     height,
     font: font.font,
+    ...(fileFont && { fileFont }),
     widthFactor,
     align,
     valign,
@@ -558,7 +565,7 @@ export function placingText(
         align !== "left" && /^[ \u00a0]|[ \u00a0]$/.test(value)
           ? "its value starts or ends with a space, which tsdraft does not place a centered or right-justified text by"
           : align === "middle"
-            ? `it is justified Middle in ${font.font}, and tsdraft does not know the ink height of this value`
+            ? `it is justified Middle in ${family}, and tsdraft does not know the ink height of this value`
             : uncovered,
     };
   const [along, up] = [layout.end - layout.advance, layout.baseline];
