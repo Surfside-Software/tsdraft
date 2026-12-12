@@ -65,6 +65,7 @@ import { fileVersion } from "./version.ts";
 import { isFunction, isNumber, isObject, isString } from "./guards.ts";
 import { formatSteps, librarySteps, stripSteps, type Library as OwnLibrary } from "./warmup.ts";
 import { fieldsMove, SAVED_FIELD } from "./fields-preview.ts";
+import { sheetPreview, type SheetPreview } from "./sheet-preview.ts";
 import { projectPlotStyles } from "./plot-styles.ts";
 import { projectFontPath, standardFontFiles } from "./font-files.ts";
 import { realPath, XREF_NOT_DRAWN } from "./xref-file.ts";
@@ -2571,7 +2572,7 @@ async function xrefsOfSource(
 /** What the process that keeps the reads holds of the last source it drew, for the next edit. */
 interface KeptPreview {
   readonly read: DrawingRead;
-  /** The source's name, which its fields show: two files of the same bytes share one read. */
+  /** Relative references can resolve differently even for two files of the same bytes and name. */
   readonly file: string;
   readonly drawNoPlot: boolean;
   readonly context: ReadContext;
@@ -2603,6 +2604,7 @@ interface SheetRead {
   readonly read: DrawingRead;
   readonly context: ReadContext;
   readonly names: string[];
+  readonly preview: SheetPreview | undefined;
 }
 
 let keptPreview: KeptPreview | undefined;
@@ -2668,7 +2670,7 @@ async function preview({
     const current =
       kept !== undefined &&
       kept.read === read &&
-      kept.file === basename(source) &&
+      kept.file === source &&
       kept.drawNoPlot === drawNoPlot &&
       kept.sheetsKey === sheetPaths.join("\n") &&
       kept.files.every(([path, version]) => fileVersion(path) === version);
@@ -2695,7 +2697,7 @@ async function preview({
       for (const [name, picture] of layouts) fonts.set(name, context.fontsOf(picture.svg));
       kept = keptPreview = {
         read,
-        file: basename(source),
+        file: source,
         drawNoPlot,
         context,
         model,
@@ -2998,12 +3000,22 @@ async function preview({
           continue;
         }
 
-        const { read: sheetRead, context: sheetContext } = named.drawn;
-        const sheetOwn = sheetOptions(named.drawn);
+        const { read: sheetRead, context: sheetContext, preview: redraw } = named.drawn;
+        let sheetOwn: ReturnType<typeof sheetOptions> | undefined;
 
         for (const layout of pictured(sheetRead)) {
           try {
-            const svg = library.readPicture(sheetRead, { ...sheetOwn, layout }).svg;
+            const partial =
+              whole || attachments || (edit.only !== undefined && shown.blocks.size)
+                ? undefined
+                : redraw?.(layout, changed ? shown : undefined);
+
+            const svg =
+              partial ??
+              library.readPicture(sheetRead, {
+                ...(sheetOwn ??= sheetOptions(named.drawn)),
+                layout,
+              }).svg;
 
             sheets.push({
               name: `${named.label}/${layout}`,
@@ -3370,7 +3382,12 @@ async function keptSheets(
 
       if (shows.length === 0) return `The sheet ${file} attaches no xref of ${source}`;
 
-      return { read: got.read, context, names: shows };
+      return {
+        read: got.read,
+        context,
+        names: shows,
+        preview: sheetPreview(library, got.read, context.options, shows),
+      };
     })();
 
     out.push({ file, label, drawn });
