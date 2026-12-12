@@ -1187,6 +1187,216 @@ test("a tight dimension can extend its line, draw a leader or move its text clea
     );
 });
 
+test("textAt moves the line, draws a leader or places the middle of the text", async () => {
+  const d = createDrawing({ units: "in" });
+  d.textStyle({ name: "NOTES", font: "Arial" });
+
+  const style = {
+    ...sizes,
+    name: "S",
+    textStyle: "NOTES",
+    textHeight: 0.125,
+    textGap: 0.0625,
+    arrowSize: 0.125,
+    extensionOffset: 0.0625,
+    extensionBeyond: 0.125,
+  } as const;
+
+  d.dimensionStyle(style);
+  d.dimensionStyle({ ...style, name: "FREE", textMove: "free" });
+  const textAt: [number, number] = [2.75, 1.5];
+
+  for (const textMove of ["line", "leader", "free"] as const) {
+    d.linearDimension([0, 0], [2, 0], [0, 1], { style: "S", textAt, textMove });
+  }
+
+  d.alignedDimension([2, 0], [0, 0], -1, { style: "FREE", textAt: [0.75, 1] });
+  d.alignedDimension([0, 0], [2, 0], 1, { style: "FREE", textMove: "line", scale: 2 });
+  d.linearDimension([0, 0], [2, 0], [0, 1], { style: "S", textAt: [2.01, 1] });
+  textAt[0] = 20;
+  const built = d.build();
+  assert.deepEqual(lint(built), []);
+  assert.deepEqual(fromJSON(toJSON(built)), built);
+
+  const pictures = built.entities.map((item) => {
+    const e = dimension(item);
+    const s = built.dimensionStyles!.find((entry) => entry.name === e.style)!;
+
+    return dimensionPicture(e, s, built.textStyles![0]);
+  });
+
+  const [line, leader, free, aligned, , near] = pictures;
+  assert.ok(line && leader && free && aligned && near);
+  const round = (point: readonly number[]) => point.map((v) => Number(v.toFixed(5)));
+  assert.deepEqual(line.definitionPoint, [2, 1.5]);
+  assert.deepEqual(round(line.textMiddle), [2.75, 1.62632]);
+  assert.equal(line.dimensionLines.length, 2);
+  assert.deepEqual(leader.definitionPoint, [2, 1]);
+  assert.deepEqual(round(leader.textMiddle), [2.9132, 1.62632]);
+  assert.equal(leader.leader.length, 2);
+  assert.deepEqual(leader.leader[0], [
+    [1, 1],
+    [2.6875, 1.5],
+  ]);
+  assert.deepEqual(free.definitionPoint, [2, 1]);
+  assert.deepEqual(free.textMiddle, [2.75, 1.5]);
+  assert.equal(free.leader.length, 0);
+  assert.deepEqual(aligned.textMiddle, [0.75, 1]);
+  assert.equal(aligned.dimensionLines.length, 2);
+  assert.ok(near.textPoint[0] > 2.125);
+  const back = await readDXF(toDXF(built), { geometry: true });
+
+  for (const [i, entity] of back.model.entities!.entries()) {
+    const e = ofKind(entity, "dimension");
+    assert.deepEqual(
+      e.textAt,
+      pictures[i]!.textPoint.map((v) => Number(v.toFixed(6))),
+    );
+    assert.equal(e.placed, i === 4 ? undefined : true);
+    assert.equal(e.overrides?.textMove, [0, 1, 2, undefined, 0, undefined][i]);
+    assert.equal(e.overrides?.scale, i === 4 ? 2 : undefined);
+  }
+});
+
+test("a placed dimension checks the point, movement and combinations it cannot lay out", () => {
+  const d = createDrawing();
+  d.dimensionStyle(arrows);
+  d.dimensionStyle({ ...arrows, name: "CENTER", textFit: "outside", textPlacement: "centered" });
+  const at = { style: "ARROWS", textAt: [2, 5] } as const;
+  assert.throws(
+    () => d.linearDimension([0, 0], [8, 0], [0, 2], { ...at, textBelow: "MIN." }),
+    /textBelow.*textAt/,
+  );
+  assert.throws(
+    () => d.alignedDimension([0, 0], [8, 0], 2, { ...at, textAt: [NaN, 5] }),
+    DrawingError,
+  );
+  // @ts-expect-error a point has two coordinates
+  assert.throws(() => d.alignedDimension([0, 0], [8, 0], 2, { ...at, textAt: [3] }), /textAt/);
+  assert.throws(
+    // @ts-expect-error give the name of the movement here
+    () => d.linearDimension([0, 0], [8, 0], [0, 2], { ...at, textMove: 1 }),
+    /textMove/,
+  );
+  assert.throws(
+    () => d.alignedDimension([0, 0], [8, 0], 2, { style: "CENTER", textMove: "leader" }),
+    /centered text/,
+  );
+  d.linearDimension([0, 0], [8, 0], [0, 2], at);
+  const built = d.build();
+  const bad = { ...dataOf(built.entities[0]!), textMove: "float" };
+  const [problem] = lint({ ...built, entities: wrong([bad]) });
+  assert.match(problem!.message, /textMove/);
+});
+
+test("a short leader needs clearance and ticks outside the span use their own size", () => {
+  // A space adds one design unit below the capitals. Rounding the cap height too early
+  // can change which side of the clearance boundary a zero-gap landing is on.
+  for (const [font, cap] of [
+    ["Arial", 1466],
+    ["Courier New", 1170],
+  ] as const) {
+    const { frame } = layoutDimensionText({
+      value: "A A",
+      height: 1,
+      font,
+      at: [0, 0],
+    });
+
+    assert.ok(Math.abs(frame[3] - frame[1] - (cap + 1) / cap) < 1e-12);
+  }
+
+  const d = createDrawing({ units: "in" });
+  d.textStyle({ name: "NOTES", font: "Arial" });
+
+  const style = {
+    ...sizes,
+    textStyle: "NOTES",
+    textHeight: 0.125,
+    arrowhead: "architectural-tick",
+    extensionOffset: 0.0625,
+    extensionBeyond: 0,
+    textGap: 0.0625,
+    textFit: "leader",
+  } as const;
+
+  d.dimensionStyle({ ...style, name: "SHORT", arrowSize: 0.2 });
+  d.dimensionStyle({ ...style, name: "ROOM", arrowSize: 0.05 });
+  d.dimensionStyle({
+    ...style,
+    name: "CENTER",
+    arrowSize: 0.125,
+    textGap: 0,
+    textPlacement: "centered",
+  });
+
+  for (const name of ["SHORT", "ROOM", "CENTER"]) {
+    d.linearDimension([0, 0], [0.05, 0], [0, 1], { style: name, text: "WIDE TEXT" });
+  }
+
+  const built = d.build();
+
+  const pictures = built.entities.map((item) => {
+    const e = dimension(item);
+    const s = built.dimensionStyles!.find((entry) => entry.name === e.style)!;
+
+    // A file's line extension can differ from the tick size.
+    return dimensionPicture(e, { ...s, lineExtension: 0.15 }, built.textStyles![0]);
+  });
+
+  const [short, room, center] = pictures;
+  assert.ok(short && room && center);
+  assert.equal(short.leader.length, 0);
+  assert.deepEqual(short.textPoint, short.textMiddle);
+  assert.deepEqual(
+    short.textMiddle.map((n) => Number(n.toFixed(5))),
+    [0.1475, 1.32504],
+  );
+  assert.equal(short.dimensionLines.length, 3);
+  assert.deepEqual(short.dimensionLines[0]?.[1], [-0.2, 1]);
+  assert.equal(room.leader.length, 2);
+  assert.equal(room.dimensionLines.length, 4);
+  assert.deepEqual(room.dimensionLines[0]?.[1], [-0.05, 1]);
+  assert.equal(center.leader.length, 1);
+  assert.deepEqual(center.leader[0]?.[1], [0.0625, 1.125]);
+  const warnings = lint(built);
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0]!.severity, "warning");
+  assert.match(warnings[0]!.message, /textGap 0.*clearance.*textAt/);
+
+  // Long measurements stay inside. A free point and an elbow well beyond the limit are stable.
+  d.linearDimension([0, 0], [10, 0], [0, 1], { style: "CENTER" });
+  d.linearDimension([0, 0], [0.05, 0], [0, 1], {
+    style: "CENTER",
+    text: "WIDE TEXT",
+    textAt: [0, 2],
+    textMove: "free",
+  });
+  d.linearDimension([0, 0], [0.05, 0], [0, -1], { style: "CENTER", text: "WIDE TEXT" });
+  assert.deepEqual(lint(d.build()), warnings);
+});
+
+test("two gaps fit between ticks only as far as the written points allow", () => {
+  const picture = (x: number) =>
+    dimensionPicture(
+      {
+        kind: "linear-dimension",
+        layer: "0",
+        style: "TICKS",
+        from: [0, 0],
+        to: [x, 0.0625],
+        line: [-0.5, 0.866025],
+        angle: 30,
+        text: "WIDE TEXT",
+      },
+      { ...ticks, textFit: "leader", textGap: 0.0625 },
+    );
+
+  // The first endpoint rounds to 0.108253, just short of a span of 0.125.
+  assert.equal(picture(0.125 * Math.cos(Math.PI / 6)).dimensionLines.length, 4);
+  assert.equal(picture(0.108254).dimensionLines.length, 1);
+});
+
 test("closed arrows turn out when their bases and two gaps no longer fit", () => {
   const d = createDrawing({ units: "in" });
   d.textStyle({ name: "NOTES", font: "Arial" });

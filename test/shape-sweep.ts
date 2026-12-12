@@ -55,6 +55,7 @@ const justified = { style: "NOTES", align: "center", valign: "middle" } as const
  * Each kind of entity with every field it can have: a field left out is a compile error. A
  * polyline has a width or widths for each side, and `wide` has the other. A leader has a note,
  * and `keyed` a block in its place. A hatch has a pattern, and `shaded` and `tinted` a gradient.
+ * Linear and aligned dimensions have words below the line, with placed text tested separately.
  */
 type Kinds = {
   readonly [K in Entity["kind"]]: K extends "polyline"
@@ -63,7 +64,9 @@ type Kinds = {
       ? Required<Omit<Leader, "block" | "attributes">>
       : K extends "hatch"
         ? Required<Omit<Hatch, "gradient">>
-        : Required<Extract<Entity, { kind: K }>>;
+        : K extends "linear-dimension" | "aligned-dimension"
+          ? Required<Omit<Extract<Entity, { kind: K }>, "textAt">>
+          : Required<Extract<Entity, { kind: K }>>;
 };
 
 export const kinds = {
@@ -155,6 +158,7 @@ export const kinds = {
     to: [30, 10],
     line: [0, -6],
     angle: 15,
+    textMove: "free",
     text: "<> TYP",
     textBelow: "CLR.",
     id: "g",
@@ -170,6 +174,7 @@ export const kinds = {
     from: [0, 0],
     to: [30, 10],
     offset: 8,
+    textMove: "line",
     text: "VARIES",
     textBelow: "<> O.C.",
     id: "h",
@@ -764,6 +769,25 @@ export const full: Required<Drawing> & {
     fitted,
     shaded,
     tinted,
+    {
+      kind: "linear-dimension",
+      layer: "0",
+      style: "DIMS",
+      from: [0, 0],
+      to: [30, 10],
+      line: [0, -6],
+      textAt: [10, -8],
+      textMove: "free",
+    },
+    {
+      kind: "aligned-dimension",
+      layer: "0",
+      style: "DIMS",
+      from: [0, 0],
+      to: [30, 10],
+      offset: 8,
+      textAt: [10, 12],
+    },
   ],
   layouts: [
     {

@@ -1622,7 +1622,8 @@ function columnsOf(record: Rec): { width: number; columns: ParagraphColumns } | 
 function dimension(r: Rec, base: ReadEntityBase, face: Facing, r12: boolean): Reading {
   if (face !== 1) return { other: face === -1 ? "DIMENSION seen from below" : "DIMENSION in 3D" };
   // The kind is group 70's low four bits, 9 for a jogged radius: 32, 64 and 128 are flags.
-  const kind = (num(r, 70) ?? 0) & 15;
+  const flags = num(r, 70) ?? 0;
+  const kind = flags & 15;
 
   if (kind === 3 || kind === 4 || kind === 9) return radialDimension(r, base, kind, r12);
 
@@ -1647,6 +1648,7 @@ function dimension(r: Rec, base: ReadEntityBase, face: Facing, r12: boolean): Re
     line: point(r, 10),
     ...(angle !== 0 && { angle }),
     textAt: point(r, 11),
+    ...((flags & 128) !== 0 && { placed: true }),
     ...(measurement !== undefined && { measurement }),
     ...parts,
     style: name(r, 3) ?? "Standard",

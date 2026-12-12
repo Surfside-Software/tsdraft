@@ -4,7 +4,7 @@
 import type { LineSpacingStyle, ParagraphAlign, ParagraphVerticalAlign, Point } from "./drawing.ts";
 import { boxOf, type Box } from "./box.ts";
 import { FONT_METRICS, type FontMetrics } from "./font-metrics.ts";
-import { capHeightOf, fontInfo, STANDARD_FONT } from "./fonts.ts";
+import { capHeightOf, designUnit, fontInfo, STANDARD_FONT } from "./fonts.ts";
 import { fontMetrics, tableIndex, UNKNOWN } from "./measure.ts";
 import {
   parseParagraph,
@@ -439,8 +439,7 @@ function faceOf(font: string, metrics: FontMetrics, bold: boolean): Face {
     underline: shx ? UNDERLINE_SHX : metrics.below * scale,
     afterStack: metrics.afterStack,
     below: metrics.below * scale,
-    // The fonts of `FONTS` have 2,048 units to the em.
-    unit: 1 / ((capHeightOf(font) ?? 1) * 2048),
+    unit: designUnit(font),
   };
 }
 

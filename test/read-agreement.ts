@@ -5,6 +5,7 @@
 // held to the doubles that app holds, within the rounding of 6 decimals for what it works out
 // again, and each text to what its DXF reader makes of the text it wrote.
 import assert from "node:assert/strict";
+import { DIMENSION_TEXT_MOVES } from "../src/arrowheads.ts";
 import { attributeTextStart, placeAttribute } from "../src/blocks.ts";
 import {
   dimensionAngle,
@@ -716,6 +717,16 @@ export function readProblems(
             `${label}: its line meets the second extension line at ${got.line}, expected ${picture.definitionPoint}`,
           );
         }
+
+        if ((got.placed === true) !== (want.textAt !== undefined))
+          say(`${label}: its text is ${got.placed ? "placed" : "automatic"}`);
+
+        if (
+          by === "tsdraft" &&
+          want.textMove !== undefined &&
+          got.overrides?.textMove !== DIMENSION_TEXT_MOVES.indexOf(want.textMove)
+        )
+          say(`${label}: text movement ${got.overrides?.textMove}, expected ${want.textMove}`);
 
         if (by === "tsdraft" && !nearPoint(got.textAt, point(picture.textPoint))) {
           say(`${label}: its text at ${got.textAt}, expected ${picture.textPoint}`);

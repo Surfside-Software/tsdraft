@@ -25,7 +25,10 @@ Rules for agents who change layouts, viewports, papers, dimensions or leaders.
   and `lint` alike. A style's sizes are paper sizes and its `scale` is that app's overall scale. The
   text can be above the line or centered in it. A linear or aligned dimension can move tight text
   outside along the line, on a leader or free of the line. The first and last can also turn closed
-  arrows out. For the other styles `arrowRoom` refuses closed filled arrows that may not fit. The keys of
+  arrows out. For other automatic placements `arrowRoom` refuses closed filled arrows that may
+  not fit. When `textAt` is set, keep the saved `textPoint` (group 11) separate from
+  `textMiddle` in the picture. Group 70 bit 128 records the placement. Write the dimension's
+  own `textMove` in `DSTYLE` group 279, including a value of zero, alongside its scale. The keys of
   the handles are `dimension-style:NAME`, with A to Z in lower case, `arrowhead:NAME` for the stroke
   in an arrowhead's block, whose own handles are the block's, and `dimension-picture:WHO/PART` for
   the block of a picture and what it holds, where WHO is the dimension's id with A to Z in
