@@ -33,6 +33,13 @@ The command updates `src/version.ts`, the `$id` of `standard.schema.json` and th
 in both plugin manifests, the server command and the skill. Test the
 [plugin installs](README.md#claude-code-and-codex) with a packed copy in a fresh
 project before release. Repeat with the registry package after publication.
+
+To check a release candidate, run [macOS plugin install](.github/workflows/macos-install.yml)
+manually from Actions on the commit to test. It packs the checkout, installs both
+clients in fresh profiles, checks the lot drawing and requests previews of the
+sample DWG over the shared MCP command. The five minutes start with plugin
+installation, after the build and client setup. No account or model is needed.
+
 After the export pull request merges, publish a GitHub release tagged
 `v<version>` on the commit it made. The Release workflow checks that the tag
 matches the version, runs `pnpm verify` and publishes to npm through
