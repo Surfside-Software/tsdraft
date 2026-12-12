@@ -196,6 +196,7 @@ import {
   shown,
   sizeProblem,
   textAlignProblem,
+  hasParagraphCode,
   textProblem,
   lineSpacingProblem,
   paragraphChoiceProblem,
@@ -275,6 +276,7 @@ export type LintRule =
   | "layer-state"
   | "geometry"
   | "text"
+  | "paragraph-code-in-text"
   | "text-style"
   | "duplicate-text-style"
   | "undefined-text-style"
@@ -653,13 +655,18 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
   };
 
   /** What is wrong with a text value and what it warns of, worked out once for a long one. */
-  const textChecks = new Strings<readonly [string | undefined, string | undefined]>();
+  type TextChecks = readonly [string | undefined, string | undefined, boolean];
 
-  const checkText = (value: string): readonly [string | undefined, string | undefined] => {
-    if (value.length < LONG) return [textProblem(value), textWarning(value)];
-    let found = textChecks.get(value);
+  const textChecks = new Strings<TextChecks>();
 
-    if (!found) textChecks.set(value, (found = [textProblem(value), textWarning(value)]));
+  const checkText = (value: string): TextChecks => {
+    let found = value.length >= LONG ? textChecks.get(value) : undefined;
+
+    if (!found) {
+      found = [textProblem(value), textWarning(value), hasParagraphCode(value)];
+
+      if (value.length >= LONG) textChecks.set(value, found);
+    }
 
     return found;
   };
@@ -3272,13 +3279,20 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
       }
 
       if (entity.kind === "text") {
-        const [problem, warning] = checkText(entity.value);
+        const [problem, warning, code] = checkText(entity.value);
 
         if (problem) add("text", "error", problem);
 
         for (const [rule, found] of textProblems(entity)) add(rule, "error", found);
 
         if (warning) add("text", "warning", warning);
+
+        if (code)
+          add(
+            "paragraph-code-in-text",
+            "warning",
+            "A single-line text prints paragraph codes literally. Use d.paragraph for formatted text or remove the codes",
+          );
       }
 
       if (entity.kind === "paragraph") {

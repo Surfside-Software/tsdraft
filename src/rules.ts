@@ -4399,8 +4399,8 @@ export function isOneOf<T, V>(values: readonly T[], value: V): value is V & T {
   return false;
 }
 
-/** The name `typeof` gives the type of a value. */
-export function typeName(value: unknown): string {
+/** The name `typeof` gives a value. For file input distinguish the common kinds of object too. */
+export function typeName(value: unknown, detail: "type" | "input" = "type"): string {
   if (value === undefined) return "undefined";
 
   if (isString(value)) return "string";
@@ -4410,6 +4410,20 @@ export function typeName(value: unknown): string {
   if (isBoolean(value)) return "boolean";
 
   if (isFunction(value)) return "function";
+
+  if (detail === "input") {
+    if (value === null) return "null";
+
+    if (Array.isArray(value)) return "Array";
+
+    if (value instanceof ArrayBuffer) return "ArrayBuffer";
+
+    if (value instanceof DataView) return "DataView";
+
+    if (value instanceof Promise) return "Promise";
+
+    if (ArrayBuffer.isView(value)) return "another typed array";
+  }
 
   if (isObjectOrArray(value) || value === null) return "object";
 
@@ -4444,6 +4458,41 @@ export function textProblem(value: string): string | undefined {
  */
 export function textWarning(value: string): string | undefined {
   return value.includes("%%") ? TEXT_PERCENT : undefined;
+}
+
+/** Paragraph helpers put formatting in the string. A single-line text plots it literally. */
+export function hasParagraphCode(value: string): boolean {
+  if (!value.includes("\\")) return false;
+
+  // A drive, relative path or network share can have a directory that starts with P.
+  if (/(?:^|\s)(?:[a-z]:|\.{1,2}|\\)\\/i.test(value)) return false;
+
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] !== "\\") continue;
+    const code = value[++i];
+
+    if (code === "P") return true;
+
+    if (value[i - 2] === "{" && (code === "L" || code === "O" || code === "K")) return true;
+
+    if (code === "S") {
+      // Stop at the next escape, even on an unfinished stack, so each character is read once.
+      let separator = false;
+
+      while (i + 1 < value.length && value[i + 1] !== "\\") {
+        const c = value[++i];
+
+        if (c === ";") {
+          if (separator) return true;
+          break;
+        }
+
+        if (c === "/" || c === "#" || c === "^") separator = true;
+      }
+    }
+  }
+
+  return false;
 }
 
 function roundsToOneAngle(startAngle: number, endAngle: number): boolean {

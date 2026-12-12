@@ -13,6 +13,8 @@ import {
   inspectText,
   lint,
   measureText,
+  stack,
+  underline,
   toDXF,
   toJSON,
   toSVG,
@@ -35,6 +37,40 @@ import { isString } from "../src/guards.ts";
 import { layerAuditKey } from "../src/layers.ts";
 import { within } from "./time-limit.ts";
 import { dataOf, hasKey, ofKind, wrong, type Data, type Field } from "./values.ts";
+
+test("a single-line text warns about paragraph codes without changing its value", () => {
+  for (const value of [underline("PLAN"), "ONE\\PTWO", stack("1", "2"), "\\S1/2;", "\\S1^2;"]) {
+    const drawing = createDrawing().text([0, 0], value).build();
+    const warnings = lint(drawing);
+    assert.deepEqual(
+      warnings.map((w) => [w.rule, w.severity]),
+      [["paragraph-code-in-text", "warning"]],
+    );
+    assert.match(warnings[0]!.message, /d\.paragraph/);
+    assert.equal(ofKind(drawing.entities[0], "text").value, value);
+  }
+
+  const d = createDrawing();
+  d.paragraph(underline("PLAN"), { at: [0, 0], height: 1, width: 6 });
+
+  for (const value of [
+    "P/S",
+    "C:\\Plans\\Site",
+    "See C:\\Plans",
+    "\\\\server\\Plans",
+    "A\\\\PB",
+    "\\Survey;",
+    "\\S1/2",
+  ])
+    d.text([0, 0], value);
+
+  assert.deepEqual(lint(d.build()), []);
+});
+
+test("an arc ending at 360 degrees is stored with an end angle of zero", () => {
+  const drawing = createDrawing().arc([0, 0], 4, 270, 360).build();
+  assert.equal(ofKind(drawing.entities[0], "arc").endAngle, 0);
+});
 
 // Each `@ts-expect-error` below proves the compiler rejects the literal. The
 // `assert.throws` around it proves the same mistake is caught when the code runs.
