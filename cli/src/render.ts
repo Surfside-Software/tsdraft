@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { type Builder, projectRoot, round, toState } from "./build.ts";
 import { CHECK_TIMEOUT, check } from "./check.ts";
-import { projectFaces, pdfFonts, pngFonts } from "./fonts.ts";
+import { faces, projectFaces, pdfFonts, pngFonts } from "./fonts.ts";
 import { editHash } from "./edit-hash.ts";
 import { isString } from "./guards.ts";
 import { PngTooLarge, RendererCrashed } from "./png-errors.ts";
@@ -141,12 +141,13 @@ async function rendered(
   const root = projectRoot(file);
   const building = builder.build(file, root, width);
   // The machine's fonts are looked for while the drawing is built.
-  const known = projectFaces(root);
+  faces();
   const outcome = await building;
 
   if (options.closeBuilder) builder.close();
 
   if (!outcome) throw new Error("The build was stopped before it answered");
+  const known = projectFaces(root, outcome.fontFiles);
 
   type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 

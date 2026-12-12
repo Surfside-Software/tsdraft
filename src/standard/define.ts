@@ -397,6 +397,7 @@ function resolve<F extends Readonly<Record<string, unknown>>>(
   const sheetFiles = fallback("sheetFiles");
   const minTextHeight = fallback("minTextHeight");
   const issueSize = fallback("issueSize");
+  const fontFiles = fallback("fontFiles");
   const defaultSheetFormat = doc.defaultSheetFormat ?? parent?.defaultSheetFormat;
   const defaultDimensionStyle = doc.defaultDimensionStyle ?? parent?.defaultDimensionStyle;
   const defaultLeaderStyle = doc.defaultLeaderStyle ?? parent?.defaultLeaderStyle;
@@ -868,6 +869,7 @@ function resolve<F extends Readonly<Record<string, unknown>>>(
     paperUnits,
     minTextHeight,
     ...(issueSize !== undefined && { issueSize }),
+    ...(fontFiles !== undefined && { fontFiles: Object.freeze([...fontFiles]) }),
     linetypeScale: fallback("linetypeScale"),
     plotStyle: fallback("plotStyle"),
     sheetFiles,

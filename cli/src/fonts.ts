@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { boldFontKey, capHeightOf, FONTS, pdfFace, readTextFont, type TextFont } from "tsdraft";
+import { projectFontPath } from "./font-files.ts";
 import type { PngFont } from "./state.ts";
 
 /** The font the command ships: JetBrains Mono, under the OFL in assets/fonts/OFL.txt. */
@@ -314,24 +315,24 @@ export interface SuppliedFace {
 }
 
 /**
- * Measurements for this project alone. Look in its fonts folder first, then each file or
- * folder on TSDRAFT_FONTS in order. Only regular files count. Do not follow links in a
+ * Measurements for this project alone. Look in its fonts folder first, then the files
+ * named by the standard and finally TSDRAFT_FONTS. Only regular files count. Do not follow links in a
  * project, descend indefinitely or try to read an entire drive into the build.
  */
-export function suppliedFaces(root: string): SuppliedFace[] {
+export function suppliedFaces(root: string, fontFiles: readonly string[] = []): SuppliedFace[] {
   const sources = (process.env.TSDRAFT_FONTS ?? "").split(delimiter).filter(Boolean);
   const supplied: SuppliedFace[] = [];
   const seen = new Set<string>();
   let left = 64 * 1024 * 1024;
   let entries = 4096;
 
-  function visit(path: string, depth: number): void {
+  function visit(path: string, depth?: number): void {
     if (left === 0 || --entries < 0) return;
 
     try {
       const stat = lstatSync(path);
 
-      if (stat.isDirectory() && depth <= 4) {
+      if (stat.isDirectory() && depth !== undefined && depth <= 4) {
         for (const name of readdirSync(path).sort()) {
           if (entries <= 0 || left === 0) break;
           visit(join(path, name), depth + 1);
@@ -355,16 +356,27 @@ export function suppliedFaces(root: string): SuppliedFace[] {
 
   visit(join(root, "fonts"), 0);
 
+  for (const file of fontFiles) {
+    if (entries <= 0 || left === 0) break;
+    const path = projectFontPath(root, file);
+
+    // A folder named like a file is never a request to search that folder.
+    if (path) visit(path);
+  }
+
   for (const source of sources) visit(resolve(source), 0);
 
   return supplied;
 }
 
 /** The files of a project take precedence over the system and the shipped face. */
-export function projectFaces(root: string): ReadonlyMap<string, Face> {
+export function projectFaces(
+  root: string,
+  fontFiles?: readonly string[],
+): ReadonlyMap<string, Face> {
   const known = new Map(faces());
 
-  for (const { path, font } of suppliedFaces(root)) {
+  for (const { path, font } of suppliedFaces(root, fontFiles)) {
     const name = font.family;
     const standard = FAMILIES.get(name);
     const bold = known.get(name)?.bold;

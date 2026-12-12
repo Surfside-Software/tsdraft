@@ -17,8 +17,21 @@ import {
   type Face,
 } from "../src/fonts.ts";
 import { RendererCrashed } from "../src/png-errors.ts";
+import { standardFontFiles } from "../src/font-files.ts";
 import { pngUnavailable, toPNG } from "../src/png.ts";
 import { decode, ink } from "./pixels.ts";
+
+test("a standard lists plain file names and does not invoke getters or proxies", () => {
+  const fail = (): never => assert.fail("called user code");
+  assert.deepEqual(standardFontFiles({ fontFiles: ["office/type.ttf"] }), ["office/type.ttf"]);
+  assert.deepEqual(standardFontFiles(Object.defineProperty({}, "fontFiles", { get: fail })), []);
+  assert.deepEqual(
+    standardFontFiles({ fontFiles: Object.defineProperty([], 0, { get: fail }) }),
+    [],
+  );
+  assert.deepEqual(standardFontFiles({ fontFiles: new Proxy([], { get: fail }) }), []);
+  assert.deepEqual(standardFontFiles(new Proxy({}, { getOwnPropertyDescriptor: fail })), []);
+});
 
 test("project fonts come first, and the search skips bad files and links", () => {
   const dir = mkdtempSync(join(tmpdir(), "tsdraft-faces-"));
@@ -31,19 +44,41 @@ test("project fonts come first, and the search skips bad files and links", () =>
     mkdirSync(other);
     const bytes = readFileSync(SHIPPED.file);
     const later = join(other, "later.ttf");
+    const byStandard = join(dir, "Named.ttf");
+    writeFileSync(byStandard, bytes);
     const first = join(own, "measured.TTF");
     writeFileSync(later, bytes);
     writeFileSync(join(own, "bad.ttf"), "not a font");
     writeFileSync(join(own, "unknown.otf"), bytes);
     symlinkSync(other, join(own, "earlier"), "dir");
+    symlinkSync(later, join(dir, "link.ttf"));
+    mkdirSync(join(dir, "folder.ttf"));
+    writeFileSync(join(dir, "folder.ttf", "not-named.ttf"), bytes);
+    delete process.env.TSDRAFT_FONTS;
+    assert.deepEqual(
+      suppliedFaces(dir, [
+        "fonts/earlier/later.ttf",
+        "link.ttf",
+        "folder.ttf",
+        "other/../Named.ttf",
+        "other\\later.ttf",
+        "C:/other/later.ttf",
+        later,
+      ]),
+      [],
+    );
     process.env.TSDRAFT_FONTS = [other, SHIPPED.file].join(delimiter);
+    assert.deepEqual(
+      suppliedFaces(dir, ["missing.ttf", "Named.ttf"]).map((f) => f.path),
+      [byStandard],
+    );
     assert.deepEqual(
       suppliedFaces(dir).map((f) => f.path),
       [later],
     );
     writeFileSync(first, bytes);
     assert.deepEqual(
-      suppliedFaces(dir).map((f) => f.path),
+      suppliedFaces(dir, ["Named.ttf"]).map((f) => f.path),
       [first],
     );
     process.env.TSDRAFT_FONTS = SHIPPED.file;

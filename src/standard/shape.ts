@@ -191,6 +191,7 @@ export type Node =
   | { readonly kind: "number"; readonly schema: Schema; readonly check?: Check<number> }
   | { readonly kind: "boolean" }
   | { readonly kind: "numbers"; readonly schema: Schema; readonly check?: Check<readonly number[]> }
+  | { readonly kind: "font-files" }
   | RecordNode
   | MapNode
   | { readonly kind: "drawing"; readonly description: string }
@@ -345,6 +346,20 @@ const point: Node = {
   schema: { minItems: 2, maxItems: 2 },
   check: (value) => (value.length === 2 ? undefined : "A point is two numbers: [x, y]"),
 };
+
+// Paths are portable between projects on different systems. No empty path components,
+// drive letters, parent steps or Windows backslashes.
+const FONT_LIMIT = 64;
+const FONT_PATH = 512;
+let fontFile: RegExp | undefined;
+
+function fontFilePattern(): RegExp {
+  if (fontFile) return fontFile;
+  const part = characterClass(textBut('/\\*?<>|:"'));
+  fontFile = new RegExp("^(?:(?![. ]+/)" + part + "+/)*" + part + "+\\.[Tt][Tt][Ff]$");
+
+  return fontFile;
+}
 
 /** Two keys that are one: by `idKey`, or by `layerKey` for `names`, among `owner`'s `what`s. */
 const twins = (owner: string, what: string, names?: true): Fold => ({
@@ -930,6 +945,10 @@ export const DOCUMENT = record<StandardDocument>("standard", "a standard", {
     description:
       "How the set goes out. At half size each printed height halves. The drawing and its checks stay full size",
   },
+  fontFiles: {
+    node: { kind: "font-files" },
+    description: "Regular TrueType files in the project, in lookup order, with / between folders",
+  },
   linetypeScale: {
     node: number({ exclusiveMinimum: 0 }, linetypeScaleProblem),
     description: "A dash plots its pattern's length times this, at every scale",
@@ -1124,6 +1143,22 @@ export function readDocument(document: unknown, problems: Problem[]): boolean {
         return;
       }
 
+      case "font-files":
+        if (!Array.isArray(value) || value.length > FONT_LIMIT) {
+          add(path, "fontFiles must be a list of up to 64 TrueType files");
+
+          return;
+        }
+
+        for (let i = 0; i < value.length; i++) {
+          const file: unknown = value[i];
+
+          if (!isString(file) || file.length > FONT_PATH || !fontFilePattern().test(file))
+            add(path + "[" + i + "]", "Use a project-relative .ttf file such as type/Notes.ttf");
+        }
+
+        return;
+
       case "drawing":
         if (!isString(value) && !isPlainRecord(value)) {
           add(path, `${label()} must be a drawing as JSON, or a string that names one`);
@@ -1257,6 +1292,9 @@ export function withDefaults(
   if (!DRAWN.has(node)) path = "";
 
   switch (node.kind) {
+    case "font-files":
+      // SAFETY: readDocument checked each file name.
+      return Object.freeze([...(value as readonly string[])]);
     case "numbers":
       // SAFETY: `readDocument` has read the value as an array of finite numbers.
       return Object.freeze([...(value as readonly number[])]);
@@ -1376,6 +1414,12 @@ export function standardSchema(version: string): Schema {
         return { type: "boolean" };
       case "numbers":
         return { type: "array", items: { type: "number" }, ...plain(node.schema) };
+      case "font-files":
+        return {
+          type: "array",
+          maxItems: FONT_LIMIT,
+          items: { type: "string", maxLength: FONT_PATH, pattern: fontFilePattern().source },
+        };
       case "drawing":
         return { description: node.description, anyOf: [{ type: "object" }, { type: "string" }] };
       case "extends":

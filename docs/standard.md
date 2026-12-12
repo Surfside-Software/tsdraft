@@ -97,12 +97,19 @@ such as `120` for 1" = 10'.
 | `paperUnits`            | `"in"` or `"mm"`. A child keeps its parent's                                   | required without `extends` |
 | `minTextHeight`         | The general minimum text height on the full-size sheet, in paper units         | required without `extends` |
 | `issueSize`             | `"full"` or `"half"` for the issued set                                        | optional                   |
+| `fontFiles`             | Paths to regular TrueType files in the project, in lookup order                | optional                   |
 | `linetypeScale`         | A dash plots its pattern's length times this, at every scale                   | `1`                        |
 | `plotStyle`             | The plot style table of each layout, one of `PLOT_STYLE_TABLES`                | `"monochrome.ctb"`         |
 | `sheetFiles`            | `"one-drawing"` or `"sheet-per-file"`                                          | `"one-drawing"`            |
 | `defaultSheetFormat`    | The sheet format of a layout that names none                                   | none                       |
 | `defaultDimensionStyle` | The dimension style of a dimension that names none                             | none                       |
 | `disciplines` and on    | The sections below, each an object of entries by name                          | `{}`                       |
+
+`fontFiles` lists up to 64 files, each a path of up to 512 characters from the project root,
+such as `"type/Notes.ttf"`. Separate folders with `/`. A child inherits the list or replaces
+it in full. Give `[]` to clear it. The [command](command.md#supplying-a-projects-fonts)
+looks for these files after the project's `fonts/` folder. The standard holds no font data
+and defining it opens no files. Text roles still use the fonts in `FONTS`.
 
 A field the document does not define is an error, at every level. Each object of the document
 may hold `$comment`, a string for people, which `defineStandard` drops. An object of entries by

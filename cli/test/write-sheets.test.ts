@@ -141,6 +141,68 @@ test("render and the changed sheets check use the project's TrueType file for la
     assert.ok(Math.abs(tag.at[1] - (30 + 600 / 730)) < 1e-9);
   }));
 
+test("an edit's standard gives the preview, writer and changed sheet the same TrueType file", () =>
+  inScratch(async (dir) => {
+    mkdirSync(join(dir, "node_modules"));
+    symlinkSync(join(root, ".."), join(dir, "node_modules/tsdraft"), "dir");
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({ type: "module", dependencies: { tsdraft: "*" } }),
+    );
+    const d = createDrawing({ units: "ft" });
+    d.textStyle({ name: "LABEL", font: "Arial" });
+    d.text([50, 30], "Old", { height: 2, align: "center", valign: "bottom", style: "LABEL" });
+    d.layout("Sheet", { paper: "ARCH D" }, (sheet) =>
+      sheet.viewport([2, 2], 20, 16, { center: [50, 30], ratio: 120 }),
+    );
+    const file = "JetBrainsMono-Regular.ttf";
+    const source = toDXF(d.build()).replace("arial.ttf", file).replace("Arial", "JetBrains Mono");
+    writeFileSync(join(dir, "plan.dxf"), source);
+    writeFileSync(
+      join(dir, "font.edit.ts"),
+      [
+        'import { defineStandard, BUILT_IN_STANDARD, editDrawing } from "tsdraft";',
+        'const standard = defineStandard({ id:"office", version:"1", extends: BUILT_IN_STANDARD,',
+        `  fontFiles: ["lettering/${file}"] });`,
+        `export default editDrawing({ file: "./plan.dxf", sha256: "${sha256(source)}",`,
+        '  name: "rev-1", standard }, (e, read) => {',
+        '  e.change(read.model.entities.find(t => t.kind === "text").handle, { text: "Dogs" });',
+        "});",
+      ].join("\n"),
+    );
+    const missing = run(dir, "write", "font.edit.ts");
+    // Without the file a DXF keeps its stored start for a CAD program to recompute.
+    assert.equal(missing.status, 0, JSON.stringify(missing.json));
+    const prior = await readDXF(readFileSync(missing.json.files[0].copy), { geometry: true });
+    const original = prior.model.entities!.find((e) => e.kind === "text");
+    assert.ok(original?.kind === "text");
+
+    mkdirSync(join(dir, "lettering"));
+    cpSync(join(root, "assets/fonts", file), join(dir, "lettering", file));
+    const preview = run(dir, "render", "font.edit.ts", "--out", "preview", "--width", "640");
+    assert.equal(preview.status, 0, JSON.stringify(preview.json).slice(0, 1200));
+    assert.deepEqual(preview.json.outputs.pngFonts, [
+      { font: "JetBrains Mono", face: "JetBrains Mono" },
+    ]);
+    // Four advances of 600 units at a capital height of 730, plotted two units tall.
+    assert.match(
+      readFileSync(preview.json.outputs.svg, "utf8"),
+      /textLength="6\.575342"[^>]*>Dogs</,
+    );
+
+    const { status, json } = run(dir, "write", "font.edit.ts");
+    assert.equal(status, 0, JSON.stringify(json));
+    const check = sheetsCheck(json);
+    assert.ok(check.passed);
+    assert.match(readFileSync(check.sheets![0]!.pdf, "latin1"), /JetBrainsMono/);
+    const after = await readDXF(readFileSync(json.files[0].copy), { geometry: true });
+    const tag = after.model.entities!.find((e) => e.kind === "text");
+    assert.ok(tag?.kind === "text");
+    assert.deepEqual(tag.alignAt, [50, 30]);
+    assert.notDeepEqual(tag.at, original.at);
+    assert.ok(Math.abs(tag.at[0] - (50 - 2400 / 730)) < 1e-9);
+  }));
+
 test("write draws a layout an edit changes as a PNG and a PDF, and takes it away once it does not", () =>
   inScratch(async (dir) => {
     const { plan, tag } = await project(dir);
