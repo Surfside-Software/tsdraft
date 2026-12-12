@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { createDrawing } from "tsdraft";
+import { docs } from "../src/docs.ts";
+import { inScratch } from "./scratch.ts";
+
+test("each guide section and every public builder call can be read by name", () => {
+  const all = docs()!;
+  const guide = readFileSync(new URL("../../docs/guide.md", import.meta.url), "utf8");
+  assert.equal(docs("guide"), guide);
+  const setup = guide.slice(guide.indexOf("## Setup"), guide.indexOf("## A drawing file"));
+  assert.equal(docs("setup"), setup.trimEnd() + "\n");
+  assert.equal(docs("The builder's calls"), docs("the-builders-calls"));
+  const builder = createDrawing();
+
+  for (const key of Object.getOwnPropertyNames(Object.getPrototypeOf(builder))) {
+    if (key === "constructor") continue;
+    assert.ok(all.includes(`  d.${key}\n`), key);
+    const entry = docs(key);
+    assert.ok(entry?.startsWith(`## d.${key}(`), key);
+    assert.equal(docs("d." + key), entry);
+  }
+
+  const topics = all
+    .split("\n")
+    .filter((line) => line.startsWith("  "))
+    .map((s) => s.trim());
+
+  assert.equal(new Set(topics).size, topics.length);
+
+  for (const topic of topics) assert.ok(docs(topic)?.startsWith("## "), topic);
+  assert.match(docs("line")!, /^## d\.line\(from, to, options\?\)/);
+  assert.match(docs("sheet.titleBlock")!, /\| `title` \| — \| allowed/);
+  assert.match(docs("createDrawing")!, /\| `discipline` \| — \| allowed/);
+});
+
+test("the tables include inherited keys, alternatives and the standard's options", () => {
+  const call = docs("linearDimension")!;
+  assert.match(call, /\| `style` \| required \| allowed \| .*defaultDimensionStyle/);
+  assert.match(call, /\| `textAt` \| allowed \| allowed \|/);
+  assert.match(call, /\| `textPlacement` \| allowed \| allowed \| .*above.*centered/);
+  assert.match(call, /\| `scale` \| allowed \| — \|/);
+  assert.doesNotMatch(call, /## d\.alignedDimension|this drawing has none|\bnever\b/);
+  const view = docs("viewport")!;
+  assert.match(view, /\| `ratio` \| required \| — \|/);
+  assert.match(view, /\| `view` \| — \| required \|/);
+  assert.ok(view.includes("XREF\\|LAYER"));
+  const hatch = docs("hatch")!;
+  assert.match(hatch, /\| `pattern` \|/);
+  assert.match(hatch, /\| `gradient` \|/);
+  const attribute = docs("attribute")!;
+  assert.match(attribute, /\| `kind` \|.*"text"/);
+  assert.match(attribute, /\| `kind` \|.*"paragraph"/);
+  assert.equal(docs("d.leader")!.match(/\| `to` \|/g)?.length, 1);
+});
+
+test("the command reads the installed reference from an empty folder and refuses misuse", () =>
+  inScratch(async (dir) => {
+    const cli = join(import.meta.dirname, "../src/cli.ts");
+
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, [cli, "docs", ...args], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+
+    const listing = run();
+    assert.equal(listing.status, 0, listing.stderr);
+    assert.equal(listing.stdout, docs());
+    const entry = run("leader");
+    assert.equal(entry.status, 0, entry.stderr);
+    assert.equal(entry.stdout, docs("d.leader"));
+
+    for (const args of [["../package.json"], ["line", "arc"], ["--check"]]) {
+      const result = run(...args);
+      assert.equal(result.status, 64);
+      assert.equal(result.stdout, "");
+      assert.match(result.stderr, /tsdraft docs/);
+    }
+
+    assert.deepEqual(readdirSync(dir), []);
+  }));

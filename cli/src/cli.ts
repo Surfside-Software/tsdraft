@@ -34,6 +34,7 @@ const HELP = `Usage:
                 [--near <x,y> [--within <d>]] [--xref <name>=<file>]... [--reader <package>]
   tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>]
                 [--reader <package>] [--timeout <ms>]
+  tsdraft docs [topic]
   tsdraft mcp
   tsdraft feedback --kind <kind> --subject <subject> [--expected <text>]
                    [--actual <text>] [--workaround <text>]
@@ -92,6 +93,9 @@ dev     Serves a live preview on localhost that rebuilds on every save of the
         /drawing.pdf, the set, and /events. Add layout=<name> to a picture's URL
         for a layout's sheet, and for an edit file changes=1 for the picture of
         what it changes.
+
+docs    Lists guide sections and builder calls. Give a topic such as setup or
+        linearDimension to read it offline.
 
 mcp     Serves the command as an MCP server on stdin and stdout, for an agent
         whose harness speaks MCP, such as \`claude mcp add tsdraft -- npx tsdraft mcp\`.
@@ -337,8 +341,22 @@ async function main(): Promise<number | undefined> {
     return 0;
   }
 
+  if (command === "docs") {
+    if (positionals.length > 2 || Object.keys(values).length)
+      usage("Give one topic to tsdraft docs, or leave it out to list the topics.");
+
+    const { docs } = await import("./docs.ts");
+    const answer = docs(target);
+
+    if (answer === undefined)
+      usage(`No topic ${JSON.stringify(target)}. Run tsdraft docs to list the topics.`);
+    process.stdout.write(answer);
+
+    return 0;
+  }
+
   if (!command || !["render", "dev", "shows", "write", "mcp", "feedback"].includes(command)) {
-    usage("Give a command: render, dev, shows, write, mcp or feedback.");
+    usage("Give a command: render, dev, shows, write, docs, mcp or feedback.");
   }
 
   const FEEDBACK_FLAGS = ["kind", "subject", "expected", "actual", "workaround", "json"] as const;

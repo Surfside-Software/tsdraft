@@ -99,6 +99,7 @@ try {
     "package.json",
     "dist/index.js",
     "dist/index.d.ts",
+    "dist/builder.md",
     "dist/standard/define.js",
     "standard.json",
     "standard.schema.json",
@@ -118,6 +119,7 @@ try {
 
   const stray = files.filter(
     (f) =>
+      f !== "dist/builder.md" &&
       !/^(LICENSE|README\.md|GUIDE\.md|docs\/[\w-]+\.md|CHANGELOG\.md|package\.json|standard(\.schema)?\.json|dist\/((standard|read|edit)\/)?[\w-]+\.(js|d\.ts)|cli\/dist\/([\w-]+\.js|png-(api|errors)\.d\.ts)|cli\/assets\/.+)$/.test(
         f,
       ),
@@ -416,6 +418,8 @@ try {
 
   // Without it, the drawing still builds, the SVG is written, and the JSON says why no PNG.
   const lean = project("project-no-png", "--omit=optional");
+  assert.match(run(lean.bin, ["docs", "linearDimension"], lean.dir), /\| `textPlacement` \|/);
+  assert.match(run(lean.bin, ["docs", "setup"], lean.dir), /^## Setup/);
   assert.ok(
     !existsSync(join(lean.dir, "node_modules", "@resvg", "resvg-js")),
     "no renderer is installed",
