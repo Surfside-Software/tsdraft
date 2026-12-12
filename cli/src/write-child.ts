@@ -41,6 +41,7 @@ import { isFunction, isObject, isString } from "./guards.ts";
 import { locks } from "./locks.ts";
 import { cacheFolder, ReadCache } from "./read-cache.ts";
 import { ReaderRefusal, readerOrRefuse, type Readers } from "./readers.ts";
+import { standardInput } from "./stdio.ts";
 import {
   editXrefs,
   sheetHint,
@@ -215,7 +216,7 @@ send({
 
 // The command says `go`, with the module of the editor of the source's format where there is one.
 const go = await new Promise<GoMessage | undefined>((settle) => {
-  const lines = createInterface({ input: process.stdin });
+  const lines = createInterface({ input: standardInput() });
   lines.once("line", (line) => {
     // Settled before the close, which `close()` emits at once.
     // SAFETY: the command writes the line, as `JSON.stringify` of a `GoMessage`.

@@ -34,6 +34,7 @@ import {
 } from "./program.ts";
 import { dxfPathProblem, render, type Rendered } from "./render.ts";
 import { SKILLS_EXTENSION, skillEntries, skillEntry, skillFiles } from "./skills.ts";
+import { standardInput, standardOutput } from "./stdio.ts";
 
 /**
  * The versions of MCP this server speaks after an `initialize`, newest first. All of them have
@@ -122,7 +123,8 @@ interface RenderInput {
 export async function serve(): Promise<void> {
   const cwd = process.cwd();
   // stdout is the protocol's. Whatever else would print there goes to stderr.
-  const write = process.stdout.write.bind(process.stdout);
+  const output = standardOutput();
+  const write = output.write.bind(output);
   process.stdout.write = process.stderr.write.bind(process.stderr);
   /** Ends the children with the server, however it ends: none has started before it is set. */
   let end = (): void => {};
@@ -131,7 +133,7 @@ export async function serve(): Promise<void> {
   endOnFailedStdout((code) => {
     end();
     process.exit(code);
-  });
+  }, output);
 
   const send = (message: Reply): void => {
     write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
@@ -298,7 +300,7 @@ export async function serve(): Promise<void> {
     }
   };
 
-  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const lines = createInterface({ input: standardInput(), crlfDelay: Infinity });
 
   lines.on("line", (line) => {
     if (line.trim() === "") return;

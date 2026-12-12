@@ -37,10 +37,13 @@ export function readerGone(error: Error): boolean {
  * failure, such as a full disk. A failed write to stderr, which carries only words beside the
  * output, is let pass.
  */
-export function endOnFailedStdout(end: (code: 0 | 1) => void): void {
+export function endOnFailedStdout(
+  end: (code: 0 | 1) => void,
+  output: NodeJS.WritableStream = process.stdout,
+): void {
   let ending = false;
 
-  process.stdout.on("error", (error) => {
+  output.on("error", (error) => {
     if (ending) return;
     ending = true;
 
