@@ -675,12 +675,14 @@ to move.
 
 To keep the file's style and move just one measurement, give the addition
 [`textAt` and `textMove`](dimensions.md#placing-the-text-yourself). A dimension's own
-`textMove` is a `DSTYLE` override like `scale`. When redrawing a dimension, copy its `textAt`
-only if the read says `placed: true`. Otherwise the measurement should follow the new endpoints.
+`textMove` and `textPlacement` are `DSTYLE` overrides like `scale`. When redrawing a dimension,
+copy its `textAt` only if the read says `placed: true`. Otherwise the measurement should
+follow the new endpoints.
 
 `lintEdit` refuses additions in styles that ask for noncentered horizontal text placement
-(`DIMJUST` other than 0) or vertical text placement other than centered or above
-(`DIMTAD` other than 0 or 1).
+(`DIMJUST` other than 0). If the style asks for vertical placement other than centered or
+above (`DIMTAD` other than 0 or 1), give the addition `textPlacement: "centered"` or
+`textPlacement: "above"` to override it.
 
 Each addition's handle is counted from the file's `$HANDSEED`, in a fixed order: the spaces'
 entities first, then the blocks they need, then the table records, then the objects, so the same

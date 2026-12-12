@@ -141,6 +141,7 @@ import {
   dimensionAngleProblem,
   dimensionTextProblem,
   textMoveProblem,
+  textPlacementProblem,
   duplicateAttributeProblem,
   duplicateIdProblem,
   formatProblem,
@@ -1703,6 +1704,16 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
       const warning = isString(text) ? checkText(text)[1] : undefined;
 
       if (warning) add("text", "warning", warning);
+    }
+
+    if (dimension.textPlacement !== undefined) {
+      const problem = textPlacementProblem(dimension.textPlacement);
+
+      if (problem) {
+        add("dimension", "error", problem);
+
+        return;
+      }
     }
 
     if (

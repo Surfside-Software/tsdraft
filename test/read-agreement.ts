@@ -723,6 +723,15 @@ export function readProblems(
 
         if (
           by === "tsdraft" &&
+          want.textPlacement !== undefined &&
+          got.overrides?.textVertical !== (want.textPlacement === "centered" ? 0 : 1)
+        )
+          say(
+            `${label}: vertical placement ${got.overrides?.textVertical}, expected ${want.textPlacement}`,
+          );
+
+        if (
+          by === "tsdraft" &&
           want.textMove !== undefined &&
           got.overrides?.textMove !== DIMENSION_TEXT_MOVES.indexOf(want.textMove)
         )

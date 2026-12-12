@@ -813,7 +813,7 @@ export function dimensionUsesOutside(dimension: Dimension, style: DimensionStyle
 
 /** The style as drawn, with the dimension's own scale and the placement it can use. */
 function dimensionStyleAt(dimension: Dimension, given: DimensionStyle): DimensionStyle {
-  const { scale } = dimension;
+  const { scale, textPlacement } = dimension;
 
   const textMove =
     dimension.kind === "linear-dimension" || dimension.kind === "aligned-dimension"
@@ -821,11 +821,12 @@ function dimensionStyleAt(dimension: Dimension, given: DimensionStyle): Dimensio
       : undefined;
 
   const style =
-    scale === undefined && textMove === undefined
+    scale === undefined && textMove === undefined && textPlacement === undefined
       ? given
       : {
           ...given,
           ...(scale !== undefined && { scale }),
+          ...(textPlacement !== undefined && { textPlacement }),
           ...(textMove !== undefined && { textMove }),
         };
 
@@ -2901,8 +2902,8 @@ export function dimensionDrawnProblem(
     return pictureNumbersProblem(picture);
   }
 
-  // An override can ask for a leader with a style whose own movement passed the checks.
-  if (dimension.textMove !== undefined) {
+  // Together the overrides can ask for a centered leader the original style never uses.
+  if (dimension.textMove !== undefined || dimension.textPlacement !== undefined) {
     const look = dimensionStyleLookProblem(style);
 
     if (look) return look;

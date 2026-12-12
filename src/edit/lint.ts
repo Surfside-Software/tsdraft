@@ -1038,7 +1038,7 @@ function lintAdditions(edit: Edit, read: DrawingRead, report: (d: EditDiagnostic
 
     if (justification !== 0)
       problem = `${description} asks for noncentered horizontal text placement (DIMJUST ${justification}); tsdraft does not draw yet`;
-    else if (vertical !== 0 && vertical !== 1)
+    else if (e.textPlacement === undefined && vertical !== 0 && vertical !== 1)
       problem = `${description} asks for vertical text placement other than centered or above (DIMTAD ${vertical}); tsdraft does not draw yet`;
     else if (
       (style.textInside ?? 0) === 0 &&
@@ -1085,7 +1085,7 @@ function lintAdditions(edit: Edit, read: DrawingRead, report: (d: EditDiagnostic
             : style.suppressOutsideLines === 1
               ? "DIMSOXD 1"
               : move === "leader" &&
-                  drawn.textPlacement === "centered" &&
+                  (e.textPlacement ?? drawn.textPlacement) === "centered" &&
                   drawn.arrowhead === "closed-filled"
                 ? "centered text (DIMTAD 0) and closed filled arrows"
                 : written(drawn.arrowSize) >= 2 * written(drawn.textHeight)

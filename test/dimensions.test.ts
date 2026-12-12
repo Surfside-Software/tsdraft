@@ -1258,6 +1258,58 @@ test("textAt moves the line, draws a leader or places the middle of the text", a
   }
 });
 
+test("a dimension can put its figure above or in the line without changing its style", async () => {
+  const d = createDrawing();
+  d.dimensionStyle(arrows);
+  d.dimensionStyle({ ...arrows, name: "BREAK", textPlacement: "centered" });
+  d.linearDimension([0, 0], [15, 0], [0, 2], { style: "ARROWS", textPlacement: "centered" });
+  d.linearDimension([0, 0], [15, 0], [0, 2], { style: "ARROWS" });
+  d.alignedDimension([0, 0], [15, 0], 2, { style: "BREAK", textPlacement: "above" });
+  d.alignedDimension([0, 0], [15, 0], 2, { style: "BREAK" });
+  const built = d.build();
+  assert.deepEqual(lint(built), []);
+  assert.deepEqual(fromJSON(toJSON(built)), built);
+
+  const pictures = built.entities.map((item) => {
+    const e = dimension(item);
+    const style = built.dimensionStyles!.find((s) => s.name === e.style)!;
+
+    return dimensionPicture(e, style, undefined);
+  });
+
+  assert.deepEqual(
+    pictures.map((p) => p.dimensionLines.length),
+    [2, 1, 1, 2],
+  );
+  assert.deepEqual(pictures[0]!.textMiddle, pictures[3]!.textMiddle);
+  assert.deepEqual(pictures[1]!.textMiddle, pictures[2]!.textMiddle);
+  const read = await readDXF(toDXF(built), { geometry: true });
+  assert.deepEqual(
+    read.model.entities!.map((e) => ofKind(e, "dimension").overrides?.textVertical),
+    [0, undefined, 1, undefined],
+  );
+});
+
+test("an invalid placement or an unsupported override pair is caught before drawing", () => {
+  const d = createDrawing();
+  d.dimensionStyle(arrows);
+  d.dimensionStyle({ ...arrows, name: "MOVE", textFit: "leader" });
+  assert.throws(
+    // @ts-expect-error: textPlacement names one of the two supported settings.
+    () => d.radiusDimension([0, 0], [8, 0], { style: "ARROWS", textPlacement: "below" }),
+    /textPlacement/,
+  );
+  assert.throws(
+    () => d.alignedDimension([0, 0], [8, 0], 2, { style: "MOVE", textPlacement: "centered" }),
+    /centered text/,
+  );
+  d.linearDimension([0, 0], [8, 0], [0, 2], { style: "ARROWS" });
+  const built = d.build();
+  const bad = { ...dataOf(built.entities[0]!), textPlacement: "below" };
+  const [problem] = lint({ ...built, entities: wrong([bad]) });
+  assert.match(problem!.message, /textPlacement/);
+});
+
 test("a placed dimension checks the point, movement and combinations it cannot lay out", () => {
   const d = createDrawing();
   d.dimensionStyle(arrows);

@@ -99,6 +99,7 @@ import {
   dimensionAngleProblem,
   dimensionTextProblem,
   textMoveProblem,
+  textPlacementProblem,
   donutHoleProblem,
   duplicateAttributeProblem,
   duplicateIdProblem,
@@ -787,8 +788,13 @@ export interface Insert extends Placed, Viewed {
   readonly attributes?: Readonly<Record<string, string>>;
 }
 
+interface DimensionTextPlacement {
+  /** Override the style for this dimension. Draw text above the line or centered in a break. */
+  readonly textPlacement?: (typeof DIMENSION_TEXT_PLACEMENTS)[number];
+}
+
 /** What a linear and an aligned dimension share. */
-interface DimensionBase extends Placed, Viewed {
+interface DimensionBase extends Placed, Viewed, DimensionTextPlacement {
   /** A dimension style of the drawing. */
   readonly style: string;
   /**
@@ -850,7 +856,7 @@ export interface AlignedDimension extends DimensionBase, DimensionTextPosition {
 }
 
 /** What a radius, a diameter and a jogged radius dimension have. */
-interface RadialDimensionBase extends Placed, Viewed {
+interface RadialDimensionBase extends Placed, Viewed, DimensionTextPlacement {
   /** A dimension style of the drawing. */
   readonly style: string;
   /**
@@ -914,7 +920,7 @@ export interface JoggedRadiusDimension extends RadialDimensionBase {
  * means nothing. Its extension lines run from near `from` and `to` along their lines to past the
  * arc, and its text stands at the middle of the arc.
  */
-export interface AngularDimension extends Placed, Viewed {
+export interface AngularDimension extends Placed, Viewed, DimensionTextPlacement {
   readonly kind: "angular-dimension";
   /** A dimension style of the drawing. */
   readonly style: string;
@@ -942,7 +948,7 @@ export interface AngularDimension extends Placed, Viewed {
  * right angle its extension lines run parallel to the arc's bisector; from one up they run along
  * radii. The arc symbol stands before its text, above it or nowhere, as its style says.
  */
-export interface ArcLengthDimension extends Placed, Viewed {
+export interface ArcLengthDimension extends Placed, Viewed, DimensionTextPlacement {
   readonly kind: "arc-length-dimension";
   /** A dimension style of the drawing. */
   readonly style: string;
@@ -969,7 +975,7 @@ export interface ArcLengthDimension extends Placed, Viewed {
  * Y for `"x"` and along X for `"y"`, and jogs where `leaderEnd` is off that line. The distance has
  * no sign, so features either side of the origin read alike.
  */
-export interface OrdinateDimension extends Placed, Viewed {
+export interface OrdinateDimension extends Placed, Viewed, DimensionTextPlacement {
   readonly kind: "ordinate-dimension";
   /** A dimension style of the drawing. */
   readonly style: string;
@@ -2936,7 +2942,7 @@ interface DimensionOptions<
   T extends string = string,
   I extends string = string,
   C extends EntityColorGiven = EntityColor,
-> {
+> extends DimensionTextPlacement {
   /** A dimension style of the drawing. */
   readonly style: DimensionStyleName<S>;
   /** Its own overall scale, `DIMSCALE`, in place of its style's. */
@@ -3056,7 +3062,7 @@ interface StandardDimensionOptions<
   I extends string = string,
   Z extends Standard = Standard,
   C extends EntityColorGiven = EntityColor,
-> {
+> extends DimensionTextPlacement {
   /** A dimension style of the standard, by its id. Defaults to its `defaultDimensionStyle`. */
   readonly style?: DimensionStyleOfStandard<S, Z>;
   /** In model space, the view the dimension is read in, which `view()` returns. */
@@ -6630,6 +6636,7 @@ export class DrawingBuilder<
           readonly view?: unknown;
           readonly id?: unknown;
           readonly scale?: unknown;
+          readonly textPlacement?: DimensionStyle["textPlacement"];
         }
       | undefined,
     make: (style: string, text: { readonly text?: string; readonly textBelow?: string }) => D,
@@ -6694,9 +6701,19 @@ export class DrawingBuilder<
 
     if (scale !== undefined && (!isNumber(scale) || sizeProblem(scale) !== undefined))
       refuse("dimension", `scale: ${isNumber(scale) ? sizeProblem(scale) : "is not a number"}`);
-    const drawn = make(style!.name, texts);
-    // SAFETY: the scale is a field of every kind of dimension.
-    const made = (isNumber(scale) ? { ...drawn, scale } : drawn) as D;
+    const textPlacement = options?.textPlacement;
+
+    if (textPlacement !== undefined) {
+      const problem = textPlacementProblem(textPlacement);
+
+      if (problem) refuse("dimension", problem);
+    }
+
+    const made = {
+      ...make(style!.name, texts),
+      ...(isNumber(scale) && { scale }),
+      ...(textPlacement !== undefined && { textPlacement }),
+    };
 
     const textStyle =
       style!.textStyle === undefined ? undefined : this.#textStyles.get(layerKey(style!.textStyle));
