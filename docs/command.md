@@ -1014,6 +1014,11 @@ limits. It finds the editor of a file of another format in the package that read
 rules below, where that package names an editor too. A flag of another command is wrong usage,
 and exits 64.
 
+When a sheet shows a workbook, see each edit's [`workbooks`](editing.md#workbook-review)
+in the JSON. Check for unanswered frames and use each stale frame's labelled PNG and
+note to update the sheet. A workbook may need a new paste even on a sheet whose
+picture stayed the same.
+
 ## Reading drawing files
 
 `tsdraft shows` and `tsdraft write` read drawing files. It reads a DXF with the library's `readDXF`, and a file of

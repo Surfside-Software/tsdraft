@@ -31,8 +31,10 @@ import {
   type EditFile,
   type EditorModule,
   type FileEditor,
+  type WorkbookAnswer,
 } from "tsdraft";
 import { editHash } from "./edit-hash.ts";
+import { workbookKey } from "./workbooks.ts";
 import { suppliedFaces } from "./fonts.ts";
 import { standardFontFiles } from "./font-files.ts";
 import { isFunction, isObject, isString } from "./guards.ts";
@@ -86,6 +88,8 @@ export type WriteMessage =
       /** The blocks the edit adds, by handle, which a read of the copy keeps apart. */
       readonly blocks: readonly string[];
       readonly hint: SheetHint | undefined;
+      /** The workbook answers, with each drawing's path resolved from the edit file. */
+      readonly workbooks?: readonly WorkbookAnswer[];
       /** Whether the edit holds `e.xref`. */
       readonly xref: boolean;
       /** The warnings `lintEdit` gives for the edit, when it gives any. */
@@ -355,6 +359,13 @@ try {
     );
   }
 
+  const workbooks = edit.workbooks?.map((w) => ({ ...w, file: resolve(folder, w.file) }));
+
+  if (workbooks && new Set(workbooks.map(workbookKey)).size !== workbooks.length)
+    refuse(
+      "Two paths in this edit answer the same workbook frame. Keep one answer per drawing and handle.",
+    );
+
   const written = editor.edit(bytes, edit, read);
   const checks = await checkEditedCopy(editor, bytes, read, edit, written);
   const after = editedRead(read, edit);
@@ -378,6 +389,7 @@ try {
       bytes: written.length,
       blocks: addedBlocks(read, after),
       hint: sheetHint(read, MOST_OWN_BLOCKS),
+      ...(workbooks && { workbooks }),
       xref,
       ...(warned.length > 0 && { diagnostics: warned }),
     },

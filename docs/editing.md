@@ -1195,6 +1195,34 @@ that holds text but no number, as a description carried on may, a field whose ce
 column, a second row in one grid or title block, a title block whose revision rows are all
 filled, and an argument of the wrong shape.
 
+## Workbook review
+
+When a change affects a table pasted from a workbook, tell the person issuing the sheets
+what to update. Run `tsdraft shows plan.dxf --sheet A` and look for
+`object.kind === "workbook"`. Give the frame's handle and the drawing that holds it.
+The path starts at the edit file. For a frame in an attachment, use the attachment's path.
+Two drawings can use the same handle.
+
+```ts
+e.stale({ file: "./plan.dxf", handle: "1A3" }, "Update the total in row 5");
+e.unchanged({ file: "./notes.dxf", handle: "1A3" });
+```
+
+After `tsdraft write`, check each edit's `workbooks` in the JSON. Each appearance of a
+workbook on a changed sheet has a `status` of `stale`, `unchanged` or `unanswered`. This
+includes the edit's own layouts and the sheets its `sheets` names. The report gives the
+frame's `file` and `handle`, the `sheet` file and `layout`, and the `box` on paper,
+`[left, bottom, right, top]`. A frame seen through a viewport gives its zero-based
+`viewport` index. For a link, `source` gives the stored path when known. The command
+never follows it.
+
+A stale entry carries the `note` and a `png` of the surrounding sheet with the frame
+outlined and labelled. Even when the sheet picture stays the same, the report includes
+explicit answers and draws the stale frames' crops. A warning names an answer no sheet
+shows. A write can pass with unanswered frames. Review those, update stale workbooks
+and paste them back in the CAD program before issuing the sheets. Neither call changes
+the frame or recalculates its contents.
+
 ## The preview
 
 `tsdraft render` and `tsdraft dev` take an edit file as they take a drawing file, and draw the file

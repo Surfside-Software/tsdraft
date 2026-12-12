@@ -68,6 +68,7 @@ import { fieldsMove, SAVED_FIELD } from "./fields-preview.ts";
 import { projectPlotStyles } from "./plot-styles.ts";
 import { projectFontPath, standardFontFiles } from "./font-files.ts";
 import { realPath, XREF_NOT_DRAWN } from "./xref-file.ts";
+import { hasWorkbook, workbookViews, type WorkbookList } from "./workbooks.ts";
 import {
   editXrefs,
   readShown,
@@ -208,7 +209,14 @@ export interface SheetsRequest {
 
 /** A sheet `SheetsRequest` drew, or could not draw. */
 export type DrawnSheet =
-  | { readonly file: string; readonly layout: string; readonly svg: string }
+  | {
+      readonly file: string;
+      readonly layout: string;
+      readonly svg: string;
+      readonly workbooks?: WorkbookList;
+      /** A workbook may need a new paste without changing the picture of the sheet. */
+      readonly unchanged?: true;
+    }
   | {
       readonly file: string;
       readonly layout: string | null;
@@ -1105,6 +1113,8 @@ interface ReadContext {
  * these then say what is read for it.
  */
 interface XrefReads {
+  /** Identify frames on the sheets of a write, including those inside attachments. */
+  readonly oleObjects?: boolean;
   /** The file read for a file of the project, such as its edited copy. */
   readonly fileFor?: (path: string) => string;
   /** A read given for a file of the project, such as an edit's edited read, in place of its own. */
@@ -1226,6 +1236,7 @@ async function readContext(
           (options) => cache.read(actual, xrefReader, {}, options),
           {
             geometry: true,
+            ...(how.oleObjects && { oleObjects: true }),
             ...(part !== undefined && { only: { areas: part } }),
           },
           how.blocksFor?.(found),
@@ -3106,7 +3117,7 @@ async function drawSheets({
   const hintFor = (path: string): SheetHint | undefined => copies.get(realPath(path))?.hint;
   const windows = new Map<string, { host: number; hint: SheetHint }>();
 
-  type Pictures = Map<string, { svg: string } | string>;
+  type Pictures = Map<string, { svg: string; workbooks?: WorkbookList } | string>;
 
   /** The sheets of one file: its pictures from the project and with the copies, drawn at once. */
   const ofFile = async (file: string, index: number): Promise<DrawnSheet[]> => {
@@ -3135,13 +3146,14 @@ async function drawSheets({
       const blocks = withCopies ? blocksFor(file) : undefined;
       const cached: CachedRead = (options) => readers.cache.read(actual, reader, {}, options);
       const hint = windows.get(realPath(actual))?.hint ?? hintFor(file);
-      let got = await readShown(library, cached, { geometry: true }, blocks, hint);
+      const options = { geometry: true, oleObjects: true };
+      let got = await readShown(library, cached, options, blocks, hint);
 
       if ("read" in got && pastTheLimit(got.read)) {
         const layouts = pictured(got.read);
 
         if (layouts.length > 0)
-          got = await readShown(library, cached, { geometry: true, only: { layouts } }, blocks);
+          got = await readShown(library, cached, { ...options, only: { layouts } }, blocks);
       }
 
       if ("skipped" in got) return `${file} was not read: ${got.skipped}`;
@@ -3149,6 +3161,7 @@ async function drawSheets({
 
       const context = await readContext(library, readers, file, read, false, {
         byArea: true,
+        oleObjects: true,
         hintFor(path, areas) {
           const model = hintFor(path);
 
@@ -3171,8 +3184,10 @@ async function drawSheets({
 
       const pictures: Pictures = new Map();
       const problems: { problem: string; source?: string }[] = [];
+      let review = false;
 
       if (withCopies) {
+        review = hasWorkbook(read);
         const past = `holds more of model space where the sheet shows it than a read keeps, so its pictures cannot show every change`;
 
         if (copies.has(realPath(file)) && pictured(read).length > 0 && pastTheLimit(read))
@@ -3184,6 +3199,8 @@ async function drawSheets({
           seen.add(real);
           const xref = context.options.xrefs?.[name];
           const xrefRead = xref !== undefined && "read" in xref ? xref.read : xref;
+
+          if (!review && xrefRead) review = hasWorkbook(xrefRead);
 
           if (copies.has(real) && xrefRead !== undefined && pastTheLimit(xrefRead))
             problems.push({ problem: `${path}, as the xref ${JSON.stringify(name)}, ${past}` });
@@ -3200,7 +3217,12 @@ async function drawSheets({
       for (const layout of pictured(read)) {
         try {
           const svg = library.readPicture(read, { ...context.options, layout }).svg;
-          pictures.set(layout, { svg });
+
+          const workbooks = review
+            ? workbookViews(file, context.found, library.sheetShows(read, layout, context.options))
+            : undefined;
+
+          pictures.set(layout, { svg, ...(workbooks && { workbooks }) });
         } catch (thrown) {
           pictures.set(
             layout,
@@ -3228,8 +3250,10 @@ async function drawSheets({
 
       const was = isString(before) ? undefined : before.get(layout);
 
-      if (was !== undefined && !isString(was) && was.svg === picture.svg) continue;
-      out.push({ file, layout, svg: picture.svg });
+      const same = was !== undefined && !isString(was) && was.svg === picture.svg;
+
+      if (same && !picture.workbooks?.views.length && !picture.workbooks?.incomplete) continue;
+      out.push({ file, layout, ...picture, ...(same && { unchanged: true as const }) });
     }
 
     return out;

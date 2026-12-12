@@ -72,7 +72,19 @@ export interface Edit {
   readonly additions?: EditAdditions;
   /** The revision the edit makes, which `lintEdit` holds its changes to the clouds of. */
   readonly revision?: EditRevision;
+  /** What to do with each workbook on the sheets, for the person issuing the job. */
+  readonly workbooks?: readonly WorkbookAnswer[];
 }
+
+/** A workbook frame's handle in the file that holds it, by path from the edit file. */
+export interface WorkbookFrame {
+  readonly file: string;
+  readonly handle: string;
+}
+
+/** A review of a workbook, carried with the edit. Neither answer changes the frame. */
+export type WorkbookAnswer = WorkbookFrame &
+  ({ readonly status: "stale"; readonly note: string } | { readonly status: "unchanged" });
 
 export type EditStatement =
   | { readonly kind: "erase"; readonly handles: readonly string[] }
@@ -240,6 +252,10 @@ export interface EditSource {
  * digits the read gives, in any case.
  */
 export interface EditBuilder {
+  /** Tell the person issuing the sheets what to update in a workbook before pasting it back. */
+  stale(frame: WorkbookFrame, note: string): void;
+  /** Confirm that this workbook still agrees with the drawing. */
+  unchanged(frame: WorkbookFrame): void;
   /**
    * Erases each entity, with what it owns: an insert's attributes, a 2D polyline's vertices, a
    * dimension's picture and an image's reactor.
@@ -496,7 +512,25 @@ export function editDrawing(
         change: (handle, attributes) => builder.change(handle, { attributes }),
       });
 
+      const workbooks: WorkbookAnswer[] = [];
+      const answered = new Set<string>();
+
+      const answer = (entry: WorkbookAnswer): void => {
+        if (workbooks.length >= EDIT_LIMITS.workbooks)
+          fail(`an edit takes at most ${EDIT_LIMITS.workbooks} workbook answers`);
+        const problem = workbookProblem(entry, answered);
+
+        if (problem) fail(problem);
+        workbooks.push({ ...entry, handle: canonicalHandle(entry.handle) });
+      };
+
       const builder: EditBuilder = {
+        stale(frame, note) {
+          answer({ file: frame?.file, handle: frame?.handle, status: "stale", note });
+        },
+        unchanged(frame) {
+          answer({ file: frame?.file, handle: frame?.handle, status: "unchanged" });
+        },
         revision: kit.revision,
         cloud: kit.cloud,
         delta: kit.delta,
@@ -685,6 +719,7 @@ export function editDrawing(
         statements,
         ...(additions !== undefined && { additions }),
         ...(revision !== undefined && { revision }),
+        ...(workbooks.length > 0 && { workbooks }),
       };
     },
   };
@@ -992,6 +1027,7 @@ export const EDIT_LIMITS = {
   statements: 100_000,
   handles: 1_000_000,
   sheets: 1_000,
+  workbooks: 1_000,
   /** The most layouts and kinds of definition additions name. */
   keys: 10_000,
   /** The most entities and definitions additions hold in all. */
@@ -1045,6 +1081,35 @@ function isHandle(value: unknown): value is string {
   return isString(value) && HANDLE.test(value);
 }
 
+/** The fields to check in a workbook answer read back from JSON. */
+interface WorkbookFields {
+  readonly file?: unknown;
+  readonly handle?: unknown;
+  readonly status?: unknown;
+  readonly note?: unknown;
+}
+
+/** What is wrong with one answer, in a builder call or an edit read back from JSON. */
+function workbookProblem(entry: WorkbookFields, answered: Set<string>): string | undefined {
+  if (!isRecord(entry) || !isPath(entry.file) || entry.file.includes("\0"))
+    return "a workbook frame needs the path of the drawing that holds it";
+
+  if (!isHandle(entry.handle))
+    return "a workbook frame needs a handle of 1 to 16 hexadecimal digits";
+
+  if (entry.status === "stale") {
+    if (!isString(entry.note) || entry.note.length > 4096 || entry.note.trim() === "")
+      return "a stale workbook needs a note of 1 to 4096 characters saying what to change";
+  } else if (entry.status !== "unchanged" || entry.note !== undefined)
+    return "a workbook answer is stale with a note or unchanged without one";
+  const key = `${entry.file}\0${canonicalHandle(entry.handle)}`;
+
+  if (answered.has(key)) return "an edit answers the same workbook frame twice";
+  answered.add(key);
+
+  return undefined;
+}
+
 /**
  * What is wrong with a value meant as an `Edit`, as plain data from JSON: empty when nothing is.
  * It checks the fields this version of tsdraft makes edits of and the shape of each statement,
@@ -1076,6 +1141,25 @@ export function checkEdit(value: unknown): string[] {
     if (!Array.isArray(sheets) || sheets.length > EDIT_LIMITS.sheets)
       problems.push(`sheets is not a list of at most ${EDIT_LIMITS.sheets} paths`);
     else if (!everyOf(sheets, isPath)) problems.push("a sheet is not a path");
+  }
+
+  const workbooks = value["workbooks"];
+
+  if (workbooks !== undefined) {
+    if (!Array.isArray(workbooks) || workbooks.length > EDIT_LIMITS.workbooks)
+      problems.push(`workbooks is not a list of at most ${EDIT_LIMITS.workbooks} answers`);
+    else {
+      const answered = new Set<string>();
+
+      for (let i = 0; i < workbooks.length; i++) {
+        const problem = workbookProblem(workbooks[i], answered);
+
+        if (problem) {
+          problems.push(problem);
+          break;
+        }
+      }
+    }
   }
 
   const ratio = value["ratio"];
