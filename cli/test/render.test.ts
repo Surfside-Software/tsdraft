@@ -2237,7 +2237,21 @@ test("render --brief --ratio reports a grid through a dimension in source and DX
   }
 });
 
-test("render --check gives tsc's error for an option name the types lack, and exits 2", () =>
+test("render catches an unknown key in a variable without a type check", () =>
+  inScratch((dir) => {
+    writeFileSync(
+      join(dir, "plan.ts"),
+      'import { createDrawing } from "tsdraft";\nconst d = createDrawing();\nconst options = { id: "wall", colour: 3 };\nd.line([0, 0], [10, 0], options);\nexport default d.build();\n',
+    );
+    const { state, status } = render(join(dir, "plan.ts"), "--width", "200", "--out", dir);
+    assert.equal(status, 1);
+    const error = state.diagnostics[0]!;
+    assert.equal(error.rule, "unknown-option");
+    assert.equal(error.call?.line, 4);
+    assert.match(error.message, /"colour".*Did you mean "color"\?.*tsdraft docs d\.line/);
+  }));
+
+test("render --check gives tsc's error on a drawing that builds, and exits 2", () =>
   inScratch((dir) => {
     writeFileSync(
       join(dir, "tsconfig.json"),
@@ -2249,7 +2263,7 @@ test("render --check gives tsc's error for an option name the types lack, and ex
 
     writeFileSync(
       join(dir, "plan.ts"),
-      'import { createDrawing } from "tsdraft";\nconst d = createDrawing();\nd.line([0, 0], [10, 0], { colour: 3 });\nexport default d.build();\n',
+      'import { createDrawing } from "tsdraft";\nconst d = createDrawing();\nconst options: { color?: number } = { colour: 3 };\nd.line([0, 0], [10, 0], { color: options.color ?? 7 });\nexport default d.build();\n',
     );
 
     const run = renderRun("plan.ts", ["--width", "200", "--brief", "--check"], dir);
