@@ -661,9 +661,14 @@ A style of the file whose font tsdraft does not hold, such as a firm's Firm Seri
 text justified left and a paragraph of one column, which the leading CAD app lays out itself; a
 justified text or attribute, a paragraph in columns, a multileader, a dimension and a table in it
 are refused, since tsdraft would work out where they go from another font's widths.
-With the [regular TrueType file](text.md#using-a-truetype-file) an edit may add a
-justified single-line label in a named style of the file, except `Standard`. The
-other limits still apply.
+With the [regular TrueType file](text.md#using-a-truetype-file) an edit can
+add a justified single-line label, a paragraph in columns or a multileader
+in a named style of the file, except `Standard`. A change to a multileader
+uses the same face to keep the new note against its landing. Where a glyph
+or a format prevents measurement, a new multileader or column layout is
+refused and a change keeps the stored position with a warning. Check the
+line breaks on the plot. A font file's glyph boxes can extend past the ink.
+The other limits still apply.
 
 An entity takes its own `linetypeScale`, group 48, and a dimension its own `scale`, `DIMSCALE`,
 which the writers write as the dimension's override of its style's, the extended data `ACAD`,

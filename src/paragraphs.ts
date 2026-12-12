@@ -6,6 +6,7 @@ import { boxOf, type Box } from "./box.ts";
 import { FONT_METRICS, type FontMetrics } from "./font-metrics.ts";
 import { capHeightOf, designUnit, fontInfo, STANDARD_FONT } from "./fonts.ts";
 import { fontMetrics, tableIndex, UNKNOWN } from "./measure.ts";
+import { textFontOf, textInk, type TextFont } from "./text-font.ts";
 import {
   parseParagraph,
   type ParagraphJustification,
@@ -162,6 +163,8 @@ export interface ParagraphToMeasure {
   readonly width?: number;
   /** One of `FONTS`. Defaults to `txt.shx`. */
   readonly font?: string;
+  /** A regular TrueType face supplied by `readTextFont`. Takes the place of `font`. */
+  readonly fileFont?: TextFont;
   /** Defaults to 1. */
   readonly widthFactor?: number;
   /** Degrees to the right. Defaults to 0. */
@@ -281,6 +284,8 @@ export interface ParagraphRun {
   readonly height: number;
   /** The font it is drawn in: the style's, or one a `\f` or `\F` code set. */
   readonly font: string;
+  /** The supplied face for this run, unless a font code selected another. */
+  readonly fileFont?: TextFont;
   /** True for a run in its font's bold face. */
   readonly bold: boolean;
   /** What scales its characters along the line, the style's width factor or a `\W` code's. */
@@ -392,6 +397,8 @@ export interface ParagraphMeasure {
 /** The numbers of a face of a font, at height 1 and width factor 1. */
 interface Face {
   readonly font: string;
+  readonly fileFont?: TextFont;
+  readonly available?: readonly boolean[];
   readonly bold: boolean;
   readonly shx: boolean;
   readonly advances: readonly number[];
@@ -416,16 +423,17 @@ interface Face {
   readonly unit: number;
 }
 
-/** A face of a font of `FONT_METRICS`, regular or bold. */
-function faceOf(font: string, metrics: FontMetrics, bold: boolean): Face {
-  const info = fontInfo(font);
-  const shx = info?.file.endsWith(".shx") ?? true;
+/** A supplied regular face or one of `FONT_METRICS`, regular or bold. */
+function faceOf(font: string, metrics: FontMetrics, bold: boolean, fileFont?: TextFont): Face {
+  const supplied = fileFont && textInk(fileFont);
+  const shx = !supplied && (fontInfo(font)?.file.endsWith(".shx") ?? true);
   const own = bold ? metrics.bold : undefined;
   // The bold face's numbers are in heights of its own capital A, and its descent in the regular's.
   const scale = own ? (capHeightOf(font) ?? 1) / (capHeightOf(font, true) ?? 1) : 1;
 
   return {
-    font,
+    font: fileFont?.family ?? font,
+    ...(fileFont && supplied && { fileFont, available: supplied.available }),
     bold: own !== undefined,
     shx,
     advances: own?.advances ?? metrics.advances,
@@ -439,7 +447,7 @@ function faceOf(font: string, metrics: FontMetrics, bold: boolean): Face {
     underline: shx ? UNDERLINE_SHX : metrics.below * scale,
     afterStack: metrics.afterStack,
     below: metrics.below * scale,
-    unit: designUnit(font),
+    unit: supplied?.unit ?? designUnit(font),
   };
 }
 
@@ -480,7 +488,7 @@ function partOf(value: string, face: Face): Part {
   for (const character of value) {
     let index = indexOf(character);
 
-    if (index < 0) {
+    if (index < 0 || face.available?.[index] === false) {
       index = UNKNOWN;
       odd = true;
     }
@@ -889,6 +897,7 @@ interface Settings {
   readonly exactly: boolean;
   /** The font of `FONTS`, or undefined for one that is not, which is measured as `txt.shx`. */
   readonly font: string | undefined;
+  readonly fileFont?: TextFont;
   readonly align: ParagraphAlign | undefined;
   readonly valign: ParagraphVerticalAlign | undefined;
   /** Its columns, or undefined for one. */
@@ -989,6 +998,8 @@ function settingsOf(
 ): Settings {
   const chosen = written(finite(paragraph.lineSpacing, 1));
   const font = paragraph.font ?? STANDARD_FONT;
+  const fileFont = paragraph.fileFont;
+  const supplied = fileFont !== undefined && textInk(fileFont) !== undefined;
   const align = paragraph.align;
   const valign = paragraph.valign;
 
@@ -999,7 +1010,8 @@ function settingsOf(
     width: Math.max(written(finite(paragraph.width, 0)), 0),
     factor: chosen >= LINE_SPACING_RANGE[0] && chosen <= LINE_SPACING_RANGE[1] ? chosen : 1,
     exactly: paragraph.lineSpacingStyle === "exactly",
-    font: fontMetrics(font).known ? font : undefined,
+    font: fileFont === undefined && fontMetrics(font).known ? font : undefined,
+    ...(supplied && { fileFont }),
     align: align === "center" || align === "right" ? align : undefined,
     valign: valign === "middle" || valign === "bottom" ? valign : undefined,
     columns: columnsOf(paragraph, Math.max(written(finite(paragraph.height, 0)), 0), read),
@@ -1034,7 +1046,9 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
     return Number.isFinite(turned) ? turned : 0;
   };
 
-  let approximate = settings.font === undefined || parsed.problem !== undefined;
+  let approximate =
+    (settings.font === undefined && !settings.fileFont) || parsed.problem !== undefined;
+
   const properties = resolve(parsed.pieces, height);
   // Spacing outside what a paragraph's own may be, indents and room below nothing, numbers held
   // to `PROPERTY_MOST` and tab stops out of order are laid out but not measured.
@@ -1065,13 +1079,27 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
     }
   }
 
-  // The faces of the call, by font and weight. A paragraph names at most the fonts of `FONTS`.
+  // Only the paragraph's base face comes from its style. A font code
+  // selects its own face, even when it names the style's old substitute.
   const faces = new Map<string, Face>();
+  const fileFont = settings.fileFont;
+  const supplied = fileFont && textInk(fileFont);
 
   // A `\F` code's SHX font tsdraft does not have, in a paragraph whose own font is not SHX.
-  const fallback = fontInfo(ownFont)?.file.endsWith(".shx") === true ? ownFont : "simplex.shx";
+  const fallback =
+    !supplied && fontInfo(ownFont)?.file.endsWith(".shx") === true ? ownFont : "simplex.shx";
 
   const faceFor = (format: RunFormat): Face => {
+    if (fileFont && supplied && format.font === undefined && !format.standIn) {
+      let face = faces.get("");
+
+      if (!face) faces.set("", (face = faceOf(fileFont.family, supplied, false, fileFont)));
+
+      if (format.bold) approximate = true;
+
+      return face;
+    }
+
     const font = format.font ?? (format.standIn === true ? fallback : ownFont);
     const metrics = font === ownFont ? own.metrics : FONT_METRICS[font]!;
     const bold = format.bold && metrics.bold !== undefined;
@@ -1599,7 +1627,7 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
       const top = partOf(piece.top, face);
       const bottom = partOf(piece.bottom, face);
 
-      if (top.odd || bottom.odd || !(face.shx || STACKS_MEASURED.has(face.font)))
+      if (top.odd || bottom.odd || face.fileFont || !(face.shx || STACKS_MEASURED.has(face.font)))
         approximate = true;
       // How wide a part of spaces stands is measured only where the other part is wider.
       const blank = (part: Part) => part.value.length > 0 && part.top === 0 && part.bottom === 0;
@@ -1666,8 +1694,10 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
         if (k > from) append(word, value, from, k, format, face, key);
         endWord();
         from = k;
-      } else if (tableIndex(value.codePointAt(k)!) < 0) {
-        approximate = true;
+      } else {
+        const index = tableIndex(value.codePointAt(k)!);
+
+        if (index < 0 || face.available?.[index] === false) approximate = true;
       }
     }
 
@@ -2005,6 +2035,7 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
       baseline: base,
       height: size,
       font: face.font,
+      ...(face.fileFont && { fileFont: face.fileFont }),
       bold: face.bold,
       advance: advance * scale,
       start: x + (head ?? 0) * scale,
@@ -2515,9 +2546,11 @@ export interface ParagraphMeasurer {
 /** A key of a paragraph's settings. */
 function keyOf(settings: Settings): string {
   // A long list of heights is keyed by its name, so that no key grows with it.
-  return JSON.stringify(settings, (field: string, value: Json | undefined) =>
+  const key = JSON.stringify(settings, (field: string, value: Json | undefined) =>
     field === "heights" ? undefined : value,
   );
+
+  return settings.fileFont ? key + textInk(settings.fileFont)!.id : key;
 }
 
 /**
@@ -2640,6 +2673,7 @@ interface ParagraphStyled {
   readonly lineSpacingStyle: LineSpacingStyle | undefined;
   readonly columns: ParagraphColumns | undefined;
   readonly font: string | undefined;
+  readonly fileFont?: TextFont;
   readonly widthFactor: number | undefined;
   readonly obliqueAngle: number | undefined;
 }
@@ -2649,6 +2683,10 @@ interface StyleFields {
   readonly font?: unknown;
   readonly widthFactor?: unknown;
   readonly obliqueAngle?: unknown;
+}
+
+function namesFont(style: StyleFields): style is StyleFields & { readonly font: string } {
+  return Object.hasOwn(style, "font") && isString(style.font);
 }
 
 /** A font that is no font of `FONTS`, which the layout measures as one it does not know. */
@@ -2667,6 +2705,9 @@ export function paragraphInStyle(
   // A caller in plain JavaScript may give a style that is no object.
   const given = isObjectOrArray(style) ? style : undefined;
   const font = given && Object.hasOwn(given, "font") ? given.font : paragraph.font;
+
+  const fileFont =
+    (given && namesFont(given) ? textFontOf(given) : undefined) ?? paragraph.fileFont;
 
   const widthFactor =
     given && Object.hasOwn(given, "widthFactor") ? given.widthFactor : paragraph.widthFactor;
@@ -2687,6 +2728,7 @@ export function paragraphInStyle(
     columns: paragraph.columns,
     // A font of null is left out, as the layout reads one of undefined.
     font: isString(font) ? font : font === undefined || font === null ? undefined : NO_FONT,
+    ...(fileFont && { fileFont }),
     widthFactor: isNumber(widthFactor) ? widthFactor : undefined,
     obliqueAngle: isNumber(obliqueAngle) ? obliqueAngle : undefined,
   };

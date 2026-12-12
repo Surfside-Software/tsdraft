@@ -132,7 +132,7 @@ const markedOpaque = (info: RasterInfo): boolean =>
   info.width * info.height > OPAQUE_PIXELS;
 
 import { fontInfo, STANDARD_FONT, capHeightOf } from "./fonts.ts";
-import { textFontOf } from "./text-font.ts";
+import { textFontOf, type TextFont } from "./text-font.ts";
 import { fifteenDigits, fmt, written } from "./format.ts";
 import { layerKey, layerKeys } from "./layers.ts";
 import { findLayout, validViewportView } from "./layouts.ts";
@@ -3578,6 +3578,7 @@ function paragraphToSvg(
 
       // The run is drawn in its own face, from its first point.
       const drawn = {
+        ...(run.fileFont && { fileFont: run.fileFont }),
         start: run.start - run.x,
         end: run.end - run.x,
         advance: run.advance,
@@ -4310,6 +4311,7 @@ function textToSvg(
   matrix: Placing | undefined,
   decode: boolean,
   run?: {
+    readonly fileFont?: TextFont;
     readonly start: number;
     readonly end: number;
     readonly advance: number;
@@ -4331,7 +4333,7 @@ function textToSvg(
     : `matrix(${[a, b, c, d].map(precise).join(" ")} ${fmt(ax)} ${fmt(ay)}) ${turn}`;
 
   const named = style?.font ?? STANDARD_FONT;
-  const fileFont = run ? undefined : textFontOf(style);
+  const fileFont = run ? run.fileFont : textFontOf(style);
   const font = fontInfo(named);
   const width = style?.widthFactor ?? 1;
   const oblique = style?.obliqueAngle ?? 0;

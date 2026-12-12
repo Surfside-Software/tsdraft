@@ -6,7 +6,7 @@ import { isString } from "./guards.ts";
 import type { DrawingRead } from "./read/model.ts";
 import { readTrueType } from "./truetype.ts";
 
-/** A regular TrueType face for single-line labels in an existing drawing. */
+/** A regular TrueType face for text in an existing drawing. */
 export interface TextFont {
   /** The basename of the file that supplied the measurements. */
   readonly file: string;
@@ -19,13 +19,18 @@ export interface TextFont {
 /** The widths that place a single line, for a capital height of one. */
 export type LineMetrics = Pick<FontMetrics, "below" | "advances" | "heads" | "tails">;
 
-export interface TextInk extends LineMetrics {
+export interface TextInk extends FontMetrics {
+  /** The width of one design unit at a capital height of one. */
+  readonly unit: number;
+  /** Distinguishes different files with the same family and name in a layout cache. */
+  readonly id: number;
   readonly available: readonly boolean[];
   readonly low: readonly number[];
   readonly high: readonly number[];
 }
 
 const measurements = new WeakMap<TextFont, TextInk>();
+let lastId = 0;
 
 /** Get only measurements made by the reader. A drawing's JSON cannot supply them. */
 export function textInk(font: TextFont): TextInk | undefined {
@@ -33,7 +38,7 @@ export function textInk(font: TextFont): TextInk | undefined {
 }
 
 /**
- * Measure a regular TrueType file once for use with `withTextFonts` or `measureText`.
+ * Measure a regular TrueType file once for use with `withTextFonts`, `measureText` or `measureParagraph`.
  * Pass the file name alone. The result keeps no font bytes. Throws a RangeError if
  * the face cannot be measured or its licence bits do not allow a PDF subset.
  */
@@ -64,8 +69,14 @@ export function readTextFont(file: string, bytes: Uint8Array): TextFont {
   const tails: number[] = [];
   const low: number[] = [];
   const high: number[] = [];
+  const lefts: number[] = [];
+  const rights: number[] = [];
+  const tops: number[] = [];
+  const bottoms: number[] = [];
+  const stackTops: number[] = [];
   const available: boolean[] = [];
   const replacement = font.glyph(63);
+  let afterStack = 0;
 
   for (const [first, last] of FONT_METRICS_RANGES)
     for (let c = first; c <= last; c++) {
@@ -73,26 +84,36 @@ export function readTextFont(file: string, bytes: Uint8Array): TextFont {
       const advance = font.advance(g || replacement);
       const ink = font.ink(g || replacement);
       const [left, bottom, right, top] = ink ?? [0, -1, 0, 0];
+      const space = c === 32 || c === 160;
 
       available.push(
-        g !== 0 &&
-          (ink !== undefined || c === 32 || c === 160) &&
-          left <= right &&
-          bottom <= top &&
-          advance > 0,
+        g !== 0 && (ink !== undefined || space) && left <= right && bottom <= top && advance > 0,
       );
       advances.push(advance / height);
       heads.push(Math.min(0, left) / height);
       tails.push(Math.max(0, right - advance) / height);
       // A space is one unit deep, even in a face that gives it an empty box.
-      low.push(c === 32 || c === 160 ? -1 / height : bottom / height);
+      low.push(space ? -1 / height : bottom / height);
       // A mark above the baseline contributes its ink height. An apostrophe in a
       // word need not lift the capitals.
       high.push((top - Math.max(0, bottom)) / height);
+      // A paragraph removes the side bearings at its ends. A space keeps
+      // its full advance. An accent floating above the baseline contributes
+      // its own height, and a stack can be shorter than a capital.
+      lefts.push(space ? 0 : Math.max(0, left) / height);
+      rights.push((space ? advance : right) / height);
+      tops.push(Math.max(1, (top - Math.max(bottom, 0)) / height));
+      bottoms.push(space ? 0 : Math.min(0, bottom) / height);
+      stackTops.push(space ? 0 : (Math.max(0, top) - bottom) / height);
+      // A fraction leaves the right side bearing of the digit zero.
+
+      if (c === 48) afterStack = (advance - right) / height;
     }
 
   const face = Object.freeze({ file, family, capHeight: height / font.unitsPerEm });
   measurements.set(face, {
+    id: ++lastId,
+    unit: 1 / height,
     below: winDescent / height,
     advances,
     heads,
@@ -100,6 +121,12 @@ export function readTextFont(file: string, bytes: Uint8Array): TextFont {
     available,
     low,
     high,
+    lefts,
+    rights,
+    tops,
+    bottoms,
+    stackTops,
+    afterStack,
   });
 
   return face;

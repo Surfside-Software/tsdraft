@@ -856,8 +856,9 @@ When a drawing already has a text style whose font tsdraft lacks, put the regula
 folder, or a list of them separated as for `PATH`. The project comes first, then
 the list in order. The first usable regular file for a family wins.
 
-`render`, `dev` and `write` use those measurements to place single-line labels
-in the file's style. The PNG and the PDF of a changed sheet use the same files.
+`render`, `dev` and `write` use those measurements to place labels, wrap
+paragraphs and position multileader notes in the file's style. The PNG and
+the PDF of a changed sheet use the same files.
 The PDF embeds just the glyphs it needs. Use files licensed for this. The drawing
 keeps the style name. It carries no font file.
 

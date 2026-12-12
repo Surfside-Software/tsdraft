@@ -1,6 +1,7 @@
 // The layout of a paragraph text a file holds, by the one layout of a paragraph: from its width,
 // attachment, line spacing and value, in its style's font or the font of `FONTS` nearest it.
 import { nearestFont } from "../fonts.ts";
+import { textFontOf } from "../text-font.ts";
 import {
   attachmentPlace,
   layoutParagraph,
@@ -18,7 +19,7 @@ export interface MtextToMeasure {
 }
 
 /**
- * A read MTEXT as `layoutParagraph` takes it: in the font of `FONTS` nearest its style's, with
+ * A read MTEXT as `layoutParagraph` takes it: in its supplied face or the nearest of `FONTS`, with
  * its style's width factor and oblique angle. `exact` is false when the font is not the
  * style's own, or the attachment is not one of 1 to 9, which is then taken as 1.
  */
@@ -27,6 +28,7 @@ export function mtextToMeasure(
   style?: Pick<ReadTextStyle, "font" | "family" | "widthFactor" | "oblique">,
 ): MtextToMeasure {
   const font = nearestFont(style?.family ?? style?.font ?? "");
+  const fileFont = textFontOf(style);
   const place = attachmentPlace(mtext.attachment);
 
   const paragraph: ParagraphToMeasure = {
@@ -34,6 +36,7 @@ export function mtextToMeasure(
     height: mtext.height,
     width: mtext.width,
     font: font.font,
+    ...(fileFont && { fileFont }),
     widthFactor: style?.widthFactor ?? 1,
     obliqueAngle: style?.oblique ?? 0,
     at: mtext.at,
@@ -45,7 +48,7 @@ export function mtextToMeasure(
     ...(mtext.columns && { columns: mtext.columns }),
   };
 
-  return { paragraph, exact: font.exact && place !== undefined };
+  return { paragraph, exact: (fileFont !== undefined || font.exact) && place !== undefined };
 }
 
 /**

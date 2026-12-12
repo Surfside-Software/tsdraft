@@ -707,7 +707,7 @@ function drawingOf(
     }
 
     if (textFontOf(readStyles.get(nameKey(p.style))))
-      count(approximate, "a paragraph laid out in a substitute font");
+      count(approximate, "a paragraph measured from a supplied TrueType file");
     const a = p.attachment >= 1 && p.attachment <= 9 ? p.attachment - 1 : 0;
     const align = (["left", "center", "right"] as const)[a % 3]!;
     const valign = (["top", "middle", "bottom"] as const)[Math.floor(a / 3)]!;
@@ -804,7 +804,7 @@ function drawingOf(
     }
 
     if (e.block === undefined && e.text && textFontOf(readStyles.get(nameKey(e.textStyle))))
-      count(approximate, "a multileader laid out in a substitute font");
+      count(approximate, "a multileader measured from a supplied TrueType file");
 
     const vertical = e.vertical === true;
     const [dx, dy] = first.direction;
