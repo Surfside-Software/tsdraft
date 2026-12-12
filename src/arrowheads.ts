@@ -195,11 +195,11 @@ export const DIMENSION_FRACTIONS = ["inline", "stacked", "diagonal"] as const;
 /** Where a dimension's text is: above its line, or centered in a break of it. */
 export const DIMENSION_TEXT_PLACEMENTS = ["above", "centered"] as const;
 
-/**
- * Where a dimension's text goes when it does not fit between the extension lines: between them
- * all the same, or outside, on a leader.
- */
-export const DIMENSION_TEXT_FITS = ["inside", "leader"] as const;
+/** Whether a tight dimension moves its text outside. "leader" also chooses how it moves. */
+export const DIMENSION_TEXT_FITS = ["inside", "leader", "outside"] as const;
+
+/** How a linear or aligned dimension moves its text, in DIMTMOVE order. */
+export const DIMENSION_TEXT_MOVES = ["line", "leader", "free"] as const;
 
 /** How a radius, a diameter or a jogged radius dimension's text reads: along its line, or level. */
 export const DIMENSION_RADIAL_TEXTS = ["aligned", "horizontal"] as const;

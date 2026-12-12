@@ -406,7 +406,7 @@ export interface ReadDimensionStyle {
   readonly textVertical?: number;
   /** `DIMTIX`: 1 keeps the text between the extension lines whatever fits. */
   readonly textInside?: number;
-  /** `DIMTMOVE`: 1 hangs a text that does not fit on a leader. */
+  /** `DIMTMOVE` moves text along the line (0), on a leader (1) or freely (2). */
   readonly textMove?: number;
   /** `DIMATFIT`: what moves out first if the text and arrows do not both fit. */
   readonly fitOrder?: number;

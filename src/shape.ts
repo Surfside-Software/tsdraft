@@ -1043,6 +1043,7 @@ function formChecks(all: boolean, typed = all): FormChecks {
         fractionScale: ruled(number),
         textPlacement: ruled(string),
         textFit: ruled(string),
+        textMove: ruled(string),
         dimensionLineweight: ruled(numberOrName),
         extensionLineweight: ruled(numberOrName),
         radialText: ruled(string),

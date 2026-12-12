@@ -18,6 +18,7 @@ import {
   DEFAULT_LEADER_ARROWHEAD,
   DIMENSION_FRACTIONS,
   DIMENSION_TEXT_FITS,
+  DIMENSION_TEXT_MOVES,
   DIMENSION_RADIAL_TEXTS,
   DIMENSION_ANGLE_UNITS,
   DIMENSION_ARC_SYMBOLS,
@@ -40,6 +41,7 @@ import {
   fractionProblem,
   fractionScaleProblem,
   textFitProblem,
+  textMoveProblem,
   radialTextProblem,
   jogAngleProblem,
   angleUnitsProblem,
@@ -651,8 +653,12 @@ const STYLE_FIELDS = {
   textFit: {
     node: string({ enum: DIMENSION_TEXT_FITS }, textFitProblem),
     description:
-      "Where a text goes that does not fit between the extension lines: inside them all the same, or out on a leader",
+      "Keep tight text inside or let it move outside. The leader shorthand also chooses how it moves",
     default: "inside",
+  },
+  textMove: {
+    node: string({ enum: DIMENSION_TEXT_MOVES }, textMoveProblem),
+    description: "Extend the dimension line, draw a leader or move text clear without a leader",
   },
   dimensionLineweight: {
     node: number({ enum: LINEWEIGHTS }, lineweightValueProblem),

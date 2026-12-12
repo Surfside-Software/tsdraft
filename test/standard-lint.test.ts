@@ -285,6 +285,35 @@ test("a dimension is shown at its style's scale", () => {
   );
 });
 
+test("a standard checks how a dimension moves its text separately from whether it can", () => {
+  const moving = defineStandard({
+    id: "moving",
+    version: "1",
+    extends: BUILT_IN_STANDARD,
+    dimensionStyles: {
+      dims: { ...BUILT_IN_STANDARD.dimensionStyles.dims, textFit: "outside", textMove: "free" },
+    },
+  });
+
+  const d = createDrawing({ units: "ft", standard: moving });
+  const plan = d.view("plan", { scale: "1in-10ft" });
+  d.linearDimension([0, 0], [10, 0], [0, 5], { style: "dims", view: plan });
+  const drawing = d.build();
+  const style = drawing.dimensionStyles![0]!;
+  assert.deepEqual([style.textFit, style.textMove], ["outside", "free"]);
+
+  const differences = (changed: typeof style) =>
+    lint({ ...drawing, dimensionStyles: [changed] }, { standard: moving })
+      .filter((d) => d.rule === "dimension-style-differs-from-standard")
+      .map((d) => d.message);
+
+  assert.deepEqual(differences(style), []);
+  assert.match(differences({ ...style, textMove: "line" }).join(), /textMove/);
+  assert.match(differences({ ...style, textFit: "inside" }).join(), /textFit/);
+  // The old shorthand permits outside text. An explicit movement takes precedence.
+  assert.deepEqual(differences({ ...style, textFit: "leader" }), []);
+});
+
 test("a dimension style whose id starts with a hyphen is found at each scale", () => {
   const dashed = defineStandard({
     id: "dashed",

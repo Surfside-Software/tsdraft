@@ -3,6 +3,7 @@
 import type {
   DIMENSION_FRACTIONS,
   DIMENSION_TEXT_FITS,
+  DIMENSION_TEXT_MOVES,
   DIMENSION_RADIAL_TEXTS,
   DIMENSION_ANGLE_UNITS,
   DIMENSION_ARC_SYMBOLS,
@@ -354,19 +355,21 @@ type StyleFields<E, N extends StandardNames> = {
             ? Str<E[F], OneOf<E[F] & string, (typeof DIMENSION_TEXT_PLACEMENTS)[number]>>
             : F extends "textFit"
               ? Str<E[F], OneOf<E[F] & string, (typeof DIMENSION_TEXT_FITS)[number]>>
-              : F extends "radialText"
-                ? Str<E[F], OneOf<E[F] & string, (typeof DIMENSION_RADIAL_TEXTS)[number]>>
-                : F extends "angleUnits"
-                  ? Str<E[F], OneOf<E[F] & string, (typeof DIMENSION_ANGLE_UNITS)[number]>>
-                  : F extends "arcSymbol"
-                    ? Str<E[F], OneOf<E[F] & string, (typeof DIMENSION_ARC_SYMBOLS)[number]>>
-                    : F extends "suppressAngleZeros"
-                      ? Str<E[F], OneOf<E[F] & string, (typeof ZERO_SUPPRESSIONS)[number]>>
-                      : F extends "writing"
-                        ? { readonly [U in keyof E[F]]: Writing<E[F][U]> }
-                        : F extends "discipline"
-                          ? Discipline<E[F], N>
-                          : unknown;
+              : F extends "textMove"
+                ? Str<E[F], OneOf<E[F] & string, (typeof DIMENSION_TEXT_MOVES)[number]>>
+                : F extends "radialText"
+                  ? Str<E[F], OneOf<E[F] & string, (typeof DIMENSION_RADIAL_TEXTS)[number]>>
+                  : F extends "angleUnits"
+                    ? Str<E[F], OneOf<E[F] & string, (typeof DIMENSION_ANGLE_UNITS)[number]>>
+                    : F extends "arcSymbol"
+                      ? Str<E[F], OneOf<E[F] & string, (typeof DIMENSION_ARC_SYMBOLS)[number]>>
+                      : F extends "suppressAngleZeros"
+                        ? Str<E[F], OneOf<E[F] & string, (typeof ZERO_SUPPRESSIONS)[number]>>
+                        : F extends "writing"
+                          ? { readonly [U in keyof E[F]]: Writing<E[F][U]> }
+                          : F extends "discipline"
+                            ? Discipline<E[F], N>
+                            : unknown;
 };
 
 type DimensionStyle<E, N extends StandardNames> = {

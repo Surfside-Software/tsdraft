@@ -5,6 +5,7 @@ import type {
   Arrowhead,
   DIMENSION_FRACTIONS,
   DIMENSION_TEXT_FITS,
+  DIMENSION_TEXT_MOVES,
   DIMENSION_RADIAL_TEXTS,
   DIMENSION_ANGLE_UNITS,
   DIMENSION_ARC_SYMBOLS,
@@ -201,6 +202,7 @@ export interface DimensionStyleFieldsDocument extends Commented {
   readonly textGap?: number;
   readonly textPlacement?: string;
   readonly textFit?: string;
+  readonly textMove?: string;
   readonly dimensionLineweight?: number;
   readonly extensionLineweight?: number;
   readonly radialText?: string;
@@ -389,6 +391,7 @@ export interface StandardDimensionStyleFields {
   readonly textGap?: number;
   readonly textPlacement?: (typeof DIMENSION_TEXT_PLACEMENTS)[number];
   readonly textFit?: (typeof DIMENSION_TEXT_FITS)[number];
+  readonly textMove?: (typeof DIMENSION_TEXT_MOVES)[number];
   readonly dimensionLineweight?: number;
   readonly extensionLineweight?: number;
   readonly radialText?: (typeof DIMENSION_RADIAL_TEXTS)[number];
@@ -410,6 +413,7 @@ export interface StandardDimensionStyle {
   readonly textGap: number;
   readonly textPlacement: (typeof DIMENSION_TEXT_PLACEMENTS)[number];
   readonly textFit: (typeof DIMENSION_TEXT_FITS)[number];
+  readonly textMove?: (typeof DIMENSION_TEXT_MOVES)[number];
   readonly dimensionLineweight?: number;
   readonly extensionLineweight?: number;
   readonly radialText: (typeof DIMENSION_RADIAL_TEXTS)[number];

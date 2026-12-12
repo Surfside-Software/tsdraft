@@ -742,9 +742,32 @@ test("an edit follows the file style's text fit, warns on unsupported fit and re
     if (!leader) assert.deepEqual(dim?.textAt, [length / 2, 4.75]);
   }
 
+  for (const move of [undefined, 0, 2]) {
+    const style = source.replace(
+      "\r\n279\r\n1\r\n",
+      move === undefined ? "\r\n" : `\r\n279\r\n${move}\r\n`,
+    );
+
+    const { errors, warnings, out } = await draw(short, style);
+    assert.deepEqual([...errors, ...warnings], []);
+    assert.ok(out);
+    const back = await geometry(out);
+    const dim = added(back).find((e) => e.kind === "dimension");
+    assert.ok(dim);
+    assert.equal(dim.style, "DIMS");
+
+    if (move !== 2) {
+      assert.ok(dim.textAt[0] > short);
+      assert.equal(dim.textAt[1], 4.75);
+    } else assert.deepEqual(dim.textAt, [short / 2, 5.125]);
+    const longer = await draw(long, style);
+    assert.ok(longer.out);
+    const wide = await geometry(longer.out);
+    assert.deepEqual(added(wide).find((e) => e.kind === "dimension")?.textAt, [long / 2, 4.75]);
+  }
+
   for (const [style, setting] of [
-    [source.replace("\r\n279\r\n1\r\n", "\r\n279\r\n0\r\n"), "DIMTMOVE 0"],
-    [source.replace("\r\n279\r\n1\r\n", "\r\n279\r\n2\r\n"), "DIMTMOVE 2"],
+    [source.replace("\r\n279\r\n1\r\n", "\r\n279\r\n3\r\n"), "DIMTMOVE 3"],
     [source.replace("\r\n172\r\n1\r\n", "\r\n172\r\n0\r\n"), "DIMTOFL 0"],
     [source.replace("\r\n174\r\n0\r\n", "\r\n174\r\n0\r\n175\r\n1\r\n"), "DIMSOXD 1"],
     [source.replace("\r\n279\r\n1\r\n", "\r\n279\r\n1\r\n289\r\n2\r\n"), "DIMATFIT 2"],

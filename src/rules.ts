@@ -32,6 +32,7 @@ import {
   DEFAULT_ARROWHEAD,
   DIMENSION_FRACTIONS,
   DIMENSION_TEXT_FITS,
+  DIMENSION_TEXT_MOVES,
   DIMENSION_RADIAL_TEXTS,
   DIMENSION_ANGLE_UNITS,
   DIMENSION_ARC_SYMBOLS,
@@ -382,7 +383,8 @@ const FRACTION_SCALE_INLINE =
   'fractionScale sizes a fraction that is "stacked" or "diagonal". A fraction on the line is as high as the text';
 
 const TEXT_PLACEMENT_MESSAGE = 'textPlacement must be "above" or "centered"';
-const TEXT_FIT_MESSAGE = 'textFit must be "inside" or "leader"';
+const TEXT_FIT_MESSAGE = 'textFit must be "inside", "outside" or "leader"';
+const TEXT_MOVE_MESSAGE = 'textMove must be "line", "leader" or "free"';
 const RADIAL_TEXT_MESSAGE = 'radialText must be "aligned" or "horizontal"';
 const JOG_ANGLE_MESSAGE = "jogAngle must be a number of degrees from 5 to 90";
 
@@ -5009,6 +5011,11 @@ export function textFitProblem(value: unknown): string | undefined {
   return isOneOf(DIMENSION_TEXT_FITS, value) ? undefined : TEXT_FIT_MESSAGE;
 }
 
+/** Returns what is wrong with a dimension style's `textMove`, or undefined. */
+export function textMoveProblem(value: string): string | undefined {
+  return isOneOf(DIMENSION_TEXT_MOVES, value) ? undefined : TEXT_MOVE_MESSAGE;
+}
+
 /** Returns what is wrong with a dimension style's `radialText`, or undefined. */
 export function radialTextProblem(value: unknown): string | undefined {
   return isOneOf(DIMENSION_RADIAL_TEXTS, value) ? undefined : RADIAL_TEXT_MESSAGE;
@@ -5052,6 +5059,7 @@ interface DimensionStyleLook {
   readonly fractionScale?: unknown;
   readonly textPlacement?: unknown;
   readonly textFit?: unknown;
+  readonly textMove?: unknown;
   readonly radialText?: unknown;
   readonly jogAngle?: unknown;
   readonly arrowhead?: unknown;
@@ -5102,8 +5110,16 @@ export function dimensionStyleLookProblem(s: DimensionStyleLook): string | undef
     if (problem) return problem;
   }
 
+  if (s.textMove !== undefined) {
+    if (!isString(s.textMove)) return TEXT_MOVE_MESSAGE;
+    const problem = textMoveProblem(s.textMove);
+
+    if (problem) return problem;
+  }
+
   if (
-    s.textFit === "leader" &&
+    (s.textFit === "leader" || s.textFit === "outside") &&
+    (s.textMove ?? (s.textFit === "leader" ? "leader" : "line")) === "leader" &&
     s.textPlacement === "centered" &&
     (s.arrowhead ?? DEFAULT_ARROWHEAD) === "closed-filled"
   )
@@ -5216,13 +5232,13 @@ export function dimensionTextProblem(text: unknown): string | undefined {
   return text.includes("<>") && text.includes("[]") ? DIMENSION_TEXT_ALTERNATE : undefined;
 }
 
-/** What is wrong with words below a dimension's line whose text moves out on a leader. */
-export const DIMENSION_LEADER_BELOW =
-  "its text does not fit between its extension lines and moves out on a leader, and where words below the line then go is not laid out yet, so tsdraft refuses it. Give it more room, or leave textBelow out";
+/** What is wrong with words below a dimension's line whose text moves out. */
+export const DIMENSION_OUTSIDE_BELOW =
+  "its text moves outside the extension lines. Where textBelow goes then is not laid out yet, so tsdraft refuses it. Give it more room, or leave textBelow out";
 
-/** What is wrong with a text that moves out on a leader beside arrowheads larger than it. */
-export const DIMENSION_LEADER_ARROWS =
-  "its style moves a text that does not fit out on a leader, and its arrowheads are twice as long as its text is high or longer, where the leading CAD app may keep the text and move the arrowheads instead, which is not laid out yet, so tsdraft refuses it. Use a smaller arrow size";
+/** What is wrong with a style that lets text move out beside arrowheads larger than it. */
+export const DIMENSION_OUTSIDE_ARROWS =
+  "its style lets text move outside and its arrowheads are at least twice the text height. How the leading CAD app fits them together is not laid out yet, so tsdraft refuses it. Use a smaller arrow size";
 
 /** What is wrong with a text centered in a dimension line it is wider than. */
 export const DIMENSION_CENTERED_WIDE =
@@ -5230,7 +5246,7 @@ export const DIMENSION_CENTERED_WIDE =
 
 /** What is wrong with a style whose closed arrowheads may turn outward round a text it moves out. */
 const LEADER_CENTERED_ARROWS =
-  'textFit "leader" with closed filled arrowheads and the text "centered" turns the arrowheads outward where tsdraft does not know the room they need, which is not laid out yet, so tsdraft refuses it. Use a tick, or the text "above"';
+  'moving centered text out on a leader with closed filled arrowheads is not laid out yet, so tsdraft refuses it. Use a tick, or set textPlacement to "above"';
 
 /** What is wrong with a radius or a diameter dimension in a style with a prefix. */
 export const RADIAL_PREFIX =
@@ -5317,7 +5333,7 @@ export const ANGULAR_CENTERED_SHORT =
 
 /** An angular dimension whose text would move out on a leader. */
 export const ANGULAR_TEXT_OUT =
-  'its arc is too short for its text, which the style\'s textFit "leader" moves outside, and that is not laid out yet, so tsdraft refuses it. Move the arc\'s point further from the vertex, or use textFit "inside"';
+  'its arc is too short for its text. Moving text outside the arc is not laid out yet, so tsdraft refuses it. Move the arc\'s point further from the vertex, or use textFit "inside"';
 
 /** An angular dimension with words below and its text centered in its arc. */
 export const ANGULAR_CENTERED_BELOW =

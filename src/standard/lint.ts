@@ -4,7 +4,7 @@
 // viewport that shows it. The leading CAD app opens a drawing that breaks them: they are the firm's.
 import { isKeyed, isNumber, isObjectOrArray, isString } from "../guards.ts";
 import { JOG_ANGLE } from "../arrowheads.ts";
-import { isDimension } from "../dimensions.ts";
+import { dimensionTextMove, isDimension } from "../dimensions.ts";
 import { DEFAULT_ARROWHEAD, DEFAULT_LEADER_ARROWHEAD } from "../arrowheads.ts";
 import {
   blocksByKey,
@@ -437,7 +437,12 @@ export function lintStandard(
       ["fraction", style.fraction ?? "inline", writing.fraction],
       ["fractionScale", style.fractionScale ?? 1, writing.fractionScale],
       ["textPlacement", style.textPlacement ?? "above", fields.textPlacement],
-      ["textFit", style.textFit ?? "inside", fields.textFit],
+      [
+        "textFit",
+        (style.textFit ?? "inside") === "inside" ? "inside" : "outside",
+        fields.textFit === "inside" ? "inside" : "outside",
+      ],
+      ["textMove", dimensionTextMove(style), dimensionTextMove(fields)],
       ["radialText", style.radialText ?? "aligned", fields.radialText],
       ["jogAngle", style.jogAngle ?? JOG_ANGLE.default, fields.jogAngle],
       ["angleUnits", style.angleUnits ?? "degrees", fields.angleUnits],

@@ -39,8 +39,8 @@ import { direction } from "./polylines.ts";
 import {
   arrowRoomProblem,
   DIMENSION_CENTERED_WIDE,
-  DIMENSION_LEADER_ARROWS,
-  DIMENSION_LEADER_BELOW,
+  DIMENSION_OUTSIDE_ARROWS,
+  DIMENSION_OUTSIDE_BELOW,
   dimensionMeasureProblem,
   ANGULAR_ARC_LOST,
   ARC_LENGTH_INSIDE_SHORT,
@@ -550,11 +550,10 @@ export interface DimensionPicture {
   readonly definitionPoint: Point;
   /** The two extension lines, each from near its point to past the dimension line. */
   readonly extensionLines: readonly (readonly [Point, Point])[];
-  /** The whole dimension line, between the arrowheads or through the ticks. */
+  /** The span of the dimension line at its marks, before any extension for text. */
   readonly dimensionLine: readonly [Point, Point];
   /**
-   * The pieces of the dimension line it draws: the whole line, or one piece each side of a text
-   * centered in a break of it.
+   * The strokes of the dimension line, including extensions past the marks and breaks for text.
    */
   readonly dimensionLines: readonly (readonly [Point, Point])[];
   /** The lines of the leader to a text moved outside the extension lines. Empty for none. */
@@ -573,8 +572,8 @@ export interface DimensionPicture {
   /** The middle of the text's box. */
   readonly textMiddle: Point;
   /**
-   * The point a file holds beside the dimension for its text: the middle of the text's box, or
-   * the middle of the dimension line where words stand below it.
+   * The point the file holds for the text. A leader can put the middle of the text's box beyond
+   * this point. With words below the line it is the middle of the dimension line.
    */
   readonly textPoint: Point;
   /** How wide the text is drawn, the wider of the texts above and below the line. */
@@ -773,14 +772,34 @@ export function dimensionMeasure(dimension: Dimension): DimensionMeasure {
   return { angle, measurement: Math.abs((x2 - x1) * cos + (y2 - y1) * sin) };
 }
 
-/** File styles that keep text level when it moves out. */
-export const levelLeaderText = new WeakSet<DimensionStyle>();
+/** How the style moves text. The older "leader" shorthand sets both fit and movement. */
+export function dimensionTextMove(
+  style: Pick<DimensionStyle, "textFit" | "textMove">,
+): NonNullable<DimensionStyle["textMove"]> {
+  return style.textMove ?? (style.textFit === "leader" ? "leader" : "line");
+}
 
-/** Whether this dimension can use its style's leader. */
-export function dimensionUsesLeader(dimension: Dimension, style: DimensionStyle): boolean {
-  if (style.textFit !== "leader") return false;
+function allowsOutside(style: DimensionStyle): boolean {
+  return (style.textFit ?? "inside") !== "inside";
+}
 
-  if (!levelLeaderText.has(style)) return true;
+/** Styles taken from the file by an edit. Keep unsupported placements inside and warn. */
+export const fileOutsideText = new WeakSet<DimensionStyle>();
+
+/** Whether this dimension can use the style's placement outside the extension lines. */
+export function dimensionUsesOutside(dimension: Dimension, style: DimensionStyle): boolean {
+  if (!allowsOutside(style)) return false;
+
+  if (!fileOutsideText.has(style)) return true;
+
+  if (
+    dimension.kind !== "linear-dimension" &&
+    dimension.kind !== "aligned-dimension" &&
+    dimensionTextMove(style) !== "leader"
+  )
+    return false;
+
+  if (style.radialText !== "horizontal") return true;
   const { angle } = dimensionMeasure(dimension);
 
   const turned =
@@ -791,13 +810,56 @@ export function dimensionUsesLeader(dimension: Dimension, style: DimensionStyle)
   return written(turned) % 180 === 0;
 }
 
-/** The style as drawn, with a dimension's own scale and only a leader it can use. */
+/** The style as drawn, with the dimension's own scale and the placement it can use. */
 function dimensionStyleAt(dimension: Dimension, given: DimensionStyle): DimensionStyle {
   const style = dimension.scale === undefined ? given : { ...given, scale: dimension.scale };
 
-  return given.textFit === "leader" && !dimensionUsesLeader(dimension, given)
+  return allowsOutside(given) && !dimensionUsesOutside(dimension, given)
     ? { ...style, textFit: "inside" }
     : style;
+}
+
+/** The space the marks and text take along a linear or aligned dimension. */
+function linearFit(style: DimensionStyle, sizes: DimensionSizes, span: number, width: number) {
+  const centered = style.textPlacement === "centered";
+  const tick = arrowheadInfo(style.arrowhead ?? DEFAULT_ARROWHEAD)?.stroke !== undefined;
+  const arrows = 2 * sizes.arrowSize;
+  const gaps = 2 * sizes.textGap;
+
+  if (!allowsOutside(style)) {
+    const fits = centered ? span >= width + arrows : width <= span - gaps;
+
+    return { textOut: false, outward: tick && !fits };
+  }
+
+  // A tick has no length along the line. Two gaps still have to fit between the marks.
+  // Allow the last place of a written coordinate at the boundary.
+  const textOut = width + gaps > span;
+
+  if (tick)
+    return {
+      textOut,
+      outward: textOut
+        ? span + 1e-6 < gaps
+        : centered && (span < width + arrows || span <= arrows + gaps),
+    };
+
+  if (arrows === 0 || dimensionTextMove(style) === "leader") return { textOut, outward: false };
+
+  if (textOut) return { textOut, outward: span + 1e-6 < arrows + gaps };
+
+  // Text above the line needs only its own room. Centered text and closed arrows each need
+  // a gap on either side. When only one fits, the wider one stays inside.
+  if (span <= arrows + gaps) return { textOut: false, outward: true };
+
+  if (!centered || span >= arrows + width + 2 * gaps) return { textOut: false, outward: false };
+
+  return { textOut: arrows > width, outward: arrows <= width };
+}
+
+/** Whether the text would move outside in this style, even when an edit must keep it inside. */
+export function linearTextOutside(style: DimensionStyle, picture: DimensionPicture): boolean {
+  return linearFit(style, dimensionSizes(style), picture.measurement, picture.textWidth).textOut;
 }
 
 /**
@@ -917,28 +979,8 @@ export function dimensionPicture(
   const centered = style.textPlacement === "centered";
   const textWidth = Math.max(widest(topLayout), belowLayout ? widest(belowLayout) : 0);
 
-  // The arrowheads stay between the extension lines while they and the text fit there: a text in
-  // the line takes its room from theirs, and one above it needs only its own, beside arrows that
-  // need theirs and ticks that need none.
-  const fits = centered
-    ? span >= textWidth + 2 * size
-    : (tick || span > 2 * size + 2 * sizes.textGap) && textWidth <= span - 2 * sizes.textGap;
-
-  // With a leader, a text that has no room of its own between the extension lines moves out, and
-  // the ticks then turn outward only where the line is shorter than two gaps.
-  const leaderFit = style.textFit === "leader";
-  const textOut = leaderFit && textWidth + 2 * sizes.textGap > span;
-
-  // Ticks that do not fit turn outward, and the dimension line breaks at each of them. Where a
-  // text may move out, one that stays turns them only in the line, where they and it need room.
-  const outward =
-    tick &&
-    (textOut
-      ? // A line two gaps long, as its points are written, is taken as long as two gaps.
-        span + 1e-6 < 2 * sizes.textGap
-      : leaderFit
-        ? centered && (span < textWidth + 2 * size || span <= 2 * size + 2 * sizes.textGap)
-        : !fits);
+  const { textOut, outward } = linearFit(style, sizes, span, textWidth);
+  const movement = dimensionTextMove(style);
 
   const arrowheads: Point[][] = [];
   const arrowheadEntities: ArrowheadEntity[] = [];
@@ -972,7 +1014,7 @@ export function dimensionPicture(
           [tip[0] - half[0] - edge[0], tip[1] - half[1] - edge[1]],
         ]);
       } else {
-        const base = move(tip, run, inward * size);
+        const base = move(tip, run, inward * (outward ? -size : size));
         arrowheads.push([tip, move(base, side, size / 6), move(base, side, -size / 6)]);
         // The leading CAD app gives the corner to the left of the direction measured first.
         arrowheadEntities.push({
@@ -984,7 +1026,7 @@ export function dimensionPicture(
   }
 
   // A tick's dimension line runs past the extension lines, and an arrow's stops at its base.
-  const reach = tick ? sizes.lineExtension : -size;
+  const reach = tick ? sizes.lineExtension : outward ? 2 * size : -size;
   const dimensionLine: [Point, Point] = [move(first, run, -reach), move(second, run, reach)];
 
   // A text centered in the line sits on it, unless words below take the other side: then each
@@ -999,36 +1041,57 @@ export function dimensionPicture(
   const belowMiddle =
     belowLayout && move(middle, above, -(sizes.textGap + boxHeight(belowLayout) / 2));
 
-  // The inner part of the line: between the ticks that turned outward, or the whole line.
+  // Outward marks have a short line outside each end. Closed arrows take its first half.
+  const base = !tick && outward ? size : 0;
   const inner: readonly [Point, Point] = outward ? [first, second] : dimensionLine;
+  const dimensionLines: (readonly [Point, Point])[] = [];
+  const onLine = textOut && movement === "line";
 
-  const dimensionLines: (readonly [Point, Point])[] = outward
-    ? [
-        [first, dimensionLine[0]],
-        [second, dimensionLine[1]],
-      ]
-    : [];
+  if (outward) {
+    dimensionLines.push([move(first, run, -base), dimensionLine[0]]);
+
+    if (!onLine) dimensionLines.push([move(second, run, base), dimensionLine[1]]);
+  }
 
   const leader: (readonly [Point, Point])[] = [];
 
-  if (textOut) {
-    // The leader leaves the middle of the dimension line away from the points, leaning a tenth
-    // of three toward where the text reads, to an elbow past the extension lines' reach and a
-    // gap and a half, and the box of the text, more where the text reads from the other side.
+  if (onLine) {
+    // Continue from the second point in the order measured, even when the text reads back.
+    const tail = size * (outward ? 2 : 1);
+    const center = move(second, run, tail + sizes.textGap + textWidth / 2);
+    textMiddle = centered ? center : move(center, above, sizes.textGap + boxHeight(topLayout) / 2);
+    textPoint = textMiddle;
+    const end = tail + (centered ? 0 : textWidth + 2 * sizes.textGap);
+
+    if (!outward) dimensionLines.push([inner[0], tick ? second : inner[1]]);
+
+    if (end > base) dimensionLines.push([move(second, run, base), move(second, run, end)]);
+
+    if (outward) dimensionLines.push(inner);
+  } else if (textOut) {
+    // Lift the text away from the measured points. On the far side the text needs its whole
+    // height again. The free placement is at least one arrow size from the line.
     const away: Point = offsetTo(to, definitionPoint) >= 0 ? across : [-across[0], -across[1]];
     const half = boxHeight(topLayout) / 2;
     const facing = above[0] * away[0] + above[1] * away[1] > 0;
     const rise = sizes.extensionBeyond + 1.5 * sizes.textGap + (facing ? half : 3 * half);
-    const elbow = move(move(middle, away, rise), quarter, 0.3 * rise);
-    // Above the line the text stands over a landing as long as it and a gap each side; centered,
-    // it follows a landing two gaps long.
-    const landing = centered ? 2 * sizes.textGap : textWidth + 2 * sizes.textGap;
-    leader.push([middle, elbow], [elbow, move(elbow, quarter, landing)]);
-    const start = move(elbow, quarter, centered ? landing + sizes.textGap : sizes.textGap);
-    textPoint = centered ? start : move(start, above, sizes.textGap + half);
-    textMiddle = move(textPoint, quarter, textWidth / 2);
-    // The whole line between the ticks, which a line shorter than two gaps draws twice.
-    dimensionLines.push(inner, ...(outward ? [inner] : []));
+
+    if (movement === "free") {
+      textPoint = move(middle, away, Math.max(size, rise));
+      textMiddle = textPoint;
+      dimensionLines.push(inner);
+    } else {
+      const elbow = move(move(middle, away, rise), quarter, 0.3 * rise);
+      // Above the line the text stands over a landing as long as it and a gap each side; centered,
+      // it follows a landing two gaps long.
+      const landing = centered ? 2 * sizes.textGap : textWidth + 2 * sizes.textGap;
+      leader.push([middle, elbow], [elbow, move(elbow, quarter, landing)]);
+      const start = move(elbow, quarter, centered ? landing + sizes.textGap : sizes.textGap);
+      textPoint = centered ? start : move(start, above, sizes.textGap + half);
+      textMiddle = move(textPoint, quarter, textWidth / 2);
+      // The whole line between the ticks, which a line shorter than two gaps draws twice.
+      dimensionLines.push(inner, ...(outward ? [inner] : []));
+    }
   } else if (centered) {
     // The line breaks a gap either side of the wider text.
     const half = sizes.textGap + textWidth / 2;
@@ -1757,8 +1820,7 @@ function angularPicture(
   const room = angularRoom(radius, sweep, textWidth, style);
 
   // An arrow size of 0 draws no marks, which have nothing to turn.
-  const flipped =
-    size > 0 && (closed ? centered || style.textFit === "leader" : centered) && !room.marks;
+  const flipped = size > 0 && (closed ? centered || allowsOutside(style) : centered) && !room.marks;
 
   const arc = (from: number, to: number): DimensionArc => ({
     center: vertex,
@@ -1934,7 +1996,7 @@ function angularDrawnProblem(
 
   const room = angularRoom(radius, sweep, picture.textWidth, style);
 
-  if (style.textFit === "leader" && !room.text) return ANGULAR_TEXT_OUT;
+  if (allowsOutside(style) && !room.text) return ANGULAR_TEXT_OUT;
 
   // A centered text breaks the arc, and each piece must run on from its mark to the text: one
   // that would run back past its mark, the long way round, is not laid out. Each half of the
@@ -2194,8 +2256,7 @@ function arcLengthPicture(
   const symbolWidth = (style.arcSymbol ?? "before") === "before" ? 3.6 * half : 0;
   const room = angularRoom(arcRadius, arcSweep, textWidth + 2 * symbolWidth, style);
 
-  const flipped =
-    size > 0 && (closed ? centered || style.textFit === "leader" : centered) && !room.marks;
+  const flipped = size > 0 && (closed ? centered || allowsOutside(style) : centered) && !room.marks;
 
   const arc = (from: number, to: number): DimensionArc => ({
     center: arcCenter,
@@ -2388,7 +2449,7 @@ function arcLengthDrawnProblem(
   const symbolWidth = (style.arcSymbol ?? "before") === "before" ? 3.6 * half : 0;
   const room = angularRoom(arcRadius, arcSweep, picture.textWidth + 2 * symbolWidth, style);
 
-  if (style.textFit === "leader" && !room.text) return ANGULAR_TEXT_OUT;
+  if (allowsOutside(style) && !room.text) return ANGULAR_TEXT_OUT;
 
   const chord =
     closed && size > 0 ? (2 * Math.asin(Math.min(1, size / (2 * arcRadius)))) / RADIANS : 0;
@@ -2514,7 +2575,8 @@ const WIDEST_CHARACTER = 2;
  * centered in the line breaks it, and needs the arrowheads' room as well as its own. The widest is
  * each character's width from `WIDEST_CHARACTERS` times the height and the width factor, and the
  * lean of a slanted style once, the height times the tangent of its angle. Undefined for a style
- * whose picture does not depend on that: one with ticks, or with an arrow size of 0.
+ * whose picture does not depend on that, with ticks, no marks or a placement that can turn the
+ * arrows outward.
  *
  * @param text - The text of the dimension as that app draws it.
  * @param textStyle - The text style of the dimension's style, unless it is `Standard`.
@@ -2525,6 +2587,9 @@ export function arrowRoom(
   textStyle: TextStyle | undefined,
 ): number | undefined {
   if ((style.arrowhead ?? DEFAULT_ARROWHEAD) !== "closed-filled") return undefined;
+  // The automatic line and free placements lay out closed arrows on either side of the ends.
+
+  if (allowsOutside(style) && dimensionTextMove(style) !== "leader") return undefined;
   const sizes = dimensionSizes(style);
 
   if (!(sizes.arrowSize > 0)) return undefined;
@@ -2625,14 +2690,17 @@ export function dimensionDrawnProblem(
 
   const sizes = dimensionSizes(style);
 
-  if (picture.leader.length > 0 && dimension.textBelow !== undefined) return DIMENSION_LEADER_BELOW;
+  const outside = allowsOutside(style);
 
-  if (style.textFit === "leader" && sizes.arrowSize >= 2 * sizes.textHeight) {
-    return DIMENSION_LEADER_ARROWS;
+  if (dimension.textBelow !== undefined && linearTextOutside(style, picture))
+    return DIMENSION_OUTSIDE_BELOW;
+
+  if (outside && sizes.arrowSize >= 2 * sizes.textHeight) {
+    return DIMENSION_OUTSIDE_ARROWS;
   }
 
   if (
-    picture.leader.length === 0 &&
+    !outside &&
     style.textPlacement === "centered" &&
     // The extension lines stand as far apart as what the dimension measures.
     picture.textWidth + 2 * sizes.textGap > picture.measurement
