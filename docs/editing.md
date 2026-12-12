@@ -665,11 +665,13 @@ An entity takes its own `linetypeScale`, group 48, and a dimension its own `scal
 which the writers write as the dimension's override of its style's, the extended data `ACAD`,
 `DSTYLE`. A dimension style's `lineExtension`, `DIMDLE`, is how far a tick's dimension line runs
 past each extension line; it defaults to the arrow size. A linear or aligned dimension in a
-file style with `DIMTIX` 0, `DIMTMOVE` 1, `DIMTOFL` 1 and `DIMATFIT` 3 moves its text out on a
-leader when the width of the text and two gaps exceed the space between the extension lines.
-The leader is not drawn for centered text with closed filled arrows, arrows at least twice the
-text height, `DIMSOXD` 1, or a nonlevel dimension with `DIMTOH` 1. In these cases and other
-`DIMTIX` 0 combinations, the edit keeps text inside and `lintEdit` warns when it does not fit.
+file style with `DIMTIX` 0, `DIMTOFL` 1 and `DIMATFIT` 3 can move its text outside. The file's
+`DIMTMOVE` chooses [how it moves](dimensions.md#a-text-that-does-not-fit). A missing value or 0
+extends the line, 1 draws a leader and 2 moves the text clear of the line without a leader.
+The edit keeps the text inside for `DIMSOXD` 1, arrows at least twice the text height, level
+outside text (`DIMTOH` 1) on an angled dimension, or a leader with centered text and closed
+filled arrows. In those cases and other unsupported settings, `lintEdit` warns if the text needs
+to move.
 `lintEdit` refuses additions in styles that ask for noncentered horizontal text placement
 (`DIMJUST` other than 0) or vertical text placement other than centered or above
 (`DIMTAD` other than 0 or 1).

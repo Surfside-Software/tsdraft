@@ -16,6 +16,7 @@ import {
   DEFAULT_LEADER_ARROWHEAD,
   DIMENSION_ANGLE_UNITS,
   DIMENSION_ARC_SYMBOLS,
+  DIMENSION_TEXT_MOVES,
   JOG_ANGLE,
   leaderArrowheadInfo,
   type LeaderArrowheadStroke,
@@ -27,6 +28,7 @@ import {
   dimensionAngle,
   dimensionFileText,
   dimensionMeasure,
+  dimensionTextMove,
   dimensionPicture,
   FEET_INCH_ZEROS_CODES,
   validDimensionPictureHandles,
@@ -2105,9 +2107,8 @@ function writeDimensionStyle(g: Group, style: DimensionStyle, textStyle: string)
   if (style.fractionScale !== undefined) g(146, style.fractionScale); // DIMTFAC
   g(147, style.textGap); // DIMGAP
   g(172, 1); // DIMTOFL: a dimension line between the extension lines, whatever fits
-  const leader = style.textFit === "leader";
-  // DIMTIX: the text between the extension lines whatever fits, or moved out where it does not.
-  g(174, leader ? 0 : 1);
+  // DIMTIX: keep text between the extension lines whatever fits, or let it move out.
+  g(174, (style.textFit ?? "inside") === "inside" ? 1 : 0);
 
   if ((style.anglePrecision ?? 0) !== 0) g(179, style.anglePrecision!); // DIMADEC
   g(271, style.precision); // DIMDEC
@@ -2120,7 +2121,9 @@ function writeDimensionStyle(g: Group, style: DimensionStyle, textStyle: string)
   g(277, architectural ? 4 : 2); // DIMLUNIT: architectural or decimal
   g(278, 46); // DIMDSEP: a point
 
-  if (leader) g(279, 1); // DIMTMOVE: a text moved out hangs on a leader
+  const move = dimensionTextMove(style);
+
+  if (move !== "line") g(279, DIMENSION_TEXT_MOVES.indexOf(move)); // DIMTMOVE
   g(340, textStyle); // DIMTXSTY
 
   if (block !== undefined) g(342, blockHandles(block).record); // DIMBLK

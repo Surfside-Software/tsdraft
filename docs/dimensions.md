@@ -59,7 +59,8 @@ no other style has, and before the first dimension that names it.
 | `fraction`            | Feet and inches: `"inline"`, the default, as `4'-1 7/16"`, `"stacked"` or `"diagonal"`.         |
 | `fractionScale`       | A stacked fraction's height as a share of the text's, from 0.25 to 1. 1 unless given.           |
 | `textPlacement`       | `"above"` the dimension line, the default, or `"centered"` in a break of it.                    |
-| `textFit`             | A text with no room between the extension lines: `"inside"` them, the default, or `"leader"`.   |
+| `textFit`             | Keep tight text `"inside"` the extension lines (default), or let it move `"outside"`.           |
+| `textMove`            | Extend the `"line"` (default), draw a `"leader"`, or move the text `"free"` of the line.        |
 | `dimensionLineweight` | The lineweight of the dimension line, its arrowheads and a leader, in millimetres.              |
 | `extensionLineweight` | The lineweight of the extension lines, in millimetres.                                          |
 
@@ -94,10 +95,9 @@ them when it draws.
 
 ### What a dimension needs room for
 
-The leading CAD app moves closed filled arrowheads outside the extension lines when the text and the
-arrowheads do not fit between them, and it decides that from the width of the text in its
-font. tsdraft gives the text room for the widest it can be in any font of `FONTS`, so `lint`
-refuses a dimension with closed filled arrowheads that measures no more than
+With `textFit: "inside"` or text that moves out on a leader, closed filled arrowheads need room
+between the extension lines. tsdraft allows for the widest the text can be in any font of `FONTS`.
+For those styles `lint` refuses a dimension with closed filled arrowheads that measures no more than
 
 ```text
 text above the line:     max(2 × arrowSize, text) + 2 × textGap
@@ -120,14 +120,27 @@ dimension line then breaks at each tick.
 
 ### A text that does not fit
 
-With `textFit: "leader"`, a text that is wider than the line less two gaps moves out on a
-leader, as the leading CAD app moves it: from the middle of the dimension line, away from the
-points, to an elbow past the reach of the extension lines and a gap and a half, leaning toward
-where the text reads, then along a landing to the text. Above the line the text stands a gap
-over a landing as long as it and a gap either side; centered, it follows a landing two gaps
-long. The ticks stay inward unless the line is shorter than two gaps. `lint` refuses what is
-not laid out yet: words below the line of a text that moves out, arrowheads twice the text's
-height or longer in such a style, and closed filled arrowheads with the text centered.
+Set `textFit: "outside"` on a linear or aligned dimension's style to let the measurement move
+when the text and two gaps do not fit between the extension lines. Long dimensions keep their
+text between the ends. Choose how a tight one moves with `textMove`.
+
+- `"line"` extends the line past the **second** point, even when the dimension runs right to
+  left. Text above the line has a stroke under it. Centered text follows the stroke.
+- `"leader"` draws a leader from the middle of the line, away from the measured points. Text
+  above the line stands a gap above the landing. Centered text follows a landing two gaps long.
+- `"free"` lifts the text away from the measured points over the middle of the line, without
+  a leader.
+
+`textFit: "leader"` is shorthand for `textFit: "outside", textMove: "leader"`. An explicit
+`textMove` takes precedence. With the default `textFit: "inside"`, setting `textMove` alone
+leaves automatic text inside.
+
+With `"line"` or `"free"` and outside fit, closed filled arrows can turn outward. If the text
+is centered and there is room for either the text or the pair of arrows but not both, the
+wider stays inside. With the text outside, ticks turn outward only on a line shorter than two
+gaps. `lint` refuses words below text that moves out and arrowheads at least twice the text
+height in an outside-fit style. A leader with centered text and closed filled arrows is also
+refused.
 
 ## The kinds
 
@@ -233,7 +246,7 @@ An angle is rounded half up as a length is, and carries: 45.99999° is `46°0'0.
 vertex, or whose lines run one way; one whose arc's point is on one of its lines, where the leading
 CAD app takes the angle or the rest of the turn by a rounding; one whose arc passes through one of
 its points, where that app runs the point's extension line either way by a rounding; one whose
-text is too wide for its arc in a style whose text fit is `"leader"`, which that app moves outside;
+text is too wide for its arc in a style that lets text move outside;
 one whose centered text leaves its arc no room each side; one whose closed arrowheads are as long
 as its arc is wide; one whose arc runs all but a whole turn, which its 6 decimals write with one
 angle at both ends; and words below in a style that centers its text.
@@ -453,7 +466,8 @@ Each of these is an error, at the builder's call and in `lint`. The rule is `dim
 - `units` is `"decimal"` or `"architectural"`. `suppressZeros` is for a style in decimal units
   and `feetInchZeros` for one in architectural units, and a style has only its own.
 - `fraction` is one of `DIMENSION_FRACTIONS`, `textPlacement` one of
-  `DIMENSION_TEXT_PLACEMENTS` and `textFit` one of `DIMENSION_TEXT_FITS`. A stacked fraction
+  `DIMENSION_TEXT_PLACEMENTS`, `textFit` one of `DIMENSION_TEXT_FITS` and `textMove` one of
+  `DIMENSION_TEXT_MOVES`. A stacked fraction
   and its `fractionScale`, from 0.25 to 1, are for a style in architectural units, and a
   `fractionScale` for a fraction that is stacked. A lineweight is one of `LINEWEIGHTS`.
 - An arrowhead is one of `ARROWHEADS`.
@@ -478,9 +492,8 @@ Each of these is an error, at the builder's call and in `lint`. The rule is `dim
   arrowheads with no size.
 - A linear dimension measures along an angle from -360 to 360. This is tsdraft's own rule: an
   angle beyond a turn is refused, so that one direction has one angle.
-- A dimension with closed filled arrowheads has the room given above.
-- A text centered in its line has the room of its width and two gaps there, unless it moves
-  out on a leader. Where its pieces then go is not laid out yet.
+- Closed filled arrowheads that must stay inside have the room given above.
+- Text centered in its line needs its width and two gaps there, unless it can move outside.
 - What [A text that does not fit](#a-text-that-does-not-fit) says is not laid out yet.
 - A dimension is not in a block. The leading CAD app draws nothing for a dimension inside a block
   when it opens the file, so an insert of the block would show nothing of it.
@@ -513,7 +526,7 @@ table, the block `_ArchTick` when a style has ticks, and each dimension with its
 style, its text, what it reads, and the block of its picture.
 
 The picture is what the leading CAD app draws for the dimension, as that app writes it: the two
-extension lines, the dimension line in one piece or more, the leader to a text moved out, two
+extension lines, the dimension line in one piece or more, a leader when needed, two
 filled triangles or two inserts of `_ArchTick` or `_Oblique`, and each text as a paragraph, each
 on the dimension's layer and in the dimension's color. A dimension with words below holds its
 text and them as one, `<>\XWINDOW HEAD HT.`, as that app does. That app shows the picture the

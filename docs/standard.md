@@ -145,8 +145,8 @@ is written, at most 64 characters, and `ratio` is above 0.
 
 **`dimensionStyles`**: `role` names the text role of a dimension's text, `arrowhead`,
 `arrowSize`, `extensionOffset`, `extensionBeyond` and `textGap` are paper sizes,
-`textPlacement`, `textFit`, `dimensionLineweight` and `extensionLineweight` set where the text
-goes and the pens, and `writing` says how a length is written in each unit of a drawing, with
+`textPlacement`, `textFit` and `textMove` set [where the text goes](dimensions.md#a-text-that-does-not-fit).
+`dimensionLineweight` and `extensionLineweight` set the pens. `writing` says how a length is written in each unit of a drawing, with
 `precision`, `prefix`, `suffix`, `suppressZeros`, `measurementScale`, and for feet and inches
 `fraction` and `fractionScale`. A drawing in a unit `writing` does not list draws no
 dimension in that style. The style's name in the leading CAD app is the id in capitals, `DIMS` on a

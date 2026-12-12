@@ -347,9 +347,14 @@
         },
         "textFit": {
           "type": "string",
-          "enum": ["inside", "leader"],
-          "description": "Where a text goes that does not fit between the extension lines: inside them all the same, or out on a leader",
+          "enum": ["inside", "leader", "outside"],
+          "description": "Keep tight text inside or let it move outside. The leader shorthand also chooses how it moves",
           "default": "inside"
+        },
+        "textMove": {
+          "type": "string",
+          "enum": ["line", "leader", "free"],
+          "description": "Extend the dimension line, draw a leader or move text clear without a leader"
         },
         "dimensionLineweight": {
           "type": "number",
@@ -487,8 +492,13 @@
         },
         "textFit": {
           "type": "string",
-          "enum": ["inside", "leader"],
-          "description": "Where a text goes that does not fit between the extension lines: inside them all the same, or out on a leader"
+          "enum": ["inside", "leader", "outside"],
+          "description": "Keep tight text inside or let it move outside. The leader shorthand also chooses how it moves"
+        },
+        "textMove": {
+          "type": "string",
+          "enum": ["line", "leader", "free"],
+          "description": "Extend the dimension line, draw a leader or move text clear without a leader"
         },
         "dimensionLineweight": {
           "type": "number",

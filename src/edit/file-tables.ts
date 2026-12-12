@@ -1,8 +1,13 @@
 // What a firm's file holds that an edit's additions name, as the builder's definitions: each of
 // its layers, linetypes, styles and blocks by the name the file spells it, from the file's read.
 // The builder takes them as the file's, and the writers map each back to the file's own record.
-import { ARROWHEADS, LEADER_ARROWHEADS, type Arrowhead } from "../arrowheads.ts";
-import { levelLeaderText } from "../dimensions.ts";
+import {
+  ARROWHEADS,
+  DIMENSION_TEXT_MOVES,
+  LEADER_ARROWHEADS,
+  type Arrowhead,
+} from "../arrowheads.ts";
+import { fileOutsideText } from "../dimensions.ts";
 import type {
   AttributeDefinition,
   Block,
@@ -100,7 +105,7 @@ function arrowheadOf(block: string | undefined): Arrowhead | undefined {
 /**
  * A dimension style as the builder draws one, or why it cannot: tsdraft draws decimal and
  * architectural lengths, its own arrowheads, and text along the dimension line between the
- * extension lines or moved out on a leader.
+ * extension lines or moved outside.
  */
 function dimensionStyleOf(s: ReadDimensionStyle, name: string): DimensionStyle | string {
   const arrowhead = arrowheadOf(s.arrowheadBlock);
@@ -146,21 +151,22 @@ function dimensionStyleOf(s: ReadDimensionStyle, name: string): DimensionStyle |
       s.extensionLineweight >= 0 && { extensionLineweight: s.extensionLineweight / 100 }),
   };
 
+  const move = DIMENSION_TEXT_MOVES[s.textMove ?? 0];
+
   if (
     (s.textInside ?? 0) !== 0 ||
-    s.textMove !== 1 ||
+    move === undefined ||
     s.lineInside !== 1 ||
     (s.fitOrder ?? 3) !== 3 ||
     s.suppressOutsideLines === 1 ||
-    (style.textPlacement === "centered" && arrowhead === "closed-filled") ||
+    (move === "leader" && style.textPlacement === "centered" && arrowhead === "closed-filled") ||
     written(style.arrowSize) >= 2 * written(style.textHeight)
   )
     return style;
-  const leader: DimensionStyle = { ...style, textFit: "leader" };
+  const outside: DimensionStyle = { ...style, textFit: "outside", textMove: move };
+  fileOutsideText.add(outside);
 
-  if (style.radialText === "horizontal") levelLeaderText.add(leader);
-
-  return leader;
+  return outside;
 }
 
 /** How a style writes a fraction of an inch, `DIMFRAC`, with its size where it is stacked. */

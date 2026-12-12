@@ -19,6 +19,7 @@ import {
   type DIMENSION_FRACTIONS,
   type DIMENSION_TEXT_PLACEMENTS,
   type DIMENSION_TEXT_FITS,
+  type DIMENSION_TEXT_MOVES,
   type DIMENSION_RADIAL_TEXTS,
   type DIMENSION_ANGLE_UNITS,
   type DIMENSION_ARC_SYMBOLS,
@@ -1503,11 +1504,10 @@ export interface DimensionStyle {
    * it.
    */
   readonly textPlacement?: (typeof DIMENSION_TEXT_PLACEMENTS)[number];
-  /**
-   * Where the text goes when it does not fit between the extension lines: `"inside"` them all the
-   * same, the default, or outside on a `"leader"` from the middle of the dimension line.
-   */
+  /** Keep a tight measurement inside, or let it move outside. "leader" is shorthand for outside on a leader. */
   readonly textFit?: (typeof DIMENSION_TEXT_FITS)[number];
+  /** How linear and aligned dimensions move text. Defaults to "line", or "leader" for the shorthand. */
+  readonly textMove?: (typeof DIMENSION_TEXT_MOVES)[number];
   /**
    * In millimetres, one of `Lineweight`: how heavy the dimension line, its arrowheads and ticks
    * and a leader to its text plot. Defaults to the dimension's own.
@@ -2880,11 +2880,10 @@ export interface DimensionStyleDefinition<
   readonly fractionScale?: U extends "architectural" ? number : never;
   /** The text `"above"` the dimension line, the default, or `"centered"` in a break of it. */
   readonly textPlacement?: (typeof DIMENSION_TEXT_PLACEMENTS)[number];
-  /**
-   * Where the text goes when it does not fit between the extension lines: `"inside"` them, the
-   * default, or outside on a `"leader"`.
-   */
+  /** Keep a tight measurement inside, or let it move outside. "leader" is shorthand for outside on a leader. */
   readonly textFit?: (typeof DIMENSION_TEXT_FITS)[number];
+  /** How linear and aligned dimensions move text. Defaults to "line", or "leader" for the shorthand. */
+  readonly textMove?: (typeof DIMENSION_TEXT_MOVES)[number];
   /** The lineweight of the dimension line and its arrowheads, in millimetres, one of `Lineweight`. */
   readonly dimensionLineweight?: number;
   /** The lineweight of the extension lines, in millimetres, one of `Lineweight`. */
@@ -6125,7 +6124,7 @@ export class DrawingBuilder<
 
     if (block !== undefined) this.#arrowheadBlocks.add(block);
     const { prefix, suffix, suppressZeros, feetInchZeros } = definition;
-    const { fraction, fractionScale, textPlacement, textFit } = definition;
+    const { fraction, fractionScale, textPlacement, textFit, textMove } = definition;
     const { dimensionLineweight, extensionLineweight, radialText, jogAngle, textMask } = definition;
     const { angleUnits, anglePrecision, suppressAngleZeros, arcSymbol } = definition;
     const units = definition.units ?? "decimal";
@@ -6167,6 +6166,8 @@ export class DrawingBuilder<
       stored.textPlacement = textPlacement;
 
     if (textFit !== undefined && textFit !== "inside") stored.textFit = textFit;
+
+    if (textMove !== undefined) stored.textMove = textMove;
 
     if (dimensionLineweight !== undefined) stored.dimensionLineweight = dimensionLineweight;
 
@@ -6775,6 +6776,8 @@ export class DrawingBuilder<
     if (fields.textPlacement !== "above") given.textPlacement = fields.textPlacement;
 
     if (fields.textFit !== "inside") given.textFit = fields.textFit;
+
+    if (fields.textMove !== undefined) given.textMove = fields.textMove;
 
     if (dimensionLineweight !== undefined) given.dimensionLineweight = dimensionLineweight;
 

@@ -238,6 +238,15 @@ test("literal mistakes in a standard are compile errors and runtime errors", () 
     () =>
       defineStandard({
         ...base,
+        // @ts-expect-error: the movement is "line", "leader" or "free".
+        dimensionStyles: { d: { ...style, role: "note", textMove: "beside" } },
+      }),
+    /textMove must be/,
+  );
+  throws(
+    () =>
+      defineStandard({
+        ...base,
         // @ts-expect-error: AUDIT reports a dimension style with a negative size.
         dimensionStyles: { d: { ...style, role: "note", arrowSize: -1 } },
       }),

@@ -1,12 +1,14 @@
 // `lintEdit`: the refusals of an edit that its read can tell, and its warnings. It never throws,
 // and stays bounded on any value, as `lint` does: the edit's shape is checked first, each handle is
 // paid for before it is worked, and what goes past the limit is one diagnostic.
+import { DIMENSION_TEXT_MOVES } from "../arrowheads.ts";
 import type { CallSite } from "../callsite.ts";
 import {
   dimensionDrawnProblem,
   dimensionPicture,
-  dimensionUsesLeader,
+  dimensionUsesOutside,
   isDimension,
+  linearTextOutside,
 } from "../dimensions.ts";
 import { nearestFont } from "../fonts.ts";
 import { written } from "../format.ts";
@@ -1031,25 +1033,36 @@ function lintAdditions(edit: Edit, read: DrawingRead, report: (d: EditDiagnostic
     else if ((style.textInside ?? 0) === 0) {
       const drawn = styles.get(key);
 
-      if (drawn !== undefined && !dimensionUsesLeader(e, drawn)) {
+      if (drawn !== undefined && !dimensionUsesOutside(e, drawn)) {
         const font =
           drawn.textStyle === undefined ? undefined : fonts.get(layerKey(drawn.textStyle));
 
-        const withLeader = { ...drawn, textFit: "leader" as const };
+        const linear = e.kind === "linear-dimension" || e.kind === "aligned-dimension";
+        const move = DIMENSION_TEXT_MOVES[style.textMove ?? 0];
 
-        const textOut =
-          e.kind === "linear-dimension" || e.kind === "aligned-dimension"
-            ? dimensionPicture(e, withLeader, font).leader.length > 0
-            : (e.kind === "angular-dimension" || e.kind === "arc-length-dimension") &&
-              dimensionDrawnProblem(e, withLeader, font) === ANGULAR_TEXT_OUT;
+        const outside = {
+          ...drawn,
+          ...(e.scale !== undefined && { scale: e.scale }),
+          textFit: "outside" as const,
+          textMove: move ?? "line",
+        };
 
-        // What keeps the file style's leader from this dimension, in file-tables.ts's order.
+        const textOut = linear
+          ? linearTextOutside(outside, dimensionPicture(e, outside, font))
+          : (e.kind === "angular-dimension" || e.kind === "arc-length-dimension") &&
+            dimensionDrawnProblem(e, outside, font) === ANGULAR_TEXT_OUT;
+
+        // What keeps the file style's placement from this dimension, in file-tables.ts's order.
         const why =
-          style.textMove !== 1 || style.lineInside !== 1 || (style.fitOrder ?? 3) !== 3
+          (linear ? move === undefined : move !== "leader") ||
+          style.lineInside !== 1 ||
+          (style.fitOrder ?? 3) !== 3
             ? `DIMTMOVE ${style.textMove ?? 0}, DIMTOFL ${style.lineInside ?? 0} and DIMATFIT ${style.fitOrder ?? 3}`
             : style.suppressOutsideLines === 1
               ? "DIMSOXD 1"
-              : drawn.textPlacement === "centered" && drawn.arrowhead === "closed-filled"
+              : move === "leader" &&
+                  drawn.textPlacement === "centered" &&
+                  drawn.arrowhead === "closed-filled"
                 ? "centered text (DIMTAD 0) and closed filled arrows"
                 : written(drawn.arrowSize) >= 2 * written(drawn.textHeight)
                   ? "arrows (DIMASZ) at least twice the text height"

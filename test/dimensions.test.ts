@@ -1081,13 +1081,32 @@ test("what a style sets of how its dimensions look is checked as literals and wh
   assert.throws(() => d.dimensionStyle({ ...feet, fractionScale: 0.75 }), /sizes a fraction/);
   // @ts-expect-error: the text is above the line or centered in it.
   assert.throws(() => d.dimensionStyle({ ...style, textPlacement: "below" }), /textPlacement/);
-  // @ts-expect-error: a short text stays inside or moves out on a leader.
+  // @ts-expect-error: tight text stays inside or moves outside.
   assert.throws(() => d.dimensionStyle({ ...style, textFit: "beside" }), /textFit/);
+  // @ts-expect-error: the dimension can extend its line, draw a leader or move the text freely.
+  assert.throws(() => d.dimensionStyle({ ...style, textMove: "beside" }), /textMove/);
   assert.throws(() => d.dimensionStyle({ ...style, dimensionLineweight: 0.33 }), /lineweight/);
   assert.throws(
     () => d.dimensionStyle({ ...style, textFit: "leader", textPlacement: "centered" }),
     /closed filled arrowheads/,
   );
+  assert.throws(
+    () =>
+      d.dimensionStyle({
+        ...style,
+        textFit: "outside",
+        textMove: "leader",
+        textPlacement: "centered",
+      }),
+    /closed filled arrowheads/,
+  );
+  d.dimensionStyle({
+    ...style,
+    name: "OVERRIDE",
+    textFit: "leader",
+    textMove: "free",
+    textPlacement: "centered",
+  });
   d.dimensionStyle({ ...feet, fraction: "inline", fractionScale: 1 });
   // A text centered in a line needs its width and two gaps between the extension lines, whatever
   // the ticks reach past them.
@@ -1097,6 +1116,133 @@ test("what a style sets of how its dimensions look is checked as literals and wh
     /centered in its line/,
   );
   d.linearDimension([0, 0], [7, 0], [0, 2], { style: "C", text: "VERIFY" });
+});
+
+test("a tight dimension can extend its line, draw a leader or move its text clear", async () => {
+  const d = createDrawing({ units: "in" });
+  d.textStyle({ name: "NOTES", font: "Arial" });
+
+  const style = {
+    ...sizes,
+    textStyle: "NOTES",
+    textHeight: 0.125,
+    textGap: 0.0625,
+    arrowSize: 0.125,
+    extensionOffset: 0.0625,
+    extensionBeyond: 0.125,
+    arrowhead: "architectural-tick",
+    textFit: "outside",
+  } as const;
+
+  d.dimensionStyle({ ...style, name: "LINE" });
+  d.dimensionStyle({ ...style, name: "FREE", textMove: "free" });
+  d.dimensionStyle({ ...style, name: "LEADER", textMove: "leader" });
+  d.dimensionStyle({ ...style, name: "OLD", textFit: "leader" });
+  d.dimensionStyle({ ...style, name: "IN", textFit: "inside", textMove: "free" });
+
+  for (const name of ["LINE", "FREE", "LEADER", "OLD", "IN"]) {
+    d.linearDimension([0.5, 0], [0, 0], [0, 1], { style: name, text: "TEST" });
+  }
+
+  d.alignedDimension([0, 0], [0.5, 0], -1, { style: "FREE", text: "TEST" });
+  const drawing = d.build();
+  assert.deepEqual(lint(drawing), []);
+  assert.deepEqual(fromJSON(toJSON(drawing)), drawing);
+
+  const pic = (i: number) => {
+    const e = dimension(drawing.entities[i]);
+    const s = drawing.dimensionStyles!.find((entry) => entry.name === e.style)!;
+
+    return dimensionPicture(e, s, drawing.textStyles![0]);
+  };
+
+  const rounded = (i: number) => pic(i).textMiddle.map((v) => Number(v.toFixed(5)));
+  assert.deepEqual(rounded(0), [-0.40685, 1.12713]);
+  assert.deepEqual(rounded(1), [0.25, 1.28338]);
+  assert.deepEqual(rounded(4), [0.25, 1.12713]);
+  assert.deepEqual(rounded(5), [0.25, -1.41264]);
+  assert.equal(pic(0).dimensionLines.length, 2);
+  assert.equal(pic(1).dimensionLines.length, 1);
+  assert.equal(pic(0).leader.length + pic(1).leader.length, 0);
+  assert.equal(pic(2).leader.length, 2);
+  assert.deepEqual(pic(2), pic(3));
+  const back = await readDXF(toDXF(drawing), { geometry: true });
+
+  for (const [name, inside, move] of [
+    ["LINE", 0, 0],
+    ["FREE", 0, 2],
+    ["LEADER", 0, 1],
+    ["OLD", 0, 1],
+    ["IN", 1, 2],
+  ] as const) {
+    const s = back.dimensionStyles.find((entry) => entry.name === name);
+    assert.ok(s);
+    assert.deepEqual([s.textInside, s.textMove ?? 0], [inside, move]);
+  }
+
+  for (const [i, e] of back.model.entities!.entries())
+    assert.deepEqual(
+      ofKind(e, "dimension").textAt,
+      pic(i).textPoint.map((v) => Number(v.toFixed(6))),
+    );
+});
+
+test("closed arrows turn out when their bases and two gaps no longer fit", () => {
+  const d = createDrawing({ units: "in" });
+  d.textStyle({ name: "NOTES", font: "Arial" });
+
+  const style = {
+    ...sizes,
+    name: "D",
+    textStyle: "NOTES",
+    textFit: "outside",
+    textHeight: 0.125,
+    arrowSize: 0.125,
+    textGap: 0.0625,
+    extensionBeyond: 0.125,
+    extensionOffset: 0.0625,
+  } as const;
+
+  d.dimensionStyle(style);
+  d.dimensionStyle({ ...style, name: "FREE", textMove: "free", textGap: 0, extensionBeyond: 0 });
+  d.dimensionStyle({ ...style, name: "CENTER", textMove: "free", textPlacement: "centered" });
+
+  for (const length of [0.374, 0.375]) {
+    d.linearDimension([0, 0], [length, 0], [0, 1], { style: "D", text: "WIDE" });
+  }
+
+  d.linearDimension([0, 0], [0.5, 0], [0, 1], { style: "FREE", text: "WIDE TEXT" });
+
+  // Only the text or the arrows fit. The wider stays between the ends.
+  for (const text of ["I", "TEST"]) {
+    d.linearDimension([0, 0], [text === "I" ? 0.44 : 0.65, 0], [0, 1], { style: "CENTER", text });
+  }
+
+  assert.throws(
+    () => d.linearDimension([0, 0], [0.125, 0], [0, 1], { style: "D", textBelow: "NOTE" }),
+    /textBelow/,
+  );
+  const drawing = d.build();
+
+  const [short, exact, free, narrow, wide] = drawing.entities.map((e) => {
+    const dim = dimension(e);
+    const s = drawing.dimensionStyles!.find((entry) => entry.name === dim.style)!;
+
+    return dimensionPicture(dim, s, drawing.textStyles![0]);
+  });
+
+  assert.deepEqual(short!.dimensionLines[0], [
+    [-0.125, 1],
+    [-0.25, 1],
+  ]);
+  assert.equal(short!.arrowheads[0]![1]![0], -0.125);
+  assert.equal(exact!.arrowheads[0]![1]![0], 0.125);
+  assert.equal(exact!.dimensionLines[0]![1][0], 0.25);
+  assert.deepEqual(free!.textMiddle, [0.25, 1.125]);
+  assert.ok(narrow!.textMiddle[1] > 1);
+  assert.equal(narrow!.arrowheads[0]![1]![0], 0.125);
+  assert.equal(wide!.textMiddle[1], 1);
+  assert.equal(wide!.arrowheads[0]![1]![0], -0.125);
 });
 
 test("a stacked fraction, words below the line and a text moved out are drawn and read back", async () => {

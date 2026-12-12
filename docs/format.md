@@ -67,7 +67,7 @@ A drawing lists its dimension styles in `dimensionStyles`, and leaves the field 
 has none. A style has a `name`, a `textHeight`, an `arrowSize`, an `extensionOffset`, an
 `extensionBeyond`, a `textGap` and a `precision`, and where they are set a `textStyle`, an
 `arrowhead`, a `scale`, a `prefix`, a `suffix`, `suppressZeros`, `feetInchZeros`, a
-`measurementScale`, a `fraction`, a `fractionScale`, a `textPlacement`, a `textFit`, a
+`measurementScale`, a `fraction`, a `fractionScale`, a `textPlacement`, a `textFit`, a `textMove`, a
 `dimensionLineweight` and an `extensionLineweight`. A
 dimension is an entity of kind `"linear-dimension"` or `"aligned-dimension"`, in
 `drawing.entities` or in a layout's `entities`, with its `layer`, `style`, `from` and `to`,
