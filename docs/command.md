@@ -645,9 +645,13 @@ copy of tsdraft that writes a view in the drawing's own coordinates, with the re
 
 After what `lint` returned come the warnings of `inspectText`, about text as it plots: a rule
 of `text-too-small`, `text-overlaps-text`, `text-leaves-boundary`, `text-off-paper`,
-`text-crossed-by-leader`, `leader-crosses-leader` or `text-over-linework`, which
+`text-crossed-by-leader`, `leader-crosses-leader`, `leader-tip-off-target` or `text-over-linework`, which
 [Text](text.md#text-as-it-plots) describes. The size check here is for drawing
 scripts without a standard. A standard checks heights in `lint`.
+On drawing scripts and edits, an arrow should land within 0.05 in on paper of
+visible geometry. For a particular target, give `d.leader` its `target` by id
+in the drawing or by handle in a file you edit or draw over. The check needs a
+viewport showing the model tip, a model ratio or a tip in paper space.
 A paper multileader's note over model text or linework names the leader and the `viewport`
 showing the model entity. They never change the exit code, and
 `drawing.counts.warnings` counts them. Each has `bounds`, the box of the text as it plots,

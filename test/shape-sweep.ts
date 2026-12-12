@@ -182,6 +182,7 @@ export const kinds = {
   },
   leader: {
     kind: "leader",
+    target: "h",
     view: "plan",
     color: 255,
     transparency: 0,
@@ -509,6 +510,7 @@ const keyed: Required<
   >
 > = {
   kind: "leader",
+  target: "h",
   view: "plan",
   color: "ByBlock",
   transparency: 20,

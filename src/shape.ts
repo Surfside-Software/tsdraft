@@ -826,6 +826,7 @@ function formChecks(all: boolean, typed = all): FormChecks {
         shafts: ruled(list(list(point))),
       },
       {
+        target: ruled(string),
         id: ruled(string),
         color: ruled(entityColor),
         transparency: ruled(numberOrName),

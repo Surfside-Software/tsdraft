@@ -200,6 +200,29 @@ model space at `scale` when you give one. If several lines or views fall short,
 one warning per entity names the smallest printed line and the height it needs.
 With a standard, use `lint(drawing, { standard })` for its own minimum and roles.
 
+With `checkLeaderTips: true`, `inspectText` and `inspectReadText` warn
+`leader-tip-off-target` when an arrow misses by more than 0.05 in on paper.
+Set `leaderTipTolerance` in inches to change that distance. A model arrow must
+land at the given `scale` and in every viewport showing the tip. A paper arrow
+can touch geometry on its layout or through a viewport. A leader with several
+arrows can get a warning for each. The warning's bounds mark the tip.
+
+By default any visible entity counts except the leader and its own note. For
+example, an arrow one inch short of a switch at 1:12 can still hit the symbol
+beside it. Give the switch an id to check the intended connection.
+
+```ts
+d.rect([1, -3], 6, 6, { id: "switch" });
+d.leader("DISCONNECT", { style: "NOTES", at: [-12, 10], to: [1, 0], target: "switch" });
+```
+
+In an edit, or with `over`, use the file's handle for `target`. The target is a
+hint for checking the source or edit preview. A reopened file has no hint.
+The check follows the strokes in inserts, the outlines and filled areas of
+hatches, and the boxes of letters. It ignores off, frozen and nonplotting
+layers. It does not resolve individual dashes, gaps in hatch patterns, pixels
+inside an image or masking by later objects.
+
 The boundary of a text is the smallest closed polyline around its point: the border of a
 sheet, the outline of a room, the cell of a table drawn as a rectangle. Four separate lines
 bound nothing. A text that reaches its boundary, or the paper, may pass it by a tenth of its

@@ -418,6 +418,7 @@ type OlderShxFiles = { [K in typeof OLDER_SHX.option]?: Readonly<Record<string, 
 type OlderShxKey = { readonly [K in typeof OLDER_SHX.key]?: (file: string) => string };
 
 interface TextOptions {
+  checkLeaderTips?: boolean;
   checkTextSize?: boolean;
   drawNoPlot?: boolean;
   xrefs?: GivenXrefs;
@@ -1828,6 +1829,7 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
           ? [textChecked.problem]
           : textWarnings(library, shown, drawn, drawNoPlot === true, {
               ...textChecked.options,
+              checkLeaderTips: true,
               checkTextSize: standard === undefined,
             })),
       ];
@@ -3859,6 +3861,7 @@ function editTextWarnings(
       .inspectReadText(after, {
         handles,
         drawn,
+        checkLeaderTips: true,
         ...(options.added !== undefined && { added: options.added }),
         ...(options.units !== undefined && { units: options.units }),
         ...(options.drawNoPlot !== undefined && { drawNoPlot: options.drawNoPlot }),

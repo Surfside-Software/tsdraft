@@ -23,7 +23,13 @@ import { ellipsePoint, fitSpline, splinePolyline } from "./curves.ts";
 import { drawnLoops, loopOutline, maskOf } from "./fills.ts";
 import { imageCorners, imageFrame } from "./images.ts";
 import { underlayCorners, underlayFrame } from "./underlays.ts";
-import { tableMeasures, tableParagraph, tablePicture, type TablePicture } from "./tables.ts";
+import {
+  tableMatrix,
+  tableMeasures,
+  tableParagraph,
+  tablePicture,
+  type TablePicture,
+} from "./tables.ts";
 import { tableCost } from "./table-walks.ts";
 import type {
   Block,
@@ -56,7 +62,7 @@ import { arcPoint, polylineBands, polylineSides } from "./polylines.ts";
 import { READ_PAPER, type ReadPaperLayout } from "./picture-marks.ts";
 import type { DrawingRead, ReadEntity } from "./read/model.ts";
 import { pictureDrawing, UNITS } from "./read/picture.ts";
-import { shown, tableProblem, turning, viewportProblem } from "./rules.ts";
+import { idKey, shown, tableProblem, turning, viewportProblem } from "./rules.ts";
 import { filled, isFinitePair, Strings } from "./shape.ts";
 import { visibility } from "./svg.ts";
 import { isNumber, isObjectOrArray, isString } from "./guards.ts";
@@ -71,6 +77,7 @@ export type TextRule =
   | "text-off-paper"
   | "text-crossed-by-leader"
   | "leader-crosses-leader"
+  | "leader-tip-off-target"
   | "text-over-linework"
   | "text-mask-covers-linework"
   | "text-too-small"
@@ -133,6 +140,14 @@ interface WarningMade {
 
 export interface InspectOptions {
   /**
+   * Check each arrow of a leader against the plotted geometry on its sheet, at
+   * `scale` or in a viewport showing its tip. A leader's `target` limits the check
+   * to one entity by id, or by handle in `over`.
+   */
+  readonly checkLeaderTips?: boolean;
+  /** How close an arrow must land, in inches on paper. Defaults to 0.05. */
+  readonly leaderTipTolerance?: number;
+  /**
    * Warn once per entity when any of its letters plot below 3/32 in on a full-size sheet.
    * Checks layout text, the model scale given here and each viewport that shows the text.
    * For a drawing with a standard, use the standard's own height checks in `lint` instead.
@@ -184,6 +199,9 @@ export interface OverFile {
 
 /** How far a text may reach into another, or past an outline, as a share of its height. */
 const TOLERANCE = 0.1;
+
+/** Half a unit in the last written decimal place of a tip's coordinates. */
+const TIP_ROUNDING = 0.0000005;
 
 /** What a text keeps clear of everything else, on paper, in inches, under a plot scale. */
 const GAP = 1 / 32;
@@ -327,6 +345,34 @@ interface Piece {
   readonly box: Box;
 }
 
+/** One tip of a top-level leader. The same arrow may appear on several sheets. */
+interface Arrow {
+  readonly shaft: Shaft;
+  readonly target: string | undefined;
+  readonly note: number | undefined;
+  readonly miss: (where: string) => void;
+}
+
+/** What a tip can reach in one space. A paper tip can reach through several viewports. */
+interface TipQuery {
+  readonly arrow: Arrow;
+  readonly point: Point;
+  readonly radius: number;
+  readonly through?: boolean;
+  found: boolean;
+}
+
+type Projection = NonNullable<ReturnType<typeof noteProjection>>;
+
+interface TipSpace {
+  readonly arrows: readonly Arrow[];
+  readonly search: (
+    queries: TipQuery[],
+    projection?: Projection,
+    freezes?: (ref: LayerRef) => boolean,
+  ) => void;
+}
+
 interface Outline extends Placed {
   readonly points: readonly Point[];
   readonly area: number;
@@ -339,6 +385,8 @@ interface Outline extends Placed {
  * Looks at the text of a drawing as it plots, and warns about:
  *
  * - `text-too-small` with `checkTextSize`: a text that plots below 3/32 in on paper.
+ * - `leader-tip-off-target` with `checkLeaderTips`: an arrow misses the entity it names
+ *   or reaches nothing visible within 0.05 in on paper.
  * - `text-overlaps-text`: two texts whose boxes overlap by more than a tenth of the smaller
  *   one's height. The warning is on the later text, and `other` names the earlier.
  * - `text-leaves-boundary`: a text whose point is inside a closed polyline, or on it, and
@@ -510,6 +558,8 @@ export function inspectOverWithin(
     (layout, at) => layout !== undefined || at.entity < count,
     {
       over: OVER,
+      tipHandle: (layout, index) =>
+        layout === undefined && isOver(index) ? handleOf(index) : undefined,
       // The file's linework is held against the drawing's texts under a plot scale alone.
       ...(options.scale !== undefined && {
         linework: { counts: (layout, at) => layout === undefined && isOver(at.entity) },
@@ -588,6 +638,8 @@ export function inspectTextWith(
 
 /** Internal, not part of the library's interface: checks only an edit's render asks for. */
 export interface InternalChecks {
+  /** The read handle a leader can name, including in the file it is drawn over. */
+  readonly tipHandle?: (layout: string | undefined, index: number) => string | undefined;
   /** Size only new text. Count each of the file's own notes once for comparison. */
   readonly editSize?: (
     layout: string | undefined,
@@ -746,7 +798,7 @@ export function inspectWithin(
   concerns?: TextConcerns,
   judged: InternalChecks = {},
 ): TextWarning[] {
-  const { tablesOf, hidden, frozen, styleOf, key, styleCopies } = visibility(
+  const { tablesOf, hidden, frozen, styleOf, key, styleCopies, layerOf } = visibility(
     drawing,
     options.drawNoPlot,
   );
@@ -1101,8 +1153,8 @@ export function inspectWithin(
   /** Boxes an insert where it is placed, from the box of its block, kept for the call. */
   let placedBoxer: Boxer | undefined;
 
-  const placedBox = (insert: Insert): PlacedBox => {
-    placedBoxer ??= boxer(
+  const boxesOf = (): Boxer =>
+    (placedBoxer ??= boxer(
       drawing.textStyles,
       drawing.blocks,
       hidden,
@@ -1114,11 +1166,13 @@ export function inspectWithin(
       undefined,
       drawing.tableStyles,
       styleCopies,
-    );
+    ));
 
-    const box = placedBoxer([insert]);
+  const placedBox = (insert: Insert): PlacedBox => {
+    const boxes = boxesOf();
+    const box = boxes([insert]);
 
-    return { box, sure: placedBoxer.capped === undefined };
+    return { box, sure: boxes.capped === undefined };
   };
 
   // Model space supplies its walk to the sheets, which hold only the visible part of
@@ -1130,6 +1184,89 @@ export function inspectWithin(
     | undefined;
 
   const reportSizes: (() => void)[] = [];
+  const tolerance = options.leaderTipTolerance ?? 0.05;
+
+  if (
+    options.checkLeaderTips &&
+    (!isNumber(tolerance) || !Number.isFinite(tolerance) || tolerance < 0)
+  )
+    throw new RangeError("leaderTipTolerance must be a finite, non-negative length in inches");
+
+  /** The strokes of another annotation count too. Its lettering was checked separately. */
+  const hitsAnnotation = (
+    drawn: Exclude<Entity, Insert>,
+    from: Referenced | undefined,
+    region: Region,
+  ): boolean => {
+    const tables = tablesOf(from);
+
+    if (drawn.kind === "leader") {
+      const style = tables.leaderStyles.get(key(drawn.style));
+
+      if (!style) return false;
+      const name = drawn.textStyle ?? style.textStyle;
+
+      const parts = noteOf(
+        drawn,
+        style,
+        name === undefined ? undefined : tables.textStyles.get(key(name)),
+        from,
+      );
+
+      return (
+        spend(parts.points) &&
+        parts.shafts.some((path) => path.some((p, j) => j > 0 && region.straight(path[j - 1]!, p)))
+      );
+    }
+
+    if (drawn.kind === "table") {
+      const picture = tableOf(drawn, from);
+      const to = tableMatrix(drawn);
+
+      return (
+        !!picture &&
+        spend(picture.lines.length) &&
+        picture.lines.some((l) => region.straight(mapPoint(to, l.from), mapPoint(to, l.to)))
+      );
+    }
+
+    if (!isDimension(drawn)) return false;
+    const style = tables.dimensionStyles.get(key(drawn.style));
+
+    if (
+      !style ||
+      !spend(
+        (drawn.text?.length ?? 0) +
+          (drawn.textBelow?.length ?? 0) +
+          (style.prefix?.length ?? 0) +
+          (style.suffix?.length ?? 0) +
+          1,
+      )
+    )
+      return false;
+
+    const font =
+      style.textStyle === undefined ? undefined : tables.textStyles.get(key(style.textStyle));
+
+    const d = dimensionPicture(drawn, style, font);
+
+    return (
+      [...d.dimensionLines, ...d.extensionLines, ...d.leader].some(([a, b]) =>
+        region.straight(a, b),
+      ) ||
+      d.dimensionArcs.some((a) =>
+        region.bent({
+          center: a.center,
+          r: a.radius,
+          from: a.start,
+          sweep: (((a.end - a.start) % 360) + 360) % 360 || 360,
+        }),
+      ) ||
+      d.arrowheads.some((points) => touchesPolygon(points, region))
+    );
+  };
+
+  let modelTips: TipSpace | undefined;
 
   const space = (
     entities: readonly Entity[],
@@ -1624,6 +1761,191 @@ export function inspectWithin(
     const shaftConcerned = concerns && shafts.map((s) => concerns(layout, occurrence(s)));
     const anyText = textConcerned?.includes(true) ?? true;
     const anyShaft = shaftConcerned?.includes(true) ?? true;
+
+    if (options.checkLeaderTips && !capped) {
+      const arrows: Arrow[] = [];
+
+      for (const [i, shaft] of shafts.entries()) {
+        if (!spend(1, where)) return;
+
+        if (shaft.either || shaft.entity >= ownCount || shaftConcerned?.[i] === false) continue;
+        const leader = entityAt(shaft.entity);
+
+        if (leader.kind !== "leader" || layerOf({ name: shaft.layer })?.plot === false) continue;
+        const style = tablesOf(undefined).leaderStyles.get(key(leader.style));
+
+        if (style?.arrowhead === "none" || (leader.arrowSize ?? style?.arrowSize) === 0) continue;
+        const target = isString(leader.target) ? leader.target : undefined;
+        const note = judged.noteOf?.(layout, occurrence(shaft))?.entity;
+        let warned = false;
+        arrows.push({
+          shaft,
+          target,
+          note,
+          miss: (place) => {
+            if (warned || capped) return;
+            warned = true;
+            warn(
+              "leader-tip-off-target",
+              shaft,
+              () => {
+                const goal = target === undefined ? "visible geometry" : `target ${shown(target)}`;
+                const [x, y] = shaft.tip;
+
+                return `The leader tip at [${written(x)}, ${written(y)}] does not reach ${goal} within ${tolerance} in ${place}`;
+              },
+              (target?.length ?? 0) + place.length,
+              undefined,
+              [shaft.tip],
+            );
+          },
+        });
+      }
+
+      // Index the tips, which are usually far fewer than a plan's strokes. Walk
+      // the actual block contents once per view, including the file drawn over.
+      const search: TipSpace["search"] = (queries, projection, freezes = () => false) => {
+        if (!queries.length || !spend(queries.length, where)) return;
+
+        const near = grid(
+          queries.map((q) => grown(boxOf([q.point]), q.radius + TIP_ROUNDING)),
+          spend,
+        );
+
+        let left = queries.length;
+
+        const freeze = (ref: LayerRef) =>
+          frozen(ref) || layerOf(ref)?.plot === false || freezes(ref);
+
+        const boxes = boxesOf();
+
+        const draw = (drawn: Exclude<Entity, Insert>, placement: Placement, index: number) => {
+          if (left === 0 || capped || hidden(placement.layer) || freeze(placement.layer)) return;
+          const { from, matrix } = placement;
+          const cost = boxes.spent;
+          const local = boxes.entityBox(drawn, from && { inside: from, inner: from.blocks });
+
+          if (!spend(boxes.capped ? most + 1 : boxes.spent - cost + 1, where) || !local) return;
+          const bounds = matrix ? boxOf(boxPoints(local).map((p) => mapPoint(matrix, p))) : local;
+          let letters: PlacedText[] | undefined;
+
+          near(bounds, (i) => {
+            const q = queries[i]!;
+            const { shaft, note, target } = q.arrow;
+
+            if (q.found || capped || (!q.through && (shaft.entity === index || note === index)))
+              return;
+
+            if (target !== undefined) {
+              const name = judged.tipHandle?.(layout, index) ?? entityAt(index).id;
+
+              if (
+                !isString(name) ||
+                !spend(name.length + target.length, where) ||
+                idKey(name) !== idKey(target)
+              )
+                return;
+            }
+
+            const region = nearTip(q, projection, matrix, spend);
+
+            if (!region) return;
+            let hit = meetsGeometry(drawn, region, spend);
+
+            if (
+              drawn.kind === "leader" ||
+              drawn.kind === "table" ||
+              isDimension(drawn) ||
+              drawn.kind === "text" ||
+              drawn.kind === "paragraph"
+            ) {
+              if (!letters) {
+                letters = [];
+                keep(letters, drawn, index, matrix, from, placement.attribute, placement.made);
+              }
+
+              const placed = matrix ? nearTip(q, projection, undefined, spend) : region;
+
+              if (placed && spend(letters.length))
+                hit = letters.some((t) => touchesPolygon(t.corners, placed));
+
+              if (!hit) hit = hitsAnnotation(drawn, from, region);
+            }
+
+            if (hit) {
+              q.found = true;
+              left--;
+            }
+          });
+        };
+
+        const step = (cost: number) => left > 0 && walk(cost);
+
+        for (let i = 0; i < ownCount && left && spend(1, where); i++)
+          eachDrawn(
+            entities[i]!,
+            allBlocks,
+            freeze,
+            (e, p) => draw(e, p, i),
+            referenced,
+            step,
+            key,
+          );
+
+        if (left && !capped && over.length && overWhole && overKey !== undefined) {
+          let index = ownCount;
+          const name = judged.over!;
+          eachDrawn(
+            { kind: "insert", layer: name, block: name, at: [0, 0] },
+            allBlocks,
+            freeze,
+            (e, p) => draw(e, p, index),
+            new Map([[overKey, overWhole]]),
+            step,
+            key,
+            undefined,
+            undefined,
+            (i) => {
+              index = ownCount + i;
+            },
+          );
+        }
+      };
+
+      if (layout === undefined) {
+        modelTips = { arrows, search };
+
+        if (options.scale && arrows.length) {
+          const radius = fromPaper(tolerance, "in", options.scale);
+          const at = `at 1:${options.scale.ratio} in model space`;
+          lineworkChecks.push(() => {
+            const queries = arrows.map((arrow) => ({
+              arrow,
+              point: arrow.shaft.tip,
+              radius,
+              found: false,
+            }));
+
+            search(queries);
+
+            for (const q of queries) if (!q.found) q.arrow.miss(at);
+          });
+        }
+      } else if (paper && (arrows.length || modelTips?.arrows.length)) {
+        lineworkChecks.push(() =>
+          checkSheetTips(
+            { arrows, search },
+            modelTips,
+            paper,
+            layout,
+            filled(viewports),
+            drawing.units,
+            tolerance,
+            spend,
+          ),
+        );
+      }
+    }
 
     const nearText = grid(
       texts.map((t) => t.box),
@@ -3373,8 +3695,109 @@ function noteProjection(viewport: Viewport, paper: PaperInfo, units: Units) {
   return { model, sheet, clip, scale: view.scale, box: view.box };
 }
 
+function boxPoints([x, y, u, v]: Box): Point[] {
+  return [
+    [x, y],
+    [u, y],
+    [u, v],
+    [x, v],
+  ];
+}
+
+/** A model arrow must land in every view showing it. A paper arrow can land
+ * on the paper itself or on the visible part of any one view beneath it. */
+function checkSheetTips(
+  sheet: TipSpace,
+  model: TipSpace | undefined,
+  paper: PaperInfo,
+  layout: string,
+  viewports: readonly Viewport[],
+  units: Units,
+  tolerance: number,
+  spend: (cost: number) => boolean,
+): void {
+  const radius = fromPaper(tolerance, "in", { units: paper.units, ratio: 1 });
+  const place = `on layout ${shown(layout)}`;
+
+  const paperTips = sheet.arrows.map((arrow) => ({
+    arrow,
+    point: arrow.shaft.tip,
+    radius,
+    found: false,
+  }));
+
+  sheet.search(paperTips);
+
+  if (model && viewports.length && spend(model.arrows.length + viewports.length)) {
+    const tips = model.arrows;
+
+    const near = grid(
+      tips.map((arrow) => boxOf([arrow.shaft.tip])),
+      spend,
+    );
+
+    for (const [index, viewport] of viewports.entries()) {
+      const layers: unknown = viewport?.frozenLayers;
+
+      if (!spend(1 + place.length + paperTips.length + (Array.isArray(layers) ? layers.length : 0)))
+        return;
+
+      if (viewportProblem(viewport, paper.units, units) !== undefined) continue;
+      const view = noteProjection(viewport, paper, units);
+
+      if (!view) continue;
+      const frozen = new Set(filled(viewport.frozenLayers).map(layerKey));
+
+      const freezes = (ref: LayerRef) =>
+        frozen.has(layerKey(ref.of ? `${ref.of.name}|${ref.name}` : ref.name));
+
+      const queries: TipQuery[] = [];
+
+      for (const q of paperTips) {
+        if (q.found || !meets(grown(boxOf([q.point]), radius), view.clip)) continue;
+        queries.push({
+          arrow: q.arrow,
+          point: view.model(q.point),
+          radius: radius / view.scale,
+          found: false,
+          through: true,
+        });
+      }
+
+      near(view.box, (i) => {
+        const arrow = tips[i]!;
+        const point = arrow.shaft.tip;
+
+        if (!freezes({ name: arrow.shaft.layer }) && meets(view.clip, boxOf([view.sheet(point)])))
+          queries.push({ arrow, point, radius: radius / view.scale, found: false });
+      });
+
+      model.search(queries, view, freezes);
+      const where = `in viewport #${index} ${place} at 1:${viewport.ratio}`;
+      const reached = new Set<Arrow>();
+
+      for (const q of queries) {
+        if (q.through) {
+          if (q.found) reached.add(q.arrow);
+        } else if (!q.found) q.arrow.miss(where);
+      }
+
+      for (const q of paperTips) if (reached.has(q.arrow)) q.found = true;
+    }
+  }
+
+  for (const q of paperTips) if (!q.found) q.arrow.miss(place);
+}
+
 /** Cut a convex text or mask outline against each side of a viewport on paper. */
 function clippedTo(points: readonly Point[], box: Box): readonly Point[] {
+  const clipped = cutTo(points, box);
+
+  return clipped.length >= 3 && shoelace(clipped) !== 0 ? clipped : [];
+}
+
+/** Keep what falls in the box, including strokes with no area. */
+function cutTo(points: readonly Point[], box: Box): readonly Point[] {
   for (const edge of [0, 1, 2, 3] as const) {
     const axis = edge % 2;
     const out: Point[] = [];
@@ -3398,7 +3821,7 @@ function clippedTo(points: readonly Point[], box: Box): readonly Point[] {
     points = out;
   }
 
-  return points.length >= 3 && shoelace(points) !== 0 ? points : [];
+  return points;
 }
 
 /** A segment enters a clipped, counterclockwise note if some part lies inside every edge. */
@@ -4041,6 +4464,144 @@ export function lineworkInView(
   corners: readonly Point[],
   spend: (cost: number) => boolean,
 ): boolean {
+  return meetsGeometry(
+    entity,
+    {
+      at: corners[0]!,
+      point: (p) => holds(corners, p),
+      straight: (a, b) => segmentApart(corners, a, b) === 0,
+      bent: (arc) => arcInto(corners, arc, true),
+      span: Math.min(
+        Math.hypot(corners[1]![0] - corners[0]![0], corners[1]![1] - corners[0]![1]),
+        Math.hypot(corners[2]![0] - corners[1]![0], corners[2]![1] - corners[1]![1]),
+      ),
+    },
+    spend,
+  );
+}
+
+/** The part of a tip's disk visible here. Measure in the drawing's coordinates
+ * even where a block is stretched, and clip strokes at the viewport on paper. */
+function nearTip(
+  q: TipQuery,
+  view: Projection | undefined,
+  matrix: Matrix | undefined,
+  spend: (cost: number) => boolean,
+): Region | undefined {
+  const { point: tip } = q;
+  const radius = q.radius + TIP_ROUNDING;
+  const place = (p: Point): Point => (matrix ? mapPoint(matrix, p) : p);
+  let at = tip;
+  let span = radius * 2;
+  let clip: readonly Point[] | undefined;
+
+  if (view) {
+    const [x, y] = view.sheet(tip);
+    const [a, b, c, d] = view.clip;
+    const r = radius * view.scale;
+
+    if (x - r < a || y - r < b || x + r > c || y + r > d) {
+      at = view.model([Math.max(a, Math.min(c, x)), Math.max(b, Math.min(d, y))]);
+
+      if (Math.hypot(at[0] - tip[0], at[1] - tip[1]) > radius) return undefined;
+      clip = boxPoints(view.clip).map(view.model);
+    }
+  }
+
+  if (matrix) {
+    const [a, b, c, d, e, f] = matrix;
+    const det = a * d - b * c;
+
+    if (!det) return undefined;
+    const x = at[0] - e;
+    const y = at[1] - f;
+    at = [(x * d - y * c) / det, (y * a - x * b) / det];
+    span /= Math.hypot(a, b, c, d);
+  }
+
+  const near = ([x, y]: Point) => Math.hypot(x - tip[0], y - tip[1]) <= radius;
+  const seen = (p: Point) => near(p) && (!clip || holds(clip, p));
+
+  const straight = (a: Point, b: Point) => {
+    const start = place(a);
+    const end = place(b);
+
+    if (!clip || !view) return pointToSegment(tip, start, end) <= radius;
+    const points = cutTo([view.sheet(start), view.sheet(end)], view.clip);
+
+    if (!points.length) return false;
+    const p = view.sheet(tip);
+
+    return points.some(
+      (u, i) => pointToSegment(p, u, points[(i + 1) % points.length]!) <= radius * view.scale,
+    );
+  };
+
+  const bent = (arc: Arc): boolean => {
+    const placed = matrix ? placedArc(matrix, arc) : arc;
+
+    if (!placed) {
+      // Only a nonuniform insert turns an arc into an ellipse.
+      const step = 2 * Math.acos(Math.max(-1, 1 - span / (2048 * arc.r)));
+
+      const n = Math.max(
+        2,
+        Math.min(MOST_CHORDS, Math.ceil((Math.abs(arc.sweep) * Math.PI) / 180 / step)),
+      );
+
+      if (!spend(n + 1)) return false;
+      let last = onArc(arc, arc.from);
+
+      for (let i = 1; i <= n; i++) {
+        const point = onArc(arc, arc.from + (arc.sweep * i) / n);
+
+        if (straight(last, point)) return true;
+        last = point;
+      }
+
+      return false;
+    }
+
+    if (pointToArc(tip, placed) > radius) return false;
+
+    if (!clip) return true;
+    // The nearest visible point is radial, an end, or a cut by the frame.
+
+    const angle =
+      (Math.atan2(tip[1] - placed.center[1], tip[0] - placed.center[0]) * 180) / Math.PI;
+
+    return (
+      (alongArc(placed, angle) && seen(onArc(placed, angle))) ||
+      seen(onArc(placed, placed.from)) ||
+      seen(onArc(placed, placed.from + placed.sweep)) ||
+      arcInto(clip, placed, true, near)
+    );
+  };
+
+  return { at, span, point: (p) => seen(place(p)), straight, bent };
+}
+
+function touchesPolygon(points: readonly Point[], region: Region): boolean {
+  return (
+    inside(region.at, points) ||
+    points.some((a, i) => region.straight(a, points[(i + 1) % points.length]!))
+  );
+}
+
+/** A window or the area within reach of one arrow. `at` lies inside it. */
+interface Region {
+  readonly at: Point;
+  readonly span: number;
+  readonly point: (p: Point) => boolean;
+  readonly straight: (a: Point, b: Point) => boolean;
+  readonly bent: (arc: Arc) => boolean;
+}
+
+function meetsGeometry(
+  entity: Exclude<Entity, Insert>,
+  region: Region,
+  spend: (cost: number) => boolean,
+): boolean {
   const outline = (drawn: LineDrawn): boolean => {
     let meets = false;
 
@@ -4050,10 +4611,10 @@ export function lineworkInView(
       drawn,
       undefined,
       (a, b) => {
-        meets = segmentApart(corners, a, b) === 0;
+        meets = region.straight(a, b);
       },
       (arc) => {
-        meets = arcInto(corners, arc, true);
+        meets = region.bent(arc);
       },
     );
 
@@ -4061,12 +4622,12 @@ export function lineworkInView(
   };
 
   const crosses = (points: readonly Point[]): boolean =>
-    points.some((a, i) => segmentApart(corners, a, points[(i + 1) % points.length]!) === 0);
+    points.some((a, i) => region.straight(a, points[(i + 1) % points.length]!));
 
   // A filled loop can cover the whole view without crossing any edge. Starting
   // with its chords, toggle the area between each chord and the arc it replaces.
   const enclosesView = (loop: Polyline) => {
-    const p = corners[0]!;
+    const p = region.at;
     let held = inside(p, loop.points);
 
     if (!loop.bulges) return held;
@@ -4095,7 +4656,7 @@ export function lineworkInView(
       const points = [startLeft, endLeft, endRight, startRight];
 
       if (!arc) {
-        if (crosses(points) || inside(corners[0]!, points)) return true;
+        if (crosses(points) || inside(region.at, points)) return true;
         continue;
       }
 
@@ -4127,19 +4688,16 @@ export function lineworkInView(
 
       const face = [...edge(1), ...edge(-1).reverse()];
 
-      if (crosses(face) || inside(corners[0]!, face)) return true;
+      if (crosses(face) || inside(region.at, face)) return true;
     }
 
     return false;
   }
 
-  if (entity.kind === "point") return holds(corners, entity.at);
+  if (entity.kind === "point") return region.point(entity.at);
 
   if (entity.kind === "ellipse" || entity.kind === "spline") {
-    const span = Math.min(
-      Math.hypot(corners[1]![0] - corners[0]![0], corners[1]![1] - corners[0]![1]),
-      Math.hypot(corners[2]![0] - corners[1]![0], corners[2]![1] - corners[1]![1]),
-    );
+    const span = region.span;
 
     const points = curvePoints(entity, span / 4096, span / 64, spend);
 
@@ -4167,7 +4725,7 @@ export function lineworkInView(
 
   if (entity.kind === "wipeout")
     return (
-      spend(entity.points.length) && (crosses(entity.points) || inside(corners[0]!, entity.points))
+      spend(entity.points.length) && (crosses(entity.points) || inside(region.at, entity.points))
     );
 
   if (entity.kind === "image" || entity.kind === "underlay") {
@@ -4175,11 +4733,11 @@ export function lineworkInView(
     const frame = entity.kind === "image" ? imageFrame(entity) : underlayFrame(entity);
     const page = entity.kind === "image" ? imageCorners(entity) : underlayCorners(entity);
 
-    if (polygonsApart(corners, page) > 0) return false;
+    if (!crosses(page) && !inside(region.at, page)) return false;
 
     if (!entity.clip || crosses(frame)) return true;
 
-    return inside(corners[0]!, frame) !== (entity.invertClip === true);
+    return inside(region.at, frame) !== (entity.invertClip === true);
   }
 
   return false;
@@ -4260,7 +4818,12 @@ function alongArc(arc: Arc, angle: number): boolean {
 }
 
 /** Whether an arc reaches inside a text's box, past its edges: it crosses one, or lies inside. */
-function arcInto(box: readonly Point[], arc: Arc, clipped = false): boolean {
+function arcInto(
+  box: readonly Point[],
+  arc: Arc,
+  clipped = false,
+  crossing?: (p: Point) => boolean,
+): boolean {
   const [cx, cy] = arc.center;
 
   for (let i = 0; i < box.length; i++) {
@@ -4282,11 +4845,14 @@ function arcInto(box: readonly Point[], arc: Arc, clipped = false): boolean {
       if (t < 0 || t > 1) continue;
       const angle = (Math.atan2(fy + t * dy, fx + t * dx) * 180) / Math.PI;
 
-      if (alongArc(arc, angle)) return true;
+      if (alongArc(arc, angle) && (!crossing || crossing([p[0] + t * dx, p[1] + t * dy])))
+        return true;
     }
   }
 
   // Crossing no side, it is inside the box wholly or not at all.
+  if (crossing) return false;
+
   if (clipped) return inside(onArc(arc, arc.from), box);
   const at = framed(box)?.(onArc(arc, arc.from));
 

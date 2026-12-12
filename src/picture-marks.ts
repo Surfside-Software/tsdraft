@@ -3,10 +3,13 @@
 import { isString } from "./guards.ts";
 import type { Point } from "./drawing.ts";
 import type { PaperInfo } from "./papers.ts";
-import type { ReadOleFrame } from "./read/model.ts";
+import type { ReadMultileader, ReadOleFrame } from "./read/model.ts";
 
 /** On a layout: the paper of a read layout, which need not be one of `PAPERS`. */
 export const READ_PAPER: unique symbol = Symbol("tsdraft read paper");
+
+/** Keep the target for the edit's preview only. A read must have plain data and no symbol keys. */
+export const leaderTargets = new WeakMap<ReadMultileader, string>();
 
 /** On an entity: its own linetype scale, group 48, which a `Drawing` does not hold. */
 export const OWN_LINETYPE_SCALE: unique symbol = Symbol("tsdraft own linetype scale");

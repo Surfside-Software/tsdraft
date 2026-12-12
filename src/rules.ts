@@ -6060,6 +6060,9 @@ export function leaderShaftsProblem(
  * to check.
  */
 export function leaderOwnProblem(leader: Leader, scale: number): string | undefined {
+  if (leader.target !== undefined && idProblem(leader.target) !== undefined)
+    return "target must be an entity id or a handle from the file";
+
   if (leader.side !== undefined) {
     const problem = leaderSideProblem(leader.side);
 

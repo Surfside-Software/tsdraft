@@ -170,7 +170,7 @@ export interface AdditionsPlan {
   /** The file's `$HANDSEED` after the additions. */
   readonly handseed: bigint;
   /** The mark of each entity added to a space, by its handle. */
-  readonly marked: ReadonlyMap<string, { readonly id: string }>;
+  readonly marked: ReadonlyMap<string, { readonly id: string; readonly target?: string }>;
 }
 
 /** The kinds of table record, each of a table of its own name. */
@@ -553,7 +553,7 @@ export function planAdditions(
   const patches: Patch[] = [];
   const classes: DrawnRecord[] = [];
   const classNames = new Set(file.classes);
-  const marked = new Map<string, { readonly id: string }>();
+  const marked = new Map<string, { readonly id: string; readonly target?: string }>();
 
   interface Working {
     readonly layout: string | undefined;
@@ -784,7 +784,10 @@ export function planAdditions(
         ...(replaces !== undefined && { replaces }),
       });
 
-      if (main) marked.set(handle, { id });
+      if (main) {
+        const target = entity?.kind === "leader" ? entity.target : undefined;
+        marked.set(handle, { id, ...(target !== undefined && { target }) });
+      }
     }
   });
 

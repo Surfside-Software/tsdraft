@@ -24,6 +24,12 @@ has the rules that hold for every change.
   where they print. Clip each candidate to the paper view and respect frozen layers
   down to nested inserts. Keep the worst result for each entity until all layouts
   have been checked. The check shares the text walk's work limit.
+- With `checkLeaderTips`, grid the tips of top-level leaders by the scale
+  where they plot. A model arrow must reach something in each view. A paper
+  arrow may reach through any view. Clip the target stroke, keep the leader
+  and its own note out, and account for every insert and candidate against
+  the same work limit. An edit's target is kept outside the plain read and
+  makes no change to the mark or file.
 - For `inspectReadText`, only `added` handles get size warnings. Use the
   file's own visible top-level notes as the comparison, one per entity,
   even for a long paragraph. The viewport walk needs only the new text.
