@@ -44,10 +44,15 @@ export function framed(svg: string): Framed {
   const [x = 0, y = 0, w = 1, h = 1] = (box?.[1] ?? "").split(" ").map(Number);
   const m = Math.max(w, h, 1) * 0.02;
   const round = (n: number) => Number(n.toFixed(6));
-  const viewBox = [x - m, y - m, w + m * 2, h + m * 2].map(round).join(" ");
+  const frame = [x - m, y - m, w + m * 2, h + m * 2].map(round);
+  // A model-space background covers the added margin, too. A sheet has its own paper.
+  const enlarged = svg.replace(/viewBox="[^"]+"/, `viewBox="${frame.join(" ")}"`);
 
   return {
-    svg: svg.replace(/viewBox="[^"]+"/, `viewBox="${viewBox}"`),
+    svg: enlarged.replace(
+      /<rect data-background="" x="[^"]+" y="[^"]+" width="[^"]+" height="[^"]+"/,
+      `<rect data-background="" x="${frame[0]}" y="${frame[1]}" width="${frame[2]}" height="${frame[3]}"`,
+    ),
     // The SVG flips Y, so its top edge is the drawing's highest point.
     min: [round(x), round(-y - h)],
     max: [round(x + w), round(-y)],

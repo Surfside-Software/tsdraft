@@ -366,6 +366,10 @@ export const SHEET_PICTURE = 3;
 const THINNEST = ` data-thinnest=""`;
 
 export interface SvgOptions {
+  /** The RGB background of model space. Omit for transparent. A layout always draws its paper. */
+  readonly background?: Rgb;
+  /** The RGB ink for color 7 in model space. Defaults to currentColor. */
+  readonly ink?: Rgb;
   /** Margin around the drawing's extents, in drawing units. Defaults to 2% of the larger side. */
   readonly margin?: number;
   /**
@@ -2620,6 +2624,7 @@ export function svgWithin(
     const plotted = (scale: number, indent: string, points: PointLook, origin?: Point): Look => ({
       ...(origin !== undefined && { origin }),
       color,
+      background: "#ffffff",
       dashScale: modelDashes ? linetypeScale : linetypeScale / scale,
       chord: (paper.units === "in" ? 1 : 25.4) / 1200 / scale,
       indent,
@@ -2913,10 +2918,25 @@ export function svgWithin(
       )
     : all;
 
+  const screenColor = (key: "ink" | "background") => {
+    const color = options[key];
+
+    if (color === undefined) return;
+
+    if (!isRgb(color))
+      throw new RangeError(`${key} must be an RGB color, three whole numbers from 0 to 255`);
+
+    return hex(color);
+  };
+
+  const ink = screenColor("ink");
+  const background = screenColor("background");
+
   // On a screen each layer draws in its own color, and every line keeps its width in pixels
   // however far the picture is zoomed.
   const onScreen: Look = {
-    color: aciColor,
+    color: (index) => (index === 7 && ink !== undefined ? ink : aciColor(index)),
+    background: background ?? "#ffffff",
     dashScale: linetypeScale,
     chord: 1 / 1200,
     indent: "    ",
@@ -2933,8 +2953,16 @@ export function svgWithin(
   const run = reading === undefined ? undefined : newRun("model", reading.model);
   const body = elements(shown, onScreen, "model space", undefined, run).join("\n    ");
 
+  const left = fmt(written(x) - (origin?.[0] ?? 0));
+  const top = fmt(written(y) + (origin?.[1] ?? 0));
+
   const head = [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${fmt(written(x) - (origin?.[0] ?? 0))} ${fmt(written(y) + (origin?.[1] ?? 0))} ${fmt(w)} ${fmt(h)}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${left} ${top} ${fmt(w)} ${fmt(h)}">`,
+    ...(background === undefined
+      ? []
+      : [
+          `  <rect data-background="" x="${left}" y="${top}" width="${fmt(w)}" height="${fmt(h)}" fill="${background}"/>`,
+        ]),
     `  <g transform="scale(1 -1)" fill="none" stroke-width="${fmt(stroke)}" vector-effect="non-scaling-stroke">`,
   ];
 
@@ -3003,6 +3031,8 @@ function runColor(color: number, pen: Pen, look: Look): string {
 interface Look {
   /** The color of an ACI index. */
   readonly color: (index: number) => string;
+  /** The color of a wipeout or a text mask without a color of its own. */
+  readonly background: string;
   /** What a linetype's pattern is multiplied by, to give dashes in the space's own units. */
   readonly dashScale: number;
   /**
@@ -3329,8 +3359,11 @@ function leaderToSvg(
   // A mask hides what is drawn before the leader, and none of the leader's own parts.
   if (picture.mask) {
     const color = picture.mask.color;
-    const fill = color === undefined ? "#ffffff" : color === 256 ? pen.byLayer : look.color(color);
+
+    const fill =
+      color === undefined ? look.background : color === 256 ? pen.byLayer : look.color(color);
     // One in the drawing's background is marked, for a viewer whose background is not white.
+
     const background = color === undefined ? ` data-mask="background"` : "";
     add(
       () =>
@@ -3575,7 +3608,7 @@ function paragraphToSvg(
 }
 
 /**
- * A mask: a polygon in the drawing's background, white and marked so, or in a color index of its
+ * A mask: a polygon in the drawing's background, marked so, or in a color index of its
  * own, or ByLayer for 256, with no outline.
  */
 function maskToSvg(
@@ -3584,8 +3617,10 @@ function maskToSvg(
   pen: Pen,
   look: Look,
 ): string {
-  const fill = color === undefined ? "#ffffff" : color === 256 ? pen.byLayer : look.color(color);
+  const fill =
+    color === undefined ? look.background : color === 256 ? pen.byLayer : look.color(color);
   // One in the drawing's background is marked, for a viewer whose background is not white.
+
   const background = color === undefined ? ` data-mask="background"` : "";
   const points = corners.map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(" ");
 
@@ -3755,7 +3790,7 @@ function patternToSvg(
 }
 
 /**
- * A wipeout: its polygon in the paper's white, marked as a mask in the drawing's background, and
+ * A wipeout: its polygon in the drawing's background, marked as a mask, and
  * its frame in its pen when the drawing shows wipeouts' frames.
  */
 function wipeoutToSvg(
@@ -3772,7 +3807,7 @@ function wipeoutToSvg(
   const points = corners.map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(" ");
 
   const parts = [
-    `<polygon points="${points}" fill="#ffffff" stroke="none" data-mask="background" data-part="mask"/>`,
+    `<polygon points="${points}" fill="${look.background}" stroke="none" data-mask="background" data-part="mask"/>`,
   ];
 
   if (frame) {

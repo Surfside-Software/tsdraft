@@ -17,8 +17,8 @@ export interface PngOptions extends Omit<SvgOptions, "strokeWidth"> {
 }
 
 /**
- * Draws the drawing as a PNG: the picture `toSVG` writes with the same options, on the dark
- * background of `tsdraft render`, with the same fonts and the same pixels. Each line keeps the
+ * Draws the drawing as a PNG: the picture `toSVG` writes with the same options, by default on
+ * the dark background of `tsdraft render`, with the same fonts and pixels. Each line keeps the
  * width it has in the picture, and a text's capitals are as tall as the text in the face it is
  * set in, as in the plot.
  *
@@ -33,10 +33,7 @@ export interface PngOptions extends Omit<SvgOptions, "strokeWidth"> {
  */
 export async function toPNG(drawing: Drawing, options: PngOptions = {}): Promise<Uint8Array> {
   const { width = 1600, ...picture } = options;
-
-  if (!Number.isInteger(width) || width < 1) {
-    throw new RangeError(`A PNG's width is a whole number of pixels, at least 1, not ${width}`);
-  }
+  checkWidth(width);
 
   // Model space with no margin given gets the command's frame: the margin is added after the
   // picture is drawn, so what toSVG sizes by the picture's height is sized as the command sizes it.
@@ -45,6 +42,34 @@ export async function toPNG(drawing: Drawing, options: PngOptions = {}): Promise
       ? framed(toSVG(drawing, { ...picture, margin: 0 })).svg
       : toSVG(drawing, picture);
 
+  return bytes(svg, width);
+}
+
+/**
+ * Draw a trusted SVG from `toSVG` or `readPicture` with the command's fonts and
+ * pen widths. Keep its viewBox, including any margin. The width defaults to
+ * 1600 pixels. The same size limit and renderer errors apply as for `toPNG`.
+ */
+export async function svgToPNG(
+  svg: string,
+  { width = 1600 }: Pick<PngOptions, "width"> = {},
+): Promise<Uint8Array> {
+  checkWidth(width);
+  const box = /^<svg [^>]*?viewBox="([^"]+)"/.exec(svg)?.[1]?.split(" ").map(Number);
+
+  if (!box || box.length !== 4 || !box.every(Number.isFinite) || box[2]! <= 0 || box[3]! <= 0)
+    throw new RangeError("Pass an SVG from toSVG with a viewBox of positive width and height");
+
+  return bytes(svg, width);
+}
+
+function checkWidth(width: number): void {
+  if (!Number.isInteger(width) || width < 1) {
+    throw new RangeError(`A PNG's width is a whole number of pixels, at least 1, not ${width}`);
+  }
+}
+
+async function bytes(svg: string, width: number): Promise<Uint8Array> {
   const { png } = await rasterize(svg, width);
 
   return new Uint8Array(png.buffer, png.byteOffset, png.byteLength);

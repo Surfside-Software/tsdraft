@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `toSVG` and `toPNG` accept `background` and `ink` as RGB triples for model space.
+  To rasterize a saved picture with the same fonts and pen widths, import
+  `svgToPNG` from `tsdraft/png` and give it the SVG from `toSVG` or `readPicture`.
 - Give `createDrawing` a `linetypes` array or chain `d.linetype(definition)` to
   use the declared names on layers and entities. The compiler compares literal
   names by the same rules as the drawing, including their letter case.

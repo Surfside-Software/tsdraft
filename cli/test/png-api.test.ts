@@ -7,8 +7,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
 import lot from "../examples/lot.ts";
 import { pngUnavailable } from "../src/png.ts";
-import { createDrawing } from "tsdraft";
-import { PngTooLarge, toPNG } from "../src/png-api.ts";
+import { createDrawing, toSVG } from "tsdraft";
+import { PngTooLarge, svgToPNG, toPNG } from "../src/png-api.ts";
+import { decode } from "./pixels.ts";
 import { inScratch } from "./scratch.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -46,6 +47,31 @@ export default createDrawing({ pointStyle: { figure: "cross", size: { percent: 2
     }
   }),
 );
+
+test(
+  "a saved SVG renders with the same pixels, colors and frame as the drawing",
+  noRenderer,
+  async () => {
+    const drawing = createDrawing().rect([25, 22], 10, 10).build();
+    const options = { background: [245, 249, 255], ink: [0, 0, 0] } as const;
+    const width = 520;
+    const png = await toPNG(drawing, { width, ...options });
+    const pixels = decode(png);
+    assert.equal(pixels.width, width);
+    assert.equal(pixels.at(0, 0), 245);
+    assert.equal(pixels.at(260, 260), 245);
+    assert.ok(pixels.at(10, 260) < 170);
+    const saved = await svgToPNG(toSVG(drawing, options), { width });
+    assert.deepEqual(saved, png);
+    assert.ok(saved instanceof Uint8Array && !Buffer.isBuffer(saved));
+  },
+);
+
+test("svgToPNG checks the width and viewBox before calling the renderer", async () => {
+  await assert.rejects(svgToPNG(toSVG(lot), { width: 0 }), /width/);
+  await assert.rejects(svgToPNG("<svg/>"), /viewBox/);
+  await assert.rejects(svgToPNG('<svg viewBox="0 0 1 -2"/>'), /viewBox/);
+});
 
 test("toPNG rejects a picture too tall for any width with a PngTooLarge", noRenderer, async () => {
   const upright = createDrawing().line([0, 0], [0, 100]).build();
