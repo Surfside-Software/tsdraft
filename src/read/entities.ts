@@ -2014,6 +2014,7 @@ function multileader(r: Rec, base: ReadEntityBase, later: Later): Reading {
     lineSpacingStyle: hasText && number(context, 170, 1) === 2 ? "exactly" : "at-least",
     ...(textColor && { textColor }),
     overallScale: number(context, 40, 1),
+    ...(context[145] !== undefined && { landingGap: number(context, 145, 0) }),
     ...(hasText && number(context, 44, 0) > 0 && { boxHeight: number(context, 44, 0) }),
     textHeight: number(context, 41, 0),
     textStyle: "Standard",

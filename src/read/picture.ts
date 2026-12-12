@@ -38,6 +38,7 @@ import { pointStyleOf } from "../points.ts";
 import { imageFrame } from "../images.ts";
 import { OLE_PIXELS } from "./ole-picture.ts";
 import { leaderPicture } from "../leaders.ts";
+import { layoutParagraph, paragraphInStyle, placer } from "../paragraphs.ts";
 import { MISSING_HEIGHT, missingLines } from "../underlays.ts";
 import { LEADER_ATTACHMENTS, SPLINE_DEGREE_MOST } from "../rules.ts";
 import {
@@ -771,37 +772,95 @@ function drawingOf(
     return out;
   };
 
-  /** A multileader as a leader of a style made for it, from its own points and sizes. */
-  const multileaderOf = (e: ReadMultileader, id: string | undefined): Entity | undefined => {
-    const first = e.roots[0];
+  /** With no landing to meet, the content keeps its own point and turn. */
+  const contentAlone = (e: ReadMultileader, id: string | undefined): Entity[] => {
+    const named = id === undefined ? {} : { id };
+    const { color: _color, trueColor: _trueColor, ...base } = e;
+    const ink = e.block ?? e.textColor;
 
-    // A note with no leader, such as the notes under a schedule, is its paragraph alone.
-    if (first === undefined && e.block === undefined && e.text !== "") {
-      if (e.frame) count(approximate, "a multileader's frame with no root");
+    const content =
+      ink && (ink.trueColor !== undefined || (ink.color !== undefined && ink.color !== 0))
+        ? { ...base, ...ink }
+        : e;
 
-      return paragraphOf(
+    if (e.block) {
+      const { name, at, rotation, scale, attributes } = e.block;
+      const { layer, color, transparency } = penOf(content);
+
+      return [
         {
-          at: e.textAt,
-          height: e.textHeight,
-          width: e.width,
-          attachment: e.textAttachment,
-          rotation: 0,
-          style: e.textStyle,
-          lineSpacing: 1,
-          lineSpacingStyle: "at-least",
+          kind: "insert",
+          layer,
+          ...(color !== undefined && { color }),
+          ...(transparency !== undefined && { transparency }),
+          ...named,
+          block: contentBlock(blockOf(name, undefined)),
+          at,
+          rotation,
+          scale: [scale, scale],
+          ...(attributes !== undefined && { attributes }),
         },
-        e,
-        e.text,
-        id,
-        { ...(e.mask !== undefined && { mask: e.mask }) },
-      );
+      ];
     }
 
-    if (first === undefined) {
+    if (e.text === "") {
       count(notDrawn, "a multileader with no root");
 
-      return undefined;
+      return [];
     }
+
+    const [x, y] = e.textDirection;
+
+    const note = paragraphOf(
+      {
+        at: e.textAt,
+        height: e.textHeight,
+        width: e.width,
+        attachment: e.textAttachment,
+        rotation: (Math.atan2(y, x) * 180) / Math.PI,
+        style: e.textStyle,
+        lineSpacing: e.lineSpacing,
+        lineSpacingStyle: e.lineSpacingStyle,
+      },
+      content,
+      e.text,
+      id,
+      { ...(e.mask !== undefined && { mask: e.mask }) },
+    );
+
+    if (!e.frame || note.kind !== "paragraph") return [note];
+
+    const style = textStyles.get(nameKey(e.textStyle));
+    const { frame } = layoutParagraph(paragraphInStyle(note, style ?? {}));
+    const [left, bottom, right, top] = frame;
+    const place = placer(note);
+    const gap = Math.max(0, e.landingGap ?? 0);
+
+    if (e.landingGap === undefined) count(approximate, "a multileader's frame with no gap given");
+
+    // Draw above the note's mask, including when it extends past the frame.
+    return [
+      note,
+      {
+        kind: "polyline",
+        ...penOf(e),
+        ...named,
+        closed: true,
+        points: [
+          place(left - gap, bottom - gap),
+          place(right + gap, bottom - gap),
+          place(right + gap, top + gap),
+          place(left - gap, top + gap),
+        ],
+      },
+    ];
+  };
+
+  /** A multileader as a leader of a style made for it, from its own points and sizes. */
+  const multileaderOf = (e: ReadMultileader, id: string | undefined): Entity[] => {
+    const first = e.roots[0];
+
+    if (first === undefined) return contentAlone(e, id);
 
     if (e.block === undefined && e.text && textFontOf(readStyles.get(nameKey(e.textStyle))))
       count(approximate, "a multileader measured from a supplied TrueType file");
@@ -903,7 +962,7 @@ function drawingOf(
       });
     }
 
-    return leader;
+    return [leader];
   };
 
   /** Each entity of the kinds of a `Drawing` that draws a read entity, or none, with its handle. */
@@ -1144,11 +1203,8 @@ function drawingOf(
         ];
       }
 
-      case "multileader": {
-        const leader = multileaderOf(e, id);
-
-        return leader === undefined ? [] : [leader];
-      }
+      case "multileader":
+        return multileaderOf(e, id);
 
       case "leader": {
         if (e.points.length < 2) {

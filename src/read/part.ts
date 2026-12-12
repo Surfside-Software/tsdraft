@@ -649,9 +649,13 @@ class BlockBoxes {
           for (const s of r.shafts) b.points(s, arrow);
         }
 
+        // A turned frame can reach past each axis by more than one gap.
+        if (e.frame && e.landingGap === undefined) return undefined;
+
         b.point(
           e.textAt,
           Math.abs(e.width) +
+            (e.frame ? 2 * Math.abs(e.landingGap!) : 0) +
             this.#reach({ height: e.textHeight, style: undefined }, e.text.length) *
               codeGrowth(e.text, e.textHeight),
         );
