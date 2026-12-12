@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `render` checks the printed size of new text in an edit. A new note can
+  also be smaller than the notes already on its layer or in the same space.
+  Pass the new handles as `added` to `inspectReadText` to run these checks.
+  Include `"text-smaller-than-notes"` if you handle every `TextRule`.
+
 - `toSVG` and `toPNG` accept `background` and `ink` as RGB triples for model space.
   To rasterize a saved picture with the same fonts and pen widths, import
   `svgToPNG` from `tsdraft/png` and give it the SVG from `toSVG` or `readPicture`.

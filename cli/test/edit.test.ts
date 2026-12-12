@@ -1151,6 +1151,43 @@ test("render warns of text an edit adds that lands on the file's text, and never
     assert.ok(warned[0]!.handle);
   }));
 
+test("render names only the new notes below the read viewport, paper or file heights", () =>
+  inScratch((dir) => {
+    const d = createDrawing({ units: "in" });
+    d.text([0, 0], "OLD", { height: 4.5 });
+    d.text([0, 20], "OTHER", { height: 4.5 });
+    d.layout("Plan", { paper: "ARCH D" }, (sheet) => {
+      sheet.viewport([1, 1], 5, 5, { ratio: 96, center: [0, 0] });
+    });
+    const bytes = new TextEncoder().encode(toDXF(d.build()));
+    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    const file = join(dir, "rev-1.edit.ts");
+    writeFileSync(
+      file,
+      editFile(
+        sha,
+        'e.model((d) => d.text([0, 50], "MECHANICAL", { height: 3.5 }));',
+        'e.layout("Plan", (d) => d.text([1, 8], "DATE", { height: 0.08 }));',
+      ),
+    );
+    const { status, state } = render(file, dir);
+    assert.equal(status, 0, JSON.stringify(state.error ?? state.diagnostics));
+
+    const found = state.diagnostics.filter(
+      (w) => w.rule === "text-too-small" || w.rule === "text-smaller-than-notes",
+    );
+
+    assert.equal(found.length, 3, JSON.stringify(state.diagnostics));
+    assert.ok(found.every((w) => w.handle));
+    assert.match(found.find((w) => w.layout === "Plan")!.message, /DATE.*on the layout/);
+    assert.match(
+      found.find((w) => w.rule === "text-too-small" && !w.layout)!.message,
+      /MECHANICAL.*1:96/,
+    );
+    assert.match(found.find((w) => w.rule === "text-smaller-than-notes")!.message, /4.5 in/);
+  }));
+
 test("an edit file's ratio holds the text it adds 1/32 in on paper clear of the file's", () =>
   inScratch((dir) => {
     const d = createDrawing({ units: "ft" });

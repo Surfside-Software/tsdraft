@@ -1,6 +1,6 @@
 // `inspectText` for a file a reader read: what an edit adds or moves is held against the firm's
 // text and against itself, as the file's picture draws both.
-import type { Entity } from "./drawing.ts";
+import type { Entity, Units } from "./drawing.ts";
 import {
   inspectTextConcerning,
   inspectTextWith,
@@ -36,6 +36,13 @@ export interface ReadTextOptions {
    * and only an attribute `handles` names itself takes part in them.
    */
   readonly drawn?: ReadonlySet<string>;
+  /**
+   * New entities whose printed text should reach 3/32 in, including in each
+   * viewport that shows it. Also compare new notes with the file's other
+   * notes in that space. An insert includes its attributes. With `handles`,
+   * only additions among those handles are judged.
+   */
+  readonly added?: ReadonlySet<string>;
   /** The read each xref stands for, by the xref's name, as `pictureDrawing` takes them. */
   readonly xrefs?: XrefReads;
   /** Counts the layers whose `plot` is false too. */
@@ -47,6 +54,8 @@ export interface ReadTextOptions {
    * model space's text keeps 1/32 in on paper clear. A dimension's lines are then linework too.
    */
   readonly scale?: PaperScale;
+  /** Fallback model units if neither the file nor `scale` gives them. */
+  readonly units?: Units;
 }
 
 /**
@@ -104,6 +113,7 @@ export function inspectReadTextWith(
     handleOf,
     viewportHandleOf,
     named,
+    notes,
     root,
     inserts,
     owner,
@@ -118,6 +128,20 @@ export function inspectReadTextWith(
   };
 
   const checked = lines === undefined ? given : { ...given, leaderLayers: lines.leaderLayers };
+
+  const added = options.added;
+
+  const sizes = added !== undefined &&
+    added.size > 0 && {
+      editSize: (layout: string | undefined, at: TextOccurrence) => {
+        const handle = handleOf(layout, at);
+
+        return {
+          added: handle !== undefined && (added.has(handle) || added.has(root(handle)!)),
+          note: handle !== undefined && notes.has(handle),
+        };
+      },
+    };
 
   const owned =
     own === undefined
@@ -137,11 +161,13 @@ export function inspectReadTextWith(
   const found =
     options.handles === undefined
       ? inspectTextWith(scaled, checked, {
+          ...sizes,
           noteOf,
           dimension: (at) => linework.lines(undefined, at),
           ...leaders,
         })
       : inspectTextConcerning(scaled, checked, (layout, at) => named(handleOf(layout, at)), {
+          ...sizes,
           ...(options.scale !== undefined && { linework: owned }),
           layoutLinework: owned,
           noteOf,
@@ -193,7 +219,18 @@ export function inspectReadTextWith(
  * what it gives the checks, and how it names what they find, for `placeCallouts` too.
  */
 export function readTextFrame(read: DrawingRead, options: ReadTextOptions) {
-  const picture = pictureDrawing(read, {
+  // Resolve a unitless model before converting its raw viewport scales.
+  // Changing the units afterwards would turn a 1:240 view in feet into 1:20.
+  const fallback = options.scale?.units ?? options.units;
+
+  const insunits =
+    fallback !== undefined && !UNITS.has(read.header.insunits ?? 0)
+      ? [...UNITS].find(([, unit]) => unit === fallback)?.[0]
+      : undefined;
+
+  const sheet = insunits === undefined ? read : { ...read, header: { ...read.header, insunits } };
+
+  const picture = pictureDrawing(sheet, {
     ...(options.xrefs !== undefined && { xrefs: options.xrefs }),
     ...(options.pageSizes !== undefined && { pageSizes: options.pageSizes }),
   });
@@ -267,6 +304,7 @@ export function readTextFrame(read: DrawingRead, options: ReadTextOptions) {
   // dimension's lines are linework, read as lines and never as a symbol; a table's grid stays none.
   const dimensions = new Set<string>();
   const tables = new Set<string>();
+  const notes = new Set<string>();
 
   for (const list of [read.model.entities, ...read.layouts.map((l) => l.entities)]) {
     for (const e of list ?? []) {
@@ -274,6 +312,11 @@ export function readTextFrame(read: DrawingRead, options: ReadTextOptions) {
 
       if (DIMENSIONS.has(e.kind)) dimensions.add(e.handle);
       else if (e.kind === "table") tables.add(e.handle);
+      else if (
+        options.added?.size &&
+        (e.kind === "text" || e.kind === "mtext" || e.kind === "multileader")
+      )
+        notes.add(e.handle);
     }
   }
 
@@ -333,21 +376,15 @@ export function readTextFrame(read: DrawingRead, options: ReadTextOptions) {
     return kind === "text" || kind === "paragraph" ? { entity: entity! } : undefined;
   };
 
-  // A file that states no units it draws in, `$INSUNITS` missing, 0 or a unit tsdraft does not
-  // draw in, is in the scale's, as an edit gives a file's units where it states none.
-  const scaled =
-    options.scale !== undefined && !UNITS.has(read.header.insunits ?? 0)
-      ? { ...drawing, units: options.scale.units }
-      : drawing;
-
   return {
-    drawing: scaled,
+    drawing,
     given,
     linework,
     noteOf,
     handleOf,
     viewportHandleOf,
     named,
+    notes,
     root,
     inserts,
     owner,

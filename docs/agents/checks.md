@@ -24,6 +24,9 @@ has the rules that hold for every change.
   where they print. Clip each candidate to the paper view and respect frozen layers
   down to nested inserts. Keep the worst result for each entity until all layouts
   have been checked. The check shares the text walk's work limit.
+- For `inspectReadText`, only `added` handles get size warnings. Use the
+  file's own visible top-level notes as the comparison, one per entity,
+  even for a long paragraph. The viewport walk needs only the new text.
 - A paper multileader's note is clipped to each viewport and the sheet before the view is
   undone. The model walk pays for each visit, including each viewport's frozen layers and
   every insert step, and tests the clipped polygons in model units. The warning belongs to

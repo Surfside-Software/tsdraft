@@ -659,7 +659,15 @@ tsdraft from before `inspectText` has no such warnings. The render of an edit fi
 warnings for the text the edit adds or moves, held against the file's text and its own and
 named by `handle`, and for a leader it draws through the file's text, as `inspectReadText` gives
 them, and never for the file's own text and leaders, which on a firm's sheet often touch. It
-warns of two leaders that cross where one is the edit's. An edit file whose source gives `ratio`,
+warns of two leaders that cross where one is the edit's.
+
+An edit checks the [height of new text](text.md#text-as-it-plots) on paper, in
+each viewport that shows it and at the edit's `ratio` if given. A new text
+below 3/32 in gets `text-too-small`. A new note smaller than the usual notes
+already there gets `text-smaller-than-notes`. Moving an existing note does
+not give it a size warning.
+
+An edit file whose source gives `ratio`,
 the scale model space plots at, as 240 for 1" = 20', holds the text and leaders it adds or moves
 1/32 in on paper clear in model space, with the file's units, as `inspectReadText` does with a
 `scale`, which [Text](text.md#clear-on-paper-under-a-plot-scale) describes: each of these rules

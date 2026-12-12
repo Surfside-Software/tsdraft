@@ -2,6 +2,115 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createDrawing, inspectReadText, readDXF, toDXF } from "../src/index.ts";
 
+test("only new text takes the read viewport scales, frozen layers and the layout's paper", async () => {
+  const d = createDrawing({ units: "in" });
+  d.text([0, 0], "OLD", { height: 1 });
+  d.text([0, 12], "NEW", { height: 4.5 });
+  d.layer("DETAIL", {}, () => d.text([0, 25], "FROZEN", { height: 4.5 }));
+  d.text([800, 800], "REMOTE", { height: 0.8 });
+  d.layout("Notes", { paper: "ARCH D" }, (sheet) => {
+    sheet.viewport([1, 1], 4, 4, { center: [0, 0], ratio: 48 });
+    sheet.viewport([7, 1], 4, 4, { center: [0, 0], ratio: 96, frozenLayers: ["DETAIL"] });
+    d.text([2, 7], "SIGN", { height: 1 / 16 });
+  });
+  const read = await readDXF(toDXF(d.build()), { geometry: true });
+  const [old, note, frozen, remote] = read.model.entities!.map((e) => e.handle!);
+
+  const sign = read.layouts
+    .find((l) => l.name === "Notes")!
+    .entities!.find((e) => e.kind === "text")!.handle!;
+
+  const added = new Set([note!, frozen!, remote!, sign]);
+  const handles = new Set([...added, old!]);
+
+  const found = inspectReadText(read, { handles, added }).filter(
+    (w) => w.rule === "text-too-small",
+  );
+
+  assert.equal(found.length, 2);
+  assert.match(found.find((w) => w.handle === note)!.message, /9 in .*"Notes" at 1:96/);
+  assert.equal(found.find((w) => w.handle === sign)!.layout, "Notes");
+  assert.ok(!inspectReadText(read, { handles }).some((w) => w.rule === "text-too-small"));
+
+  const ratio = inspectReadText(read, {
+    added,
+    handles: new Set([remote!]),
+    scale: { units: "in", ratio: 24 },
+  });
+
+  assert.deepEqual(
+    ratio.map((w) => [w.rule, w.handle]),
+    [["text-too-small", remote]],
+  );
+  assert.match(ratio[0]!.message, /2.25 in .*at 1:24/);
+});
+
+test("a file without units takes the edit's feet before converting the viewport scale", async () => {
+  const d = createDrawing({ units: "ft" });
+  d.text([0, 0], "NEW", { height: 1.5 });
+  d.layout("Civil", { paper: "ARCH D" }, (sheet) => {
+    sheet.viewport([1, 1], 6, 8, { center: [0, 0], ratio: 240 });
+  });
+  const file = await readDXF(toDXF(d.build()), { geometry: true });
+  const read = { ...file, header: { ...file.header, insunits: 0 } };
+  const added = new Set([read.model.entities![0]!.handle!]);
+  const found = inspectReadText(read, { added, scale: { units: "ft", ratio: 120 } });
+
+  assert.equal(found.length, 1);
+  assert.match(found[0]!.message, /1.875 ft .*"Civil" at 1:240/);
+  assert.deepEqual(inspectReadText(read, { added, units: "ft" }), found);
+  assert.deepEqual(inspectReadText(file, { added, units: "mm" }), found);
+  assert.equal(read.header.insunits, 0);
+});
+
+test("each old note counts once, with a separate majority on each layer and in each space", async () => {
+  const d = createDrawing({ units: "in" });
+  d.layer("NOTES", {}, () => {
+    d.paragraph("ONE\\PTWO\\PTHREE", { at: [0, 0], height: 2 });
+    d.text([0, 20], "GENERAL", { height: 4.5 });
+    d.text([0, 40], "NOTES", { height: 4.5 });
+    d.text([0, 60], "NEW", { height: 3.5 });
+    d.text([0, 80], "ALSO NEW", { height: 3.5 });
+  });
+  d.layer("OTHER", {}, () => d.text([0, 100], "NEW LAYER", { height: 3.5 }));
+  d.layer("GUIDES", { plot: false }, () => {
+    for (let i = 0; i < 5; i++) d.text([150, i * 20], "GUIDE", { height: 2 });
+  });
+  d.layout("Details", { paper: "ARCH D" }, () => {
+    d.text([2, 1], "ONE TITLE", { height: 0.5 });
+    d.text([2, 3], "NOTE", { height: 0.125 });
+  });
+  const read = await readDXF(toDXF(d.build()), { geometry: true });
+  const fresh = read.model.entities!.slice(3, 6).map((e) => e.handle!);
+
+  const paper = read.layouts
+    .find((l) => l.name === "Details")!
+    .entities!.filter((e) => e.kind === "text");
+
+  const added = new Set([...fresh, paper[1]!.handle!]);
+  const found = inspectReadText(read, { added, handles: added });
+  assert.deepEqual(
+    found.map((w) => [w.rule, w.handle]),
+    fresh.map((h) => ["text-smaller-than-notes", h]),
+  );
+  assert.match(found[0]!.message, /3.5 in .*on this layer are 4.5 in/);
+  assert.match(found[2]!.message, /in this space are 4.5 in/);
+});
+
+test("a tie on the layer gets no size recommendation from a different layer", async () => {
+  const d = createDrawing({ units: "in" });
+  d.text([0, 0], "A", { height: 4.5 });
+  d.text([0, 20], "B", { height: 5 });
+  d.text([0, 40], "NEW", { height: 3.5 });
+  d.layer("TITLES", {}, () => {
+    for (let i = 0; i < 4; i++) d.text([150, i * 20], "TITLE", { height: 8 });
+  });
+  const read = await readDXF(toDXF(d.build()), { geometry: true });
+  const added = new Set([read.model.entities![2]!.handle!]);
+
+  assert.deepEqual(inspectReadText(read, { added, handles: added }), []);
+});
+
 /** A firm's sheet whose notes touch each other, read back with handles, in entity order. */
 async function sheet() {
   const d = createDrawing({ units: "in" });
