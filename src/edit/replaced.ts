@@ -71,6 +71,9 @@ export function placeId(layout: string | undefined, index: number): string {
 
 const PLACE = /^@(?:model|layout\/[^/]+)\/\d+$/;
 
+/** Whether an id names an entity by its place in the additions. */
+export const isPlaceId = (id: string): boolean => PLACE.test(id);
+
 /** The ids of an edit's additions, as the marks name them: an entity's id or its place. */
 export function additionIds(
   edit: Edit,
@@ -135,7 +138,7 @@ export function replacement(read: DrawingRead, edit: Edit): Replacement {
 
   for (const { id, handle: given } of record.additions) {
     // A definition the edit added is the file's now, and an addition uses it as the file's.
-    if (id.startsWith("@") && !PLACE.test(id)) continue;
+    if (id.startsWith("@") && !isPlaceId(id)) continue;
     const handle = canonicalHandle(given);
     const found = entities.get(handle);
     const next = ids.get(idKey(id));

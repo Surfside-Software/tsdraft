@@ -1169,13 +1169,20 @@ export default editDrawing({ file: "./M-101.dwg", sha256: "9c1f…", name: "rev-
   revision that holds an attribute; its attribute is `record.delta.tag`, its one attribute, or the
   one named for a number from its start, such as `REV` or `DELTA`, and not `SHEET_NO`.
 
-An edit makes one revision. `lintEdit` warns, as `edit-revision-cloud`, of each entity a statement
-erases, moves, copies, changes, stretches or reshapes that no cloud of the revision encloses on a
-sheet that shows it, through each viewport and on the paper apart, or in its own space when no
-sheet does. A cloud on a layer the edit turns off, freezes or keeps from plotting encloses nothing. A moved or copied entity is judged
-where it goes, an erased one where it was, and any other both where it was and where it is. The
-statements of the revision's own row are not judged. The `Edit` records the revision as
-`revision: { number, statements }`.
+An edit makes one revision. `lintEdit` warns with `edit-revision-cloud` when a change falls
+outside the revision's clouds. It checks every sheet that shows the change, each viewport
+and the paper separately, or the entity's own space when no sheet shows it. A cloud on a
+layer the edit turns off, freezes or keeps from plotting encloses nothing.
+
+An added, moved or copied entity needs a cloud where it ends up, an erased one where it was,
+and a changed, stretched or reshaped one in both places. For an addition the warning names
+its id or its place in the additions and the sheets that need a cloud. Use `rev.cloud` with
+a window around the new geometry. A cloud drawn by hand on a revision layer needs no second
+cloud, but only the revision's own clouds count toward enclosing other geometry.
+
+The revision's clouds, deltas and row need no cloud. The `Edit` records the revision number
+in `revision.number`. Its optional `statements` and `rowAdditions` list the statement indices
+and addition places that write the row.
 
 It refuses, with an `EditError`: a cloud, a delta or a row before `e.revision`, a second revision,
 a cloud around no handle, handles on two layouts, a handle the sheet does not show, a window with no

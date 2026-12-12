@@ -25,9 +25,10 @@ import { measureMtext } from "../read/mtext.ts";
 import { sheetShows, spaceShows, viewportToPaper } from "../read/questions.ts";
 import type { HeldCall } from "../callsite.ts";
 import type { EditDiagnostic } from "./lint.ts";
-import type { Edit, EditDrawing, EditStatement } from "./model.ts";
+import { EDIT_LIMITS, type Edit, type EditDrawing, type EditStatement } from "./model.ts";
 import { copyPlanOf, editedRead } from "./edited.ts";
 import { indexRead } from "./reach.ts";
+import { additionIds, isPlaceId, placeId } from "./replaced.ts";
 import {
   drawCopy,
   paragraphWith,
@@ -170,6 +171,8 @@ export interface EditRevision {
   readonly number: string;
   /** The statements that write the revision's own row, which no cloud need enclose. */
   readonly statements?: readonly number[];
+  /** The places of the additions that draw the revision's own grid row. */
+  readonly rowAdditions?: readonly string[];
 }
 
 /** The plotted sizes of a cloud, in inches and in millimetres. */
@@ -1469,6 +1472,7 @@ export function revisionKit(c: RevisionContext): RevisionKit {
   const rowsWritten = new Set<string>();
 
   const slug = (): string => slugOf(current!.number);
+  const rowAdditions: string[] = [];
 
   const declared = (what: string): RevisionRecord =>
     current ??
@@ -1738,7 +1742,7 @@ export function revisionKit(c: RevisionContext): RevisionKit {
 
       if (columns !== undefined && !isRecord(columns))
         return c.fail("row: columns is an object, such as { number: 0, date: 1 }");
-      gridRow(c, read, where.grid, where.columns, values, once);
+      gridRow(c, read, where.grid, where.columns, values, once, rowAdditions);
     } else {
       let insert: ReadInsert | undefined;
 
@@ -1834,7 +1838,11 @@ export function revisionKit(c: RevisionContext): RevisionKit {
     record: () =>
       current === undefined
         ? undefined
-        : { number: current.number, ...(own.length > 0 && { statements: [...own] }) },
+        : {
+            number: current.number,
+            ...(own.length > 0 && { statements: [...own] }),
+            ...(rowAdditions.length > 0 && { rowAdditions: [...rowAdditions] }),
+          },
   };
 }
 
@@ -1863,6 +1871,7 @@ function gridRow(
   columns: Readonly<Partial<Record<RevisionField, number>>> | undefined,
   values: Readonly<Record<RevisionField, string | undefined>>,
   once: (key: string, what: string) => void,
+  rowAdditions: string[],
 ): void {
   const layoutGiven: unknown = given.layout;
 
@@ -2027,6 +2036,16 @@ function gridRow(
     }
   };
 
+  // Keep the same place ids a second run of an existing edit uses to find its row.
+  const d = c.drawing(grid.layout);
+  const first = d.build().entities.length;
+
+  const remember = (): void => {
+    const end = d.build().entities.length;
+
+    for (let i = first; i < end; i++) rowAdditions.push(placeId(grid.layout, i));
+  };
+
   if (blank) {
     separate(next);
     // A row drawn and left empty: the template row's texts, copied into it with the values,
@@ -2037,8 +2056,6 @@ function gridRow(
     const middle = (schedule.rows[next]! + schedule.rows[next + 1]!) / 2;
     // Rows drawn as tall as each other, but for what their numbers lose to rounding.
     const asTall = height >= sourceHeight - 1e-9 * sourceHeight;
-
-    const d = c.drawing(grid.layout);
 
     for (const role of FIELDS) {
       const [column, value] = [map[role], values[role]];
@@ -2083,6 +2100,8 @@ function gridRow(
       }
     }
 
+    remember();
+
     return;
   }
 
@@ -2105,6 +2124,7 @@ function gridRow(
       return role === undefined ? "" : values[role]!;
     }),
   });
+  remember();
 }
 
 /**
@@ -2189,14 +2209,14 @@ const VERB = {
 const MOST_JUDGED = 20_000;
 
 /**
- * The warnings of a revision: each entity a statement changes that no cloud the edit draws
+ * The warnings of a revision: each entity the edit changes or adds that no cloud it draws
  * encloses, on each sheet that shows it, through each of its viewports and on its paper apart, or
  * in its space when no sheet does. An erased entity is judged where it was, a moved or copied one
  * where it goes, a copied one where its copy is, and a changed, stretched or reshaped one both
  * where it was and where it is after the edit. Only the clouds the revision's kit draws count. A
  * cloud on a layer that is off, frozen or does not plot once the edit is made encloses nothing, and
  * a cloud in model space encloses nothing through a viewport that freezes its layer. The
- * statements of the revision's own row are not judged. A rectangular cloud warns if its arcs
+ * revision's own row, deltas and clouds are not judged. A rectangular cloud warns if its arcs
  * cross a text box.
  */
 export function revisionProblems(edit: Edit, read: DrawingRead): EditDiagnostic[] {
@@ -2217,10 +2237,11 @@ export function revisionProblems(edit: Edit, read: DrawingRead): EditDiagnostic[
   const ids = cloudIds(revision.number);
   const deltaIds = `rev-${slugOf(revision.number)}-delta-`;
 
+  const record = after.edits?.find((r) => r.name === edit.name);
+
   const kitHandles = new Set(
-    after.edits
-      ?.find((record) => record.name === edit.name)
-      ?.additions.filter(({ id }) => id.startsWith(ids) || id.startsWith(deltaIds))
+    record?.additions
+      .filter(({ id }) => id.startsWith(ids) || id.startsWith(deltaIds))
       .map(({ handle }) => canonicalHandle(handle)),
   );
 
@@ -2319,6 +2340,40 @@ export function revisionProblems(edit: Edit, read: DrawingRead): EditDiagnostic[
     for (const [v, b] of sb?.shown.get(h) ?? []) into.set(`${v}`, union(into.get(`${v}`), b));
   };
 
+  /** The same test for a statement and an addition, wherever either shows. */
+  const missedOn = (before: string | undefined, now: string | undefined): string[] => {
+    let modelBox: Box | undefined = before === undefined ? undefined : models.get(before);
+    const moved = now === undefined ? undefined : modelsAfter.get(now);
+
+    if (moved !== undefined) modelBox = union(modelBox, moved);
+    const inModel = inModelUnder(modelBox, new Set());
+    const missed: string[] = [];
+    let sheets = 0;
+
+    for (const layout of read.layouts) {
+      const boxes = new Map<string, Box>();
+
+      if (before !== undefined) onSheet(read, layout.name, before, boxes);
+
+      if (now !== undefined) onSheet(after, layout.name, now, boxes);
+
+      if (boxes.size === 0) continue;
+      sheets++;
+      const space = layoutNameKey(layout.name);
+
+      // On its paper only a cloud there encloses it; through a viewport, one in model space too.
+      const covered = ([key, b]: [string, Box]): boolean =>
+        enclosed(space, b) ||
+        (key !== "paper" && inModelUnder(modelBox, frozenIn(layout.name, Number(key))));
+
+      if (![...boxes].every(covered)) missed.push(layout.name);
+    }
+
+    if (sheets === 0 && modelBox !== undefined && !inModel) missed.push("model space");
+
+    return missed;
+  };
+
   edit.statements.forEach((s: EditStatement, i) => {
     if (
       own.has(i) ||
@@ -2341,34 +2396,7 @@ export function revisionProblems(edit: Edit, read: DrawingRead): EditDiagnostic[
       const now = s.kind === "copy" ? copies.get(`${i} ${given}`) : given;
 
       if (now === undefined) continue;
-      let modelBox: Box | undefined = was ? models.get(given) : undefined;
-      const moved = is ? modelsAfter.get(now) : undefined;
-
-      if (moved !== undefined) modelBox = union(modelBox, moved);
-      const inModel = inModelUnder(modelBox, new Set());
-      const missed: string[] = [];
-      let sheets = 0;
-
-      for (const layout of read.layouts) {
-        const boxes = new Map<string, Box>();
-
-        if (was) onSheet(read, layout.name, given, boxes);
-
-        if (is) onSheet(after, layout.name, now, boxes);
-
-        if (boxes.size === 0) continue;
-        sheets++;
-        const space = layoutNameKey(layout.name);
-
-        // On its paper only a cloud there encloses it; through a viewport, one in model space too.
-        const covered = ([key, b]: [string, Box]): boolean =>
-          enclosed(space, b) ||
-          (key !== "paper" && inModelUnder(modelBox, frozenIn(layout.name, Number(key))));
-
-        if (![...boxes].every(covered)) missed.push(layout.name);
-      }
-
-      if (sheets === 0 && modelBox !== undefined && !inModel) missed.push("model space");
+      const missed = missedOn(was ? given : undefined, is ? now : undefined);
 
       if (missed.length > 0)
         out.push({
@@ -2381,18 +2409,70 @@ export function revisionProblems(edit: Edit, read: DrawingRead): EditDiagnostic[
     }
   });
 
+  // A record also names definitions. Only the actual geometry just drawn
+  // needs a cloud. Use the final handles, including one reused on a rerun.
+  if (additions && record && after.edits !== read.edits) {
+    const drawn = additionIds(edit);
+    const rowIds = new Set(revision.rowAdditions);
+
+    for (const { id, handle } of record.additions) {
+      const h = canonicalHandle(handle);
+      const e = drawn.get(id)?.entity;
+
+      if (!e || rowIds.has(id)) continue;
+
+      if (
+        e.kind === "insert" &&
+        id.startsWith(deltaIds) &&
+        /^[1-9]\d*$/.test(id.slice(deltaIds.length))
+      )
+        continue;
+
+      if (id.startsWith(ids) && isCloud(e)) continue;
+
+      // A hand-drawn mark on a revision layer gives no credit for enclosing
+      // other geometry, but needs no second cloud. A shrub still counts.
+      const layer = e.layer ?? "0";
+
+      if (isCloud(e) && NAMED_FOR_REVISIONS.test(layer) && !LANDSCAPE.test(layer)) continue;
+
+      if (++judged > MOST_JUDGED) break;
+      const missed = missedOn(undefined, h);
+
+      if (missed.length > 0)
+        out.push({
+          rule: "edit-revision-cloud",
+          severity: "warning",
+          handle: h,
+          message: `No cloud of revision ${revision.number} encloses addition ${JSON.stringify(id)} on ${missed.map((m) => (m === "model space" ? m : JSON.stringify(m))).join(", ")}. Enclose it with e.cloud and a window.`,
+        });
+    }
+  }
+
   return out;
 }
 
 /** What is wrong with a value meant as an `EditRevision`, or undefined when nothing is. */
 export function revisionProblem(
-  value: { readonly number?: unknown; readonly statements?: unknown },
+  value: {
+    readonly number?: unknown;
+    readonly statements?: unknown;
+    readonly rowAdditions?: unknown;
+  },
   statements: number,
 ): string | undefined {
-  const { number, statements: own } = value;
+  const { number, statements: own, rowAdditions } = value;
 
   if (!isString(number) || number === "" || number.length > 64)
     return "revision's number is not 1 to 64 characters";
+
+  if (rowAdditions !== undefined) {
+    if (!Array.isArray(rowAdditions) || rowAdditions.length > EDIT_LIMITS.additions)
+      return "revision's rowAdditions is not a list of places in the edit's additions";
+
+    for (const id of rowAdditions)
+      if (!isString(id) || !isPlaceId(id)) return "revision's rowAdditions holds an invalid place";
+  }
 
   if (own === undefined) return undefined;
 

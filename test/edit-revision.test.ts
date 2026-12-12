@@ -561,6 +561,112 @@ test("a revision row in a grid is added below the last filled row, or written in
   const row = texts(filled.back).filter(([, y]) => y < 2.4);
   assert.deepEqual(row.map(([t]) => t).sort(), ["12/01/26", "2", "AI", "MEP COORDINATION"]);
   assert.ok(row.every(([, y]) => y === 2.32));
+  assert.deepEqual(filled.diagnostics, []);
+  assert.deepEqual(filled.edit.revision?.rowAdditions, [
+    "@layout/A-101/0",
+    "@layout/A-101/1",
+    "@layout/A-101/2",
+    "@layout/A-101/3",
+  ]);
+  assert.deepEqual(lintEdit(JSON.parse(JSON.stringify(filled.edit)), filled.read), []);
+
+  const problems = checkEdit({
+    ...filled.edit,
+    revision: { number: "2", rowAdditions: ["wall"] },
+  });
+
+  assert.ok(problems.some((p) => /rowAdditions holds an invalid place/.test(p)));
+});
+
+test("the revision row skips only its own additions, leaving the marks on either side to check", async () => {
+  const { edit, read, diagnostics } = await edited(firm({ blankRow: true }), (e) => {
+    const rev = e.revision(REV);
+    e.layout("A-101", (d) => d.layer("A-NOTE", {}, () => d.circle([24, 12], 0.25)));
+    rev.row({ grid: { window: GRID_WINDOW, layout: "a-101" } });
+    e.layout("A-101", (d) =>
+      d.layer("A-NOTE", {}, () => d.circle([26, 12], 0.25, { id: "rev-2-row-1" })),
+    );
+  });
+
+  assert.equal(diagnostics.length, 2);
+  assert.match(diagnostics[0]!.message, /@layout\/A-101\/0/);
+  assert.match(diagnostics[1]!.message, /rev-2-row-1/);
+  assert.deepEqual(lintEdit(JSON.parse(JSON.stringify(edit)), read), diagnostics);
+});
+
+test("additions need their own clouds on each sheet, except the revision's marks and row", async () => {
+  const make = (covered: boolean) =>
+    edited(firm({ blankRow: true }), (e) => {
+      const rev = e.revision(REV);
+      rev.row({ grid: { window: GRID_WINDOW, layout: "A-101" } });
+      rev.delta([30, 5], { layout: "A-101" });
+      e.model((d) => d.layer("A-WALL", {}, () => d.line([120, 60], [128, 60], { id: "wall" })));
+      e.layout("A-101", (d) => d.layer("A-NOTE", {}, () => d.circle([24, 12], 0.25)));
+      // Only one of the two sheets that shows the wall has this paper cloud.
+      rev.cloud(
+        {
+          window: [
+            [5, 4],
+            [7, 5],
+          ],
+        },
+        { layout: "A-101" },
+      );
+
+      if (covered) {
+        rev.cloud(
+          {
+            window: [
+              [11, 9],
+              [13, 10],
+            ],
+          },
+          { layout: "A-102" },
+        );
+        rev.cloud(
+          {
+            window: [
+              [23, 11],
+              [25, 13],
+            ],
+          },
+          { layout: "A-101" },
+        );
+      }
+    });
+
+  const bare = await make(false);
+  const warnings = bare.diagnostics.filter((d) => d.rule === "edit-revision-cloud");
+  assert.equal(warnings.length, 2, JSON.stringify(warnings));
+  const wall = warnings.find((d) => d.message.includes('"wall"'))!;
+  assert.match(wall.message, /A-102/);
+  assert.doesNotMatch(wall.message, /A-101/);
+  assert.ok(wall.handle && bare.back.model.entities!.some((e) => e.handle === wall.handle));
+  assert.ok(
+    warnings.some((d) => d.message.includes("@layout/A-101/") && d.message.includes('"A-101"')),
+  );
+  assert.ok(warnings.every((d) => d.statement === undefined && d.severity === "warning"));
+  assert.deepEqual((await make(true)).diagnostics, []);
+});
+
+test("an addition in model space off the sheets needs a model cloud, also when it reuses a handle", async () => {
+  const first = await edited(firm(), (e) => {
+    e.revision(REV);
+    e.model((d) => d.layer("A-WALL", {}, () => d.line([5000, 40], [5010, 40], { id: "remote" })));
+  });
+
+  const [missing] = first.diagnostics;
+  assert.equal(missing?.rule, "edit-revision-cloud");
+  assert.match(missing!.message, /"remote" on model space/);
+  const copy = editDXF(firm(), first.edit, first.read);
+
+  const again = await edited(copy, (e) => {
+    e.revision(REV);
+    e.model((d) => d.layer("A-WALL", {}, () => d.line([5000, 40], [5020, 40], { id: "remote" })));
+  });
+
+  assert.equal(again.diagnostics.length, 1);
+  assert.equal(again.diagnostics[0]?.handle, missing?.handle);
 });
 
 test("lint warns of a change no cloud encloses, and is quiet once a cloud does", async () => {
@@ -1485,9 +1591,29 @@ test("CLOUD alone does not name a revision layer, and only the revision's own cl
   });
 
   assert.deepEqual(
-    drawn.diagnostics.map((x) => x.rule),
-    ["edit-revision-cloud"],
+    drawn.diagnostics.map((x) => [x.rule, x.statement]),
+    [["edit-revision-cloud", 0]],
   );
+
+  const shrub = await edited(bytesOf(planting), (e) => {
+    e.revision(REV);
+    e.model((d) =>
+      d.layer("L-PLANT-CLOUD", {}, () =>
+        d.cloud(
+          [
+            [6, 6],
+            [7, 6],
+            [7, 7],
+            [6, 7],
+          ],
+          { arc: 0.375, id: "shrub" },
+        ),
+      ),
+    );
+  });
+
+  assert.equal(shrub.diagnostics.length, 1);
+  assert.match(shrub.diagnostics[0]!.message, /"shrub"/);
 });
 
 test("a cloud through a viewport clipped by a polygon holds what the polygon shows, and a near-tangent circle is clouded", async () => {
