@@ -35,6 +35,7 @@ import type {
   PaperScale,
   PaperUnit,
   ReadEntity,
+  ReadPart,
   TextWarning,
   Units,
   Viewport,
@@ -74,6 +75,7 @@ import {
   XREFS_NOT_TAKEN,
   XREFS_READ,
   type CachedRead,
+  type SheetHint,
 } from "./xref-reads.ts";
 
 export interface BuildRequest {
@@ -189,7 +191,14 @@ export interface SheetsRequest {
    * and the blocks its edit adds, which a read of the copy keeps apart.
    */
   readonly copies: Readonly<
-    Record<string, { readonly copy: string; readonly blocks: readonly string[] }>
+    Record<
+      string,
+      {
+        readonly copy: string;
+        readonly blocks: readonly string[];
+        readonly hint?: SheetHint | undefined;
+      }
+    >
   >;
   /** Each sheet an edit names, by its path, with the sources of the edits that name it. */
   readonly shows: Readonly<Record<string, readonly string[]>>;
@@ -1102,6 +1111,7 @@ interface XrefReads {
   readonly readFor?: (path: string) => DrawingRead | undefined;
   /** The blocks a file's read keeps apart (`ReadOptions.blocks`). */
   readonly blocksFor?: (path: string) => readonly string[] | undefined;
+  readonly hintFor?: (path: string, areas: ReadPart["areas"]) => SheetHint | undefined;
   /**
    * Reads each xref of the host's model space by the areas the host's layouts show of it, and
    * leaves out one that no layout shows. An xref a layout's paper or a block inserts is read whole.
@@ -1219,6 +1229,7 @@ async function readContext(
             ...(part !== undefined && { only: { areas: part } }),
           },
           how.blocksFor?.(found),
+          part !== undefined ? how.hintFor?.(found, part) : undefined,
         );
       }
 
@@ -3092,10 +3103,13 @@ async function drawSheets({
   const blocksFor = (path: string): readonly string[] | undefined =>
     copies.get(realPath(path))?.blocks;
 
+  const hintFor = (path: string): SheetHint | undefined => copies.get(realPath(path))?.hint;
+  const windows = new Map<string, { host: number; hint: SheetHint }>();
+
   type Pictures = Map<string, { svg: string } | string>;
 
   /** The sheets of one file: its pictures from the project and with the copies, drawn at once. */
-  const ofFile = async (file: string): Promise<DrawnSheet[]> => {
+  const ofFile = async (file: string, index: number): Promise<DrawnSheet[]> => {
     const out: DrawnSheet[] = [];
     const readers = await readersOf(file, named, cwd, fontRoot, fontFiles);
 
@@ -3120,7 +3134,8 @@ async function drawSheets({
 
       const blocks = withCopies ? blocksFor(file) : undefined;
       const cached: CachedRead = (options) => readers.cache.read(actual, reader, {}, options);
-      let got = await readShown(library, cached, { geometry: true }, blocks);
+      const hint = windows.get(realPath(actual))?.hint ?? hintFor(file);
+      let got = await readShown(library, cached, { geometry: true }, blocks, hint);
 
       if ("read" in got && pastTheLimit(got.read)) {
         const layouts = pictured(got.read);
@@ -3134,6 +3149,23 @@ async function drawSheets({
 
       const context = await readContext(library, readers, file, read, false, {
         byArea: true,
+        hintFor(path, areas) {
+          const model = hintFor(path);
+
+          if (!model || model === "whole") return model;
+          // A host that needs a partial read runs in the second group itself.
+
+          if (isObject(hintFor(file))) return undefined;
+
+          const joint = { ...model, areas };
+          const key = realPath(withCopies ? fileFor(path) : path);
+
+          // Prefer the first host in the job, whichever read finishes first.
+          if ((windows.get(key)?.host ?? Infinity) >= index)
+            windows.set(key, { host: index, hint: joint });
+
+          return joint;
+        },
         ...(withCopies && { fileFor, blocksFor }),
       });
 
@@ -3203,17 +3235,26 @@ async function drawSheets({
     return out;
   };
 
-  // A few files at a time, each read in a process of its own, and given in the order asked.
+  // Let the hosts ask for the windows first, even in a job of just two drawings.
+  // Return the answers in the order asked.
   const found: DrawnSheet[][] = [];
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(SHEETS_AT_ONCE, files.length) }, async () => {
-      while (next < files.length) {
-        const i = next++;
-        found[i] = await ofFile(files[i]!);
-      }
-    }),
-  );
+  const hosts: number[] = [];
+  const partial: number[] = [];
+
+  for (const [i, file] of files.entries()) (isObject(hintFor(file)) ? partial : hosts).push(i);
+
+  for (const order of [hosts, partial]) {
+    let next = 0;
+
+    await Promise.all(
+      Array.from({ length: Math.min(SHEETS_AT_ONCE, order.length) }, async () => {
+        while (next < order.length) {
+          const i = order[next++]!;
+          found[i] = await ofFile(files[i]!, i);
+        }
+      }),
+    );
+  }
 
   return found.flat();
 }

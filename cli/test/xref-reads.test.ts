@@ -4,9 +4,192 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createDrawing, layerKey, MOST_OWN_BLOCKS, readDXF, toDXF, XREF_DEPTH } from "tsdraft";
+import {
+  createDrawing,
+  layerKey,
+  MOST_OWN_BLOCKS,
+  readDXF,
+  toDXF,
+  XREF_DEPTH,
+  type ReadOptions,
+} from "tsdraft";
 import type { ReadCache } from "../src/read-cache.ts";
-import { editXrefs, walkXrefs, xrefDeadline, XREFS_DEEP } from "../src/xref-reads.ts";
+import {
+  editXrefs,
+  readShown,
+  sheetHint,
+  walkXrefs,
+  xrefDeadline,
+  XREFS_DEEP,
+} from "../src/xref-reads.ts";
+
+test("a partial edit suggests blocks to the sheet reader without supplying its geometry", async () => {
+  const d = createDrawing({ units: "in" });
+  d.block("MARK", {}, () => d.line([0, 0], [1, 1]));
+  d.insert("MARK", [0, 0]);
+  d.line([100, 100], [101, 101]);
+  d.layout("Detail", { paper: "ARCH D" }, (s) =>
+    s.viewport([1, 1], 6, 6, { center: [0, 0], ratio: 1 }),
+  );
+  const bytes = toDXF(d.build());
+
+  const only = {
+    areas: [
+      [
+        [0, 0],
+        [1, 1],
+      ],
+    ],
+  } as const;
+
+  const part = await readDXF(bytes, { geometry: true, only });
+  const mark = part.blocks.find((b) => b.name === "MARK")!;
+  const missing = { ...part, blocks: [{ ...mark, entities: [], other: { "past the limit": 1 } }] };
+  const hint = sheetHint(missing, MOST_OWN_BLOCKS);
+  assert.ok(hint && hint !== "whole");
+  assert.deepEqual(hint, { layouts: ["Detail"], blocks: [mark.handle] });
+  assert.equal(sheetHint(missing, 0), undefined);
+  assert.equal(sheetHint(part, MOST_OWN_BLOCKS), undefined);
+
+  const areas = {
+    areas: [
+      [
+        [100, 100],
+        [101, 101],
+      ],
+    ],
+  } as const;
+
+  for (const options of [{ geometry: true }, { geometry: true, only: areas }]) {
+    const requests: ReadOptions[] = [];
+
+    const got = await readShown(
+      { MOST_OWN_BLOCKS },
+      async (ask) => {
+        requests.push(ask);
+
+        return { read: await readDXF(bytes, ask) };
+      },
+      options,
+      ["FF"],
+      { ...hint, ...areas },
+    );
+
+    assert.deepEqual(requests, [
+      {
+        geometry: true,
+        olePictures: true,
+        only: { layouts: ["Detail"], ...areas },
+        blocks: ["FF", mark.handle],
+      },
+    ]);
+    assert.ok("read" in got);
+    assert.equal(got.read.blocks.find((b) => b.name === "MARK")!.entities.length, 1);
+
+    const separate = await readDXF(bytes, {
+      geometry: true,
+      only: options.only ?? { layouts: ["Detail"] },
+    });
+
+    assert.deepEqual(got.read.only, separate.only);
+    assert.deepEqual(got.read.model.entities, separate.model.entities);
+    assert.equal(got.read.model.other?.["outside what was read"], 1);
+    assert.deepEqual(got.read.layouts, separate.layouts);
+    assert.equal(got.read.model.entities?.length, 1);
+  }
+});
+
+test("an edited attachment shares a complete read but keeps only its own window", async () => {
+  const d = createDrawing({ units: "in" });
+  d.line([0, 0], [1, 1]);
+  d.line([100, 100], [101, 101]);
+  const bytes = toDXF(d.build());
+  const whole = await readDXF(bytes, { geometry: true });
+  const hint = sheetHint(whole, MOST_OWN_BLOCKS);
+  assert.equal(hint, "whole");
+
+  const only = {
+    areas: [
+      [
+        [0, 0],
+        [1, 1],
+      ],
+    ],
+  } as const;
+
+  const part = await readDXF(bytes, { geometry: true, only });
+  const over = { ...whole, model: { ...whole.model, other: { "past the limit": 1 } } };
+  const lost = { ...whole, otherFields: { "field text past the limit": 1 } };
+  assert.equal(sheetHint(over, MOST_OWN_BLOCKS), undefined);
+
+  for (const first of [whole, over, part, lost]) {
+    const requests: ReadOptions[] = [];
+
+    const result = await readShown(
+      { MOST_OWN_BLOCKS },
+      async (ask) => {
+        requests.push(ask);
+
+        return { read: ask.only === undefined ? first : part };
+      },
+      { geometry: true, only },
+      ["FF"],
+      hint,
+    );
+
+    assert.ok("read" in result);
+    assert.deepEqual(result.read.only, part.only);
+    assert.deepEqual(result.read.model.entities, part.model.entities);
+    assert.equal(result.read.model.entities?.length, 1);
+    assert.equal(whole.model.entities?.length, 2);
+    const same = { geometry: true, olePictures: true, blocks: ["FF"] };
+    assert.deepEqual(requests, first === whole ? [same] : [same, { ...same, only }]);
+  }
+});
+
+test("a missed layout, refusal, missing block or capped model falls back to a fresh read", async () => {
+  const d = createDrawing({ units: "in" });
+  d.block("MARK", {}, () => d.line([0, 0], [1, 1]));
+  d.insert("MARK", [0, 0]);
+
+  for (const name of ["A", "B"])
+    d.layout(name, { paper: "ARCH D" }, (s) =>
+      s.viewport([1, 1], 6, 6, { center: [0, 0], ratio: 1 }),
+    );
+  const bytes = toDXF(d.build());
+  const whole = await readDXF(bytes, { geometry: true });
+  const part = await readDXF(bytes, { geometry: true, only: { layouts: ["A"] } });
+  const hint = { layouts: ["A"], blocks: ["A1"] };
+
+  const missed = {
+    ...whole,
+    blocks: whole.blocks.map((b) => ({ ...b, entities: [], other: { "past the limit": 1 } })),
+  };
+
+  const full = { ...whole, model: { ...whole.model, other: { "past the limit": 1 } } };
+
+  for (const first of [{ read: part }, { skipped: "gone" }, { read: missed }, { read: full }]) {
+    const requests: ReadOptions[] = [];
+
+    const got = await readShown(
+      { MOST_OWN_BLOCKS },
+      async (ask) => {
+        requests.push(ask);
+
+        return requests.length === 1 ? first : { read: whole };
+      },
+      { geometry: true },
+      ["F"],
+      hint,
+    );
+
+    assert.ok("read" in got && got.read === whole);
+    assert.deepEqual(requests, [
+      { geometry: true, olePictures: true, only: { layouts: ["A"] }, blocks: ["F", "A1"] },
+      { geometry: true, olePictures: true, blocks: ["F"] },
+    ]);
+  }
+});
 
 test("a chain of xrefs is read as far down as the pictures and placeCallouts follow one", async () => {
   assert.equal(XREFS_DEEP, XREF_DEPTH);

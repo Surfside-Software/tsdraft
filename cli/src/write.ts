@@ -1338,7 +1338,10 @@ export async function writeEdits(
           : await drawSheets({
               files,
               copies: Object.fromEntries(
-                drawing.map((p) => [p.source, { copy: p.temporary, blocks: p.done.blocks }]),
+                drawing.map((p) => [
+                  p.source,
+                  { copy: p.temporary, blocks: p.done.blocks, hint: p.done.hint },
+                ]),
               ),
               shows: shownBy(drawing),
               fontRoot,

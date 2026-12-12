@@ -817,10 +817,12 @@ export {
   MOST_OWN_BLOCKS,
   MOST_WINDOWS,
   OUTSIDE_THE_READ,
+  fieldReachOf,
   ownBlocks,
   partFilter,
   viewportWindow,
   type PartFilter,
+  type FieldReach,
 } from "./read/part.ts";
 
 export {
