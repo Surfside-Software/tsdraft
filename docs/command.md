@@ -45,6 +45,19 @@ default and at most 2147483647 ms; a build that runs longer fails.
 
 ## Commands
 
+`tsdraft docs` lists sections of the installed guide and the builder's calls.
+`tsdraft docs setup` prints one section. `tsdraft docs guide` prints the guide.
+`tsdraft docs linearDimension` or `tsdraft docs d.linearDimension` gives the
+arguments and a table of options, including options inherited from other types.
+`tsdraft docs sheet.viewport` does the same for a sheet method. These commands
+print Markdown, work offline and need no drawing or installed TypeScript.
+
+The tables come from this build's types and comments for R2018. A dash marks an
+option unavailable in that column. A required option is required by the type.
+Which of the other options to give can depend on the drawing. For example,
+under a standard a dimension in model space needs a view, and one on paper takes
+none. Use the project's type check and `render` to check that particular call.
+
 `tsdraft render <file> [--out <dir>] [--width <px>] [--draw-no-plot] [--pdf] [--drawing-json] [--dxf <path>] [--brief] [--check] [--ratio <n>] [--over <file.dxf> [--over-skip <layers>]] [--leader-layers <layers>]` builds once, runs `lint`,
 with the file's export `standard` when it has one,
 `inspectText` and, for a file that exports `intent`, `checkIntent`, writes `<name>.svg` and a `<name>.png` 1600 px wide to `out/` beside the
