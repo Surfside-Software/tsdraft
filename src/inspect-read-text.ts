@@ -130,7 +130,11 @@ export function inspectReadTextWith(
 
   const found =
     options.handles === undefined
-      ? inspectTextWith(scaled, checked, { noteOf, ...leaders })
+      ? inspectTextWith(scaled, checked, {
+          noteOf,
+          dimension: (at) => linework.lines(undefined, at),
+          ...leaders,
+        })
       : inspectTextConcerning(scaled, checked, (layout, at) => named(handleOf(layout, at)), {
           ...(options.scale !== undefined && { linework: owned }),
           layoutLinework: owned,

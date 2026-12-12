@@ -12,8 +12,9 @@ has the rules that hold for every change.
   limit, which ends the checks with `text-check-capped`, saying where, when it is reached. The walk reads blocks and xrefs cut to
   what the checks keep, `looked` in `src/inspect.ts`, so linework costs it nothing, and its
   steps are free for the first 64 of each insert and for as many more as one walk of every
-  block and xref takes. The one exception is `text-over-linework`, which only the render of an
-  edit asks for: after every space's other checks, it walks the whole blocks and xrefs of an
+  block and xref takes. Under a plot scale, `text-over-linework` checks lines and polylines
+  in model space against dimension text, identified in a read by the dimension's handle.
+  An edit checks more. After every space's other checks, it walks the whole blocks and xrefs of an
   insert whose box, from the boxer, meets a text the edit adds or moves, with free steps of its
   own reckoned the same way, and pays for each point of linework before it reads it. Under a plot
   scale, `scale`, an insert's box is grown by its own diagonal before it is held against the texts,

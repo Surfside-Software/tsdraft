@@ -342,6 +342,8 @@ interface Outline extends Placed {
  * another's box, a leader within it of any text but its own note's, linework within it of a text,
  * as `text-over-linework` warns for the render of an edit, and two leaders that meet more than
  * 1/64 in from all four ends, or run together that far, each warning saying how near on paper.
+ * With a scale, a line or polyline in model space that passes through a dimension's figure
+ * also gives `text-over-linework`. A gap in the line around the figure is enough.
  *
  * It never changes what `lint` reports or what `toDXF` writes. Its work is bounded: a drawing
  * with more text and outlines near each other than it checks gets one `text-check-capped`
@@ -555,6 +557,8 @@ export function inspectTextWith(
 
 /** Internal, not part of the library's interface: checks only an edit's render asks for. */
 export interface InternalChecks {
+  /** Whether a model-space insert draws the picture of a read dimension. */
+  readonly dimension?: (at: TextOccurrence) => boolean;
   /**
    * `text-over-linework`: a text that concerns the caller whose box a line, a polyline, an arc or
    * a circle passes into by more than a tenth of its height, of the space's own or of what an
@@ -2278,7 +2282,7 @@ export function inspectWithin(
 
       // The linework of the file drawn over, entity by entity, as the space's own: an insert of it
       // as its symbol under a plot scale, the rest as its lines.
-      if (over.length > 0 && overWhole && overKey !== undefined) {
+      if (clear && over.length > 0 && overWhole && overKey !== undefined) {
         let current = -1;
         let held: [LineDrawn, Matrix | undefined][] = [];
 
@@ -2444,6 +2448,29 @@ export function inspectWithin(
         layoutChecks && paper ? clearanceOf({ ratio: 1, units: paper.units }, undefined) : clear;
 
       lineworkChecks.push(() => overLinework(textConcerned ?? [], checks, lineClear));
+    }
+
+    // A grid may run up to a dimension, but not through its figure. Judge only the strokes
+    // model space holds itself, never the lines inside a dimension's own picture. An edit
+    // already holds its named texts clear of all linework under the plot scale.
+    if (clear && !capped && (!checks || judged.over !== undefined)) {
+      const figures = texts.map(
+        (text, i) =>
+          text.entity < ownCount &&
+          textConcerned?.[i] !== false &&
+          (isDimension(entityAt(text.entity)) || judged.dimension?.(occurrence(text)) === true),
+      );
+
+      if (figures.includes(true)) {
+        const counts = (_: string | undefined, by: TextOccurrence) => {
+          if (by.entity >= ownCount) return false;
+          const kind = entityAt(by.entity).kind;
+
+          return kind === "line" || kind === "polyline";
+        };
+
+        lineworkChecks.push(() => overLinework(figures, { counts }, undefined));
+      }
     }
   };
 
