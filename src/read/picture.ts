@@ -4,7 +4,7 @@
 // does: a dimension and a table their picture's block, a text from where that app starts it, an
 // insert's attributes where the file places them. What a read counts and does not keep draws
 // nothing, and the notes count it.
-import type { XrefDrawings } from "../blocks.ts";
+import type { XrefDrawing, XrefDrawings } from "../blocks.ts";
 import { drawnPicture, type PictureParts, type SvgOptions } from "../svg.ts";
 import { checkDrawingRead } from "./check.ts";
 import type {
@@ -152,6 +152,9 @@ export type XrefReads = Readonly<
         readonly xrefs?: XrefReads;
         /** The bytes of each raster file its images show, by path, as `SvgOptions.images`. */
         readonly images?: Readonly<Record<string, Uint8Array>>;
+        /** PDF page sizes and PNG pictures use the xref's own paths, relative to its folder. */
+        readonly pageSizes?: UnderlayPageSizes;
+        readonly underlays?: NonNullable<XrefDrawing["underlays"]>;
       }
   >
 >;
@@ -1839,11 +1842,7 @@ function drawingOf(
   }
 
   // Each xref given, with its layers as the host holds them.
-  const xrefs: Record<
-    string,
-    | Drawing
-    | { drawing: Drawing; xrefs?: XrefDrawings; images?: Readonly<Record<string, Uint8Array>> }
-  > = Object.create(null);
+  const xrefs: Record<string, Drawing | XrefDrawing> = Object.create(null);
 
   // An xref's overlays are not loaded where the xref is: only its attachments are drawn.
   const listed = new Set(
@@ -1886,7 +1885,10 @@ function drawingOf(
       // An entity of an xref keeps its handle in the xref's file.
       made = drawingOf(
         of,
-        { pageSizes, ...(below !== undefined && { xrefs: below }) },
+        {
+          ...("read" in given && given.pageSizes !== undefined && { pageSizes: given.pageSizes }),
+          ...(below !== undefined && { xrefs: below }),
+        },
         handles,
         walk,
         true,
@@ -1948,12 +1950,14 @@ function drawingOf(
     // Its sources go with it, so its picture keeps a fragment for each of its entities.
     Object.assign(layered, { [READ_SOURCES]: made.sources });
     const images = "read" in given && "images" in given ? given.images : undefined;
+    const underlays = "read" in given ? given.underlays : undefined;
     xrefs[drawnName(name)] =
-      Object.keys(made.xrefs).length > 0 || images !== undefined
+      Object.keys(made.xrefs).length > 0 || images !== undefined || underlays !== undefined
         ? {
             drawing: layered,
             ...(Object.keys(made.xrefs).length > 0 && { xrefs: made.xrefs }),
             ...(images !== undefined && { images }),
+            ...(underlays !== undefined && { underlays }),
           }
         : layered;
   }

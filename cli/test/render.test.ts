@@ -31,7 +31,7 @@ import { PNG_CANCELLED, render as renderFile } from "../src/render.ts";
 import type { Brief } from "../src/brief.ts";
 import type { BuildState } from "../src/state.ts";
 import type { CallTable } from "../src/worker.ts";
-import { grayPng } from "./pixels.ts";
+import { grayPng, pdfPage } from "./pixels.ts";
 import { timeLimit } from "../../test/time-limit.ts";
 import { frameData, frameFile } from "../../test/ole-drawing.ts";
 
@@ -2974,6 +2974,46 @@ test("render reads each image's file beside its drawing, an xref's beside the xr
   assert.match(svg, /data-pixels="3 3"/);
 });
 
+test("render looks up a PDF and its PNG beside each file, even with the same name", () => {
+  const dir = realpathSync(tempDir());
+  const folder = join(dir, "survey");
+  mkdirSync(folder);
+  writeFileSync(join(dir, "arch.pdf"), pdfPage(792, 612));
+  writeFileSync(join(dir, "arch.pdf.page1.png"), grayPng(110, 85));
+  writeFileSync(join(folder, "arch.pdf"), pdfPage(648, 432));
+  writeFileSync(join(folder, "arch.pdf.page1.png"), grayPng(90, 60));
+  const model = createDrawing({ units: "in" });
+  model.underlay("arch.pdf", [0, 0], { pageSize: [9, 6] });
+  const host = createDrawing({ units: "in" });
+  host.xref("MODEL", "survey/model.dwg", { attach: true }).insert("MODEL", [20, 0]);
+  host.underlay("arch.pdf", [0, 0], { pageSize: [11, 8.5] });
+  const plan = join(dir, "sheet.ts");
+  writeFileSync(
+    plan,
+    `export const xrefs = { MODEL: ${JSON.stringify(model.build())} };\nexport default ${JSON.stringify(host.build())};\n`,
+  );
+  const sheet = join(dir, "sheet.dxf");
+  writeFileSync(sheet, toDXF(host.build()).replace("model.dwg", "model.dxf"));
+  writeFileSync(join(folder, "model.dxf"), toDXF(model.build()));
+
+  for (const file of [plan, sheet]) {
+    const { state, status } = render(file);
+    assert.equal(status, 0, state.error?.message);
+    const svg = readFileSync(state.outputs.svg!, "utf8");
+    assert.ok(svg.includes('data-pixels="110 85"'), file);
+    assert.ok(svg.includes('data-pixels="90 60"'), file);
+    assert.ok(!svg.includes("Missing or invalid reference"));
+  }
+
+  rmSync(join(folder, "arch.pdf"));
+  const { state } = render(sheet);
+  const svg = readFileSync(state.outputs.svg!, "utf8");
+  assert.ok(svg.includes("Missing or invalid reference"));
+  assert.ok(svg.includes('data-pixels="110 85"'));
+  assert.ok(!svg.includes('data-pixels="90 60"'));
+  assert.ok(state.diagnostics.some((d) => d.rule === "underlay" && d.message.includes(folder)));
+});
+
 test("render reads no file a drawing names that is a pipe", { timeout: 60_000 }, (t) => {
   const dir = realpathSync(tempDir());
 
@@ -3016,10 +3056,7 @@ test("render reads no file a drawing names that is a pipe", { timeout: 60_000 },
 test("render checks each underlay's page size against its PDF, and draws no page the PDF lacks", () => {
   const dir = realpathSync(tempDir());
   // A PDF of one page 11 by 8.5 inches, whose objects the reader finds by their headers.
-  writeFileSync(
-    join(dir, "arch.pdf"),
-    "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 612] >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n",
-  );
+  writeFileSync(join(dir, "arch.pdf"), pdfPage(792, 612));
   writeFileSync(join(dir, "arch.pdf.page1.png"), grayPng(110, 85));
   // A picture left from a page the file no longer has.
   writeFileSync(join(dir, "arch.pdf.page9.png"), grayPng(110, 85));

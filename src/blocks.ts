@@ -545,6 +545,8 @@ export interface XrefDrawing {
    * images whose files are missing.
    */
   readonly images?: Readonly<Record<string, Uint8Array>>;
+  /** Pictures of this drawing's PDF pages, keyed by its own file paths and page numbers. */
+  readonly underlays?: Readonly<Record<string, Readonly<Record<string, Uint8Array>>>>;
 }
 
 /**
@@ -566,6 +568,8 @@ export interface Referenced {
   readonly xrefs: ReadonlyMap<string, Referenced>;
   /** The files of its images, as its `XrefDrawing` gives them. */
   readonly images?: unknown;
+  /** Its own PDF page pictures, checked by the renderer before use. */
+  readonly underlays?: unknown;
 }
 
 /** A layer by its name: one of the drawing's own, or one of a drawing it references. */
@@ -609,6 +613,7 @@ interface XrefFields {
   readonly drawing?: unknown;
   readonly xrefs?: unknown;
   readonly images?: unknown;
+  readonly underlays?: unknown;
 }
 
 /** True for a value with what every drawing has: a list of layers and of entities, and units. */
@@ -630,7 +635,9 @@ export function drawnXrefs(drawing: Drawing, xrefs: XrefDrawings | undefined): X
     Object.fromEntries(
       [...tree.values()].map((r) => [
         r.name,
-        r.xrefs.size > 0 || r.images !== undefined ? given(r) : r.drawing,
+        r.xrefs.size > 0 || r.images !== undefined || r.underlays !== undefined
+          ? given(r)
+          : r.drawing,
       ]),
     );
 
@@ -638,11 +645,15 @@ export function drawnXrefs(drawing: Drawing, xrefs: XrefDrawings | undefined): X
     const held: XrefDrawing =
       r.xrefs.size > 0 ? { drawing: r.drawing, xrefs: out(r.xrefs) } : { drawing: r.drawing };
 
-    // SAFETY: the images given for a drawing are an object, which the pictures read each value
-    // of as a file's bytes or as none.
-    return r.images === undefined
-      ? held
-      : { ...held, images: r.images as Readonly<Record<string, Uint8Array>> };
+    // SAFETY: the tree checked both maps are objects. The renderer checks every
+    // file it uses and treats a missing or invalid entry as an absent picture.
+    return {
+      ...held,
+      ...(r.images !== undefined && { images: r.images as NonNullable<XrefDrawing["images"]> }),
+      ...(r.underlays !== undefined && {
+        underlays: r.underlays as NonNullable<XrefDrawing["underlays"]>,
+      }),
+    };
   };
 
   return out(referencedTree(drawing, xrefs, () => NO_BLOCKS).xrefs);
@@ -821,11 +832,13 @@ export function referencedTree(
       const found = nested ? nested.drawing : value;
       const inner = nested?.xrefs;
       const files = nested?.images;
+      const pages = nested?.underlays;
 
       if (
         !drawingLike(found) ||
         (inner !== undefined && !isObjectOrArray(inner)) ||
-        (files !== undefined && !isObjectOrArray(files))
+        (files !== undefined && !isObjectOrArray(files)) ||
+        (pages !== undefined && !isObjectOrArray(pages))
       ) {
         note("shape", chain);
         continue;
@@ -852,9 +865,11 @@ export function referencedTree(
         drawing: referenced,
         blocks: held,
         xrefs: into ?? NO_XREFS,
+        ...(files !== undefined && { images: files }),
+        ...(pages !== undefined && { underlays: pages }),
       };
 
-      open.into.set(key, files === undefined ? placed : { ...placed, images: files });
+      open.into.set(key, placed);
 
       if (into) {
         queue.push({

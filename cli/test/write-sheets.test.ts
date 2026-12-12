@@ -23,7 +23,7 @@ import { test } from "node:test";
 import { createDrawing, readDXF, toDXF } from "tsdraft";
 import { frameData, frameFile, linkedFrame } from "../../test/ole-drawing.ts";
 import type { WriteJob } from "../src/write.ts";
-import { decode, grayPng } from "./pixels.ts";
+import { decode, grayPng, pdfPage } from "./pixels.ts";
 import { inScratch } from "./scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -210,16 +210,26 @@ test("an edit preview and the changed sheet load the image and PDF page the edit
     const { plan } = await project(dir);
     mkdirSync(join(dir, "maps"));
     writeFileSync(join(dir, "maps/site.png"), grayPng(40, 30));
-    writeFileSync(
-      join(dir, "detail.pdf"),
-      "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 612] >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n",
-    );
+    writeFileSync(join(dir, "detail.pdf"), pdfPage(792, 612));
     writeFileSync(join(dir, "detail.pdf.page1.png"), grayPng(110, 85));
+
+    for (const [layout, from, target] of [
+      ["Host", "plan", "host"],
+      ["Nested", "host", "nested"],
+    ] as const) {
+      const host = createDrawing({ units: "ft" });
+      host.xref(from, from + ".dwg", { attach: true }).insert(from, [0, 0]);
+      host.layout(layout, { paper: "ARCH D" }, (s) =>
+        s.viewport([2, 2], 20, 16, { center: [50, 30], ratio: 120 }),
+      );
+      writeFileSync(join(dir, target + ".dxf"), toDXF(host.build()).replace(".dwg", ".dxf"));
+    }
+
     writeFileSync(
       join(dir, "files.edit.ts"),
       editFile(
         plan,
-        [],
+        ["host.dxf", "nested.dxf"],
         'e.model(m => m.layer("A-ANNO", () => {',
         '  m.image("maps/site.png", [10, 10], { pixels: [40, 30], width: 20, id: "site" });',
         '  m.underlay("detail.pdf", [50, 10], { pageSize: [11, 8.5], id: "section" });',
@@ -232,12 +242,27 @@ test("an edit preview and the changed sheet load the image and PDF page the edit
     assert.ok(svg.includes('data-pixels="40 30"'), "the added image");
     assert.ok(svg.includes('data-pixels="110 85"'), "the added PDF page");
 
+    for (const layout of ["Host", "Nested"]) {
+      const named = readdirSync(join(dir, "preview")).find(
+        (f) => f.includes(layout) && f.endsWith(".svg"),
+      );
+
+      assert.ok(named, layout);
+      const onSheet = readFileSync(join(dir, "preview", named), "utf8");
+      assert.ok(onSheet.includes('data-pixels="40 30"'), layout);
+      assert.ok(onSheet.includes('data-pixels="110 85"'), layout);
+    }
+
     const { status, json } = run(dir, "write", "files.edit.ts");
     assert.equal(status, 0, JSON.stringify(json));
     const check = sheetsCheck(json);
     assert.ok(check.passed);
-    const pdf = readFileSync(check.sheets![0]!.pdf, "latin1");
-    assert.equal(pdf.match(/\/Subtype\s*\/Image\b/g)?.length, 2);
+    assert.deepEqual(check.sheets!.map((s) => s.layout).sort(), ["Host", "Nested", "Sheet"]);
+
+    for (const sheet of check.sheets!) {
+      const pdf = readFileSync(sheet.pdf, "latin1");
+      assert.equal(pdf.match(/\/Subtype\s*\/Image\b/g)?.length, 2, sheet.layout);
+    }
   }));
 
 test("a workbook paste gets its own labelled crop, even on an unchanged sheet", () =>

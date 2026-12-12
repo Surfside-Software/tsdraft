@@ -406,12 +406,10 @@ interface DrawingModule {
 /** What the `xrefs` export gives for one xref: a drawing, or `{ drawing, xrefs }`. */
 type GivenXref = Drawing | GivenDrawing;
 
-interface GivenDrawing {
+interface GivenDrawing extends PictureFiles {
   readonly drawing: Drawing;
   /** What is given for the xrefs of `drawing`. */
   readonly xrefs?: GivenXrefs;
-  /** The files of the drawing's images, which the worker reads for the pictures. */
-  readonly images?: Readonly<Record<string, Uint8Array>>;
 }
 
 /** What the `xrefs` export gives: a drawing, or `{ drawing, xrefs }`, by an xref's name. */
@@ -1130,6 +1128,67 @@ interface XrefReads {
   readonly byArea?: boolean;
 }
 
+/** A page or its PNG can change at either its named path or the target of a link. */
+function readPageFile(at: string): Uint8Array | null {
+  track(at, fileVersion(at));
+
+  try {
+    const real = realpathSync(at);
+
+    if (real !== at) track(real, fileVersion(real));
+  } catch {
+    // A missing file has no file behind it.
+  }
+
+  return readNamed(at);
+}
+
+/** A relative PDF path starts at the drawing that places the page, including an attachment. */
+function pageSizesOf(
+  library: CoreLibrary,
+  file: string,
+  read: DrawingRead,
+  diagnostics: BuildDiagnostic[],
+) {
+  const pageSizes: Record<string, Record<string, readonly [number, number]>> = Object.create(null);
+  const pdfs = new Map<string, Uint8Array | null>();
+  const measured = new Set<string>();
+
+  const spaces = [
+    read.model.entities,
+    ...read.layouts.map((l) => l.entities),
+    ...read.blocks.map((b) => b.entities),
+  ];
+
+  for (const list of spaces) {
+    for (const e of list ?? []) {
+      if (e.kind !== "underlay" || e.hidden || isAbsolute(e.path) || /^[A-Za-z]:/.test(e.path))
+        continue;
+      // Each page of a PDF is measured once, however many underlays show it.
+      const sized = JSON.stringify([e.page, e.path]);
+
+      if (measured.has(sized)) continue;
+      measured.add(sized);
+      const at = join(dirname(file), e.path.replaceAll("\\", "/"));
+      let pdf = pdfs.get(at);
+
+      if (pdf === undefined) pdfs.set(at, (pdf = readPageFile(at)));
+
+      const size = pdf === null ? undefined : library.pdfPageSize(pdf, e.page);
+
+      if (size !== undefined) (pageSizes[e.path] ??= Object.create(null))[e.page] = size;
+      else
+        diagnostics.push({
+          rule: "underlay",
+          severity: "warning",
+          message: `The picture shows a missing reference because it could not read page ${e.page} of ${at}`,
+        });
+    }
+  }
+
+  return { pageSizes, pdfs };
+}
+
 /**
  * What the pictures of a read file are drawn with: each xref's read, found from the path the file
  * holds, from the folder of the file that holds it, or else by its name in that folder, where CAD
@@ -1145,38 +1204,6 @@ async function readContext(
   drawNoPlot: boolean,
   how: XrefReads = {},
 ): Promise<ReadContext> {
-  const pageSizes: Record<string, Record<string, readonly [number, number]>> = Object.create(null);
-  const pdfs = new Map<string, Uint8Array | null>();
-  const measured = new Set<string>();
-
-  const spaces = [
-    read.model.entities,
-    ...read.layouts.map((l) => l.entities),
-    ...read.blocks.map((b) => b.entities),
-  ];
-
-  for (const list of spaces) {
-    for (const e of list ?? []) {
-      if (e.kind !== "underlay" || isAbsolute(e.path) || /^[A-Za-z]:/.test(e.path)) continue;
-      // Each page of a PDF is measured once, however many underlays show it.
-      const sized = JSON.stringify([e.page, e.path]);
-
-      if (measured.has(sized)) continue;
-      measured.add(sized);
-      const at = join(dirname(file), e.path.replaceAll("\\", "/"));
-      let pdf = pdfs.get(at);
-
-      if (pdf === undefined) {
-        track(at, fileVersion(at));
-        pdfs.set(at, (pdf = readNamed(at)));
-      }
-
-      const size = pdf === null ? undefined : library.pdfPageSize(pdf, e.page);
-
-      if (size !== undefined) (pageSizes[e.path] ??= Object.create(null))[e.page] = size;
-    }
-  }
-
   // The bytes of the images of every drawing, the host's and its xrefs', count against one budget.
   const budget = { total: 0 };
   const diagnostics: BuildDiagnostic[] = [];
@@ -1195,7 +1222,9 @@ async function readContext(
     });
   };
 
-  const xrefs = await walkXrefs<{ read: DrawingRead; images?: Record<string, Uint8Array> }>(
+  const xrefs = await walkXrefs<
+    PictureFiles & { read: DrawingRead; pageSizes?: UnderlayPageSizes }
+  >(
     file,
     read,
     library.layerKey,
@@ -1263,25 +1292,40 @@ async function readContext(
 
   // Charge the image budget once, even when a second path widened a read.
   for (const [name, held] of Object.entries(xrefs)) {
-    const rasters = rasterFiles(
-      library,
-      library.pictureDrawing(held.read).drawing,
-      foundAs.get(name)!,
-      budget,
-      name,
+    const at = foundAs.get(name)!;
+
+    const measured = held.read.underlays.length
+      ? pageSizesOf(library, at, held.read, diagnostics)
+      : undefined;
+
+    if (measured) held.pageSizes = measured.pageSizes;
+
+    const { drawing } = library.pictureDrawing(
+      held.read,
+      held.pageSizes ? { pageSizes: held.pageSizes } : {},
     );
+
+    const rasters = rasterFiles(library, drawing, at, budget, name);
 
     diagnostics.push(...rasters.diagnostics);
 
     if (rasters.images !== undefined) held.images = rasters.images;
+
+    if (measured) {
+      const pages = pageFiles(library, drawing, at, budget, measured.pdfs);
+      diagnostics.push(...pages.diagnostics);
+
+      if (pages.underlays !== undefined) held.underlays = pages.underlays;
+    }
   }
 
   // The fields of a title block show the file's name: an xref's fields show its host's.
+  const { pageSizes, pdfs } = pageSizesOf(library, file, read, diagnostics);
   const made = library.pictureDrawing(read, { pageSizes, xrefs, file: basename(file) });
   const shown = made.drawing;
   const rasters = rasterFiles(library, shown, file, budget);
   diagnostics.push(...rasters.diagnostics);
-  const pages = pageFiles(library, shown, file, budget);
+  const pages = pageFiles(library, shown, file, budget, pdfs);
   diagnostics.push(...pages.diagnostics);
   const shx = shxFilesOf(library, shown, file);
 
@@ -1833,9 +1877,13 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
           ? drawn
           : drawnOf(given, dirname(file), (referenced, at, xref) => {
               const read = rasterFiles(library, referenced, at, budget, xref);
-              diagnostics.push(...read.diagnostics);
+              const pages = pageFiles(library, referenced, at, budget);
+              diagnostics.push(...read.diagnostics, ...pages.diagnostics);
 
-              return read.images;
+              return {
+                ...(read.images && { images: read.images }),
+                ...(pages.underlays && { underlays: pages.underlays }),
+              };
             });
 
       const fontsOf = fontsIn(library, [shown, ...drawingsOf(given)]);
@@ -2609,6 +2657,18 @@ interface SheetRead {
 
 let keptPreview: KeptPreview | undefined;
 
+/** A partial edit can add a page from a PDF whose other pages only the sheet sees. */
+function withPages<T>(
+  held: Readonly<Record<string, Readonly<Record<string, T>>>> | undefined,
+  placed: Readonly<Record<string, Readonly<Record<string, T>>>> | undefined,
+) {
+  const out: Record<string, Readonly<Record<string, T>>> = Object.assign(Object.create(null), held);
+
+  for (const [path, pages] of Object.entries(placed ?? {})) out[path] = { ...out[path], ...pages };
+
+  return out;
+}
+
 /** What draws the pictures of changes of the last preview, by its id, when asked for later. */
 let lastChanges: { readonly id: number; readonly draw: () => WorkerResult["changes"] } | undefined;
 
@@ -2880,6 +2940,13 @@ async function preview({
     const sheetOptions = ({ context: sheetContext, names }: SheetRead) => {
       const xrefs = { ...sheetContext.options.xrefs };
 
+      // walkXrefs gives each attachment the same table. Point their copies at
+      // this preview's table so even a nested insert sees the edited model.
+      for (const [name, ref] of Object.entries(xrefs)) {
+        if ("read" in ref && ref.xrefs === sheetContext.options.xrefs)
+          xrefs[name] = { ...ref, xrefs };
+      }
+
       for (const n of names) {
         const given = xrefs[n];
         const shown = given !== undefined && "read" in given ? given.read : given;
@@ -2888,8 +2955,14 @@ async function preview({
 
         const held = given !== undefined && "read" in given ? given : undefined;
 
-        if (attachments && options.images !== undefined) {
-          xrefs[n] = { ...held, read: edited, images: { ...held?.images, ...options.images } };
+        if (attachments) {
+          xrefs[n] = {
+            ...held,
+            read: edited,
+            images: { ...held?.images, ...options.images },
+            underlays: withPages(held?.underlays, options.underlays),
+            pageSizes: withPages(held?.pageSizes, options.pageSizes),
+          };
         } else xrefs[n] = held === undefined ? edited : { ...held, read: edited };
       }
 
@@ -4759,33 +4832,19 @@ function pageFiles(
   drawing: Drawing,
   file: string,
   budget: { total: number },
+  pdfs = new Map<string, Uint8Array | null>(),
 ): PageFiles {
   if (library.underlayCorners === undefined || !isFunction(library.rasterSize))
     return { underlays: undefined, diagnostics: [] };
   // Objects of no prototype, so a path or page such as `__proto__` is a key like any other.
   const underlays: Record<string, Record<string, Uint8Array>> = Object.create(null);
   const diagnostics: BuildDiagnostic[] = [];
-  const pdfs = new Map<string, Uint8Array | null>();
 
   const lists: unknown[] = [
     drawing.entities,
     ...(Array.isArray(drawing.layouts) ? drawing.layouts.map((l) => l?.entities) : []),
     ...(Array.isArray(drawing.blocks) ? drawing.blocks.map((b) => b?.entities) : []),
   ];
-
-  const read = (at: string): Uint8Array | null => {
-    track(at, fileVersion(at));
-
-    try {
-      const real = realpathSync(at);
-
-      if (real !== at) track(real, fileVersion(real));
-    } catch {
-      // A missing file has no file behind it.
-    }
-
-    return readNamed(at);
-  };
 
   /** Each page's files, read once: its PDF's size of it, and its picture's pixels. */
   const pagesRead = new Map<
@@ -4838,7 +4897,7 @@ function pageFiles(
         const pdfAt = join(dirname(file), path.replaceAll("\\", "/"));
         let pdf = pdfs.get(pdfAt);
 
-        if (pdf === undefined) pdfs.set(pdfAt, (pdf = read(pdfAt)));
+        if (pdf === undefined) pdfs.set(pdfAt, (pdf = readPageFile(pdfAt)));
         const sizeOf = isFunction(library.pdfPageSize) ? library.pdfPageSize : undefined;
         const size = pdf === null ? null : sizeOf?.(pdf, page);
         let readable = pdf === null ? undefined : firstPages.get(pdf);
@@ -4849,7 +4908,7 @@ function pageFiles(
 
         const absent = size === undefined && readable === true;
         const pictureAt = `${pdfAt}.page${page}.png`;
-        const picture = pdf === null || absent ? null : read(pictureAt);
+        const picture = pdf === null || absent ? null : readPageFile(pictureAt);
 
         if (picture !== null) budget.total += picture.length;
 
@@ -4953,7 +5012,7 @@ function pageFiles(
 function drawnOf(
   given: ReadonlyMap<Xref, Given>,
   folder = "",
-  files?: (drawing: Drawing, file: string, xref: string) => Record<string, Uint8Array> | undefined,
+  files?: (drawing: Drawing, file: string, xref: string) => PictureFiles,
 ): GivenXrefs {
   return Object.fromEntries(
     [...given].flatMap(([xref, g]): [string, GivenXref][] => {
@@ -4962,21 +5021,12 @@ function drawnOf(
       const at = isAbsolute(path) ? path : join(folder, path);
       // A path with a drive, which lint refuses, names no folder here.
       const found = path !== "" && !/^[A-Za-z]:/.test(path);
-      const images = files && !g.preview && found ? files(g.drawing, at, g.name) : undefined;
+      const resolved = files && !g.preview && found ? files(g.drawing, at, g.name) : undefined;
       const nested = g.nested.size > 0 ? drawnOf(g.nested, dirname(at), files) : undefined;
 
-      if (images === undefined) {
-        return [[g.name, nested === undefined ? g.drawing : { drawing: g.drawing, xrefs: nested }]];
-      }
+      if (resolved === undefined && nested === undefined) return [[g.name, g.drawing]];
 
-      return [
-        [
-          g.name,
-          nested === undefined
-            ? { drawing: g.drawing, images }
-            : { drawing: g.drawing, xrefs: nested, images },
-        ],
-      ];
+      return [[g.name, { drawing: g.drawing, ...resolved, ...(nested && { xrefs: nested }) }]];
     }),
   );
 }

@@ -62,6 +62,17 @@ export function ink({ width, height, at }: Pixels): [number, number, number, num
   return [left, top, right, bottom];
 }
 
+/** A one-page PDF whose media box the page reader can measure, in points. */
+export function pdfPage(width: number, height: number): string {
+  return [
+    "%PDF-1.4",
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj",
+    `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] >>\nendobj`,
+    "trailer\n<< /Root 1 0 R >>\n%%EOF\n",
+  ].join("\n");
+}
+
 /** A PNG of one gray, `width` by `height`. */
 export function grayPng(width: number, height: number): Uint8Array {
   const crc = (bytes: Uint8Array): number => {
