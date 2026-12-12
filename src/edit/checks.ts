@@ -749,6 +749,59 @@ export async function checkEditedCopy(
     return n !== undefined && seed !== undefined && n >= seed;
   };
 
+  // A definition lists each new image's reactor, or the underlay itself for a PDF.
+  // Both links are needed even when a second space uses the first one's definition.
+  const detached = new Set<string>();
+
+  if (adds) {
+    const reactors = new Map<string, Set<string>>();
+
+    const lists = (definition: string, key: string) => {
+      let held = reactors.get(definition);
+
+      if (!held) {
+        held = new Set(nowLinks.get(definition)?.references);
+        reactors.set(definition, held);
+      }
+
+      return held.has(key);
+    };
+
+    for (const [key, link] of nowLinks) {
+      if (problems.length >= MOST_PROBLEMS) break;
+
+      if (link.kind !== "IMAGE" && link.kind !== "PDFUNDERLAY") continue;
+
+      if (!fromSeed(key) && !rewritten.has(key)) continue;
+      const image = link.kind === "IMAGE";
+      const kind = image ? "IMAGEDEF" : "PDFDEFINITION";
+      const definition = link.references.find((h) => nowLinks.get(h)?.kind === kind);
+
+      const reactor = image
+        ? link.references.find((h) => {
+            const r = nowLinks.get(h);
+
+            return r?.kind === "IMAGEDEF_REACTOR" && r.owner === key;
+          })
+        : key;
+
+      if (!definition || !reactor || !lists(definition, reactor))
+        problems.push(`the added ${link.kind} ${key} and its definition lack a link`);
+
+      // When a replacement keeps the underlay's handle but changes its PDF, its old
+      // definition must drop that handle even though the entity itself was rewritten.
+      if (!image && rewritten.has(key)) {
+        const old = wasLinks.get(key)?.references.find((h) => wasLinks.get(h)?.kind === kind);
+
+        if (old && old !== definition) {
+          if (lists(old, key))
+            problems.push(`the old definition ${old} still lists underlay ${key}`);
+          else detached.add(old);
+        }
+      }
+    }
+  }
+
   // A format whose copy of new paths is the source with those values alone replaced holds the copy
   // to those bytes, whole: no record of it is compared on its own.
   const whole = repathing ? editor.xrefPathsWritten : undefined;
@@ -802,7 +855,7 @@ export async function checkEditedCopy(
           adds &&
           (ADDED_TO.has(key) || ADDED_TO.has(wasLinks.get(key)?.kind ?? "") || rewritten.has(key));
 
-        if (!same || (less.length === from.length && !gained && !counted))
+        if (!same || (less.length === from.length && !gained && !counted && !detached.has(key)))
           problems.push(`the record ${key} changed, and the edit does not change it`);
       }
     }

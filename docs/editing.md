@@ -709,6 +709,31 @@ what it holds: it is still the one the edit wrote. A copy a person makes with th
 `COPY`, `MIRROR` or `ARRAY` carries the mark with another's handle, and a move or any other change
 makes the hash differ; a save of the file in that app keeps every mark unchanged, in both formats.
 
+### Adding an image or PDF page
+
+Use [`image`](images.md) and [`underlay`](underlays.md) in model space, on a layout or
+inside a new block. Give each placement its own id so a later revision can replace it.
+
+```ts
+e.model((m) =>
+  m.layer("MAPS", () => {
+    m.image("maps/site.png", [10, 10], { pixels: [800, 600], width: 40, id: "site" });
+    m.underlay("details.pdf", [60, 10], { page: "2", pageSize: [11, 8.5], id: "section" });
+  }),
+);
+```
+
+Here the drawing has a layer named `MAPS`. Give the image's size in pixels and the
+PDF page's size in inches. A repeated placement can share the same file definition
+on several sheets. Different folders can hold files of the same name. Each PDF page
+has a separate definition.
+
+The drawing links to these files. Keep their paths relative to the source drawing
+when previewing the edit and to the written copy when delivering it. For the preview
+of page 2, put `details.pdf.page2.png` beside the PDF as
+[underlays](underlays.md) describes. A sheet that sees the PDF through an xref still
+shows the missing reference.
+
 ### A later edit of the same name
 
 An edit planned on a file that holds an earlier edit's record of the same name replaces that edit's
@@ -733,8 +758,8 @@ holds, a style of the file tsdraft does not
 draw in, such as one whose arrowhead it does not draw, a linear or aligned dimension at an angle in a
 style that keeps its text level, a radial dimension whose text is placed along it in such a style,
 a justified text in the file's `Standard` when its font is not the one tsdraft measures
-`Standard` in, an id used twice across the spaces, a definition of a name the file holds other than
-the file's, and an image or an underlay, which an edit does not add yet. It warns of an addition on a layer that is off, frozen, set not to plot, `Defpoints`
+`Standard` in, an id used twice across the spaces, or a definition of a name the file holds other than
+the file's. It warns of an addition on a layer that is off, frozen, set not to plot, `Defpoints`
 or `0`, or that a viewport of the file freezes.
 
 #### Will the addition plot too lightly?

@@ -518,17 +518,72 @@ test("a text style only a table's cell style names is defined with the additions
   );
 });
 
-test("an image is refused among the additions", async () => {
-  const { errors } = await edited(sheets(), "rev", (e) =>
-    e.model((m) =>
-      m.layer("A-NOTE", () => m.image("aerial.png", [0, 0], { pixels: [40, 30], width: 4 })),
-    ),
-  );
+test("image and PDF additions share a definition across model and paper, with a link for each use", async () => {
+  const bytes = sheets();
 
+  const first = await edited(bytes, "rev", (e) => {
+    e.model((m) =>
+      m.layer("A-NOTE", () => {
+        m.image("maps/aerial.png", [0, 0], { pixels: [40, 30], width: 4, id: "aerial" });
+        m.underlay("details.pdf", [4, 5], { pageSize: [12, 7], id: "detail" });
+      }),
+    );
+    e.layout("Sheet1", (m) =>
+      m.layer("A-NOTE", () => {
+        m.image("maps\\aerial.png", [1, 1], { pixels: [40, 30], width: 8, id: "key" });
+        m.underlay("details.pdf", [8, 2], { pageSize: [12, 7], id: "table" });
+      }),
+    );
+  });
+
+  assert.deepEqual(first.errors, []);
+  const after = await geometry(first.out!);
   assert.deepEqual(
-    errors.map((d) => d.rule),
-    ["edit-addition"],
+    after.images.map((d) => [d.path, d.images]),
+    [["maps\\aerial.png", 2]],
   );
+  assert.deepEqual(
+    after.underlays.map((d) => [d.page, d.underlays]),
+    [["1", 2]],
+  );
+  const links = dxfEditor.links(first.out!);
+
+  for (const space of [after.model, ...after.layouts]) {
+    for (const e of space.entities ?? []) {
+      if (e.kind !== "image" && e.kind !== "underlay") continue;
+      assert.ok(markUnchanged(e));
+
+      const ref =
+        e.kind === "image"
+          ? links.get(e.handle!)!.references.find((h) => links.get(h)?.kind === "IMAGEDEF_REACTOR")
+          : e.handle;
+
+      assert.ok(ref && links.get(e.definition!)!.references.includes(ref));
+    }
+  }
+
+  // Removing a reactor from a new definition does not change its visible geometry.
+  // The copy check must still find the missing link.
+  const def = after.images[0]!.handle!;
+
+  const missing = {
+    ...dxfEditor,
+    links(b: Uint8Array) {
+      const all = new Map(dxfEditor.links(b));
+
+      if (b === first.out) all.set(def, { ...all.get(def)!, references: [] });
+
+      return all;
+    },
+  };
+
+  const checks = await checkEditedCopy(missing, bytes, first.read, first.edit, first.out!);
+  assert.match(checks.flatMap((c) => c.problems).join(" "), /IMAGE .* lack a link/);
+
+  const removed = await edited(first.out!, "rev", () => {});
+  const empty = await geometry(removed.out!);
+  assert.equal(empty.images[0]!.images, 0);
+  assert.equal(empty.underlays[0]!.underlays, 0);
 });
 
 test("an addition with no id on a layout named layers is erased by an edit of its name that adds nothing", async () => {

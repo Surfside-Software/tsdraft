@@ -23,7 +23,7 @@ import { test } from "node:test";
 import { createDrawing, readDXF, toDXF } from "tsdraft";
 import { frameData, frameFile, linkedFrame } from "../../test/ole-drawing.ts";
 import type { WriteJob } from "../src/write.ts";
-import { decode } from "./pixels.ts";
+import { decode, grayPng } from "./pixels.ts";
 import { inScratch } from "./scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -203,6 +203,41 @@ test("an edit's standard gives the preview, writer and changed sheet the same Tr
     assert.deepEqual(tag.alignAt, [50, 30]);
     assert.notDeepEqual(tag.at, original.at);
     assert.ok(Math.abs(tag.at[0] - (50 - 2400 / 730)) < 1e-9);
+  }));
+
+test("an edit preview and the changed sheet load the image and PDF page the edit adds", () =>
+  inScratch(async (dir) => {
+    const { plan } = await project(dir);
+    mkdirSync(join(dir, "maps"));
+    writeFileSync(join(dir, "maps/site.png"), grayPng(40, 30));
+    writeFileSync(
+      join(dir, "detail.pdf"),
+      "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 612] >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n",
+    );
+    writeFileSync(join(dir, "detail.pdf.page1.png"), grayPng(110, 85));
+    writeFileSync(
+      join(dir, "files.edit.ts"),
+      editFile(
+        plan,
+        [],
+        'e.model(m => m.layer("A-ANNO", () => {',
+        '  m.image("maps/site.png", [10, 10], { pixels: [40, 30], width: 20, id: "site" });',
+        '  m.underlay("detail.pdf", [50, 10], { pageSize: [11, 8.5], id: "section" });',
+        "}));",
+      ),
+    );
+    const preview = run(dir, "render", "files.edit.ts", "--out", "preview", "--width", "640");
+    assert.equal(preview.status, 0, JSON.stringify(preview.json).slice(0, 900));
+    const svg = readFileSync(preview.json.outputs.svg, "utf8");
+    assert.ok(svg.includes('data-pixels="40 30"'), "the added image");
+    assert.ok(svg.includes('data-pixels="110 85"'), "the added PDF page");
+
+    const { status, json } = run(dir, "write", "files.edit.ts");
+    assert.equal(status, 0, JSON.stringify(json));
+    const check = sheetsCheck(json);
+    assert.ok(check.passed);
+    const pdf = readFileSync(check.sheets![0]!.pdf, "latin1");
+    assert.equal(pdf.match(/\/Subtype\s*\/Image\b/g)?.length, 2);
   }));
 
 test("a workbook paste gets its own labelled crop, even on an unchanged sheet", () =>

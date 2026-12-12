@@ -808,6 +808,21 @@ function spacePlus<S extends ReadSpace>(
 
 /** Definitions available to the new geometry in either the preview or a plot check. */
 function withDefinitions(read: DrawingRead, added: Added): DrawingRead {
+  // The same definition can serve several spaces. Count the new records once,
+  // after removing the placements this revision replaces.
+  const uses = new Map<string, number>();
+
+  for (const space of [...added.spaces, ...added.blocks]) {
+    for (const e of space.entities) {
+      if ((e.kind !== "image" && e.kind !== "underlay") || !e.definition) continue;
+      const h = canonicalHandle(e.definition);
+      uses.set(h, (uses.get(h) ?? 0) + 1);
+    }
+  }
+
+  const count = (d: { handle?: string | undefined }) =>
+    d.handle === undefined ? 0 : (uses.get(canonicalHandle(d.handle)) ?? 0);
+
   return {
     ...read,
     layers: [...read.layers, ...added.layers],
@@ -818,6 +833,16 @@ function withDefinitions(read: DrawingRead, added: Added): DrawingRead {
       leaderStyles: [...(read.leaderStyles ?? []), ...added.leaderStyles],
     }),
     tableStyles: [...read.tableStyles, ...added.tableStyles],
+    ...(uses.size > 0 && {
+      images: [
+        ...read.images.map((d) => (count(d) ? { ...d, images: d.images + count(d) } : d)),
+        ...(added.images ?? []).map((d) => ({ ...d, images: count(d) })),
+      ],
+      underlays: [
+        ...read.underlays.map((d) => (count(d) ? { ...d, underlays: d.underlays + count(d) } : d)),
+        ...(added.underlays ?? []).map((d) => ({ ...d, underlays: count(d) })),
+      ],
+    }),
     blocks: [...read.blocks, ...added.blocks],
   };
 }

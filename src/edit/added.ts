@@ -9,6 +9,8 @@ import type {
   ReadLeaderStyle,
   ReadTableStyle,
   ReadEntity,
+  ReadImageDefinition,
+  ReadUnderlayDefinition,
   ReadLayer,
   ReadLinetype,
   ReadMark,
@@ -18,6 +20,8 @@ import type {
 import type { Point } from "../drawing.ts";
 import { readDXFNow } from "../read/dxf.ts";
 import { layerKey } from "../layers.ts";
+import { IMAGE_DICTIONARY } from "../images.ts";
+import { UNDERLAY_DICTIONARY } from "../underlays.ts";
 import { isKeyed, isString } from "../guards.ts";
 import { sha256Text } from "../sha256.ts";
 import {
@@ -57,6 +61,9 @@ export interface Added {
   readonly dimensionStyles: readonly ReadDimensionStyle[];
   readonly leaderStyles: readonly ReadLeaderStyle[];
   readonly tableStyles: readonly ReadTableStyle[];
+  /** New definitions only. A placement can also refer to one already in the file. */
+  readonly images?: readonly ReadImageDefinition[];
+  readonly underlays?: readonly ReadUnderlayDefinition[];
   readonly blocks: readonly ReadBlock[];
   /** The record of the edit: each marked addition's id and handle, in the order written. */
   readonly record: readonly { readonly id: string; readonly handle: string }[];
@@ -78,7 +85,7 @@ function inFile<T>(value: T, space: DrawnSpace, depth = 0): T {
   // SAFETY: each field is the same field of the same value, its handle or name the file's.
   return Object.fromEntries(
     Object.entries(value).map(([key, v]) => {
-      if (isString(v) && (key === "handle" || key.endsWith("Handle")))
+      if (isString(v) && (key === "handle" || key === "definition" || key.endsWith("Handle")))
         return [key, handleIn(space, v)];
 
       if (isString(v) && (key === "style" || key === "textStyle") && standIn(v))
@@ -171,6 +178,8 @@ export function addedOf(read: DrawingRead, edit: Edit, file: AdditionsFile): Add
   const leaderStyles: ReadLeaderStyle[] = [];
   const listed = new Set<string>();
   const tableStyles: ReadTableStyle[] = [];
+  const images: ReadImageDefinition[] = [];
+  const underlays: ReadUnderlayDefinition[] = [];
   const blocks: ReadBlock[] = [];
   const spaces: AddedSpace[] = [];
 
@@ -244,7 +253,9 @@ export function addedOf(read: DrawingRead, edit: Edit, file: AdditionsFile): Add
 
           // A table record is marked; an object, such as a style a dictionary names, is listed.
           if (marked) mark(own.handle!, `@${table}/${own.name}`, recordHash(own));
-          into.push(own);
+
+          const name = space.fileNames?.get(item.handle);
+          into.push(name === undefined ? own : { ...own, name });
         }
     };
 
@@ -254,6 +265,8 @@ export function addedOf(read: DrawingRead, edit: Edit, file: AdditionsFile): Add
     definition(w.dimensionStyles, "dimensionStyles", dimensionStyles);
     definition(w.leaderStyles ?? [], "leaderStyles", leaderStyles, false);
     definition(w.tableStyles, "tableStyles", tableStyles, false);
+    definition(w.images, "images", images, false);
+    definition(w.underlays, "underlays", underlays, false);
 
     for (const b of w.blocks)
       if (isNew(b.handle)) {
@@ -277,6 +290,8 @@ export function addedOf(read: DrawingRead, edit: Edit, file: AdditionsFile): Add
     dimensionStyles,
     leaderStyles,
     tableStyles,
+    ...(images.length > 0 && { images }),
+    ...(underlays.length > 0 && { underlays }),
     blocks,
     record,
   };
@@ -296,6 +311,8 @@ function handleAtSeed(read: DrawingRead, seed: bigint): string | undefined {
       read.dimensionStyles,
       read.leaderStyles ?? [],
       read.tableStyles,
+      read.images,
+      read.underlays,
       read.xrefs,
       read.layouts.flatMap((l) => l.viewports),
     ].map((list) => list.flatMap((x) => (x.handle === undefined ? [] : [x.handle]))),
@@ -375,7 +392,7 @@ export function readAdditionsFile(read: DrawingRead): AdditionsFile {
         : read.layouts.some((l) => layerKey(l.name) === layerKey(layout))
           ? "?"
           : undefined,
-    // The dictionaries of styles, which the read lists by name and handle; no other.
+    // The dictionaries of styles and file references the read lists by name and handle.
     root: "?ROOT",
     entries: (dictionary) => {
       // A file whose read lists none of a kind holds no dictionary of them, as far as it tells.
@@ -385,11 +402,15 @@ export function readAdditionsFile(read: DrawingRead): AdditionsFile {
             ? [["ACAD_MLEADERSTYLE", "?MLEADERSTYLE"] as const]
             : []),
           ...(read.tableStyles.length > 0 ? [["ACAD_TABLESTYLE", "?TABLESTYLE"] as const] : []),
+          ...(read.images.length > 0 ? [[IMAGE_DICTIONARY, "?IMAGEDEF"] as const] : []),
+          ...(read.underlays.length > 0 ? [[UNDERLAY_DICTIONARY, "?PDFDEFINITION"] as const] : []),
         ]);
 
       const lists = new Map<string, readonly { name: string; handle?: string | undefined }[]>([
         ["?MLEADERSTYLE", read.leaderStyles ?? []],
         ["?TABLESTYLE", read.tableStyles],
+        ["?IMAGEDEF", read.images],
+        ["?PDFDEFINITION", read.underlays],
       ]);
 
       const list = lists.get(dictionary);

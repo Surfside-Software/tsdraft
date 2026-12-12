@@ -2707,7 +2707,6 @@ async function preview({
       };
     } else files.push(...kept!.files);
     const { context, model, layouts, fonts, sheets: namedSheets } = kept!;
-    const { options } = context;
     timings.load = now() - t;
 
     t = now();
@@ -2745,7 +2744,6 @@ async function preview({
           };
         })
         .sort(errorsBefore),
-      ...context.diagnostics,
       ...(repaths
         ? [{ rule: "edit-xref", severity: "warning", message: XREF_NOT_DRAWN } as const]
         : []),
@@ -2770,6 +2768,21 @@ async function preview({
           };
 
     const after = shown.edited;
+    // The cached pictures know only the files the source placed. Resolve any new
+    // placements beside that source too, and track their files for the next preview.
+
+    const attachments =
+      after !== read &&
+      (after.images.some((d, i) => d.images > (read.images[i]?.images ?? 0)) ||
+        after.underlays.some((d, i) => d.underlays > (read.underlays[i]?.underlays ?? 0)));
+
+    const preview = attachments
+      ? await readContext(library, readers, source, after, drawNoPlot)
+      : context;
+
+    diagnostics.push(...preview.diagnostics);
+    const { options, fontsOf } = preview;
+
     // Past the picture's work on fields, an edit can change which texts it works out: each
     // picture is then drawn whole, as a render draws it.
     const whole = shown.whole || (after !== read && fieldsMove(model, read, after));
@@ -2844,7 +2857,6 @@ async function preview({
     }
 
     const changed = after !== read;
-    const { fontsOf } = context;
 
     const usedFonts = (name: string, picture: string) =>
       shown.added.size ? fontsOf(picture) : (fonts.get(name) ?? fontsOf(picture));
@@ -2872,7 +2884,11 @@ async function preview({
 
         const edited = shown === undefined || shown === read ? after : laidOver(shown, read, after);
 
-        xrefs[n] = given !== undefined && "read" in given ? { ...given, read: edited } : edited;
+        const held = given !== undefined && "read" in given ? given : undefined;
+
+        if (attachments && options.images !== undefined) {
+          xrefs[n] = { ...held, read: edited, images: { ...held?.images, ...options.images } };
+        } else xrefs[n] = held === undefined ? edited : { ...held, read: edited };
       }
 
       return { ...sheetContext.options, xrefs };
