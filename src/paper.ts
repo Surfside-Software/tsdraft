@@ -2,6 +2,7 @@ import type { Units } from "./drawing.ts";
 import { paperLengthProblem, type PaperLength, type Ratio } from "./rules.ts";
 import { isPaperUnit, isUnits, modelLength } from "./units.ts";
 import { isNumber } from "./guards.ts";
+import { written } from "./format.ts";
 
 /** A unit paper lengths are given in. */
 export type PaperUnit = "in" | "mm";
@@ -26,14 +27,13 @@ export interface PaperScale<R extends number = number> {
  * fromPaper(3 / 32, "in", { ratio: 96, units: "ft" }); // 0.75
  * ```
  *
- * A length or a ratio of 0 or less is a compile error when it is a literal.
+ * A negative length or a ratio of 0 or less is a compile error when it is a literal.
  *
- * @param length - The length as it plots, greater than 0.
+ * @param length - The length as it plots, 0 or more.
  * @param unit - The unit of `length`: `"in"` or `"mm"`.
  * @param view - The ratio the length plots at, and the drawing's units.
- * @returns The length in drawing units.
- * @throws When an argument is not one of the above, or when the result would
- * be written as 0 at the 6 decimals tsdraft writes, or is 1e100 or more.
+ * @returns The length in drawing units, or 0 if the writers would round it to 0.
+ * @throws When an argument is not one of the above or the result is 1e100 or more.
  */
 export function fromPaper<L extends number, R extends number>(
   length: PaperLength<L>,
@@ -63,7 +63,7 @@ export function fromPaper<L extends number, R extends number>(
 
   if (problem) throw new Error(problem);
 
-  return result;
+  return written(result) === 0 ? 0 : result;
 }
 
 /** The plot ratios a check of clearance on paper takes: from 100:1 to 1:1,000,000. */

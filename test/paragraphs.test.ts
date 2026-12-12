@@ -194,6 +194,29 @@ const near = (a: readonly unknown[], b: readonly unknown[], within = 1e-4): bool
 /** Fields of a paragraph to lay out. */
 type MoreFields = Partial<Parameters<typeof layoutParagraph>[0]>;
 
+test("a notes stack can start its next paragraph below the lowest ink, including after a turn", () => {
+  for (const rotation of [0, 30, 90, 180, 270]) {
+    const p = measureParagraph({
+      value: "FIRST NOTE\\PSECOND NOTE",
+      height: 0.125,
+      at: [7, 13],
+      align: "center",
+      valign: "middle",
+      rotation,
+    });
+
+    const xs = p.corners!.map(([x]) => x);
+    const ys = p.corners!.map(([, y]) => y);
+    assert.deepEqual(p.box, [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]);
+    assert.equal(p.bottom, Math.min(...ys));
+    assert.equal(p.height, Math.max(...ys) - Math.min(...ys));
+  }
+
+  const empty = measureParagraph({ value: "   ", at: [4, 12], height: 0.125 });
+  assert.deepEqual([empty.box, empty.bottom, empty.height], [undefined, 12, 0]);
+  assert.equal(measureParagraph({ value: " ", height: 1 }).bottom, 0);
+});
+
 test("a paragraph is laid out where the leading CAD app sets its lines and runs", () => {
   const arial = { font: "Arial" } as const;
 

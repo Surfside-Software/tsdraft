@@ -42,8 +42,9 @@ d.polyline(
 
 `radius` rounds each corner with an arc of that radius, tangent to both sides, as a bar's hook is
 bent. The polyline then holds the arcs' ends in place of its corners, and an open one keeps its
-two ends. `rect` takes `radius` for a rectangle with rounded corners. A radius whose arcs need
-more of a side than the side has is refused.
+two ends. On a rectangle, `rect` takes a positive `radius` for rounded corners or zero to keep
+the corners square. A polyline's radius must be positive. A radius whose arcs need more of a side
+than the side has is refused.
 
 ```ts
 // A bar's hook: a leg, the bend, and the tail, as one polyline as wide as the bar.

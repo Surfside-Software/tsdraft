@@ -1250,16 +1250,18 @@ test("fromPaper turns a plotted length into drawing units", () => {
   assert.throws(() => fromPaper(1, "in", { ratio: 96, units: "yd" }), /Unknown units/);
   // @ts-expect-error: a ratio of 0 plots nothing.
   assert.throws(() => fromPaper(1, "in", { ratio: 0, units: "ft" }), /^Error: The ratio must/);
-  // @ts-expect-error: a paper length must be positive.
-  assert.throws(() => fromPaper(-1, "in", feet), /^Error: The paper length must be greater/);
+  // @ts-expect-error: a paper length cannot be negative.
+  assert.throws(() => fromPaper(-1, "in", feet), /paper length cannot be negative/);
 
   const nan: number = Number.NaN;
   assert.throws(() => fromPaper(nan, "in", feet), /paper length must be a finite/);
   assert.throws(() => fromPaper(1, "in", { ratio: nan, units: "ft" }), /ratio must be a finite/);
-  assert.throws(
-    () => fromPaper(1e-7, "in", { ratio: 1, units: "ft" }),
-    /written as 0.*Use a longer paper length or a larger ratio$/,
-  );
+  assert.equal(fromPaper(0, "in", feet), 0);
+  assert.equal(fromPaper(-0, "in", feet), 0);
+  assert.equal(fromPaper(1e-7, "in", { ratio: 1, units: "ft" }), 0);
+  assert.equal(fromPaper(1e-7, "in", feet), 8e-7);
+  assert.equal(fromPaper(1 / 7, "in", { ratio: 1, units: "in" }), 1 / 7);
+  assert.throws(() => fromPaper(0, "in", { ratio: Number(0), units: "ft" }), /ratio must/);
   assert.throws(() => fromPaper(1e60, "mm", { ratio: 1e60, units: "mm" }), /1e100 drawing units/);
 });
 
@@ -1530,8 +1532,8 @@ test("a polyline's width, radius and arcs, a cloud's arc and a donut's hole are 
   assert.throws(() => d.polyline(corner, false, { width: -1 }), /width cannot be less than 0/);
   // @ts-expect-error: a radius must be greater than 0.
   assert.throws(() => d.polyline(corner, false, { radius: 0 }), /greater than 0/);
-  // @ts-expect-error: a radius must be greater than 0.
-  assert.throws(() => d.rect([0, 0], 2, 2, { radius: -1 }), /greater than 0/);
+  // @ts-expect-error: a rectangle's corner radius cannot be negative.
+  assert.throws(() => d.rect([0, 0], 2, 2, { radius: -1 }), /cannot be negative/);
   // @ts-expect-error: a cloud's arc must be greater than 0.
   assert.throws(() => d.cloud(corner, { arc: 0 }), /greater than 0/);
   // @ts-expect-error: a donut's hole cannot be less than 0 across.
