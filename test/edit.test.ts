@@ -17,6 +17,7 @@ import {
   lintEdit,
   readDXF,
   statementCall,
+  statementPlace,
   toDXF,
   type DrawingRead,
   type Edit,
@@ -539,6 +540,71 @@ test("a dimension whose picture another names too is erased without the picture,
   );
 });
 
+test("a member's box follows the sole insert before and after a move between views", async () => {
+  const d = createDrawing({ units: "in" });
+  d.layer("INK", { color: 2 });
+  d.block("DETAIL", { base: [1, 2] }, () => {
+    d.layer("INK", {}, () => d.line([1, 2], [3, 2]));
+    // This sibling is part of the insert's box but not the edited line's.
+    d.line([16, 12], [21, 12]);
+  });
+  d.insert("DETAIL", [50, 60], { rotation: 90, scale: [-2, 3] });
+
+  for (const [name, x] of [
+    ["West", 50],
+    ["East", 26],
+    ["Hidden", 50],
+  ] as const) {
+    d.layout(name, { paper: "ARCH D" }, (s) =>
+      s.viewport([1, 1], 10, 10, {
+        center: [x, 58],
+        ratio: 1,
+        ...(name === "Hidden" && { frozenLayers: ["INK"] }),
+      }),
+    );
+  }
+
+  const bytes = bytesOf(toDXF(d.build()));
+  const read = await readDXF(bytes, { geometry: true });
+  const handle = read.blocks.find((b) => b.name === "DETAIL")!.entities[0]!.handle!;
+  const handles = [handle];
+  const move: EditStatement = { kind: "move", handles, transform: { by: [0, 8] } };
+  const edit = editOf(bytes, { statements: [move] });
+  const old = statementPlace(read, { kind: "erase", handles });
+  const from = { layout: "West", box: [6, 4, 6, 8] };
+  assert.deepEqual(old, { model: [50, 56, 50, 60], layouts: [from] });
+  assert.deepEqual(statementPlace(read, { kind: "change", handle, changes: { color: 1 } }), old);
+  const placed = statementPlace(read, move);
+  assert.deepEqual(placed, {
+    model: [26, 56, 50, 60],
+    layouts: [from, { layout: "East", box: [6, 4, 6, 8] }],
+  });
+  assert.deepEqual(statementPlace(read, move, editedRead(read, edit)), placed);
+  const insert = read.model.entities![0]!.handle!;
+  const all = statementPlace(read, { kind: "erase", handles: [insert] });
+  assert.deepEqual(all.model, [20, 20, 50, 60]);
+});
+
+test("a change inside a paper block has only its paper box, and a shared block has none", async () => {
+  const d = createDrawing({ units: "in" });
+  d.block("TAG", {}, () => d.line([0, 0], [2, 0]));
+  d.block("TYP", {}, () => d.line([1, 1], [3, 1]));
+  d.insert("TYP", [0, 0]);
+  d.insert("TYP", [10, 0]);
+  d.layout("Details", { paper: "ARCH D" }, () => d.insert("TAG", [4, 3], { scale: 2 }));
+  const bytes = bytesOf(toDXF(d.build()));
+  const read = await readDXF(bytes, { geometry: true });
+  const handle = (name: string) => read.blocks.find((b) => b.name === name)!.entities[0]!.handle!;
+
+  assert.deepEqual(
+    statementPlace(read, { kind: "move", handles: [handle("TAG")], transform: { by: [1, 2] } }),
+    { layouts: [{ layout: "Details", box: [4, 3, 10, 7] }] },
+  );
+  const shared: EditStatement = { kind: "erase", handles: [handle("TYP")] };
+  assert.deepEqual(statementPlace(read, shared), { layouts: [] });
+  assert.equal(lintEdit(editOf(bytes, { statements: [shared] }), read)[0]?.rule, "edit-block");
+});
+
 test("a block's definition is refused an edit where a read that leaves inserts out shows one", async () => {
   const d = createDrawing({ units: "ft" });
   d.block("ONCE", {}, () => d.circle([0, 0], 1));
@@ -561,6 +627,7 @@ test("a block's definition is refused an edit where a read that leaves inserts o
   assert.equal(read.model.entities!.filter((e) => e.kind === "insert").length, 1);
   const circle = read.blocks.find((b) => b.name === "ONCE")!.entities[0]!.handle!;
   const edit = editOf(bytes, { statements: [{ kind: "erase", handles: [circle] }] });
+  assert.deepEqual(statementPlace(read, edit.statements[0]!), { layouts: [] });
   assert.deepEqual(
     lintEdit(edit, read).map((x) => `${x.severity} ${x.rule}`),
     ["error edit-block"],

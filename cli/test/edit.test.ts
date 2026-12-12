@@ -1374,6 +1374,11 @@ test("an edit that moves an insert hears nothing of its block's own overlaps, an
     const heard = (...statements: string[]) => {
       writeFileSync(file, editFile(sha, ...statements));
       const { state } = render(file, dir);
+      const moved = state.edit?.statements[0];
+
+      if (moved?.handles[0] === tag) {
+        assert.ok(moved?.box && moved.box.min[0] < 3 && moved.box.max[0] > 200);
+      }
 
       return state.diagnostics.filter((w) => w.rule.startsWith("text-")).map((w) => w.rule);
     };
