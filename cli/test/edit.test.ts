@@ -30,6 +30,8 @@ import { createDrawing, readDXF, toDXF } from "tsdraft";
 import { Builder } from "../src/build.ts";
 import type { BuildState } from "../src/state.ts";
 import { timeLimit } from "../../test/time-limit.ts";
+import { screened } from "../../test/plot-table.ts";
+import { projectPlotStyles } from "../src/plot-styles.ts";
 import { inScratch } from "./scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -1149,6 +1151,65 @@ test("render warns of text an edit adds that lands on the file's text, and never
     assert.equal(warned.length, 1, JSON.stringify(state.diagnostics));
     assert.match(warned[0]!.message, /3 TON AIR HANDLER/);
     assert.ok(warned[0]!.handle);
+  }));
+
+test("render finds a project's plot style by file name and warns if the file cannot be used", () =>
+  inScratch((dir) => {
+    const d = createDrawing({ units: "in" });
+    d.layer("STAMP", { color: 2 });
+    d.layout("Plan", { paper: "ARCH D", plotStyle: "monochrome.ctb" }, () => {});
+    const source = toDXF(d.build()).replaceAll("monochrome.ctb", "Engineer.ctb");
+    const sha = createHash("sha256").update(source).digest("hex");
+    writeFileSync(join(dir, "plan.dxf"), source);
+    const file = join(dir, "rev-1.edit.ts");
+    writeFileSync(
+      file,
+      editFile(
+        sha,
+        'e.layout("Plan", p=>p.layer("STAMP",()=>p.text([1,2],"APPROVED",{height:0.125,id:"stamp"})));',
+      ),
+    );
+
+    const warnings = () => {
+      const { status, state } = render(file, dir);
+      assert.equal(status, 0, JSON.stringify(state.error ?? state.diagnostics));
+
+      return state.diagnostics.filter((w) => w.rule === "edit-addition-layer");
+    };
+
+    assert.match(warnings()[0]!.message, /Screening was not checked.*Engineer\.ctb/);
+    const styles = join(dir, "Plot Styles");
+    mkdirSync(styles);
+    const table = join(styles, "ENGINEER.CTB");
+    writeFileSync(table, screened(2, 10));
+    const pale = warnings();
+    assert.equal(pale.length, 1, JSON.stringify(pale));
+    assert.ok(pale[0]!.handle);
+    assert.match(pale[0]!.message, /stamp.*STAMP.*Plan.*Engineer\.ctb.*230/);
+    writeFileSync(table, screened(2, 100));
+    assert.deepEqual(warnings(), []);
+    writeFileSync(table, "not a table");
+    assert.match(warnings()[0]!.message, /Screening was not checked/);
+  }));
+
+test("table lookup stays in the project and declines ambiguous or oversized files", () =>
+  inScratch((dir) => {
+    const source = join(dir, "input", "plan.dxf");
+    const layouts = [{ plotStyleTable: "..\\elsewhere\\Test.ctb" }];
+    const styles = () => projectPlotStyles(dir, source, layouts, () => {})["test.ctb"];
+    const dark = screened(2, 100);
+    const light = screened(2, 15);
+
+    for (const name of ["input", "a", "b"]) mkdirSync(join(dir, name));
+    writeFileSync(join(dir, "a", "Test.ctb"), dark);
+    writeFileSync(join(dir, "b", "test.ctb"), light);
+    assert.equal(styles()?.length, 0);
+    writeFileSync(join(dir, "Test.ctb"), dark);
+    assert.deepEqual(Array.from(styles()!), Array.from(dark));
+    writeFileSync(join(dir, "input", "test.ctb"), light);
+    assert.deepEqual(Array.from(styles()!), Array.from(light));
+    writeFileSync(join(dir, "input", "test.ctb"), new Uint8Array(1_048_577));
+    assert.equal(styles()?.length, 0);
   }));
 
 test("render checks an added arrow against its named switch, even on a nearby circle", () =>

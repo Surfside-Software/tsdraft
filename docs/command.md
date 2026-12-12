@@ -652,6 +652,17 @@ On drawing scripts and edits, an arrow should land within 0.05 in on paper of
 visible geometry. For a particular target, give `d.leader` its `target` by id
 in the drawing or by handle in a file you edit or draw over. The check needs a
 viewport showing the model tip, a model ratio or a tip in paper space.
+
+When rendering an edit, the command looks up each layout's `.ctb` by file
+name, ignoring case. Put it next to the drawing or in the project root, in
+that order of preference. Otherwise use one file of that name in the project.
+The search goes four folders deep from the drawing and from the project
+root, skipping hidden folders, links and `node_modules`. It looks at up to
+4,096 entries and reads up to 1 MiB per file and 16 MiB in all.
+[`edit-addition-layer`](editing.md#will-the-addition-plot-too-lightly)
+reports additions that would be too faint on paper and says when the table
+could not be checked.
+
 A paper multileader's note over model text or linework names the leader and the `viewport`
 showing the model entity. They never change the exit code, and
 `drawing.counts.warnings` counts them. Each has `bounds`, the box of the text as it plots,

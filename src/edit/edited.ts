@@ -806,6 +806,50 @@ function spacePlus<S extends ReadSpace>(
   };
 }
 
+/** Definitions available to the new geometry in either the preview or a plot check. */
+function withDefinitions(read: DrawingRead, added: Added): DrawingRead {
+  return {
+    ...read,
+    layers: [...read.layers, ...added.layers],
+    linetypes: [...read.linetypes, ...added.linetypes],
+    textStyles: [...read.textStyles, ...added.textStyles],
+    dimensionStyles: [...read.dimensionStyles, ...added.dimensionStyles],
+    ...((read.leaderStyles !== undefined || added.leaderStyles.length > 0) && {
+      leaderStyles: [...(read.leaderStyles ?? []), ...added.leaderStyles],
+    }),
+    tableStyles: [...read.tableStyles, ...added.tableStyles],
+    blocks: [...read.blocks, ...added.blocks],
+  };
+}
+
+/** The additions alone with the layer and viewport state after the edit.
+ * Keep the outlines that clip a viewport so sheetShows sees the same window. */
+export function additionSheets(read: DrawingRead, edit: Edit, added: Added): DrawingRead {
+  const after = withDefinitions(statementsRead(read, edit), added);
+
+  const spaces = new Map(
+    added.spaces.map((s) => [s.layout === undefined ? undefined : layerKey(s.layout), s.entities]),
+  );
+
+  return {
+    ...after,
+    model: { ...after.model, entities: spaces.get(undefined) ?? [] },
+    layouts: after.layouts.map((l) => {
+      const clips = new Set(
+        l.viewports.flatMap((v) => (v.clipBy === undefined ? [] : [canonicalHandle(v.clipBy)])),
+      );
+
+      const kept = clips.size
+        ? (l.entities ?? []).filter(
+            (e) => e.handle !== undefined && clips.has(canonicalHandle(e.handle)),
+          )
+        : [];
+
+      return { ...l, entities: [...kept, ...(spaces.get(layerKey(l.name)) ?? [])] };
+    }),
+  };
+}
+
 /** The read with an edit's additions: in their spaces, their definitions and the edit's record. */
 function withAdditions(
   read: DrawingRead,
@@ -827,17 +871,8 @@ function withAdditions(
   const old = read.edits?.find((e) => e.name === edit.name);
 
   return {
-    ...read,
+    ...withDefinitions(read, added),
     header: { ...read.header, handseed: added.plan.handseed.toString(16).toUpperCase() },
-    layers: [...read.layers, ...added.layers],
-    linetypes: [...read.linetypes, ...added.linetypes],
-    textStyles: [...read.textStyles, ...added.textStyles],
-    dimensionStyles: [...read.dimensionStyles, ...added.dimensionStyles],
-    ...((read.leaderStyles !== undefined || added.leaderStyles.length > 0) && {
-      leaderStyles: [...(read.leaderStyles ?? []), ...added.leaderStyles],
-    }),
-    tableStyles: [...read.tableStyles, ...added.tableStyles],
-    blocks: [...read.blocks, ...added.blocks],
     model: spacePlus(read.model, source.model, of(undefined), placed),
     layouts: read.layouts.map((l, i) => {
       const a = of(l.name);

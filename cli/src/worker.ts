@@ -65,6 +65,7 @@ import { fileVersion } from "./version.ts";
 import { isFunction, isNumber, isObject, isString } from "./guards.ts";
 import { formatSteps, librarySteps, stripSteps, type Library as OwnLibrary } from "./warmup.ts";
 import { fieldsMove, SAVED_FIELD } from "./fields-preview.ts";
+import { projectPlotStyles } from "./plot-styles.ts";
 import { realPath, XREF_NOT_DRAWN } from "./xref-file.ts";
 import {
   editXrefs,
@@ -2740,7 +2741,12 @@ async function preview({
 
     t = now();
     const applied = read.sha256 === edit.sha256;
-    const lintDiagnostics = library.lintEdit(edit, read);
+
+    const plotStyleTables =
+      edit.additions &&
+      projectPlotStyles(plan.root, source, read.layouts, (path) => track(path, fileVersion(path)));
+
+    const lintDiagnostics = library.lintEdit(edit, read, plotStyleTables && { plotStyleTables });
 
     const placeOf = (handle: string) =>
       library.statementPlace(read, { kind: "erase", handles: [handle] });

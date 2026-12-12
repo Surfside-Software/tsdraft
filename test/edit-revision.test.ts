@@ -1134,7 +1134,11 @@ test("lint judges each viewport apart and counts no cloud on a layer the edit hi
   assert.equal(apart.edit.additions!.layouts["A"]?.length, 2);
   assert.deepEqual(apart.diagnostics, []);
 
-  for (const changes of [{ plot: false }, { on: false }, { frozen: true }] as const) {
+  for (const [changes, reason] of [
+    [{ plot: false }, "a layer set not to plot"],
+    [{ on: false }, "a layer that is off"],
+    [{ frozen: true }, "a frozen layer"],
+  ] as const) {
     const hidden = await edited(bytesOf(plain()), (e, r) => {
       e.revision(REV).cloud([lineOf(r)], { layout: "A" });
       e.move([lineOf(r)], { by: [0, 1] });
@@ -1143,9 +1147,10 @@ test("lint judges each viewport apart and counts no cloud on a layer the edit hi
 
     assert.deepEqual(
       hidden.diagnostics.map((x) => x.rule),
-      ["edit-revision-cloud"],
+      ["edit-addition-layer", "edit-revision-cloud"],
       JSON.stringify(changes),
     );
+    assert.ok(hidden.diagnostics[0]!.message.endsWith(`"A-REV", ${reason}`));
   }
 });
 
@@ -1425,8 +1430,9 @@ test("lint judges a copy where its copy is, and counts no model cloud through a 
 
   assert.deepEqual(
     frozen.diagnostics.map((x) => x.rule),
-    ["edit-revision-cloud"],
+    ["edit-addition-layer", "edit-revision-cloud"],
   );
+  assert.match(frozen.diagnostics[0]!.message, /"A-REV", a layer a viewport of the file freezes$/);
 });
 
 test("CLOUD alone does not name a revision layer, and only the revision's own clouds count", async () => {
