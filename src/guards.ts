@@ -18,6 +18,10 @@ export function isNumber(value: unknown): value is number {
   return typeof value === "number";
 }
 
+export function isBigint(value: unknown): value is bigint {
+  return typeof value === "bigint";
+}
+
 export function isBoolean(value: unknown): value is boolean {
   return typeof value === "boolean";
 }
@@ -59,4 +63,11 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 /** True for an object or an array: either is read by key, and its fields are of any type. */
 export function isKeyed(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null;
+}
+
+/** The message of an error that was thrown, or undefined for a value thrown that has none. */
+export function messageOf(cause: unknown): string | undefined {
+  return isObjectOrArray(cause) && "message" in cause && isString(cause.message)
+    ? cause.message
+    : undefined;
 }

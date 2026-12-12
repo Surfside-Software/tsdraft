@@ -416,7 +416,7 @@ function oleDataGroup(
 }
 
 /** The most fields the walks from every MTEXT look at in all. */
-const FIELD_WORK = 1_000_000;
+export const FIELD_WORK = 1_000_000;
 
 /** The most heights of one MTEXT's text that are kept. */
 const MAX_INLINE_HEIGHTS = 64;
@@ -889,7 +889,7 @@ interface PolylineOwner {
 }
 
 /** The longest name a map of the file's names is keyed by: the most a DXF string holds. */
-const LONGEST_NAME = 2049;
+export const LONGEST_NAME = 2049;
 
 /** What one record leaves to work out at the end, until it is kept. */
 interface Staged {
@@ -3700,7 +3700,7 @@ function activeView(r: Rec): Omit<ReadView, "layout"> | undefined {
 }
 
 /** The kind of a field's code, such as `\AcVar Filename` or `\AcDiesel`. */
-function fieldKind(code: string): string | undefined {
+export function fieldKind(code: string): string | undefined {
   const match = /^\s*\\(\w+)(?:\s+([A-Za-z_][\w.]*))?/.exec(code);
 
   if (!match) return undefined;
@@ -3711,7 +3711,7 @@ function fieldKind(code: string): string | undefined {
 }
 
 /** True for a code the learner maps: the file's name, the layout's name, or today's date. */
-function kept(code: string): boolean {
+export function kept(code: string): boolean {
   if (/^\s*\\AcVar\s+(Filename|ctab|Date)\b/i.test(code)) return true;
 
   return /^\s*\\AcDiesel\b/i.test(code) && /\bctab\b/i.test(code);

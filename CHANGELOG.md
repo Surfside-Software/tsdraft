@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Read a DWG locally with `readDWG`, `tsdraft shows`, `render`, `dev` or the MCP server.
+  The built-in reader supports the 2000, 2004, 2007, 2010, 2013 and 2018 file formats.
+  Existing reader packages still take precedence. Writing a DWG requires a separate editor.
+
 - Place an ordinate measurement with `textAt` in a drawing or an edit. The leader follows
   the text by default. Use `textMove: "free"` to keep its original end.
 

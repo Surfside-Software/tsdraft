@@ -26,7 +26,7 @@ table below names only when the task needs it. The pages are beside this one, in
 | Raster images, a PDF page under the drawing               | `d.image`, `d.underlay`                                                                                 | [images.md](images.md), [underlays.md](underlays.md)                             |
 | Another drawing's DWG as a reference                      | `d.xref`, then `d.insert`                                                                               | [xrefs.md](xrefs.md)                                                             |
 | A building kept out of its setbacks                       | `export const intent`                                                                                   | [intent.md](intent.md)                                                           |
-| Read a firm's DXF or DWG, or what a sheet shows           | `tsdraft shows <file> --sheet <layout>`, `readDXF`                                                      | [reading.md](reading.md)                                                         |
+| Read a firm's DXF or DWG, or what a sheet shows           | `tsdraft shows <file> --sheet <layout>`, `readDXF`, `readDWG`                                           | [reading.md](reading.md)                                                         |
 | Change a firm's drawing                                   | An edit file and `tsdraft write`                                                                        | [editing.md](editing.md)                                                         |
 | Plot to PDF                                               | `render` with `pdf`                                                                                     | [plotting.md](plotting.md)                                                       |
 | Every rule `lint` holds                                   | The diagnostic's `rule`                                                                                 | [rules.md](rules.md)                                                             |
@@ -336,8 +336,8 @@ around it.
 - **A change to a firm's drawing:** an edit file, in the same loop: `dxf` writes the edited copy of
   a DXF once `tsdraft write`'s checks pass, and replaces only a copy tsdraft made, which
   `.tsdraft-write.json` in the path's folder lists, never the firm's file.
-  `npx tsdraft write rev-1.edit.ts` writes a DWG's copy, and `--in-place` writes into the firm's
-  file and keeps the old one as `<name>.bak`. See [editing.md](editing.md).
+  With a DWG editor installed, `npx tsdraft write rev-1.edit.ts` writes a DWG copy.
+  `--in-place` saves over the original and keeps it as `<name>.bak`. See [editing.md](editing.md).
 - **A person watching:** run `npx tsdraft dev plan.ts` in the background and give them the address
   it prints, `http://127.0.0.1:4610` unless the port is taken. The page redraws on each save. A
   line they paste from it is a reference: `plan.ts:42:7 entities[12]` names the call that drew
@@ -356,7 +356,7 @@ Say what you made, which checks ran and what they showed, and what no check cove
   for another plotter.
 - The spacing of characters in a paragraph, `\T`, and an overline, `\O`.
 - A color of a color book.
-- DWG files: tsdraft writes DXF. It reads a DWG only through a reader package installed beside it.
+- DWG output. Reading and previewing DWGs work locally with tsdraft alone.
 - A new drawing drawn over a read one: the drawing takes nothing from the read, and its pictures do
   not show it. `drawCallouts` places its notes clear of the read
   ([editing.md](editing.md#notes-over-a-file-you-do-not-deliver)), and

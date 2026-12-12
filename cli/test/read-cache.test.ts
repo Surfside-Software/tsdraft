@@ -320,7 +320,7 @@ export async function readDrawingFile(chunks, name) {
   assert.equal(dwg.read.encoding, "utf-8");
   assert.equal(dgn.read.encoding, "ibm437");
 
-  // The core reads a DXF, and a DWG of the same bytes is no read of the core's.
+  // The built-in DWG reader must never reuse a DXF read, even for identical bytes.
   const text = dxf("TWIN");
   save(join(temp, "twin.dxf"), text);
   save(join(temp, "twin.dwg"), text);

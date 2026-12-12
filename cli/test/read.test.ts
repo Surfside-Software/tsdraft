@@ -30,6 +30,7 @@ import {
   noReader,
   OWN_FOLDER,
   readerFor,
+  readerOrRefuse,
   ReaderRefusal,
 } from "../src/readers.ts";
 
@@ -531,8 +532,8 @@ test(
 );
 
 test("the count of xrefs not given keeps one whose own warning a drawing of its name made moot", () => {
-  // BASE has no reader, an xref of OTHER supplies a drawing named BASE, and GONE is missing.
-  const dir = tempDir();
+  // BASE has two readers, an xref of OTHER supplies a drawing named BASE, and GONE is missing.
+  const dir = project(tempDir(), { "reader-a": readerA, "reader-b": readerB });
   const host = createDrawing({ units: "ft" });
   host.line([0, 0], [10, 0]);
 
@@ -567,7 +568,7 @@ test("the count of xrefs not given keeps one whose own warning a drawing of its 
   assert.ok(
     messages.some((m) =>
       m.startsWith(
-        `The xref "BASE", ${join(dir, "base.dwg")}, is not drawn: No installed package reads .dwg files`,
+        `The xref "BASE", ${join(dir, "base.dwg")}, is not drawn: 2 packages read .dwg files`,
       ),
     ),
     JSON.stringify(messages),
@@ -591,7 +592,10 @@ test("render never takes a reader from the folder of the drawing it was given", 
   );
 
   assert.equal(run.status, 1, run.stderr);
-  assert.match(JSON.parse(run.stdout).error.message, /^No installed package reads \.dwg files\./);
+  assert.match(
+    JSON.parse(run.stdout).error.message,
+    /was not read: the reader threw: .*DWG of version/,
+  );
 });
 
 const sha256 = (bytes: number) => createHash("sha256").update(Buffer.alloc(bytes, 7)).digest("hex");
@@ -653,7 +657,7 @@ test("a read that fails is skipped with the reason, and the next file is read", 
   const results = await readDrawingFiles(
     [
       ...files.map((name) => ({ file: file(name, name === "big.dwg" ? 2000 : 100), reader: a! })),
-      { file: file("plan.dwg"), reader: null },
+      { file: file("plan.dgn"), reader: null },
     ],
     { timeoutMs: 2000, maxFileBytes: 1000 },
   );
@@ -671,7 +675,7 @@ test("a read that fails is skipped with the reason, and the next file is read", 
     "the file is 2000 bytes, over the limit of 1000 bytes",
     "read",
     "reader-a does not read a.pdf",
-    "no installed reader reads plan.dwg",
+    "no installed reader reads plan.dgn",
   ]);
   assert.match(outcomes[1]!, /^the reader's answer is malformed: /);
   const big = await readDrawingFile(file("good.dwg"), a!, { maxAnswerBytes: 100 });
@@ -825,6 +829,36 @@ test(
     }
   },
 );
+
+test("a DWG needs no package and still respects the user's choice of reader", async () => {
+  const dir = project(tempDir(), {});
+  const path = join(dir, "plan.DWG");
+  cpSync(new URL("../../test/workshop.dwg", import.meta.url), path);
+  const readers = findReaders({ cwd: dir, inputs: [path] });
+  const core = readerOrRefuse(readers, ".DWG");
+  assert.equal(core, null);
+  assert.equal(editorFor(readers, ".DWG"), null);
+  const result = await readDrawingFile(path, core, {}, { geometry: true });
+  assert.ok("read" in result, JSON.stringify(result));
+  assert.equal(result.reader.name, "tsdraft");
+  assert.equal(result.read.model.entities?.[1]?.kind, "circle");
+  assert.equal(readerOrRefuse(reader(readerA), ".dwg")?.name, "reader-a");
+
+  const other = tempDir();
+  writeFileSync(
+    join(other, "package.json"),
+    JSON.stringify({
+      name: "other",
+      tsdraft: { readers: { ".dgn": "./read.js" } },
+    }),
+  );
+  assert.throws(
+    () => readerOrRefuse(reader(other), ".dwg"),
+    /--reader other: it reads no \.dwg files/,
+  );
+  assert.equal(readerOrRefuse(reader(other), ".dxf"), null);
+  assert.throws(() => readerOrRefuse(readers, ".dgn"), /No installed package reads \.dgn files/);
+});
 
 test("the core reads a DXF in a process of its own", async () => {
   const d = createDrawing({ units: "ft" });

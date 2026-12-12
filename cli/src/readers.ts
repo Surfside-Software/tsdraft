@@ -370,14 +370,22 @@ export function readerFor(readers: Readers, extension: string): ReaderPackage | 
   return null;
 }
 
-/**
- * The package that reads files of an extension, or `null` for a DXF, which the core reads when no
- * package does. Refuses any other extension no package reads.
- */
+/** With --reader the named package is the only one considered for formats other than DXF. */
+const namedReader = (readers: Readers) =>
+  readers.looked.length === 0 ? readers.packages[0] : undefined;
+
+/** File formats tsdraft can read without an installed reader. */
+export const builtInReader = (extension: string): boolean => /^\.(dxf|dwg)$/i.test(extension);
+
+/** Pick an installed reader or return null for a built-in one. Honor an explicit choice. */
 export function readerOrRefuse(readers: Readers, extension: string): ReaderPackage | null {
   const reader = readerFor(readers, extension);
 
-  if (reader === null && extension.toLowerCase() !== ".dxf") {
+  if (
+    reader === null &&
+    (!builtInReader(extension) ||
+      (extension.toLowerCase() !== ".dxf" && namedReader(readers) !== undefined))
+  ) {
     throw new ReaderRefusal(noReader(readers, extension, "reads"));
   }
 
@@ -399,8 +407,7 @@ export function noReader(readers: Readers, extension: string, does: "reads" | "e
   const key = extension.toLowerCase();
   const reader = readerFor(readers, key);
 
-  // With --reader, the one package named is all that was looked at.
-  const named = readers.looked.length === 0 ? readers.packages[0] : undefined;
+  const named = namedReader(readers);
 
   if (named !== undefined) {
     return `--reader ${named.name || named.folder}: it ${does} no ${key} files`;

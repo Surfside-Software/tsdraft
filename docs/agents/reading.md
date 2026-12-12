@@ -3,6 +3,28 @@
 Rules for agents who change anything under `src/read/`. [AGENTS.md](../../AGENTS.md) has the rules
 that hold for every change.
 
+## Clean-room rules for DWG
+
+These rules apply to `src/read/dwg/`, its callers, documentation and tests.
+
+- Use the ODA's published _Open Design Specification for .dwg files_, the DXF Reference
+  and independent experiments with drawings created for that purpose. Use the published
+  MS-CFB and MS-OLEDS specifications only for the payload of an OLE frame.
+- Never consult the source of another DWG reader or writer, regardless of its licence.
+  Never copy code, tables or text from a specification or another implementation. Describe
+  a field in your own words and record the section or independent observation behind it.
+- Use only original, synthetic drawings in this repository. Never commit someone else's
+  file, extracted bytes, names or drawing contents. Keep format research and reference files
+  out of the package. `test/workshop.dwg` is a complete drawing made for the reader tests.
+- The library has no dependency on a filesystem or a CAD program. Keep the read path
+  portable. Bound counts, offsets and lengths before allocating, decompressing or iterating.
+  Preserve the limits on section sizes, decoded records, handles and references. Unlike DXF,
+  DWG requires random access. Collect a stream within the limit in `src/read/dwg/reader.ts`.
+- Export `readDWG` from `tsdraft`. The modules in `tsdraft/internal/dwg/*` are implementation
+  details. Keep the public function on the shared `ReadOptions` and `DrawingRead` contract.
+
+## Shared model
+
 - `src/read/` reads a file into a `DrawingRead`, the read model, which is not a `Drawing` and is
   never written back. `readDXF` reads as the bytes arrive and must never hold the whole file or
   a list that grows with entities past its limits, `CENSUS_LIMIT`, `BLOCK_ITEMS` and
@@ -29,5 +51,5 @@ that hold for every change.
   picture: once a conversion, for the host and its xrefs together, within `FIELD_DRAWN`, and the
   same on every layout. A picture of a read by area, as of an xref a named sheet's preview reads,
   may work out past `FIELD_DRAWN` a text a whole read leaves as saved, as such a read keeps
-  entities a whole read leaves past `GEOMETRY_ITEMS`: that is not a bug. The add-on keeps its own copies of the rules it needs in its
-  `src/read/rules.ts`, held to these by its `test/read-rules.test.ts`.
+  entities a whole read leaves past `GEOMETRY_ITEMS`: that is expected. Both formats use the same entity costs,
+  field rules and filters. Keep format-specific record names in `src/read/dwg/rules.ts`.

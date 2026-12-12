@@ -721,6 +721,30 @@ test("execute reads a DXF with shows", async () => {
   });
 });
 
+test("the local server reads a DWG sheet and renders both spaces without another package", async () => {
+  await inScratch(async (dir) => {
+    copyFileSync(new URL("../../test/workshop.dwg", import.meta.url), join(dir, "plan.dwg"));
+
+    await withServer(dir, async (server) => {
+      const answer = textOf(
+        await call(server, "execute", {
+          code: `const r = await shows("plan.dwg", { sheet: "A-101" });
+return r.entities.filter((e) => e.viewport === 0 && e.text).map((e) => e.text);`,
+        }),
+      );
+
+      assert.deepEqual(answer, { ok: true, value: ["WORKSHOP"] });
+      const blocks = await call(server, "render", { file: "plan.dwg", images: 0 });
+      // SAFETY: the render brief names each model and sheet picture.
+      const pictures = textOf(blocks).pictures as { shows: string }[];
+      assert.deepEqual(
+        pictures.map((p) => p.shows),
+        ["layout A-101", "model"],
+      );
+    });
+  });
+});
+
 test("render of a DXF attaches model space before the blank sheet the file carries", async () => {
   await inScratch(async (dir) => {
     const d = createDrawing({ units: "ft" });

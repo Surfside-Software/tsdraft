@@ -242,7 +242,7 @@ Give a drawing as `{ drawing, xrefs }` there too, to draw what it attaches.
 
 The pictures then draw the base, and `drawing.xrefs` in the JSON says so with `shown: true`,
 beside the `units` of the drawing you gave, and its own xrefs in `xrefs`. `shown` is about the
-pictures: the command does not read DWG files, so it cannot tell whether the drawing you
-exported is what the file at the path holds. It runs `lint` on each drawing you give that it
+pictures. When building a TypeScript drawing, the command uses the exported drawing for the
+xref without comparing it to the file at the path. It runs `lint` on each drawing you give that it
 draws, at any depth, and one with an error is reported and not drawn. See
 [The tsdraft command](command.md).

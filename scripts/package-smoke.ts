@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -99,6 +100,8 @@ try {
     "package.json",
     "dist/index.js",
     "dist/index.d.ts",
+    "dist/read/dwg/reader.js",
+    "dist/read/dwg/reader.d.ts",
     "dist/builder.md",
     "dist/standard/define.js",
     "standard.json",
@@ -120,7 +123,7 @@ try {
   const stray = files.filter(
     (f) =>
       f !== "dist/builder.md" &&
-      !/^(LICENSE|README\.md|GUIDE\.md|docs\/[\w-]+\.md|CHANGELOG\.md|package\.json|standard(\.schema)?\.json|dist\/((standard|read|edit)\/)?[\w-]+\.(js|d\.ts)|cli\/dist\/([\w-]+\.js|png-(api|errors)\.d\.ts)|cli\/assets\/.+)$/.test(
+      !/^(LICENSE|README\.md|GUIDE\.md|docs\/[\w-]+\.md|CHANGELOG\.md|package\.json|standard(\.schema)?\.json|dist\/((standard|read|read\/dwg|edit)\/)?[\w-]+\.(js|d\.ts)|cli\/dist\/([\w-]+\.js|png-(api|errors)\.d\.ts)|cli\/assets\/.+)$/.test(
         f,
       ),
   );
@@ -158,9 +161,10 @@ try {
   writeFileSync(
     join(consumer, "main.ts"),
     [
-      `import { BUILT_IN_STANDARD, createDrawing, defineStandard, lint, toDXF, toSVG, type Drawing } from "tsdraft";`,
+      `import { BUILT_IN_STANDARD, createDrawing, defineStandard, lint, readDWG, toDXF, toSVG, type Drawing, type DrawingRead } from "tsdraft";`,
       `import builtIn from "tsdraft/standard.json" with { type: "json" };`,
       `import { PngUnavailable, svgToPNG, toPNG } from "tsdraft/png";`,
+      `const open: (bytes: Uint8Array) => Promise<DrawingRead> = readDWG;`,
       `const d: Drawing = createDrawing({ units: "ft" }).layer("A", { color: 1 }, () => {}).rect([0, 0], 10, 5).build();`,
       `if (lint(d).length > 0) throw new Error("unexpected lint problems");`,
       `// The published types must still reject a bad literal, and the code must still throw.`,
@@ -350,6 +354,23 @@ try {
   const png = readFileSync(drawn.outputs.png!);
   assert.equal(png.subarray(1, 4).toString(), "PNG");
   assert.equal(png.readUInt32BE(16), 800, "the PNG is as wide as asked");
+
+  // A fresh install can query and preview a local DWG offline, with no extra reader.
+  copyFileSync(join(root, "test", "workshop.dwg"), join(full.dir, "plan.DWG"));
+  const shown = run(full.bin, ["shows", "plan.DWG", "--sheet", "A-101"], full.dir);
+  assert.match(shown, /"WORKSHOP"/);
+
+  // SAFETY: the installed command prints its BuildState on a successful render.
+  const preview = JSON.parse(
+    run(full.bin, ["render", "plan.DWG", "--width", "400"], full.dir),
+  ) as BuildState;
+
+  assert.equal(preview.ok, true);
+  assert.ok(preview.outputs.svg);
+  assert.match(readFileSync(preview.outputs.svg, "utf8"), /WORKSHOP/);
+  const sheet = preview.outputs.layouts[0];
+  assert.ok(sheet);
+  assert.match(readFileSync(sheet.svg, "utf8"), /A-101/);
 
   // The installed server serves its skill from the files the package ships.
   const meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28" };
