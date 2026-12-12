@@ -63,7 +63,7 @@ import { exactKey, imagePathKey, imageReactorHandle, imageVectors } from "./imag
 import { underlayVectors } from "./underlays.ts";
 import { written } from "./format.ts";
 import { validIdHandle } from "./handles.ts";
-import { validLayoutHandles, validViewportView, viewReaches } from "./layouts.ts";
+import { frozenXrefLayer, validLayoutHandles, validViewportView, viewReaches } from "./layouts.ts";
 import {
   leaderArrowheadHandles,
   leaderBlock,
@@ -3428,6 +3428,7 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
     return modelBox;
   };
 
+  const dependent = new Map<string, string>();
   each(listed<Layout>("layouts", "layout"), "layouts", "layout", TYPED.layout, (layout, i) => {
     const at = `layouts[${i}]`;
     // A layout with a name keeps it, whatever else is wrong with it.
@@ -3551,6 +3552,20 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
 
       // A file holds each layer a viewport freezes by its handle, which only a layer has.
       (viewport.frozenLayers ?? []).forEach((frozen, j) => {
+        const layer = frozenXrefLayer(frozen, xrefs);
+
+        if (layer) {
+          const audit = layerAuditKey(layer.name);
+          const first = dependent.get(audit);
+          const twin = first && layerTwinProblem(layer.name, first);
+
+          if (twin) add("duplicate-layer", "error", `its frozenLayers[${j}]: ${twin}`);
+
+          if (!first) dependent.set(audit, layer.name);
+
+          return;
+        }
+
         const absent = undefinedLayer(frozen);
 
         if (absent) add("undefined-layer", "error", `its frozenLayers[${j}]: ${absent}`);

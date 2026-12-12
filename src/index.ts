@@ -350,6 +350,7 @@ export {
 export { fromJSON, toJSON } from "./json.ts";
 
 export {
+  drawingLayers,
   findLayout,
   layoutHandles,
   viewportView,

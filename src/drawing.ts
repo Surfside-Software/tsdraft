@@ -57,7 +57,7 @@ import {
 import { fmt, written } from "./format.ts";
 import { validIdHandle } from "./handles.ts";
 import { layerAuditKey, layerKey, layoutNameKey } from "./layers.ts";
-import { validLayoutHandles } from "./layouts.ts";
+import { frozenXrefLayer, validLayoutHandles } from "./layouts.ts";
 import { fromPaper, type PaperUnit } from "./paper.ts";
 import {
   DEFAULT_PLOT_STYLE_TABLE,
@@ -1668,7 +1668,7 @@ export interface Viewport {
    */
   readonly ratio: number;
   /**
-   * The layers frozen in this viewport alone, by name. Each is a layer of the drawing. Nothing
+   * The layers frozen in this viewport alone, by name or as `XREF|LAYER` for an xref. Nothing
    * on one shows in the viewport, as if it were frozen, and an insert on one shows nothing of
    * its block, while every other viewport and the model tab show them.
    */
@@ -3305,7 +3305,7 @@ export interface ViewportOptions<R extends number = number, I extends string = s
   /** A name for the viewport that no entity and no other viewport of the drawing has. */
   readonly id?: EntityId<I>;
   readonly view?: ViewWithoutStandard;
-  /** The layers frozen in this viewport alone, each a layer the drawing has by then. */
+  /** Layers frozen here alone, by layer name or as `XREF|LAYER` for a declared xref. */
   readonly frozenLayers?: readonly string[];
   /** How far the view is turned, in degrees counterclockwise, under a turn. Defaults to 0. */
   readonly twist?: number;
@@ -3320,7 +3320,7 @@ export interface StandardViewportOptions<I extends string = string> {
   readonly ratio?: ViewportRatio;
   /** A unique viewport id. One viewport of the view may leave this out to take the view's id. */
   readonly id?: EntityId<I>;
-  /** The layers frozen in this viewport alone, each a layer the drawing has by then. */
+  /** Layers frozen here alone, by layer name or as `XREF|LAYER` for a declared xref. */
   readonly frozenLayers?: readonly string[];
   /** How far the view is turned, in degrees counterclockwise, under a turn. Defaults to 0. */
   readonly twist?: number;
@@ -3390,8 +3390,8 @@ export interface Sheet<Z extends Standard | undefined = undefined> {
    * model space about `view.center` at `view.ratio`. Its border is on the current layer, and
    * its view is locked against zooming. Under a standard it shows the options' `view`, at the
    * view's scale. One viewport of a view may take the view's id; the others give their own
-   * `id`. `frozenLayers` names the layers frozen in this viewport alone, each a layer the drawing
-   * has when it is called, and `twist` turns the view that many degrees counterclockwise about
+   * `id`. `frozenLayers` names the layers frozen here alone, by layer name or as `XREF|LAYER`
+   * for a declared xref, and `twist` turns the view that many degrees counterclockwise about
    * `center`.
    */
   viewport<W extends number, H extends number, R extends number, I extends string = string>(
@@ -3616,6 +3616,8 @@ interface OpenLayout {
   readonly info: PaperInfo;
   readonly plotStyle: PlotStyleTable | undefined;
   readonly viewports: Viewport[];
+  /** Keys added to the layer name check by this layout's viewports. */
+  readonly xrefLayerKeys: string[];
   readonly entities: Entity[];
   /** The call that drew each entity and each viewport, when calls are recorded. */
   readonly calls: (HeldCall | undefined)[] | undefined;
@@ -7695,6 +7697,7 @@ export class DrawingBuilder<
         handles: taken,
         ids: [],
         views: [],
+        xrefLayerKeys: [],
         format,
         titleBlock: undefined,
         closed: false,
@@ -7749,6 +7752,8 @@ export class DrawingBuilder<
     } catch (thrown) {
       // Nothing of a layout that was not finished stays, so the call can be made again.
       this.#layouts.delete(key);
+
+      for (const key of open.xrefLayerKeys) this.#audited.delete(key);
 
       for (const handle of open.handles) this.#handles.delete(handle);
 
@@ -8253,16 +8258,30 @@ export class DrawingBuilder<
       if (problem) refuse("viewport", problem);
       // Each frozen layer by the drawing's own spelling of its name, once.
       const frozenLayers = new Map<string, string>();
+      const dependent = new Map<string, string>();
 
       // SAFETY: `viewportProblem` has found it to be a viewport.
       const viewport = made as Viewport;
 
       for (const name of viewport.frozenLayers ?? []) {
-        const layer = this.#layers.get(layerKey(name));
+        const key = layerKey(name);
+
+        if (frozenLayers.has(key)) continue;
+        const layer = this.#layers.get(key) ?? frozenXrefLayer(name, this.#xrefs);
 
         if (!layer) refuse("undefined-layer", frozenLayerAbsent(name));
 
-        if (!frozenLayers.has(layerKey(name))) frozenLayers.set(layerKey(name), layer!.name);
+        if (name.includes("|")) {
+          const audit = layerAuditKey(name);
+          const first = dependent.get(audit) ?? this.#audited.get(audit);
+          const twin = first && layerTwinProblem(name, first);
+
+          if (twin) refuse("duplicate-layer", twin);
+
+          if (!first) dependent.set(audit, layer!.name);
+        }
+
+        frozenLayers.set(key, layer!.name);
       }
 
       let pushed: Viewport = { ...viewport, corner: pt(corner), center: pt(viewport.center) };
@@ -8272,6 +8291,11 @@ export class DrawingBuilder<
       }
 
       open.viewports.push(pushed);
+
+      for (const [audit, name] of dependent) {
+        this.#audited.set(audit, name);
+        open.xrefLayerKeys.push(audit);
+      }
 
       if (shown) {
         if (takesViewId) shown.idTaken = true;

@@ -1,13 +1,63 @@
 // What a layout needs worked out: the keys of the handles of its own objects, the name of its
 // block, and the view of model space each of its viewports shows.
-import type { Drawing, Layout, Point, Units, Viewport } from "./drawing.ts";
+import type { Drawing, Layer, Layout, Point, Units, Viewport, Xref } from "./drawing.ts";
 import { written } from "./format.ts";
 import { keyHandle } from "./handles.ts";
-import { layoutNameKey } from "./layers.ts";
+import { layerKey, layerZeroFirst, layoutNameKey } from "./layers.ts";
 import type { PaperUnit } from "./paper.ts";
-import { layoutNameProblem, turning, twistedCenter, viewportProblem } from "./rules.ts";
+import {
+  layerNameProblem,
+  layoutNameProblem,
+  turning,
+  twistedCenter,
+  viewportProblem,
+} from "./rules.ts";
 import { filled } from "./shape.ts";
 import { modelLength } from "./units.ts";
+
+/**
+ * A layer a viewport can freeze by the name of a declared xref and a layer in its file.
+ * The whole name must fit in one layer record. The drawing has no list of the file's layers.
+ */
+export function frozenXrefLayer(name: string, xrefs: ReadonlyMap<string, Xref>) {
+  if (name.length > 255) return undefined;
+  const bar = name.indexOf("|");
+
+  if (bar < 1) return undefined;
+  const xref = xrefs.get(layerKey(name.slice(0, bar)));
+  const layer = name.slice(bar + 1);
+
+  if (!xref || layerNameProblem(layer, "R2018")) return undefined;
+
+  return { name: `${xref.name}|${layer}`, xref: xref.name };
+}
+
+/**
+ * The layer table of a checked drawing in file order. Layer 0 comes first. A layer of an xref
+ * frozen in any viewport needs one record in the host, shared by all the views that freeze it.
+ */
+export function drawingLayers(drawing: Drawing): readonly (Layer & { readonly xref?: string })[] {
+  const layers = layerZeroFirst(drawing.layers);
+
+  if (!drawing.xrefs?.length || !drawing.layouts?.length) return layers;
+  const xrefs = new Map(drawing.xrefs.map((xref) => [layerKey(xref.name), xref]));
+  const dependent = new Map<string, Layer & { readonly xref: string }>();
+
+  for (const layout of filled(drawing.layouts)) {
+    for (const viewport of filled(layout.viewports)) {
+      for (const name of filled(viewport.frozenLayers)) {
+        const layer = frozenXrefLayer(name, xrefs);
+
+        if (!layer) continue;
+        const key = layerKey(layer.name);
+
+        if (!dependent.has(key)) dependent.set(key, { ...layer, color: 7 });
+      }
+    }
+  }
+
+  return [...layers, ...dependent.values()];
+}
 
 /**
  * A layout's name as its handles are keyed: A to Z in lower case and nothing else changed, as
