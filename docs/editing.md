@@ -1321,9 +1321,11 @@ how. For each edit file:
    each layout of each file the job edits and each sheet the edits name, drawn as it plots from the
    project and again with every copy that passed in place of its source. Each reference is found
    in the project from the path its file holds, and a file the job edits is read from its copy. An
-   xref of a sheet's model space is read by the areas its layouts show of it, a file that does not
-   read whole by its layouts, and the blocks an edit adds, and those the kept entities draw that
-   came past the limit, kept apart. A layout whose two pictures differ is drawn as a PNG, 1600
+   xref in model space is read by the areas the sheet's layouts show. The check follows those
+   areas through nested attachments, combining the areas when several inserts reach the same
+   xref. An xref inserted on paper or in a block is read whole. A file too large to read whole
+   is read by its layouts. The blocks an edit adds and those the kept entities draw that came
+   past the limit are kept apart. A layout whose two pictures differ is drawn as a PNG, 1600
    pixels wide, and plotted to a PDF, `<name>.layout-<layout>.png` and `.pdf` at its file's path
    from the root under the out folder, with a number after it where the record holds a picture of
    another file by that name, such as `A-101.dwg`'s beside `A-101.dxf`'s, and listed in the check

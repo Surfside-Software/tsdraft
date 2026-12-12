@@ -132,6 +132,27 @@ test("an insert's clip is its own file's, though another file has an insert of i
   assert.deepEqual(texts(shown), ["PLAN 1", "SHEET 1"]);
 });
 
+test("a clip on an insert with no handle still hides what the sheet does not show", async () => {
+  const base = await readDXF(toDXF(sheet(1)), { geometry: true });
+  const xrefs = { MODEL: await readDXF(toDXF(model()), { geometry: true }) };
+  const original = base.model.entities!.find((e) => e.kind === "insert")!;
+  const insert = { ...original };
+  delete insert.handle;
+
+  const outline = [
+    [0, 40],
+    [30, 40],
+    [30, 60],
+    [0, 60],
+  ] satisfies Point[];
+
+  for (const inverted of [false, true]) {
+    const model = { ...base.model, entities: [{ ...insert, clip: { outline, inverted } }] };
+    const shown = sheetShows({ ...base, model }, "Sheet 1", { xrefs })!;
+    assert.deepEqual(texts(shown), [inverted ? "NOTE 1" : "PLAN 1", "SHEET 1"]);
+  }
+});
+
 test("in a turned view a line is held to the viewport by its path, and boxed on the paper by it", async () => {
   const d = createDrawing({ units: "in" });
   d.line([8, 0], [0, 8]);
@@ -242,4 +263,42 @@ test("xrefAreas takes a turned view back through a turned insert, and cuts it to
   };
 
   assert.deepEqual(xrefAreas(clipped, "Sheet", "MODEL"), []);
+});
+
+test("take the host's windows through a nested rotated, mirrored array and its clip", async () => {
+  const d = createDrawing({ units: "in" });
+  d.xref("DETAIL", "detail.dwg", { attach: true });
+  d.insert("DETAIL", [10, 20], { rotation: 90, scale: [-2, 4] });
+  // No viewport of this drawing decides what the host sees.
+  const read = await readDXF(toDXF(d.build()), { geometry: true });
+
+  const windows = [
+    [
+      [14, 24],
+      [6, 16],
+    ],
+  ] satisfies [Point, Point][];
+
+  const bounds = (file: typeof read) =>
+    xrefAreas(file, windows, "detail")
+      .flat(2)
+      .map((n) => Math.round(n));
+
+  assert.deepEqual(bounds(read), [-2, -1, 2, 1]);
+  const insert = read.model.entities!.find((e) => e.kind === "insert")!;
+  const array = { columns: 3, rows: 2, columnSpacing: 10, rowSpacing: 12 };
+  const copies = { ...insert, array };
+  const held = (e: typeof insert) => ({ ...read, model: { ...read.model, entities: [e] } });
+  assert.deepEqual(bounds(held(copies)), [-2, -4, 12, 1]);
+
+  const outline = [
+    [9, -4],
+    [12, -4],
+    [12, -2],
+    [9, -2],
+  ] satisfies Point[];
+
+  assert.deepEqual(bounds(held({ ...copies, clip: { outline } })), [9, -4, 12, -2]);
+  assert.deepEqual(bounds(held({ ...copies, clip: { outline, inverted: true } })), [-2, -4, 12, 1]);
+  assert.deepEqual(xrefAreas(held(copies), [], "DETAIL"), []);
 });

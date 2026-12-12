@@ -34,7 +34,6 @@ import type {
   PaperInfo,
   PaperScale,
   PaperUnit,
-  Point,
   ReadEntity,
   TextWarning,
   Units,
@@ -1155,7 +1154,6 @@ async function readContext(
   const budget = { total: 0 };
   const diagnostics: BuildDiagnostic[] = [];
   const foundAs = new Map<string, string>();
-  const parts = how.byArea ? xrefParts(library, read) : undefined;
   let reads = 0;
   // The host's xrefs whose warning says why they are not drawn, by name as the library keys it.
   const refused = new Set<string>();
@@ -1170,14 +1168,16 @@ async function readContext(
     });
   };
 
-  const xrefs = await walkXrefs(
+  const xrefs = await walkXrefs<{ read: DrawingRead; images?: Record<string, Uint8Array> }>(
     file,
     read,
     library.layerKey,
-    async ({ name, key, found, depth }) => {
+    async ({ name, key, found, depth }, part) => {
+      // A longer path can need more of this xref. If that read fails, the
+      // smaller read no longer proves the sheet can show an edit to it.
+      foundAs.delete(name);
+
       if (reads >= XREFS_READ) return undefined;
-      // Of the host's own xrefs, by area: what its layouts show, or nothing when none does.
-      const part = depth === 0 ? parts?.(name) : undefined;
 
       // Attached, and shown by no layout: found, and nothing of it is drawn.
       if (part === null) {
@@ -1225,27 +1225,27 @@ async function readContext(
 
       foundAs.set(name, found);
 
-      // Its images, from its own folder.
-      const referenced = inFonts(got.read);
-
-      const rasters = rasterFiles(
-        library,
-        library.pictureDrawing(referenced).drawing,
-        found,
-        budget,
-        name,
-      );
-
-      diagnostics.push(...rasters.diagnostics);
-
-      return {
-        read: referenced,
-        ...(rasters.images !== undefined && { images: rasters.images }),
-      };
+      return { read: inFonts(got.read) };
     },
     // A place looked where no file was: one that appears there is drawn.
     (at) => track(at, fileVersion(at)),
+    how.byArea ? library : undefined,
   );
+
+  // Charge the image budget once, even when a second path widened a read.
+  for (const [name, held] of Object.entries(xrefs)) {
+    const rasters = rasterFiles(
+      library,
+      library.pictureDrawing(held.read).drawing,
+      foundAs.get(name)!,
+      budget,
+      name,
+    );
+
+    diagnostics.push(...rasters.diagnostics);
+
+    if (rasters.images !== undefined) held.images = rasters.images;
+  }
 
   // The fields of a title block show the file's name: an xref's fields show its host's.
   const made = library.pictureDrawing(read, { pageSizes, xrefs, file: basename(file) });
@@ -1351,75 +1351,6 @@ function xrefDrawings(xrefs: XrefDrawings): Drawing[] {
   walk(xrefs);
 
   return [...out];
-}
-
-/**
- * What a read file's layouts show of each xref of its model space, as areas of the xref's model
- * space: `undefined` for one a layout's paper or a block inserts, which is read whole, and `null`
- * for one no layout shows.
- */
-function xrefParts(
-  library: CoreLibrary,
-  read: DrawingRead,
-): (xref: string) => (readonly [Point, Point])[] | null | undefined {
-  // What the layouts' paper inserts, and what every block the drawing draws inserts.
-  const byName = new Map(read.blocks.map((b) => [library.layerKey(b.name), b]));
-  const whole = new Set<string>();
-  const drawn = new Set<string>();
-  const queue: string[] = [];
-
-  const reach = (list: readonly ReadEntity[] | undefined, paper: boolean) => {
-    for (const e of list ?? []) {
-      if (e.kind !== "insert") continue;
-      const key = library.layerKey(e.block);
-
-      if (paper) whole.add(key);
-
-      if (!drawn.has(key)) {
-        drawn.add(key);
-        queue.push(key);
-      }
-    }
-  };
-
-  reach(read.model.entities, false);
-
-  for (const layout of read.layouts) reach(layout.entities, true);
-
-  for (let q = 0; q < queue.length; q++) {
-    const block = byName.get(queue[q]!);
-
-    if (!block) continue;
-
-    for (const e of block.entities) if (e.kind === "insert") whole.add(library.layerKey(e.block));
-    reach(block.entities, false);
-  }
-
-  return (xref) => {
-    if (whole.has(library.layerKey(xref))) return undefined;
-    const areas = read.layouts.flatMap((l) => library.xrefAreas(read, l.name, xref));
-
-    if (areas.length === 0) return null;
-
-    if (areas.length <= library.MOST_WINDOWS) return areas;
-    // Past what a read takes, one box that holds them all: more than is shown, never less.
-    const box = [Infinity, Infinity, -Infinity, -Infinity];
-
-    for (const corners of areas)
-      for (const [x, y] of corners) {
-        box[0] = Math.min(box[0]!, x);
-        box[1] = Math.min(box[1]!, y);
-        box[2] = Math.max(box[2]!, x);
-        box[3] = Math.max(box[3]!, y);
-      }
-
-    return [
-      [
-        [box[0]!, box[1]!],
-        [box[2]!, box[3]!],
-      ],
-    ];
-  };
 }
 
 /**

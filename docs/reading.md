@@ -621,9 +621,22 @@ in the space's own coordinates.
 `nearPoint(read, at, { sheet | layout, within, xrefs })` gives the entities whose box comes
 within `within` of a point, nearest first, and of two at one distance the smaller box first. What
 the sheet or space shows is worked out and filed in a grid once for each read, so each question
-after the first costs about what it finds. `xrefAreas(read, layout, xref)` gives, for each
-viewport that is on and each insert of the xref at the top of model space, the box of what the
-viewport shows in the xref's own coordinates, cut to the insert's clip.
+after the first costs about what it finds.
+
+`xrefAreas(read, layout, xref)` gives the boxes a read of the xref needs for that layout,
+in the xref's own coordinates. It takes each viewport back through each top-level model
+insert of the xref, including any array, and cuts the box to a non-inverted insert clip.
+An off viewport counts too, since an edit may turn it on. To follow an attachment inside
+that xref, pass the boxes in place of a layout name. The host sheet decides which parts of
+the nested model to read, even when the parent file has no layouts.
+
+```ts
+const plans = xrefAreas(host, "Sheet 1", "PLANS");
+const details = xrefAreas(plansRead, plans, "DETAILS");
+```
+
+These boxes cover model inserts only. Read the whole reference if a block or the paper
+also inserts it. Past 1,024 boxes the function gives one enclosing box.
 
 Each walk stops at `QUESTION_LIMITS`, 100,000 entities and 4,000,000 steps through inserts, and
 then says `capped`. A box is the box the core's extents give, from `measureText` for a text, so

@@ -25,6 +25,7 @@ import {
   type ReadLayer,
   type ReadViewport,
 } from "./model.ts";
+import { READ_INSERT_CLIP, type ReadInsertClip } from "../picture-marks.ts";
 import { viewportWindow } from "./part.ts";
 import { pictureDrawing, type PictureDrawing, type XrefReads } from "./picture.ts";
 
@@ -104,9 +105,6 @@ const TURN = Math.PI / 180;
 
 /** The most areas `xrefAreas` gives, which a read by layout takes. */
 const MOST_AREAS = 1024;
-
-/** The most xrefs inside xrefs whose clips are read. */
-const XREF_DEPTH = 16;
 
 function invert(m: Matrix): Matrix | undefined {
   const [a, b, c, d, e, f] = m;
@@ -469,7 +467,6 @@ interface Prepared {
   readonly picture: PictureDrawing;
   readonly referenced: ReadonlyMap<string, Referenced>;
   readonly blocks: ReadonlyMap<string, Block>;
-  readonly clips: ReadonlyMap<string, Clip>;
   readonly key: (name: string) => string;
   /** The box of each entity at the top of model space, made when first asked for. */
   model?: { readonly boxes: Box[]; readonly index: number[]; readonly capped: boolean };
@@ -481,47 +478,6 @@ interface Prepared {
 }
 
 type Finder = (box: Box, found: (index: number) => void) => void;
-
-/**
- * The clip of each insert that has one, in the read and the reads of its xrefs, keyed by the file
- * it is in, as `fileKey` names it, and its handle: a handle is one file's own.
- */
-function clipsOf(
-  read: DrawingRead,
-  xrefs: XrefReads | undefined,
-  key: (name: string) => string,
-  file = "",
-  into = new Map<string, Clip>(),
-  depth = 0,
-): Map<string, Clip> {
-  const each = (entities: readonly ReadEntity[] | undefined): void => {
-    for (const e of entities ?? []) {
-      if (e.kind === "insert" && e.clip !== undefined && e.handle !== undefined) {
-        into.set(`${file}\u0000${e.handle}`, e.clip);
-      }
-    }
-  };
-
-  each(read.model.entities);
-
-  for (const layout of read.layouts) each(layout.entities);
-
-  for (const block of read.blocks) each(block.entities);
-
-  if (depth >= XREF_DEPTH) return into;
-
-  for (const [name, given] of Object.entries(xrefs ?? {})) {
-    // SAFETY: an xref given with no `read` of its own is given as its read alone.
-    const { read: inner, xrefs: below } =
-      "read" in given && "format" in given.read
-        ? given
-        : { read: given as DrawingRead, xrefs: undefined };
-
-    clipsOf(inner, below, key, `${file}/${key(name)}`, into, depth + 1);
-  }
-
-  return into;
-}
 
 /** What is kept for each read, and for the reads given for its xrefs. */
 const prepared = new WeakMap<DrawingRead, WeakMap<object, Prepared>>();
@@ -542,7 +498,6 @@ function prepare(read: DrawingRead, xrefs: XrefReads | undefined): Prepared {
     picture,
     referenced: referencedByKey(picture.drawing, picture.xrefs),
     blocks: new Map((picture.drawing.blocks ?? []).map((b) => [key(b.name), b])),
-    clips: clipsOf(read, xrefs, key),
     key,
     near: new Map(),
   };
@@ -569,23 +524,13 @@ function boxerOf(p: Prepared): Boxer {
   );
 }
 
-/** The files of the inserts of a placement's chain, and the xrefs the chain came through. */
-interface ChainFiles {
-  files: string[];
-  xrefs: string[];
-}
-
-/**
- * For each insert of a placement's chain, the file it is in, as `clipsOf` keys it, and the xrefs
- * the chain came through, by name.
- */
-function chainFiles(chain: readonly { readonly insert: Insert }[], p: Prepared): ChainFiles {
-  const files: string[] = [];
+/** The xrefs that an actual placement came through, outermost first. */
+function chainXrefs(chain: readonly { readonly insert: Insert }[], p: Prepared): string[] {
   const xrefs: string[] = [];
-  let [file, blocks, referenced] = ["", p.blocks, p.referenced];
+  let blocks = p.blocks;
+  let referenced = p.referenced;
 
   for (const { insert } of chain) {
-    files.push(file);
     const name = p.key(insert.block);
 
     if (blocks.has(name)) continue;
@@ -593,10 +538,11 @@ function chainFiles(chain: readonly { readonly insert: Insert }[], p: Prepared):
 
     if (!found) continue;
     xrefs.push(found.name);
-    [file, blocks, referenced] = [`${file}/${p.key(found.name)}`, found.blocks, found.xrefs];
+    blocks = found.blocks;
+    referenced = found.xrefs;
   }
 
-  return { files, xrefs };
+  return xrefs;
 }
 
 /**
@@ -637,11 +583,13 @@ function walker(
     let found = chains.get(chain);
 
     if (found) return found;
-    const { files, xrefs } = chainFiles(chain, p);
+    const xrefs = chainXrefs(chain, p);
 
-    const clips = chain.map(({ insert, matrix }, i): Clip | undefined => {
-      const handle = p.picture.handles.get(insert);
-      const clip = handle === undefined ? undefined : p.clips.get(`${files[i]}\u0000${handle}`);
+    const clips = chain.map(({ insert, matrix }): Clip | undefined => {
+      // The command shares one lookup table among all references. Following
+      // every entry at every depth would visit even paths that do not exist.
+      // SAFETY: the read picture places its own clip on the insert it drew.
+      const clip = (insert as ReadInsertClip)[READ_INSERT_CLIP];
 
       if (!clip || !spend(clip.outline.length)) return undefined;
 
@@ -986,19 +934,31 @@ export function nearPoint(
  * viewport's outline taken back through the insert, cut to the insert's clip, as two corners. A
  * viewport that is off counts too, since an edit may turn it on. A read of the xref needs only
  * what meets these, as a read by layout takes its areas. Past 1,024 of them it gives one box that holds
- * them all.
+ * them all. For an attachment in an xref, give the areas of its parent's model that the host
+ * shows instead of a layout name. The parent's paper does not decide what shows on the host.
  */
 export function xrefAreas(
   read: DrawingRead,
-  layout: string,
+  layout: string | readonly (readonly [Point, Point])[],
   xref: string,
 ): (readonly [Point, Point])[] {
+  if (!isString(layout)) {
+    return throughInserts(
+      read,
+      xref,
+      layout.map(([a, b]) => {
+        const box = boxOfPoints([a, b]);
+
+        return { box, outline: cornersOf(box) };
+      }),
+    );
+  }
+
   const wanted = layoutNameKey(layout);
   const found = read.layouts.find((l) => layoutNameKey(l.name) === wanted);
 
   if (!found) return [];
   const key = layerKeys();
-  const name = key(xref);
   const entitiesByHandle = new Map<string, ReadEntity>();
 
   for (const entity of found.entities ?? []) {
@@ -1007,13 +967,26 @@ export function xrefAreas(
     if (at !== undefined && !entitiesByHandle.has(at)) entitiesByHandle.set(at, entity);
   }
 
+  const views = found.viewports.flatMap(
+    (v, i) => viewOf(v, i, key, (h) => byHandle(entitiesByHandle, h), true) ?? [],
+  );
+
+  return throughInserts(read, xref, views);
+}
+
+/** Carry each window back through each placement, including its non-inverted clip. */
+function throughInserts(
+  read: DrawingRead,
+  xref: string,
+  views: readonly { readonly box: Box; readonly outline: readonly Point[] }[],
+): (readonly [Point, Point])[] {
+  if (!views.length) return [];
+  const key = layerKeys();
+  const name = key(xref);
+
   const inserts = (read.model.entities ?? []).filter(
     (e): e is Extract<ReadEntity, { kind: "insert" }> =>
       e.kind === "insert" && key(e.block) === name,
-  );
-
-  const views = found.viewports.flatMap(
-    (v, i) => viewOf(v, i, key, (h) => byHandle(entitiesByHandle, h), true) ?? [],
   );
 
   const back = (insert: (typeof inserts)[number], outline: readonly Point[]): Box | undefined => {
@@ -1021,6 +994,20 @@ export function xrefAreas(
 
     if (!m) return undefined;
     let out = boxOfPoints(outline.map((point) => mapPoint(m, point)));
+
+    if (insert.array) {
+      // Array spacing turns with the insert but is not scaled. Enclose the
+      // corner copies without expanding the array, even on mirrored axes.
+      const { columns, rows, columnSpacing, rowSpacing } = insert.array;
+      const dx = ((columns - 1) * columnSpacing) / insert.scale[0];
+      const dy = ((rows - 1) * rowSpacing) / insert.scale[1];
+      out = [
+        out[0] - Math.max(0, dx),
+        out[1] - Math.max(0, dy),
+        out[2] - Math.min(0, dx),
+        out[3] - Math.min(0, dy),
+      ];
+    }
 
     if (insert.clip && !insert.clip.inverted) {
       const clip = boxOfPoints(insert.clip.outline);
