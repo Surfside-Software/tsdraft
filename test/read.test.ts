@@ -212,6 +212,60 @@ test("readDXF decodes text by $DWGCODEPAGE before the R2007 format, and as UTF-8
   assert.equal(escaped.layers[0]?.name, "A°");
 });
 
+test("readDXF names a bad source before trying to iterate it", async () => {
+  for (const [value, kind] of [
+    [null, "null"],
+    [undefined, "undefined"],
+    [0, "number"],
+    [{}, "object"],
+    [new ArrayBuffer(0), "ArrayBuffer"],
+    [new DataView(new ArrayBuffer(1)), "DataView"],
+    [Promise.resolve(""), "Promise"],
+    [[encoder.encode("0\nEOF\n")], "Array"],
+    [{ [Symbol.asyncIterator]: true }, "object"],
+  ] as const) {
+    await assert.rejects(
+      // @ts-expect-error: Plain JavaScript can pass any of these as a source.
+      readDXF(value),
+      (error) =>
+        error instanceof ReadError &&
+        error.message.includes("string, a Uint8Array or an async iterable") &&
+        error.message.endsWith(kind),
+    );
+  }
+});
+
+test("both reads refuse non-byte chunks, close the iterator and keep a stream's own error", async () => {
+  const failure = new Error("file went away");
+
+  for (const options of [{}, { geometry: true, only: { layouts: [] } }]) {
+    let closed = false;
+
+    async function* badChunks() {
+      try {
+        yield encoder.encode("0\n");
+        yield "EOF\n";
+      } finally {
+        closed = true;
+      }
+    }
+
+    await assert.rejects(
+      // @ts-expect-error: A string chunk cannot stand in for bytes.
+      readDXF(badChunks(), options),
+      (error) => error instanceof ReadError && /Uint8Array.*yielded string/.test(error.message),
+    );
+    assert.equal(closed, true);
+
+    async function* broken() {
+      yield encoder.encode("0\n");
+      throw failure;
+    }
+
+    await assert.rejects(readDXF(broken(), options), (error) => error === failure);
+  }
+});
+
 test("readDXF refuses a binary DXF and groups out of step", async () => {
   await assert.rejects(
     readDXF(chunks(encoder.encode("AutoCAD Binary DXF\r\n\x1a\0rest"), 4)),

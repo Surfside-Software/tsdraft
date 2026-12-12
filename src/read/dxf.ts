@@ -3,9 +3,10 @@
 // keeps what each space draws.
 import type { Point } from "../drawing.ts";
 import { nearestFont, type Font } from "../fonts.ts";
-import { isString } from "../guards.ts";
+import { isFunction, isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
 import { layoutText } from "../measure.ts";
+import { typeName } from "../rules.ts";
 import { DxfDocumentReader, type DxfDocument } from "./document.ts";
 import {
   attributeCost,
@@ -186,10 +187,15 @@ async function reading(
         : once(input, options, limits, document).read,
     };
 
+  if (input == null || !isFunction(input[Symbol.asyncIterator]))
+    throw new ReadError(
+      `readDXF expects a string, a Uint8Array or an async iterable of Uint8Array chunks. It received ${typeName(input, "input")}`,
+    );
+
   if (!part) {
     const fed = feeder(options, limits, document);
 
-    for await (const chunk of input) fed.push(chunk);
+    for await (const chunk of input) fed.push(byteChunk(chunk));
 
     return { read: fed.end().read };
   }
@@ -202,12 +208,21 @@ async function reading(
   for await (const chunk of input) {
     // A copy of its own, since a Node buffer's `slice` shares its memory, and the first pass may
     // hold a piece until the next arrives.
-    const copy = new Uint8Array(chunk);
+    const copy = new Uint8Array(byteChunk(chunk));
     fed.push(copy);
     chunks.push(copy);
   }
 
   return { read: second(fed.end(), chunks, options, limits, document) };
+}
+
+function byteChunk(chunk: Uint8Array): Uint8Array {
+  if (!(chunk instanceof Uint8Array))
+    throw new ReadError(
+      `readDXF expects a Uint8Array from the async iterable. It yielded ${typeName(chunk, "input")}`,
+    );
+
+  return chunk;
 }
 
 /**
