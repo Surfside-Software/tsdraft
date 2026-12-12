@@ -104,7 +104,11 @@ degrees, counterclockwise from +X. Layer colors are numbers from the color index
 `toSVG` draws the drawing as it plots, an insert as what its block draws where the insert
 puts it. Each layer is drawn in the color the leading CAD app plots its
 index in, from 1 to 255. Index 7 is black on paper and white on a dark screen, so it is drawn
-in `currentColor`. A layer that is off or frozen, or whose `plot` is false, is left out.
+in `currentColor`. For black ink on white in model space use
+`toSVG(drawing, { background: [255, 255, 255], ink: [0, 0, 0] })`. Both colors
+take red, green and blue from 0 to 255. The background fills masks too. Ink
+sets index 7 alone. These options leave a paper layout as it plots.
+A layer that is off or frozen, or whose `plot` is false, is left out.
 `toSVG(drawing, { drawNoPlot: true })` draws the layers that do not plot too, to see
 construction lines. The other options are `margin`, in drawing units, and `strokeWidth`, the
 width in screen pixels of a line of the default lineweight. A picture too large to write, such
@@ -416,6 +420,10 @@ picture, with the same fonts. `tsdraft` itself runs in a browser and loads no re
 `toPNG` comes from `tsdraft/png`. It draws in a process of its own, which does not keep the
 script from ending, so a picture the renderer stops on rejects with a `RendererCrashed` and
 the script goes on. Without the renderer it rejects with a `PngUnavailable` that says why.
+
+For an SVG you already drew with `toSVG` or `readPicture`, import `svgToPNG` from
+`tsdraft/png`. Pass the trusted SVG text to `await svgToPNG(svg, { width: 800 })`.
+This keeps its frame and margins. It uses the same renderer and pixel limit as `toPNG`.
 
 ## DXF versions
 
