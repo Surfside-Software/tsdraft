@@ -311,7 +311,9 @@ export function stretchedEntity(e: ReadEntity, w: Window, by: Point, space: Edit
           e.lineweight !== undefined ||
           e.linetypeScale !== undefined ||
           (overrides !== undefined &&
-            Object.keys(overrides).some((key) => key !== "scale" && key !== "textMove")) ||
+            Object.keys(overrides).some(
+              (key) => key !== "scale" && key !== "textMove" && key !== "textVertical",
+            )) ||
           (e.placed && textBelow !== undefined) ||
           (text !== undefined && dimensionTextProblem(text) !== undefined) ||
           (textBelow !== undefined && dimensionTextProblem(textBelow) !== undefined)
@@ -319,9 +321,13 @@ export function stretchedEntity(e: ReadEntity, w: Window, by: Point, space: Edit
           return { kind: "refused", why };
         const scale = overrides?.scale;
         const movement = overrides?.textMove;
+        const vertical = overrides?.textVertical;
         const textMove = movement === undefined ? undefined : DIMENSION_TEXT_MOVES[movement];
 
         if (movement !== undefined && textMove === undefined) return { kind: "refused", why };
+
+        if (vertical !== undefined && vertical !== 0 && vertical !== 1)
+          return { kind: "refused", why };
 
         if (scale !== undefined && (sizeProblem(scale) !== undefined || written(scale) !== scale))
           return { kind: "refused", why };
@@ -364,6 +370,9 @@ export function stretchedEntity(e: ReadEntity, w: Window, by: Point, space: Edit
         if (textBelow !== undefined) options.push(`textBelow: ${JSON.stringify(textBelow)}`);
 
         if (scale !== undefined) options.push(`scale: ${fmt(scale)}`);
+
+        if (vertical !== undefined)
+          options.push(`textPlacement: "${vertical === 0 ? "centered" : "above"}"`);
 
         if (e.placed) options.push(`textAt: [${rounded(textAt).join(",")}]`);
 

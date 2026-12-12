@@ -702,13 +702,14 @@ test("an edit follows the file style's text fit, warns on unsupported fit and re
 
   const source = toDXF(d.build());
 
-  const draw = (length: number, style = source) =>
+  const draw = (length: number, style = source, textPlacement?: "above" | "centered") =>
     edited(new TextEncoder().encode(style), "fit", (e) =>
       e.model((m) =>
         m.layer("DIM", () =>
           m.linearDimension([0, 0], [length, 0], [0, 4], {
             style: "DIMS",
             text: "WIDE",
+            ...(textPlacement !== undefined && { textPlacement }),
             id: "span",
           }),
         ),
@@ -773,6 +774,15 @@ test("an edit follows the file style's text fit, warns on unsupported fit and re
     const wide = await geometry(longer.out);
     assert.deepEqual(added(wide).find((e) => e.kind === "dimension")?.textAt, [long / 2, 4.75]);
   }
+
+  const unsupported = source.replace("\r\n77\r\n1\r\n", "\r\n77\r\n4\r\n");
+  const fixed = await draw(long, unsupported, "centered");
+  assert.deepEqual(fixed.errors, []);
+  assert.ok(fixed.out);
+  const back = await geometry(fixed.out);
+  const span = added(back).find((e) => e.kind === "dimension");
+  assert.equal(span?.overrides?.textVertical, 0);
+  assert.equal(back.dimensionStyles.find((s) => s.name === "DIMS")?.textVertical, 4);
 
   for (const [style, setting] of [
     [source.replace("\r\n279\r\n1\r\n", "\r\n279\r\n3\r\n"), "DIMTMOVE 3"],
@@ -880,7 +890,7 @@ test("an edit follows the file style's text fit, warns on unsupported fit and re
 
   for (const [style, setting] of [
     [source.replace("\r\n279\r\n1\r\n", "\r\n279\r\n1\r\n280\r\n2\r\n"), "DIMJUST 2"],
-    [source.replace("\r\n77\r\n1\r\n", "\r\n77\r\n4\r\n"), "DIMTAD 4"],
+    [unsupported, "DIMTAD 4"],
   ]) {
     const { errors } = await draw(long, style);
     assert.match(

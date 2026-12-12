@@ -71,7 +71,7 @@ has none. A style has a `name`, a `textHeight`, an `arrowSize`, an `extensionOff
 `dimensionLineweight` and an `extensionLineweight`. A
 dimension is an entity of kind `"linear-dimension"` or `"aligned-dimension"`, in
 `drawing.entities` or in a layout's `entities`, with its `layer`, `style`, `from` and `to`,
-and `text`, `textBelow`, `textAt`, `textMove` and `scale` where set. A linear one has
+and `text`, `textBelow`, `textAt`, `textMove`, `textPlacement` and `scale` where set. A linear one has
 `line`, a point of its dimension line, and an
 `angle` where it does not measure along X, from -360 to 360; the builder keeps it from 0 up to 360. An aligned one has `offset`. Neither has a
 linetype or a lineweight. A drawing with no dimension has the JSON it had before dimensions

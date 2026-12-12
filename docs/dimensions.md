@@ -77,6 +77,13 @@ them when it draws.
 
 ### How a dimension is drawn
 
+Every dimension can override its style's `textPlacement`. For example,
+`d.linearDimension([0, 0], [12, 0], [0, 2], { style: "PLAN", textPlacement: "centered" })`
+puts just this measurement in a break in the line. Use `"above"` to put it above the line.
+When you read the file, `overrides.textVertical` is 0 for centered and 1 for above. With no
+override the dimension follows its style. The same limits apply either way. A jogged radius
+still needs its text above the line.
+
 - The text is in the middle between the extension lines and reads along the line, turned to
   read from the bottom or from the right of the sheet. Above the line, its box stands one gap
   off it; `textPlacement: "centered"` puts the middle of its box on the line, which breaks a gap

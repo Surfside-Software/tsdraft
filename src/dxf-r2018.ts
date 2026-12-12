@@ -2302,7 +2302,8 @@ function writeOverrides(g: Group, overrides: readonly (readonly [number, number]
 /**
  * The overrides a radial dimension holds of what its style sets of it alone, by the group each
  * has in a dimension style: DIMJOGANG (50) in radians, and DIMTIH (73) and DIMTOH (74) for a level
- * text. All dimensions can override scale, and linear and aligned ones can override movement.
+ * text. Every kind can override scale and text placement, and linear and aligned ones can also
+ * override movement.
  */
 export function radialOverrides(
   e: Dimension,
@@ -2310,6 +2311,8 @@ export function radialOverrides(
 ): (readonly [code: number, value: number])[] {
   // A dimension's own scale, DIMSCALE (40), whatever its kind.
   const own: [number, number][] = e.scale === undefined ? [] : [[40, e.scale]];
+
+  if (e.textPlacement !== undefined) own.push([77, e.textPlacement === "centered" ? 0 : 1]);
 
   if ((e.kind === "linear-dimension" || e.kind === "aligned-dimension") && e.textMove !== undefined)
     own.push([279, DIMENSION_TEXT_MOVES.indexOf(e.textMove)]);
