@@ -1019,7 +1019,31 @@ such as its color, `""` for a cell left empty, or `undefined` for the cell's tex
 merged cell that spans more than the row grows by the new row and takes `undefined`; what it holds
 moves together, keeping its place: at the top when its middle is in the cell's top third, in the
 middle in its middle third and at the foot in its bottom third. A row at the foot of a merged cell
-that spans more than one row is refused, since whether the new row joins the cell is not clear. The row is a move, a stretch and additions, so every check of an edit holds them.
+that spans more than one row is refused, since whether the new row joins the cell is not clear.
+`{ before, cells }` does the same above the row, growing the grid upward. The same refusal applies
+at the top of a merged cell.
+
+Give all the insertions for one schedule in one call. In this two-column schedule, B then C go
+below row 1. The second cell of the original row 2 changes as it moves down.
+
+```ts
+e.row(
+  schedule,
+  [
+    { after: 1, cells: ["B", "OFFICE"] },
+    { after: 1, cells: ["C", "HALL"] },
+  ],
+  { revise: [{ row: 2, cells: [undefined, "LOBBY"] }] },
+);
+```
+
+Count from 0 in the original grid. A `ScheduleRow` still has a required `after` field.
+Use `ScheduleInsertion` for a row that can go either before or after a template.
+At one edge the list goes top to bottom, even with `before`.
+Use one direction per edge and give each revised cell a value only once. An inserted row takes
+its formats and any `undefined` values from the original row. In `revise`, `undefined` leaves a
+cell alone and `""` clears its texts. A text revised as it moves is erased and drawn again in
+its new place.
 
 It refuses, with an `EditError`: a window that holds no grid, lines inside a schedule that make two
 cells or more apart from its outside, as inside a frame drawn clear of it, a text beside the
@@ -1084,7 +1108,7 @@ export default editDrawing({ file: "./M-101.dwg", sha256: "9c1f…", name: "rev-
 - `rev.row(where)` writes the revision's row in one of two forms. `{ grid: { window, layout } }` is
   a grid of closed cells, as `e.row` reads one: the row goes into the drawn empty row beside the last
   filled one, below it in a downward grid or above it when the numbered rows are above the heading.
-  Without a drawn empty row, a downward grid adds one with `e.row`. The columns are found from the
+  Without a drawn empty row, `e.row` adds one in the same direction. The columns are found from the
   headings, such as `NO.`, `DATE`, `DESCRIPTION` and `BY`,
   or given as `columns`. A row holds text when any cell that spans it does, merged ones among
   them. `{ titleBlock: handle }` or `{ layout }` is a title block whose attributes hold the rows,
@@ -1114,7 +1138,7 @@ a cloud around no handle, handles on two layouts, a handle the sheet does not sh
 area or no space, a cloud that would have too many arcs or go around the whole sheet, a revision
 layer or a delta block it cannot find or tell apart, a revision layer on a file read in part, the
 deltas on a layer apart from the one named for revisions, a delta's number or a row's field with
-two tags that could hold it, an upward grid with no drawn empty row above its top filled row,
+two tags that could hold it,
 a grid with empty rows above its heading and none filled, a row past the last numbered one
 that holds text but no number, as a description carried on may, a field whose cell spans more than its row or another field's
 column, a second row in one grid or title block, a title block whose revision rows are all

@@ -14,6 +14,7 @@ import {
   measureMtext,
   lintEdit,
   readDXF,
+  readSchedule,
   rectangleRoute,
   sheetShows,
   spaceShows,
@@ -928,13 +929,28 @@ test("a revision row fills the drawn empty row above the top filled row of an up
   assert.deepEqual(edit.statements, []);
 });
 
-test("a full upward revision grid refuses a new row", async () => {
-  const bytes = gridOf([["2", "11/01/26", "EQUIPMENT", "SF"], FIRST, HEADING]);
+test("a full upward revision grid grows above its top row, leaving the heading in place", async () => {
+  const second = ["2", "11/01/26", "EQUIPMENT", "SF"];
 
-  assert.throws(
-    await refusal(bytes, (e) => e.revision({ ...REV, number: "3" }).row(gridWhere(3))),
-    refused(/no drawn empty row just above its top filled row/),
+  const { back, edit, diagnostics } = await edited(gridOf([second, FIRST, HEADING]), (e) =>
+    e.revision({ ...REV, number: "3" }).row(gridWhere(3)),
   );
+
+  const grid = readSchedule(back, {
+    layout: "A",
+    window: [
+      [24.9, 2.1],
+      [29.1, 3.4],
+    ],
+  });
+
+  assert.deepEqual(grid.rows, [3.25, 3, 2.75, 2.5, 2.25]);
+  assert.deepEqual(
+    grid.cells.map((c) => c.text),
+    ["3", REV.date, REV.description, REV.by, ...second, ...FIRST, ...HEADING],
+  );
+  assert.ok(edit.statements.some((s) => s.kind === "stretch"));
+  assert.ok(!diagnostics.some((d) => d.rule === "edit-revision-cloud"));
 });
 
 test("a grid row is refused where its place is not clear: a description carried on, an upward grid with none filled, merged cells", async () => {
