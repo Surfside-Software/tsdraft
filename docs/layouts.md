@@ -178,11 +178,14 @@ d.layer("G-ANNO-NPLT", () =>
   anywhere: an entity on it is not drawn there, and an insert on it draws nothing of its block,
   whatever layers the block's entities are on. Every other viewport and the model tab still
   show it. An entity on layer `0` of a block is judged by its insert's layer, as everywhere.
-- Each name is a layer of the drawing, in any case of its letters: `wall` freezes the layer
-  `WALL`. A file holds each frozen layer by the handle of the drawing's own layer, so the builder
-  refuses a name the drawing has no layer for when `viewport()` is called, and `lint` reports
-  one as `undefined-layer`. A layer named twice is frozen once, and the builder keeps the
-  drawing's spelling of each.
+- Use a layer already defined in the drawing or a layer of a declared xref. For example,
+  `frozenLayers: ["BASE|WALL"]` hides the `WALL` layer of `BASE` and leaves the host's `WALL`
+  visible. Names ignore case as they do for layers. A layer named twice is frozen once.
+- The builder and `lint` check the xref name and the spelling rules for the layer. They cannot
+  check whether the referenced file has that layer. A missing layer hides nothing. The host
+  keeps a layer record with default properties (color 7, Continuous) and sets `VISRETAIN` to 1
+  so that the freeze survives loading the xref. CAD programs can use those properties in
+  thawed views, where the preview of a supplied drawing uses its own layer properties.
 - `twist` turns the model on the paper about the view's `center`: at 30, a line that runs east in
   model space runs 30 degrees up from the right on the sheet. Text turns with the model. A north
   arrow on the sheet, which is not in model space, is turned by the same angle to stay true.

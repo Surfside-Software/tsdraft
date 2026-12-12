@@ -145,6 +145,7 @@ import {
 import { isUnits } from "./units.ts";
 import { checksLimit, DrawingError } from "./lint.ts";
 import {
+  drawingLayers,
   layoutBlockName,
   validLayoutHandles,
   validViewportView,
@@ -171,7 +172,7 @@ import {
   written,
   writtenAngle,
 } from "./format.ts";
-import { layerKey, layerZeroFirst } from "./layers.ts";
+import { layerKey } from "./layers.ts";
 import {
   layoutParagraph,
   lineSpacingStyleCode,
@@ -505,17 +506,17 @@ export function toDXFR2018(
   );
   // A viewport holds each layer it freezes by the layer's handle.
   const layerHandles = new Map<string, string>();
+  const layers = drawingLayers(drawing);
   writeTable(
     g,
     handle,
     "LAYER",
-    // AUDIT reports "Layer zero name found at incorrect index" unless layer 0 comes first.
-    layerZeroFirst(drawing.layers).map((layer) => ({
+    layers.map((layer) => ({
       type: "LAYER",
       subclass: "AcDbLayerTableRecord",
       name: layer.name,
       handle: layerHandleOf(layerHandles, layer.name, handle()),
-      flags: (layer.frozen ? 1 : 0) | (layer.locked ? 4 : 0),
+      flags: layer.xref ? 48 : (layer.frozen ? 1 : 0) | (layer.locked ? 4 : 0),
       fields: (g) => {
         // A layer that is off has its color negated.
         g(62, layer.off ? -layer.color : layer.color);
@@ -1266,6 +1267,13 @@ export function toDXFR2018(
   h(290, 0);
   h(9, "$CLAYER");
   h(8, "0");
+
+  if (layers.length > drawing.layers.length) {
+    // Keep the viewport freeze when the leading CAD app loads the xref.
+    h(9, "$VISRETAIN");
+    h(70, 1);
+  }
+
   const [first] = sheets;
 
   if (first !== undefined) {

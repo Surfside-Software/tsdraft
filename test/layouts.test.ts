@@ -392,6 +392,120 @@ test("a viewport is checked as it is added, and belongs to the layout being draw
   }
 });
 
+test("two sheets share one dependent layer, frozen only in the views that name it", async () => {
+  const ref = createDrawing({ units: "in" });
+  ref.layer("WALL", { color: 1 }, () => ref.line([1, 2], [9, 2]));
+  ref.layer("DOOR", { color: 3 }, () => ref.line([1, 6], [9, 6]));
+  const d = createDrawing({ units: "in" });
+  d.layer("WALL", {}, () => d.line([1, 3], [9, 3]));
+  d.xref("Base", "base.dwg");
+  d.insert("Base", [0, 0]);
+  const view = { center: [5, 4], ratio: 2 } as const;
+  d.layout("A", { paper: "ANSI A" }, (page) => {
+    page.viewport([0.5, 0.5], 4.75, 7, { ...view, frozenLayers: ["base|Wall", "BASE|WALL"] });
+    page.viewport([5.75, 0.5], 4.75, 7, view);
+  });
+  d.layout("B", { paper: "ANSI A" }, (page) => {
+    page.viewport([0.5, 0.5], 4.75, 7, { ...view, frozenLayers: ["Base|wall", "wall"] });
+  });
+  const drawing = d.build();
+  assert.deepEqual(drawing.layouts![0]!.viewports[0]!.frozenLayers, ["Base|Wall"]);
+  assert.deepEqual(
+    drawing.layers.map((l) => l.name),
+    ["0", "WALL"],
+  );
+  const dxf = toDXF(drawing);
+  assert.match(dxf, /\$VISRETAIN\r\n70\r\n1\r\n/);
+  const layers = records(dxf).filter((r) => r[0]![1] === "LAYER");
+  assert.equal(layers.length, 3);
+  const dependent = layers[2]!;
+  assert.deepEqual(
+    dependent.filter(([c]) => c === 2 || c === 70),
+    [
+      [2, "Base|Wall"],
+      [70, "48"],
+    ],
+  );
+  assert.ok(dependent.some(([c, v]) => c === 390 && v !== "0"));
+  const read = await readDXF(dxf);
+  assert.deepEqual(
+    read.layouts.flatMap((l) => l.viewports.map((v) => v.frozenLayers)),
+    [["Base|Wall"], [], ["Base|Wall", "WALL"]],
+  );
+
+  const xrefs = { Base: ref.build() };
+  const svg = toSVG(drawing, { layout: "A", xrefs });
+  const [, frozen, thawed] = svg.split(/data-viewport="\d+"/);
+  assert.doesNotMatch(frozen!, /data-layer="Base\|WALL"/);
+  assert.match(thawed!, /data-layer="Base\|WALL"/);
+
+  for (const part of [frozen!, thawed!]) {
+    assert.match(part, /data-layer="Base\|DOOR"/);
+    assert.match(part, /data-layer="WALL"/);
+  }
+
+  assert.match(toSVG(drawing, { xrefs }), /data-layer="Base\|WALL"/);
+});
+
+test("a qualified freeze needs a declared xref and a valid layer name", () => {
+  const d = createDrawing({ units: "in" });
+  d.xref("BASE", "base.dwg");
+  d.insert("BASE", [0, 0]);
+  d.block("BLOCK", {}, () => d.line([0, 0], [1, 1]));
+
+  const bad = [
+    "|A",
+    "BASE|",
+    "BASE|A|B",
+    "BASE| A",
+    "BASE|A*",
+    "OTHER|A",
+    "BLOCK|A",
+    "BASE|" + "a".repeat(251),
+  ];
+
+  const view = { center: [0, 0], ratio: 1 } as const;
+
+  // A discarded layout releases the layer names its viewports claimed.
+  assert.throws(
+    () =>
+      d.layout("A", { paper: "ANSI A" }, (page) => {
+        page.viewport([1, 1], 4, 4, { ...view, frozenLayers: ["BASE|strasse"] });
+        throw new Error("discard");
+      }),
+    /discard/,
+  );
+
+  d.layout("A", { paper: "ANSI A" }, (page) => {
+    for (const name of bad) {
+      assert.throws(
+        () => page.viewport([1, 1], 4, 4, { ...view, frozenLayers: [name] }),
+        DrawingError,
+      );
+    }
+
+    page.viewport([1, 1], 4, 4, { ...view, frozenLayers: ["BASE|straße"] });
+    assert.throws(
+      () => page.viewport([6, 1], 4, 4, { ...view, frozenLayers: ["BASE|strasse"] }),
+      /duplicate name/,
+    );
+  });
+  const drawing = d.build();
+  const layout = drawing.layouts![0]!;
+
+  const withLayers = (frozenLayers: string[]) => ({
+    ...drawing,
+    layouts: [{ ...layout, viewports: [{ ...layout.viewports[0]!, frozenLayers }] }],
+  });
+
+  const invalid = withLayers(bad);
+  assert.equal(lint(invalid).filter((x) => x.rule === "undefined-layer").length, bad.length);
+  assert.throws(() => toDXF(invalid), DrawingError);
+  assert.throws(() => toDXF(withLayers(["BASE|straße", "base|strasse"])), /duplicate name/);
+  assert.doesNotThrow(() => toDXF(withLayers(["base|" + "a".repeat(250)])));
+  assert.doesNotMatch(toDXF(withLayers([])), /\$VISRETAIN/);
+});
+
 test("a viewport freezes layers of its own and turns its view, in the file and in the plot", async () => {
   const d = createDrawing({ units: "ft" });
   d.layer("WALL", { color: 1 }, () => d.line([0, 0], [10, 0], { id: "wall" }));
