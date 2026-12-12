@@ -1204,7 +1204,7 @@ test("textAt moves the line, draws a leader or places the middle of the text", a
 
   d.dimensionStyle(style);
   d.dimensionStyle({ ...style, name: "FREE", textMove: "free" });
-  const textAt: [number, number] = [2.75, 1.5];
+  const textAt = [2.75, 1.5];
 
   for (const textMove of ["line", "leader", "free"] as const) {
     d.linearDimension([0, 0], [2, 0], [0, 1], { style: "S", textAt, textMove });
@@ -1271,7 +1271,6 @@ test("a placed dimension checks the point, movement and combinations it cannot l
     () => d.alignedDimension([0, 0], [8, 0], 2, { ...at, textAt: [NaN, 5] }),
     DrawingError,
   );
-  // @ts-expect-error a point has two coordinates
   assert.throws(() => d.alignedDimension([0, 0], [8, 0], 2, { ...at, textAt: [3] }), /textAt/);
   assert.throws(
     // @ts-expect-error give the name of the movement here

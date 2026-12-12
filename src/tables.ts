@@ -17,7 +17,7 @@ import type {
 import type { Block, TableOptions, TextStyle } from "./drawing.ts";
 import { boxer } from "./extents.ts";
 import { layerKey, layerKeys } from "./layers.ts";
-import { tableProblem, tableStyleProblem } from "./rules.ts";
+import { isFinitePair, tableProblem, tableStyleProblem } from "./rules.ts";
 import { keyHandle } from "./handles.ts";
 import { layoutCellText, paragraphDirection, paragraphInStyle, placer } from "./paragraphs.ts";
 import { isRecord, isString } from "./guards.ts";
@@ -909,6 +909,8 @@ export function measureTable(
   textStyles: readonly TextStyle[] = [],
   blocks: readonly Block[] = [],
 ): TableMeasure {
+  if (!isFinitePair(table.at)) return { width: 0, height: 0, rows: [], columns: [] };
+
   const named = (name: string | undefined) =>
     name === undefined ? undefined : textStyles.find((t) => layerKey(t.name) === layerKey(name));
 
@@ -917,7 +919,7 @@ export function measureTable(
   const known = new Map<string, readonly [number, number, number, number] | undefined>();
 
   const picture = tablePicture(
-    { ...table, kind: "table", layer: "0" },
+    { ...table, at: table.at, kind: "table", layer: "0" },
     style,
     tableMeasures(named, (name) => {
       const k = layerKey(name);
