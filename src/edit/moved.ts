@@ -261,6 +261,7 @@ export function movedEntity(e: ReadEntity, t: Applied): ReadEntity {
         width: t.size(e.width),
         textDirection: noted(e) ? t.direction(e.textDirection) : e.textDirection,
         ...(e.boxHeight !== undefined && { boxHeight: t.size(e.boxHeight) }),
+        ...(e.landingGap !== undefined && { landingGap: t.size(e.landingGap) }),
         textHeight: t.size(e.textHeight),
         arrowSize: t.size(e.arrowSize),
         ...(e.block !== undefined && {

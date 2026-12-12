@@ -1117,6 +1117,8 @@ export interface ReadMultileader extends ReadEntityBase {
   readonly textColor?: ReadColor;
   /** The scale of its content, which its sizes are drawn at: 1 where the file states none. */
   readonly overallScale: number;
+  /** The gap around a framed note, at the size held in the content (group 145). */
+  readonly landingGap?: number;
   /**
    * The height of the note's box as the file stores it, when above 0. The leading CAD app sizes the
    * note's mask by it, though it can be taller than the note.

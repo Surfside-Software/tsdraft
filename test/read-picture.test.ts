@@ -591,6 +591,111 @@ test("a multileader with no root draws its note where the file places it", () =>
   assert.equal(picture.notes.notDrawn["a multileader with no root"], undefined);
 });
 
+test("a multileader with no root keeps a framed note or a block with its own tag", async () => {
+  const d = createDrawing({ units: "in" });
+  const sizes = { textHeight: 0.2, arrowSize: 0.15, landing: 0.3, gap: 0.07 };
+  d.leaderStyle({ name: "NOTES", ...sizes, frame: true });
+  d.block("KEY", {}, () => d.circle([0, 0], 0.35).attribute("REF", [-0.1, -0.1], { height: 0.2 }));
+  d.leaderStyle({ name: "KEYS", ...sizes, block: "KEY", blockScale: 2 });
+  d.leader("ROOM", { style: "NOTES", at: [2, 2], to: [1, 1] });
+  d.leader({ block: "KEY", attributes: { REF: "42" } }, { style: "KEYS", at: [6, 2], to: [5, 1] });
+  // Leave each context's content in place and take its one root away.
+
+  const source = toDXF(d.build()).replace(
+    /^ *302\r?\nLEADER\{\r?\n[\s\S]*?^ *303\r?\n\}\r?\n/gm,
+    "",
+  );
+
+  const file = await readDXF(source, { geometry: true });
+  const [note, key] = file.model.entities!;
+  assert.ok(note?.kind === "multileader" && key?.kind === "multileader" && key.block);
+  assert.deepEqual([note.roots, key.roots], [[], []]);
+  assert.equal(note.landingGap, 0.07);
+  const picture = pictureDrawing(file);
+  const [text, border, insert] = picture.drawing.entities;
+  assert.deepEqual(
+    picture.drawing.entities.map((e) => e.kind),
+    ["paragraph", "polyline", "insert"],
+  );
+  assert.ok(text?.kind === "paragraph" && border?.kind === "polyline" && insert?.kind === "insert");
+  assert.deepEqual(text.at, [2.37, 2.1]);
+  assert.ok(border.closed);
+  assert.deepEqual(
+    border.points[0]?.map((n) => +n.toFixed(6)),
+    [2.3, 1.83],
+  );
+  assert.deepEqual(
+    border.points[3]?.map((n) => +n.toFixed(6)),
+    [2.3, 2.17],
+  );
+  assert.equal(picture.handles.get(border), note.handle);
+  assert.equal(picture.handles.get(insert), key.handle);
+  assert.deepEqual(insert.at, [7, 2]);
+  assert.deepEqual(insert.scale, [2, 2]);
+  assert.equal(insert.attributes?.["REF"], "42");
+  const { svg, notes } = readPicture(file);
+  assert.match(svg, />ROOM<\/text>/);
+  assert.match(svg, />42<\/text>/);
+  assert.deepEqual(Object.keys(notes.notDrawn), []);
+  assert.deepEqual(Object.keys(notes.approximate), []);
+
+  const turned: DrawingRead = {
+    ...file,
+    model: {
+      ...file.model,
+      entities: [
+        {
+          ...note,
+          textDirection: [0, 1],
+          lineSpacing: 1.5,
+          lineSpacingStyle: "exactly",
+          mask: { offsetFactor: 1.5 },
+          textColor: { color: 4 },
+          color: 5,
+        },
+        { ...key, block: { ...key.block, rotation: 60, trueColor: 0x113377 } },
+      ],
+    },
+  };
+
+  const [p, frame, symbol] = pictureDrawing(turned).drawing.entities;
+  assert.ok(p?.kind === "paragraph" && frame?.kind === "polyline" && symbol?.kind === "insert");
+  assert.equal(p.rotation, 90);
+  assert.equal(p.lineSpacing, 1.5);
+  assert.equal(p.lineSpacingStyle, "exactly");
+  assert.deepEqual(p.mask, { offsetFactor: 1.5 });
+  assert.equal(p.color, 4);
+  assert.equal(frame.color, 5);
+  assert.deepEqual(
+    frame.points[3]?.map((n) => +n.toFixed(6)),
+    [2.3, 2.03],
+  );
+  assert.equal(symbol.rotation, 60);
+  assert.deepEqual(symbol.color, [17, 51, 119]);
+
+  // The frame alone touches this window. The read must keep its note.
+  const wide = source.replace(
+    /(\n *145\r?\n)0\.07(?:0*)?\r?\n/g,
+    (_, code: string) => code + "20000\n",
+  );
+
+  const part = await readDXF(wide, {
+    geometry: true,
+    only: {
+      areas: [
+        [
+          [20003, 1],
+          [20004, 2],
+        ],
+      ],
+    },
+  });
+
+  const kept = part.model.entities!.find((e) => e.kind === "multileader" && e.frame);
+  assert.ok(kept?.kind === "multileader");
+  assert.equal(kept.landingGap, 20000);
+});
+
 test("a plot style table a read names and tsdraft does not have plots as no table", () => {
   const layout = read.layouts[0]!;
 

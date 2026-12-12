@@ -476,6 +476,7 @@ const ENTITY: EntityFields = {
     lineSpacingStyle: { oneOf: ["at-least", "exactly"] },
     "textColor?": COLOR,
     overallScale: "number",
+    "landingGap?": "number",
     "boxHeight?": "number",
     textHeight: "number",
     textStyle: "string",
