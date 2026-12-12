@@ -15,6 +15,8 @@ import { groupsOf, shortest, type HeldGroup } from "./dxf-groups.ts";
 import { MARK_FORMAT, markGroups, type Marks } from "./marks.ts";
 import { canonicalHandle, EditError, handleNumber } from "./model.ts";
 import { layerKey } from "../layers.ts";
+import { dxfOnce } from "../format.ts";
+import { textOnce } from "../read/groups.ts";
 import { isStandIn } from "./file-tables.ts";
 
 /** What the additions make of the file: records to put before others, and records changed. */
@@ -153,7 +155,7 @@ export function dxfAdditionsFile(
 
       for (let k = 0; k + 1 < g.length; k++)
         if (g[k]!.code === 3 && (g[k + 1]!.code === 350 || g[k + 1]!.code === 360))
-          out.set(g[k]!.value, g[k + 1]!.value.trim().toUpperCase());
+          out.set(textOnce(g[k]!.value), g[k + 1]!.value.trim().toUpperCase());
 
       return out;
     },
@@ -284,17 +286,21 @@ export function addedRecords(
   // The block record of the layout model space or `*Paper_Space` draws in the section ENTITIES.
   const paperSpace = file.record("BLOCK_RECORD", "*paper_space");
 
-  // The entries one space adds to a dictionary another space adds.
+  // Entries and reactors one space adds to a dictionary or definition another space adds.
   const made = new Set(plan.transplants.map((t) => t.handle.toUpperCase()));
 
-  const entriesOf = new Map<string, Extract<Patch, { kind: "entry" }>[]>();
+  const patchesOf = new Map<string, Extract<Patch, { kind: "entry" | "list" }>[]>();
 
-  for (const p of plan.patches)
-    if (p.kind === "entry" && made.has(p.dictionary.toUpperCase()))
-      entriesOf.set(p.dictionary.toUpperCase(), [
-        ...(entriesOf.get(p.dictionary.toUpperCase()) ?? []),
-        p,
-      ]);
+  for (const p of plan.patches) {
+    if (p.kind === "count" || (p.kind === "list" && p.list !== "{ACAD_REACTORS")) continue;
+    const key = (p.kind === "entry" ? p.dictionary : p.record).toUpperCase();
+
+    if (!made.has(key)) continue;
+    let list = patchesOf.get(key);
+
+    if (!list) patchesOf.set(key, (list = []));
+    list.push(p);
+  }
 
   for (const t of plan.transplants) {
     const space = plan.spaces[t.space]!;
@@ -331,8 +337,11 @@ export function addedRecords(
         `a ${table}`,
       );
     } else {
-      const text = (entriesOf.get(t.handle.toUpperCase()) ?? []).reduce(
-        (r, p) => withEntry(r, p.name, p.code, p.handle, eol),
+      const text = (patchesOf.get(t.handle.toUpperCase()) ?? []).reduce(
+        (r, p) =>
+          p.kind === "entry"
+            ? withEntry(r, p.name, p.code, p.handle, eol)
+            : withListed(r, p.list, p.code, p.handle, eol),
         inFile(t.record, space, false, eol, undefined),
       );
 
@@ -420,7 +429,7 @@ function withEntry(
     at = data >= 0 ? data : lines.length - (lines.at(-1) === "" ? 1 : 0);
   }
 
-  lines.splice(at, 0, String(3).padStart(3), name, String(code).padStart(3), handle);
+  lines.splice(at, 0, String(3).padStart(3), dxfOnce(name), String(code).padStart(3), handle);
 
   return lines.join(eol);
 }

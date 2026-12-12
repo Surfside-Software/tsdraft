@@ -1,5 +1,5 @@
 // Reads a PNG the renderer made, for the tests that measure what it drew.
-import { inflateSync } from "node:zlib";
+import { deflateSync, inflateSync } from "node:zlib";
 
 export interface Pixels {
   readonly width: number;
@@ -60,4 +60,44 @@ export function ink({ width, height, at }: Pixels): [number, number, number, num
   }
 
   return [left, top, right, bottom];
+}
+
+/** A PNG of one gray, `width` by `height`. */
+export function grayPng(width: number, height: number): Uint8Array {
+  const crc = (bytes: Uint8Array): number => {
+    let c = 0xffffffff;
+
+    for (const b of bytes) {
+      c ^= b;
+
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+
+    return (c ^ 0xffffffff) >>> 0;
+  };
+
+  const chunk = (type: string, data: Uint8Array): Buffer => {
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc(body), body.length + 4);
+
+    return out;
+  };
+
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 0, 0, 0, 0], 8);
+  const rows = Buffer.alloc((width + 1) * height, 128);
+
+  for (let y = 0; y < height; y++) rows[y * (width + 1)] = 0;
+
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(rows)),
+    chunk("IEND", new Uint8Array()),
+  ]);
 }

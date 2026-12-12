@@ -21,7 +21,6 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { deflateSync } from "node:zlib";
 import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { inScratch } from "./scratch.ts";
@@ -32,6 +31,7 @@ import { PNG_CANCELLED, render as renderFile } from "../src/render.ts";
 import type { Brief } from "../src/brief.ts";
 import type { BuildState } from "../src/state.ts";
 import type { CallTable } from "../src/worker.ts";
+import { grayPng } from "./pixels.ts";
 import { timeLimit } from "../../test/time-limit.ts";
 import { frameData, frameFile } from "../../test/ole-drawing.ts";
 
@@ -2922,46 +2922,6 @@ test("dev plots the set and a sheet on request, and no picture that draws what d
     ["--draw-no-plot"],
   );
 });
-
-/** A PNG of one gray, `width` by `height`. */
-function grayPng(width: number, height: number): Uint8Array {
-  const crc = (bytes: Uint8Array): number => {
-    let c = 0xffffffff;
-
-    for (const b of bytes) {
-      c ^= b;
-
-      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    }
-
-    return (c ^ 0xffffffff) >>> 0;
-  };
-
-  const chunk = (type: string, data: Uint8Array): Buffer => {
-    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
-    const out = Buffer.alloc(body.length + 8);
-    out.writeUInt32BE(data.length, 0);
-    body.copy(out, 4);
-    out.writeUInt32BE(crc(body), body.length + 4);
-
-    return out;
-  };
-
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0);
-  header.writeUInt32BE(height, 4);
-  header.set([8, 0, 0, 0, 0], 8);
-  const rows = Buffer.alloc((width + 1) * height, 128);
-
-  for (let y = 0; y < height; y++) rows[y * (width + 1)] = 0;
-
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk("IHDR", header),
-    chunk("IDAT", deflateSync(rows)),
-    chunk("IEND", new Uint8Array()),
-  ]);
-}
 
 test("render reads each image's file beside its drawing, an xref's beside the xref's file", () => {
   const dir = realpathSync(tempDir());

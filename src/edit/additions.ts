@@ -22,6 +22,9 @@ import { idKey } from "../rules.ts";
 import { readDrawing } from "../shape.ts";
 import { layerKey } from "../layers.ts";
 import { isString } from "../guards.ts";
+import { drawingImages, imageDefinitions, writtenImagePath } from "../images.ts";
+import { drawingUnderlays, underlayDefinitions } from "../underlays.ts";
+import { textOnce } from "../read/groups.ts";
 import type { DrawingRead } from "../read/model.ts";
 import { fileTables, isStandIn, type FileTables } from "./file-tables.ts";
 import { EditError, type Edit } from "./model.ts";
@@ -158,6 +161,8 @@ export interface DrawnSpace {
   readonly handles: ReadonlyMap<string, string>;
   /** Each name an anonymous block of the drawing takes in the file. */
   readonly names: ReadonlyMap<string, string>;
+  /** Dictionary names of images and PDF pages, by their handles in the space's drawing. */
+  readonly fileNames?: ReadonlyMap<string, string>;
 }
 
 export interface AdditionsPlan {
@@ -187,7 +192,12 @@ const TABLE_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 /** The kinds of object a read lists by handle. */
-const LISTED_OBJECTS: ReadonlySet<string> = new Set(["MLEADERSTYLE", "TABLESTYLE"]);
+const LISTED_OBJECTS: ReadonlySet<string> = new Set([
+  "MLEADERSTYLE",
+  "TABLESTYLE",
+  "IMAGEDEF",
+  "PDFDEFINITION",
+]);
 
 /** The order table records take handles in, those the read names first. */
 const TABLE_ORDER = ["LAYER", "LTYPE", "STYLE", "DIMSTYLE"];
@@ -432,18 +442,6 @@ export function drawnSpaces(read: DrawingRead, edit: Edit): Drawing[] {
   // An id names one addition in all the spaces, as a mark and the record name it.
   const ids = new Set<string>();
 
-  // An image or an underlay names a file outside the drawing, which no check of the additions has
-  // opened yet: in a space, or in a block the additions define.
-  for (const e of [
-    ...a.model,
-    ...Object.values(a.layouts).flat(),
-    ...(a.definitions?.blocks ?? []).flatMap((b) => b.entities),
-  ])
-    if (e.kind === "image" || e.kind === "underlay")
-      throw new EditError(
-        `The addition ${e.id ?? `an ${e.kind}`} is an ${e.kind}, which tsdraft does not add to a firm's file yet`,
-      );
-
   for (const e of [...a.model, ...Object.values(a.layouts).flat()]) {
     if (e.id === undefined) continue;
 
@@ -502,7 +500,10 @@ const INSUNITS = new Map<number, Drawing["units"]>([
  * The path of names by which a drawing's dictionaries name each object, from the root down, as
  * `ACAD_MLEADERSTYLE/NOTES`, in capitals as the leading CAD app compares them.
  */
-function namedPaths(records: readonly DrawnRecord[]): Map<string, string> {
+function namedPaths(
+  records: readonly DrawnRecord[],
+  files: ReadonlyMap<string, string>,
+): Map<string, string> {
   const byHandle = new Map(records.flatMap((r) => (r.handle === undefined ? [] : [[r.handle, r]])));
   const root = records.find((r) => r.section === "OBJECTS" && r.kind === "DICTIONARY");
   const out = new Map<string, string>();
@@ -520,13 +521,79 @@ function namedPaths(records: readonly DrawnRecord[]): Map<string, string> {
       const h = value.trim().toUpperCase();
 
       if (code !== 3 || (nextCode !== 350 && nextCode !== 360) || out.has(h)) continue;
-      const at = `${path}/${standIn(name).toUpperCase()}`;
+      const at = `${path}/${(files.get(h) ?? standIn(name)).toUpperCase()}`;
       out.set(h, at);
       queue.push([h, at]);
     }
   }
 
   return out;
+}
+
+/** A name in the drawing's dictionary can belong to a different file of the same
+ * basename. Reuse a matching path and page, otherwise reserve a fresh name across
+ * all the spaces. An image with different pixel dimensions needs its own definition. */
+function fileNamesFor(read: DrawingRead): (drawing: Drawing) => Map<string, string> {
+  type File = { readonly name: string; readonly path: string } & (
+    | { readonly pixels: readonly [number, number] }
+    | { readonly page: string }
+  );
+
+  const identity = (d: File, path: string) =>
+    JSON.stringify([path, "page" in d ? d.page : d.pixels]);
+
+  const names = (held: readonly File[]) => {
+    const taken = new Set<string>();
+    const existing = new Map<string, string>();
+    const next = new Map<string, number>();
+
+    for (const d of held) {
+      if (!d.name) continue;
+      taken.add(layerKey(d.name));
+
+      if (!("loaded" in d) || d.loaded) existing.set(identity(d, d.path), d.name);
+    }
+
+    return (d: File): string => {
+      const id = identity(d, writtenImagePath(d.path));
+      const previous = existing.get(id);
+
+      if (previous !== undefined) return previous;
+      let name = d.name;
+      const key = layerKey(name);
+
+      if (taken.has(key)) {
+        let n = next.get(key) ?? 2;
+
+        do {
+          name =
+            "page" in d
+              ? `${d.name.slice(0, -d.page.length - 3)} (${n++}) - ${d.page}`
+              : `${d.name}${n++}`;
+        } while (taken.has(layerKey(name)));
+
+        next.set(key, n);
+      }
+
+      taken.add(layerKey(name));
+      existing.set(id, name);
+
+      return name;
+    };
+  };
+
+  const image = names(read.images);
+  const page = names(read.underlays);
+
+  return (drawing) => {
+    const all = new Map<string, string>();
+
+    for (const d of imageDefinitions(drawingImages(drawing))) all.set(d.handle, image(d));
+
+    for (const d of underlayDefinitions(drawingUnderlays(drawing))) all.set(d.handle, page(d));
+
+    return all;
+  };
 }
 
 /**
@@ -540,6 +607,7 @@ export function planAdditions(
   reuse: ReadonlyMap<string, string> = new Map(),
 ): AdditionsPlan {
   const drawings = drawnSpaces(read, edit);
+  const fileNames = fileNamesFor(read);
   const layouts = spaceNames.get(drawings) ?? [];
   // The additions' handles and names continue from the copies'.
   const copied = copyPlan(read, edit, file.handseed);
@@ -563,6 +631,7 @@ export function planAdditions(
     readonly byHandle: Map<string, DrawnRecord>;
     readonly handles: Map<string, string>;
     readonly names: Map<string, string>;
+    readonly fileNames: Map<string, string>;
     /** The records the file takes, by phase, before their handles are given. */
     readonly entities: DrawnRecord[];
     readonly blocks: DrawnRecord[][];
@@ -602,6 +671,7 @@ export function planAdditions(
       byHandle,
       handles: new Map(),
       names: new Map(),
+      fileNames: fileNames(drawing),
       entities: [],
       blocks: [],
       tables: [],
@@ -722,7 +792,7 @@ export function planAdditions(
           const [nextCode, handle] = d.groups[i + 1]!;
 
           if (code !== 3 || (nextCode !== 350 && nextCode !== 360)) continue;
-          const name = standIn(value);
+          const name = w.fileNames.get(handle.toUpperCase()) ?? standIn(value);
           const own = [...entries].find(([k]) => layerKey(k) === layerKey(name))?.[1];
 
           if (own !== undefined && !w.handles.has(handle.toUpperCase()))
@@ -842,15 +912,15 @@ export function planAdditions(
 
   for (const [table, by] of counts) patches.push({ kind: "count", table, by });
 
-  // The objects a read lists, its styles, take their handles first, so the edited read, which
-  // does not know every dictionary of the file, gives them as the writers do.
+  // Styles and file definitions take their handles first so the edited read can predict
+  // them even when it does not know every dictionary of the file.
   const listedFirst = (r: DrawnRecord): number => (LISTED_OBJECTS.has(r.kind) ? 0 : 1);
 
   // Each object made, by its handle, to hold another space's of its name to.
   const madeRecords = new Map<string, DrawnRecord>();
 
   spaces.forEach((w, s) => {
-    const paths = namedPaths(w.records);
+    const paths = namedPaths(w.records, w.fileNames);
     const kept: DrawnRecord[] = [];
 
     for (const r of w.objects.toSorted((a, b) => listedFirst(a) - listedFirst(b))) {
@@ -914,13 +984,14 @@ export function planAdditions(
             patches.push({
               kind: "entry",
               dictionary: own,
-              name: value,
+              name: w.fileNames.get(h) ?? textOnce(value),
               handle: w.handles.get(h)!,
               code: nextCode,
             });
         }
 
-      if (isNew) continue;
+      // A definition the model added also lists the reactors of placements on paper.
+      if (isNew && r.kind !== "IMAGEDEF" && r.kind !== "PDFDEFINITION") continue;
       let list: string | undefined;
 
       for (const [code, value] of r.groups) {
@@ -994,6 +1065,7 @@ export function planAdditions(
       records: w.records,
       handles: w.handles,
       names: w.names,
+      ...(w.fileNames.size > 0 && { fileNames: w.fileNames }),
     })),
     transplants,
     patches,
