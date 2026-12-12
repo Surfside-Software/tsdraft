@@ -36,6 +36,12 @@ import { pngUnavailable, toPNG } from "./png.ts";
 import { editorFor, noReader, ReaderRefusal, type Readers } from "./readers.ts";
 import { locks } from "./locks.ts";
 import { drawSheets, sheetStem } from "./sheets.ts";
+import {
+  WorkbookReviews,
+  workbookCrop,
+  type WorkbookPicture,
+  type WorkbookReview,
+} from "./workbooks.ts";
 import { XREF_JOB, XREF_NOT_DRAWN } from "./xref-file.ts";
 import type { GoMessage, WriteMessage } from "./write-child.ts";
 import { writeWhole } from "./write-whole.ts";
@@ -114,6 +120,8 @@ export interface WriteResult {
   readonly written: boolean;
   readonly warnings: readonly string[];
   readonly checks?: readonly EditCheck[];
+  /** Workbook frames on the edit's sheets, including those still awaiting an answer. */
+  readonly workbooks?: readonly WorkbookReview[];
   /** Why no copy was written: a refusal, a failed check, or an error. */
   readonly reason?: string;
   /** The check of the source that refused it, when one did: see `RefusedBy`. */
@@ -1332,6 +1340,11 @@ export async function writeEdits(
         ...new Set([...files, ...made.flatMap((p) => (p.done.xref ? [p.source] : []))]),
       ];
 
+      const reviews = new WorkbookReviews();
+
+      for (const p of made)
+        if (p.done.workbooks) reviews.add(p.edit, [p.source, ...p.sheets], p.done.workbooks);
+
       const pictures = await sheetPictures(
         drawing.length === 0
           ? []
@@ -1351,6 +1364,7 @@ export async function writeEdits(
               timeoutMs: Math.min(limits.timeoutMs * files.length, TIMER_MAX),
             }),
         swept,
+        reviews,
         root,
         fontRoot,
         fontFiles,
@@ -1363,13 +1377,23 @@ export async function writeEdits(
       for (const p of made) {
         const sheets: EditSheet[] = [];
         const problems: string[] = [];
+        const frames: WorkbookPicture[] = [];
+        const warnings = [...p.done.warnings];
 
         for (const file of new Set([p.source, ...p.sheets])) {
-          sheets.push(...(pictures.get(file)?.sheets ?? []));
+          const shown = pictures.get(file);
 
-          for (const { text, source } of pictures.get(file)?.problems ?? [])
+          if (!shown) continue;
+          sheets.push(...shown.sheets);
+
+          for (const frame of shown.workbooks) frames.push(frame);
+          warnings.push(...shown.warnings);
+
+          for (const { text, source } of shown.problems)
             if (source === undefined || source === p.source) problems.push(text);
         }
+
+        const workbooks = reviews.forEdit(p.edit, frames, warnings);
 
         const check: EditCheck = {
           check: "sheets",
@@ -1391,7 +1415,8 @@ export async function writeEdits(
           edit: p.edit,
           source: p.source,
           copy: p.copy,
-          warnings: p.done.warnings,
+          warnings,
+          ...(workbooks.length > 0 && { workbooks }),
           ...(diagnostics.length > 0 && { diagnostics }),
           checks,
         };
@@ -1496,9 +1521,20 @@ function keepWritten(results: WriteResult[], out: string, record: Recorded): voi
   const kept = new Set<string>();
   const gone = new Set<string>();
 
-  for (const r of results)
-    if (r.written)
-      for (const c of r.checks ?? []) for (const s of c.sheets ?? []) kept.add(s.png).add(s.pdf);
+  for (const r of results) {
+    if (!r.written) continue;
+
+    for (const c of r.checks ?? []) for (const s of c.sheets ?? []) kept.add(s.png).add(s.pdf);
+
+    for (const w of r.workbooks ?? []) if (w.status === "stale") kept.add(w.png);
+  }
+
+  const takeAway = (path: string): void => {
+    if (kept.has(path) || !pictureFolder(path, out)) return;
+    rmSync(path, { force: true });
+    record.pictures.delete(relative(out, path));
+    gone.add(relative(out, path));
+  };
 
   for (const [i, r] of results.entries()) {
     if (r.written || r.checks === undefined) continue;
@@ -1506,13 +1542,10 @@ function keepWritten(results: WriteResult[], out: string, record: Recorded): voi
     const checks = r.checks.map((c) => {
       if (c.sheets === undefined) return c;
 
-      for (const s of c.sheets)
-        for (const path of [s.png, s.pdf])
-          if (!kept.has(path) && pictureFolder(path, out)) {
-            rmSync(path, { force: true });
-            record.pictures.delete(relative(out, path));
-            gone.add(relative(out, path));
-          }
+      for (const s of c.sheets) {
+        takeAway(s.png);
+        takeAway(s.pdf);
+      }
 
       const { sheets, ...rest } = c;
       const left = sheets.filter((s) => kept.has(s.png));
@@ -1520,7 +1553,10 @@ function keepWritten(results: WriteResult[], out: string, record: Recorded): voi
       return left.length > 0 ? { ...rest, sheets: left } : rest;
     });
 
-    results[i] = { ...r, checks };
+    const { workbooks, ...rest } = r;
+
+    for (const w of workbooks ?? []) if (w.status === "stale") takeAway(w.png);
+    results[i] = { ...rest, checks };
   }
 
   if (gone.size === 0) return;
@@ -1725,6 +1761,8 @@ const SHEET_WIDTH = 1600;
  */
 interface FilePictures {
   readonly sheets: EditSheet[];
+  readonly workbooks: WorkbookPicture[];
+  readonly warnings: string[];
   readonly problems: { readonly text: string; readonly source?: string }[];
 }
 
@@ -1737,13 +1775,17 @@ interface FilePictures {
 async function sheetPictures(
   drawn: Awaited<ReturnType<typeof drawSheets>>,
   files: readonly string[],
+  reviews: WorkbookReviews,
   root: string,
   fontRoot: string,
   fontFiles: readonly string[],
   out: string,
   record: Recorded,
 ): Promise<Map<string, FilePictures>> {
-  const found = new Map<string, FilePictures>(files.map((f) => [f, { sheets: [], problems: [] }]));
+  const found = new Map<string, FilePictures>(
+    files.map((f) => [f, { sheets: [], problems: [], workbooks: [], warnings: [] }]),
+  );
+
   const known = projectFaces(fontRoot, fontFiles);
 
   if (isString(drawn)) {
@@ -1800,58 +1842,89 @@ async function sheetPictures(
       continue;
     }
 
+    if (sheet.workbooks?.incomplete)
+      at.warnings.push(`${place}: the list of workbook frames may be incomplete`);
+
     const folder = join(out, dirname(rest));
-    const stem = sheetStem(folder, basename(rest, extname(rest)), sheet.layout, taken);
+    const name = basename(rest, extname(rest));
+    const stem = sheetStem(folder, name, sheet.layout, taken);
     const png = join(folder, `${stem}.png`);
     const pdf = join(folder, `${stem}.pdf`);
+    const paths = sheet.unchanged ? [] : [png, pdf];
+    const frames: WorkbookPicture[] = [];
 
-    try {
-      for (const path of [png, pdf]) {
-        if (!pictureFolder(path, out))
-          throw new Error(
-            `${folder} is not a folder of the out folder, which a write never writes through`,
-          );
-        const notMine = notOurs(path, out, shas);
+    for (const view of sheet.workbooks?.views ?? []) {
+      const crop = reviews.needsCrop(sheet.file, view)
+        ? sheetStem(folder, `${name}.workbook-${view.handle}`, sheet.layout, taken)
+        : undefined;
 
-        if (notMine !== undefined) throw new Error(notMine);
-      }
+      const path = crop && join(folder, `${crop}.png`);
 
-      let drawnPng;
+      if (path) paths.push(path);
+      frames.push({
+        ...view,
+        sheet: sheet.file,
+        layout: sheet.layout,
+        changed: !sheet.unchanged,
+        ...(path && { png: path }),
+      });
+    }
 
+    const checkFolder = (path: string) => {
+      if (!pictureFolder(path, out))
+        throw new Error(
+          `${folder} is not a folder of the out folder, which a write never writes through`,
+        );
+    };
+
+    const save = (path: string, bytes: Uint8Array) => {
+      checkFolder(path);
+      mkdirSync(folder, { recursive: true });
+      writeWhole(path, bytes);
+      record.pictures.set(relative(out, path), {
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        sheet: sheet.file,
+      });
+      written.add(relative(out, path));
+    };
+
+    const render = async (svg: string, width: number) => {
       try {
-        drawnPng = await toPNG(sheet.svg, SHEET_WIDTH, known);
+        return (await toPNG(svg, width, known)).png;
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error);
         throw new Error(error instanceof RendererCrashed ? why : `No PNG: ${why}`, {
           cause: error,
         });
       }
+    };
 
-      const plotted = await plot([sheet.svg], known);
+    try {
+      for (const path of paths) {
+        checkFolder(path);
+        const notMine = notOurs(path, out, shas);
 
-      if (plotted.pdf === null) throw new Error(plotted.error);
-
-      for (const [path, bytes] of [
-        [png, drawnPng.png],
-        [pdf, plotted.pdf],
-      ] as const) {
-        if (!pictureFolder(path, out))
-          throw new Error(
-            `${folder} is not a folder of the out folder, which a write never writes through`,
-          );
-        mkdirSync(folder, { recursive: true });
-        writeWhole(path, bytes);
-        record.pictures.set(relative(out, path), {
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-          sheet: sheet.file,
-        });
-        written.add(relative(out, path));
+        if (notMine !== undefined) throw new Error(notMine);
       }
 
-      at.sheets.push({ file: sheet.file, layout: sheet.layout, png, pdf });
+      if (!sheet.unchanged) {
+        const image = await render(sheet.svg, SHEET_WIDTH);
+        const plotted = await plot([sheet.svg], known);
+
+        if (plotted.pdf === null) throw new Error(plotted.error);
+        save(png, image);
+        save(pdf, plotted.pdf);
+      }
+
+      for (const frame of frames)
+        if (frame.png) save(frame.png, await render(workbookCrop(sheet.svg, frame), 960));
+
+      for (const frame of frames) at.workbooks.push(frame);
+
+      if (!sheet.unchanged) at.sheets.push({ file: sheet.file, layout: sheet.layout, png, pdf });
     } catch (error) {
-      // A sheet's pictures are written both or neither: a PNG whose PDF then failed goes.
-      for (const path of [png, pdf]) {
+      // Keep the whole set together, including crops of unchanged sheets.
+      for (const path of paths) {
         const key = relative(out, path);
 
         if (!written.delete(key)) continue;
@@ -1908,6 +1981,7 @@ async function sheetPictures(
       const at = found.get(f)!;
       at.problems.push({ text: why });
       at.sheets.length = 0;
+      at.workbooks.length = 0;
     }
   }
 

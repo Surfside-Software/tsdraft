@@ -21,7 +21,9 @@ import { syncBuiltinESMExports } from "node:module";
 import { join, relative } from "node:path";
 import { test } from "node:test";
 import { createDrawing, readDXF, toDXF } from "tsdraft";
+import { frameData, frameFile, linkedFrame } from "../../test/ole-drawing.ts";
 import type { WriteJob } from "../src/write.ts";
+import { decode } from "./pixels.ts";
 import { inScratch } from "./scratch.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -201,6 +203,152 @@ test("an edit's standard gives the preview, writer and changed sheet the same Tr
     assert.deepEqual(tag.alignAt, [50, 30]);
     assert.notDeepEqual(tag.at, original.at);
     assert.ok(Math.abs(tag.at[0] - (50 - 2400 / 730)) < 1e-9);
+  }));
+
+test("a workbook paste gets its own labelled crop, even on an unchanged sheet", () =>
+  inScratch(async (dir) => {
+    const source = "C:\\Tables\\Loads.xlsx";
+    const text = frameFile(linkedFrame(source, true));
+    const file = join(dir, "plan.dxf");
+    writeFileSync(file, text);
+    const read = await readDXF(text, { geometry: true });
+    const handle = read.model.entities![0]!.handle!;
+    const frame = JSON.stringify({ file: "./plan.dxf", handle });
+    const note = "Recalculate row 5";
+    const stale = `e.stale(${frame}, "${note}");`;
+    const where = join(dir, "rev.edit.ts");
+    writeFileSync(where, editFile(sha256(text), [], stale));
+    const { status, json } = run(dir, "write", "rev.edit.ts");
+    assert.equal(status, 0, JSON.stringify(json));
+    const result = json.files[0];
+    assert.equal(readFileSync(result.copy, "utf8"), text);
+    assert.equal(sheetsCheck(json).sheets, undefined);
+    const png = join(dir, "out", `plan.workbook-${handle}.layout-A.png`);
+
+    assert.deepEqual(result.workbooks, [
+      {
+        file,
+        sheet: file,
+        layout: "A",
+        viewport: 0,
+        handle,
+        box: [4, 3, 8, 7],
+        linked: true,
+        source,
+        status: "stale",
+        note,
+        png,
+      },
+    ]);
+
+    const pixels = decode(readFileSync(png));
+    assert.equal(pixels.width, 960);
+    assert.equal(pixels.height, 960);
+    // The red label has white letters. The outline marks four corners inset by a sixth.
+    assert.equal(pixels.at(4, 4), 167);
+    assert.ok(Array.from({ length: 400 }, (_, x) => pixels.at(x, 21)).some((r) => r === 255));
+    assert.equal(pixels.at(160, 480), 167);
+    assert.equal(pixels.at(480, 800), 167);
+    const record = () => JSON.parse(readFileSync(join(dir, "out/.tsdraft-write.json"), "utf8"));
+    assert.equal(record().pictures[relative(json.out, png)].sha256, sha256(readFileSync(png)));
+
+    writeFileSync(where, editFile(sha256(text), [], `e.unchanged(${frame});`));
+    const next = run(dir, "write", "rev.edit.ts");
+    assert.equal(next.status, 0, JSON.stringify(next.json));
+    assert.equal(next.json.files[0].workbooks[0].status, "unchanged");
+    assert.ok(!existsSync(png));
+    assert.equal(record().pictures, undefined);
+
+    writeFileSync(png, "keep this");
+    writeFileSync(where, editFile(sha256(text), [], stale));
+    const taken = run(dir, "write", "rev.edit.ts");
+    assert.notEqual(taken.status, 0);
+    assert.equal(sheetsCheck(taken.json).passed, false);
+    assert.equal(readFileSync(png, "utf8"), "keep this");
+  }));
+
+test("an embedded workbook has no link, an ordinary picture gets no answer, and a missed frame is reported", () =>
+  inScratch(async (dir) => {
+    for (const workbook of [true, false]) {
+      const data = frameData();
+
+      if (workbook) data.writeUInt32LE(0x20830, 128 + 512 + 80);
+      const plan = frameFile(data);
+      const read = await readDXF(plan, { geometry: true });
+      const [book, line] = read.model.entities!;
+      writeFileSync(join(dir, "plan.dxf"), plan);
+      const note = `e.unchanged({file: "plan.dxf", handle: "${book!.handle}"});`;
+
+      writeFileSync(
+        join(dir, "rev.edit.ts"),
+        editFile(sha256(plan), [], `e.erase("${line!.handle}");`, note),
+      );
+      const { status, json } = run(dir, "write", "rev.edit.ts");
+      assert.equal(status, 0, JSON.stringify(json));
+      const result = json.files[0];
+
+      if (workbook) {
+        assert.equal(result.workbooks[0].status, "unchanged");
+        assert.equal(result.workbooks[0].linked, false);
+        assert.ok(!("source" in result.workbooks[0]));
+        assert.equal(result.warnings.length, 0);
+      } else {
+        assert.equal(result.workbooks, undefined);
+        assert.match(result.warnings.join(" "), /No sheet of this edit shows workbook frame/);
+      }
+
+      writeFileSync(
+        join(dir, "rev.edit.ts"),
+        editFile(sha256(plan), [], note, note.replace("plan.dxf", "./plan.dxf")),
+      );
+      const twice = run(dir, "write", "rev.edit.ts");
+      assert.notEqual(twice.status, 0);
+      assert.match(twice.json.files[0].reason, /same workbook frame/);
+    }
+  }));
+
+test("a host can show two workbooks with the same handle, with only one answered", () =>
+  inScratch(async (dir) => {
+    const plan = frameFile(linkedFrame("one.xlsx"));
+    const other = frameFile(linkedFrame("two.xlsx"));
+    writeFileSync(join(dir, "plan.dxf"), plan);
+    writeFileSync(join(dir, "other.dxf"), other);
+    const read = await readDXF(plan, { geometry: true });
+    const [book, line] = read.model.entities!;
+    const sheet = createDrawing({ units: "in" });
+    sheet.xref("LEFT", "plan.dwg", { attach: true }).insert("LEFT", [0, 0]);
+    sheet.xref("RIGHT", "other.dwg", { attach: true }).insert("RIGHT", [9, 0]);
+    sheet.layout("Plan", { paper: "ARCH D" }, (s) =>
+      s.viewport([2, 2], 24, 10, { center: [8, 4], ratio: 1 }),
+    );
+    const host = join(dir, "host.dxf");
+    writeFileSync(host, toDXF(sheet.build()).replaceAll(".dwg", ".dxf"));
+
+    writeFileSync(
+      join(dir, "rev.edit.ts"),
+      editFile(
+        sha256(plan),
+        ["host.dxf"],
+        `e.erase("${line!.handle}");`,
+        `e.stale({ file: "other.dxf", handle: "${book!.handle}" }, "Update the total");`,
+      ),
+    );
+    const { status, json } = run(dir, "write", "rev.edit.ts");
+    assert.equal(status, 0, JSON.stringify(json));
+    const job: WriteJob = json;
+    const views = job.files[0]!.workbooks!;
+    assert.equal(views.length, 3);
+    const shown = views.filter((v) => v.sheet === host);
+    assert.deepEqual(
+      shown.map((v) => [v.file, v.handle, v.status, v.source, v.box]),
+      [
+        [join(dir, "plan.dxf"), book!.handle, "unanswered", "one.xlsx", [7, 5, 11, 9]],
+        [join(dir, "other.dxf"), book!.handle, "stale", "two.xlsx", [16, 5, 20, 9]],
+      ],
+    );
+    assert.ok(shown[1]?.status === "stale" && existsSync(shown[1].png));
+    assert.equal(sheetsCheck(json).sheets?.length, 2);
+    assert.ok(views.filter((v) => v.status === "unanswered").every((v) => !("png" in v)));
   }));
 
 test("write draws a layout an edit changes as a PNG and a PDF, and takes it away once it does not", () =>

@@ -637,6 +637,8 @@ export {
   type Transform,
   type Vertices,
   type ViewportChanges,
+  type WorkbookAnswer,
+  type WorkbookFrame,
   type XrefChanges,
 } from "./edit/model.ts";
 

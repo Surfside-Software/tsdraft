@@ -28,6 +28,7 @@ import {
 } from "../src/index.ts";
 import { BINARY } from "../src/read/groups.ts";
 import { sha256 } from "../src/sha256.ts";
+import { frameFile, linkedFrame } from "./ole-drawing.ts";
 import { within } from "./time-limit.ts";
 import { dataOf, wrong, type Data } from "./values.ts";
 
@@ -52,6 +53,65 @@ test("an edit with no statements writes a DXF of the 2018 format back byte for b
     const read = await readDXF(new TextDecoder().decode(bytes));
     assert.deepEqual(editDXF(bytes, editOf(bytes), read), bytes);
   }
+});
+
+test("workbook answers travel with the edit without changing the frame or the file", async () => {
+  const text = frameFile(linkedFrame("tables.xlsx"));
+  const bytes = bytesOf(text);
+  const read = await readDXF(text, { geometry: true, oleObjects: true });
+  const frame = read.model.entities![0]!;
+  assert.ok(frame.kind === "ole-frame" && frame.object?.kind === "workbook" && frame.handle);
+  const target = { file: "plan.dxf", handle: frame.handle };
+  const source = editOf(bytes);
+  const note = "Update the count in row 5";
+
+  const edit = editDrawing(source, (e) => {
+    e.stale({ ...target, handle: "00" + target.handle.toLowerCase() }, note);
+    e.unchanged({ ...target, file: "other.dxf" });
+  }).build(read);
+
+  assert.deepEqual(edit.workbooks, [
+    { ...target, status: "stale", note },
+    { ...target, file: "other.dxf", status: "unchanged" },
+  ]);
+  assert.deepEqual(edit.statements, []);
+  assert.deepEqual(checkEdit(JSON.parse(JSON.stringify(edit))), []);
+  assert.deepEqual(editDXF(bytes, edit, read), bytes);
+  assert.equal(editDrawing(source).build(read).workbooks, undefined);
+});
+
+test("check each workbook answer in a builder call and in an edit from JSON", () => {
+  const bytes = bytesOf("unused");
+  const source = editOf(bytes);
+  const target = { file: "plan.dxf", handle: "AF" };
+  const answer = { ...target, status: "unchanged" };
+
+  for (const workbooks of [
+    null,
+    [null],
+    [answer, { ...answer, handle: "00af" }],
+    [{ ...answer, file: "" }],
+    [{ ...answer, handle: "12x" }],
+    [{ ...answer, status: "stale", note: " " }],
+    [{ ...answer, status: "stale", note: "x".repeat(4097) }],
+    [{ ...answer, note: "stale" }],
+    [{ ...answer, status: "other" }],
+    new Array(1001),
+  ])
+    assert.match(checkEdit({ ...source, workbooks }).join(" "), /workbook/);
+
+  const build = (run: (e: EditBuilder) => void) => editDrawing(source, run).build(readOf(bytes));
+  assert.throws(() => build((e) => e.stale(target, " ")), /note/);
+  assert.throws(() => build((e) => e.unchanged(wrong(null))), /path/);
+
+  assert.throws(
+    () =>
+      build((e) => {
+        e.unchanged(target);
+        e.stale({ ...target, handle: "00af" }, "Change the total");
+      }),
+    /twice/,
+  );
 });
 
 test("an edit file takes the xrefs only when its function names a third parameter", () => {
