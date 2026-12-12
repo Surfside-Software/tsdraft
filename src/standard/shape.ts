@@ -118,6 +118,7 @@ import {
   fillProblem,
   layerZeroProblem,
   leaderStyleIdProblem,
+  issueSizeProblem,
   paperUnitsProblem,
   roleNameProblem,
   scaleLabelProblem,
@@ -464,8 +465,12 @@ const ROLE_FIELDS = {
   },
   height: {
     node: number({ exclusiveMinimum: 0 }, sizeProblem),
-    description: "The plotted height of a capital, in paper units, at least minTextHeight",
+    description: "The plotted height of a capital at full size, in paper units",
     required: true,
+  },
+  minTextHeight: {
+    node: number({ exclusiveMinimum: 0 }, sizeProblem),
+    description: "A minimum for this role in place of the standard's minTextHeight",
   },
   widthFactor: {
     node: number({ minimum: 0.01, maximum: 100 }, widthFactorProblem),
@@ -917,8 +922,13 @@ export const DOCUMENT = record<StandardDocument>("standard", "a standard", {
   },
   minTextHeight: {
     node: number({ exclusiveMinimum: 0 }, sizeProblem),
-    description: "The least height a text may plot at, in paper units",
+    description: "The general minimum for text at full size, in paper units",
     root: true,
+  },
+  issueSize: {
+    node: string({ enum: ["full", "half"] }, issueSizeProblem),
+    description:
+      "How the set goes out. At half size each printed height halves. The drawing and its checks stay full size",
   },
   linetypeScale: {
     node: number({ exclusiveMinimum: 0 }, linetypeScaleProblem),

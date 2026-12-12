@@ -1990,6 +1990,7 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
               textCheck?.ratio,
               standard === undefined ? "in" : ownField(standard, "paperUnits", isString),
               standard === undefined ? 3 / 32 : ownField(standard, "minTextHeight", isNumber),
+              standard === undefined ? undefined : ownField(standard, "issueSize", isString),
             );
 
       const listed = {
@@ -4995,6 +4996,7 @@ function textSizes(
   ratio: number | undefined,
   paperUnits: string | undefined,
   minimum: number | undefined,
+  issueSize: string | undefined,
 ): DrawingSummary["textSizes"] {
   const convert = library.fromPaper;
 
@@ -5020,7 +5022,15 @@ function textSizes(
         height: convert(minimum, paperUnits, { ratio, units }),
       }));
 
-    return { paperUnits, minimum, model };
+    return {
+      paperUnits,
+      minimum,
+      model,
+      ...((issueSize === "full" || issueSize === "half") && {
+        issueSize,
+        issuedMinimum: issueSize === "half" ? minimum / 2 : minimum,
+      }),
+    };
   } catch {
     // A scale or a length which cannot be written must not cost the drawing its pictures.
     return undefined;

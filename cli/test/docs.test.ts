@@ -67,6 +67,8 @@ test("text-sizes prints the model height for a paper note and reads only a rende
     const textSizes = {
       minimum: 2.5,
       paperUnits: "mm",
+      issueSize: "half",
+      issuedMinimum: 1.25,
       model: [{ ratio: 50, height: 0.125 }],
     };
 
@@ -74,6 +76,7 @@ test("text-sizes prints the model height for a paper note and reads only a rende
     writeFileSync(file, JSON.stringify({ drawing }));
     const shown = sizesFromReport(file)!;
     assert.match(shown, /Standard minimum on paper is 2\.5 mm/);
+    assert.match(shown, /At half size that prints at 1\.25 mm/);
     assert.match(shown, /Model height \(m\)/);
     assert.match(shown, /\| 50 \| 0\.125 \|/);
 
@@ -85,6 +88,11 @@ test("text-sizes prints the model height for a paper note and reads only a rende
 
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, shown);
+    writeFileSync(
+      file,
+      JSON.stringify({ drawing: { ...drawing, textSizes: { ...textSizes, issuedMinimum: 2.5 } } }),
+    );
+    assert.equal(sizesFromReport(file), undefined);
     assert.equal(sizesFromReport(dir), undefined);
 
     for (const data of [

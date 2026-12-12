@@ -1914,7 +1914,7 @@ test("lint holds the drawing to the file's export `standard`, whose errors exit 
     const write = (exported: string) =>
       writeFileSync(
         file,
-        `import { BUILT_IN_STANDARD as standard, createDrawing } from "tsdraft";
+        `import { BUILT_IN_STANDARD as standard, createDrawing, defineStandard } from "tsdraft";
 const d = createDrawing({ units: "ft" });
 d.layer("A-WALL", { color: 2 }, () => d.rect([0, 0], 10, 10));
 d.text([2, 2], "A", { height: 1 });
@@ -1935,6 +1935,15 @@ ${exported}\n`,
     });
     assert.ok(held.state.diagnostics.some((d) => d.rule === "layer-outside-standard"));
     assert.ok(!held.state.diagnostics.some((d) => d.rule === "text-too-small"));
+    write(
+      'const set = defineStandard({ id: "office", version: "1", extends: standard, issueSize: "half" }); export { set as standard };',
+    );
+    const half = render(file, "--out", join(dir, "out"), "--ratio", "240");
+    assert.deepEqual(half.state.drawing?.textSizes, {
+      ...held.state.drawing!.textSizes,
+      issueSize: "half",
+      issuedMinimum: minimum / 2,
+    });
     write("");
     const scaled = render(file, "--out", join(dir, "out"), "--ratio", "240");
     assert.equal(scaled.status, 0);

@@ -92,8 +92,10 @@ export interface StandardDocument extends Commented {
   readonly extends?: string | Standard;
   /** The unit of every length on paper. Required without `extends`, and a child keeps its parent's. */
   readonly paperUnits?: string;
-  /** The least height a text may plot at, in paper units. Required without `extends`. */
+  /** The general minimum at full size, in paper units. Required without `extends`. */
   readonly minTextHeight?: number;
+  /** The set goes out full size or at half size. The drawing stays full size. */
+  readonly issueSize?: string;
   /** A dash plots its pattern's length times this. Defaults to 1. */
   readonly linetypeScale?: number;
   /** One of `PLOT_STYLE_TABLES`. Defaults to `"monochrome.ctb"`. */
@@ -154,8 +156,10 @@ export interface LayerDocument extends LayerFieldsDocument {
 export interface TextRoleFieldsDocument extends Commented {
   /** One of `FONTS`, as the leading CAD app stores it. */
   readonly font?: string;
-  /** The plotted height of a capital, in paper units, at least `minTextHeight`. */
+  /** The plotted height of a capital at full size, in paper units. */
   readonly height?: number;
+  /** A minimum for this role only, in place of the general `minTextHeight`. */
+  readonly minTextHeight?: number;
   readonly widthFactor?: number;
   readonly obliqueAngle?: number;
   readonly description?: string;
@@ -347,6 +351,7 @@ export interface StandardLayer {
 export interface StandardTextRoleFields {
   readonly font?: Font;
   readonly height?: number;
+  readonly minTextHeight?: number;
   readonly widthFactor?: number;
   readonly obliqueAngle?: number;
   readonly description?: string;
@@ -357,6 +362,7 @@ export interface StandardTextRole {
   readonly styleName?: string;
   readonly font: Font;
   readonly height: number;
+  readonly minTextHeight?: number;
   readonly widthFactor: number;
   readonly obliqueAngle: number;
   readonly discipline?: string;
@@ -518,6 +524,7 @@ export type Standard<
   readonly title: string;
   readonly paperUnits: PaperUnit;
   readonly minTextHeight: number;
+  readonly issueSize?: "full" | "half";
   readonly linetypeScale: number;
   readonly plotStyle: PlotStyleTable;
   readonly sheetFiles: SheetFiles;

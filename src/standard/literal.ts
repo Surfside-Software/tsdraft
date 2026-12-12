@@ -52,6 +52,7 @@ import type {
   LeaderAttachmentOf,
   LeaderStyleStandard,
   NameIn,
+  IssueSizeOf,
   PaperUnitsOf,
   RoleStandard,
   SheetFilesOf,
@@ -163,21 +164,23 @@ type IdProblem<K extends string> = Valid<K, EntityId<K>>;
 export type CheckDocument<D, P, N extends StandardNames = NamesOf<D, P>> = {
   readonly [K in keyof D]: K extends "paperUnits"
     ? PaperUnitsOf<D[K]>
-    : K extends "minTextHeight" | "linetypeScale"
-      ? Num<D[K], Positive<D[K] & number>>
-      : K extends "plotStyle"
-        ? Str<D[K], PlotStyleOf<D[K] & string>>
-        : K extends "sheetFiles"
-          ? SheetFilesOf<D[K]>
-          : K extends "defaultSheetFormat"
-            ? NameIn<D[K], N["sheetFormats"], "sheetFormats">
-            : K extends "defaultDimensionStyle"
-              ? NameIn<D[K], N["dimensionStyles"], "dimensionStyles">
-              : K extends "defaultLeaderStyle"
-                ? NameIn<D[K], N["leaderStyles"], "leaderStyles">
-                : K extends Section
-                  ? Entries<D[K], K, N>
-                  : unknown;
+    : K extends "issueSize"
+      ? IssueSizeOf<D[K]>
+      : K extends "minTextHeight" | "linetypeScale"
+        ? Num<D[K], Positive<D[K] & number>>
+        : K extends "plotStyle"
+          ? Str<D[K], PlotStyleOf<D[K] & string>>
+          : K extends "sheetFiles"
+            ? SheetFilesOf<D[K]>
+            : K extends "defaultSheetFormat"
+              ? NameIn<D[K], N["sheetFormats"], "sheetFormats">
+              : K extends "defaultDimensionStyle"
+                ? NameIn<D[K], N["dimensionStyles"], "dimensionStyles">
+                : K extends "defaultLeaderStyle"
+                  ? NameIn<D[K], N["leaderStyles"], "leaderStyles">
+                  : K extends Section
+                    ? Entries<D[K], K, N>
+                    : unknown;
 };
 
 type Entries<E, S extends Section, N extends StandardNames> = {
@@ -276,7 +279,7 @@ type Layer<E, N extends StandardNames> = {
 type RoleFields<E, N extends StandardNames> = {
   readonly [F in keyof E]: F extends "font"
     ? Str<E[F], FontOf<E[F] & string>>
-    : F extends "height"
+    : F extends "height" | "minTextHeight"
       ? Num<E[F], Positive<E[F] & number>>
       : F extends "widthFactor"
         ? Num<E[F], WidthFactor<E[F] & number>>

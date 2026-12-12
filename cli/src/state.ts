@@ -438,6 +438,9 @@ export interface DrawingSummary {
   readonly textSizes?: {
     readonly paperUnits: PaperUnit;
     readonly minimum: number;
+    /** The issue size the standard names, if any, and the same minimum as printed at that size. */
+    readonly issueSize?: "full" | "half";
+    readonly issuedMinimum?: number;
     readonly model: readonly { readonly ratio: number; readonly height: number }[];
   };
   /**

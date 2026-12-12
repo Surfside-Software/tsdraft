@@ -69,7 +69,10 @@ report without running the drawing again. Each viewport ratio and a ratio given
 with `--ratio` appear once. Use the largest ratio that shows the text.
 
 The minimum refers to the full-size sheet. A checked standard supplies
-`minTextHeight` and the paper units. A role can call for taller text. With no
+`minTextHeight` and the paper units. A role can have its own minimum. When
+the standard names an `issueSize`, the report also gives `issuedMinimum`,
+the general minimum as printed at that size. At half size it is half the
+full-size height. The model heights stay the same. With no
 standard, `render` warns when letters in a drawing script print below 3/32 in
 on a layout, in a viewport that shows them or at the scale given by `--ratio`.
 The table is absent on a read or an edit, for an invalid or unchecked standard

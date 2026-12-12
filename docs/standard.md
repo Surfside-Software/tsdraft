@@ -95,7 +95,8 @@ such as `120` for 1" = 10'.
 | `title`                 | For people                                                                     | the `id`                   |
 | `extends`               | The parent                                                                     | none                       |
 | `paperUnits`            | `"in"` or `"mm"`. A child keeps its parent's                                   | required without `extends` |
-| `minTextHeight`         | The least height a text may plot at, in paper units                            | required without `extends` |
+| `minTextHeight`         | The general minimum text height on the full-size sheet, in paper units         | required without `extends` |
+| `issueSize`             | `"full"` or `"half"` for the issued set                                        | optional                   |
 | `linetypeScale`         | A dash plots its pattern's length times this, at every scale                   | `1`                        |
 | `plotStyle`             | The plot style table of each layout, one of `PLOT_STYLE_TABLES`                | `"monochrome.ctb"`         |
 | `sheetFiles`            | `"one-drawing"` or `"sheet-per-file"`                                          | `"one-drawing"`            |
@@ -139,6 +140,17 @@ to `true`. A layer's off, frozen and locked states are the drawing's to set.
 at least `minTextHeight`. The role's text style is its id in capitals, `NOTE`, so no role is
 named `standard`: the leading CAD app takes `STANDARD` for the text style `Standard` that every
 drawing has.
+
+For a smaller revision entry, give just that role a `minTextHeight`. For
+example, `"revision": { "font": "Arial", "height": 0.0625, "minTextHeight": 0.0625 }`
+permits 1/16 in entries when the main minimum is 3/32 in. The rest of the
+sheet, including the fixed captions in the title block, keeps the main
+minimum. Each discipline's height must meet the minimum it inherits or sets.
+
+All heights refer to the full-size sheet. Use `issueSize: "half"` to record
+a half-size issue. A 3/32 in note will print at 3/64 in on that set.
+`tsdraft docs text-sizes report.json` shows both heights. The drawing,
+the exported PDF and the heights checked by `lint` stay full size.
 
 **`scales`**: `"1in-10ft": { "label": "1\" = 10'", "ratio": 120 }`. `label` is how the scale
 is written, at most 64 characters, and `ratio` is above 0.
