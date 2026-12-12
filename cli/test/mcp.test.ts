@@ -1,7 +1,7 @@
 // `tsdraft mcp` is what an agent's harness talks to, so these run the command itself and speak
 // MCP to it on stdin and stdout, as a harness does.
 import assert from "node:assert/strict";
-import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -21,12 +21,39 @@ import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createDrawing, toDXF } from "tsdraft";
+import { timeLimit } from "../../test/time-limit.ts";
 import { brief, BRIEF_DIAGNOSTICS } from "../src/brief.ts";
 import type { JsonObject } from "../src/guards.ts";
 import type { BuildDiagnostic, BuildState } from "../src/state.ts";
 import { inScratch } from "./scratch.ts";
 
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+
+test(
+  "MCP answers over a socket pair that Node did not recognize as its standard streams",
+  { skip: process.platform !== "linux" },
+  () => {
+    const script = `
+      import { Readable, Writable } from "node:stream";
+      Object.defineProperty(process, "stdin", { value: Readable.from([]) });
+      const sink = new Writable({ write(chunk, encoding, done) { done(); } });
+      Object.defineProperty(process, "stdout", { value: sink });
+      const { serve } = await import(process.argv[1]);
+      await serve();
+    `;
+
+    const server = new URL("../src/mcp.ts", import.meta.url).href;
+
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", script, server], {
+      input: '{"jsonrpc":"2.0","id":7,"method":"ping"}\n',
+      timeout: timeLimit(15_000),
+      encoding: "utf8",
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { jsonrpc: "2.0", id: 7, result: {} });
+  },
+);
 
 /** One line the server wrote, as JSON-RPC. */
 interface Reply {

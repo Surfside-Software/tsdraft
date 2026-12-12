@@ -6,6 +6,7 @@ import { writeSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import type { ReadDrawingFile, ReadOptions } from "tsdraft";
 import { isFunction, isObject, isString } from "./guards.ts";
+import { standardInput } from "./stdio.ts";
 
 /** What the process answers: the reader's result, or why there is none. */
 export type ReadAnswer =
@@ -128,7 +129,7 @@ try {
 }
 
 try {
-  answer({ read: await read(process.stdin, name, options) });
+  answer({ read: await read(standardInput(), name, options) });
 } catch (error) {
   answer({ error: message(error), loading: false });
 }

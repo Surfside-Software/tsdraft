@@ -22,6 +22,7 @@ import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createDrawing, toDXF } from "tsdraft";
 import { frameFile, linkedFrame } from "../../test/ole-drawing.ts";
+import { timeLimit } from "../../test/time-limit.ts";
 import { isObject } from "../src/guards.ts";
 import { readDrawingFile, readDrawingFiles } from "../src/read.ts";
 import {
@@ -873,6 +874,40 @@ test("the core reads a DXF in a process of its own", async () => {
   assert.equal(Object.getPrototypeOf(result.read.model.census.layers), null);
   assert.equal(result.read.model.census.layers["constructor"], undefined);
 });
+
+test(
+  "the reader gets the entire input pipe even when Node presents an empty stdin",
+  { skip: process.platform !== "linux" },
+  () => {
+    const d = createDrawing({ units: "in" });
+    d.line([0, 0], [12, 6]);
+    const input = "999\nA long drawing\n".repeat(8000) + toDXF(d.build());
+    const child = new URL("../src/read-child.ts", import.meta.url).href;
+
+    const script = `
+      import { Readable } from "node:stream";
+      Object.defineProperty(process, "stdin", { value: Readable.from([]) });
+      await import(process.argv[1]);
+    `;
+
+    const result = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", script, child, "plan.dxf", "{}"],
+      {
+        input,
+        encoding: "utf8",
+        stdio: ["pipe", "ignore", "pipe", "pipe"],
+        timeout: timeLimit(15_000),
+      },
+    );
+
+    assert.equal(result.status, 0, result.stderr);
+    const reply = JSON.parse(result.output[3] ?? "");
+
+    assert.equal(reply.read?.bytes, Buffer.byteLength(input));
+    assert.equal(reply.read?.sha256, createHash("sha256").update(input).digest("hex"));
+  },
+);
 
 test("shows identifies a linked workbook by its frame on paper without an available source", async () => {
   const { shows } = await import("../src/shows.ts");
