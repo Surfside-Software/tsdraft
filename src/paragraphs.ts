@@ -2,6 +2,7 @@
 // is the one layout of a paragraph: the extents, `toSVG`, `inspectText`, the writers and the
 // reader all take a paragraph's lines and its box from here.
 import type { LineSpacingStyle, ParagraphAlign, ParagraphVerticalAlign, Point } from "./drawing.ts";
+import { boxOf, type Box } from "./box.ts";
 import { FONT_METRICS, type FontMetrics } from "./font-metrics.ts";
 import { capHeightOf, fontInfo, STANDARD_FONT } from "./fonts.ts";
 import { fontMetrics, tableIndex, UNKNOWN } from "./measure.ts";
@@ -360,6 +361,12 @@ export interface ParagraphLayout {
 
 /** A paragraph where it plots, as `measureParagraph` gives it. */
 export interface ParagraphMeasure {
+  /** The axis-aligned box around `corners`, or undefined when the paragraph draws nothing. */
+  readonly box: Box | undefined;
+  /** The height of that box in drawing units, 0 for no ink. */
+  readonly height: number;
+  /** Its lowest Y, or the Y of `at` (0 by default) for no ink. */
+  readonly bottom: number;
   /**
    * The box of all it draws, turned as it is: its lower left, lower right, upper right and upper
    * left corners. Undefined when it draws nothing. Its bottom edge runs from the first corner to
@@ -2406,8 +2413,14 @@ export function measured(paragraph: ParagraphToMeasure, layout: ParagraphLayout)
     });
   }
 
+  const ink = layout.ink && box(layout.ink);
+  const bounds = ink && boxOf(ink);
+
   return {
-    corners: layout.ink && box(layout.ink),
+    box: bounds,
+    height: bounds ? bounds[3] - bounds[1] : 0,
+    bottom: bounds?.[1] ?? paragraph.at?.[1] ?? 0,
+    corners: ink,
     frame: box(layout.frame),
     lines,
     approximate: layout.approximate,

@@ -227,6 +227,7 @@ import {
   type NewLinetypeName,
   type NewTextStyleName,
   type NotNegative,
+  RECT_RADIUS,
   type ObliqueAngle,
   type Pattern,
   type Precision,
@@ -2376,8 +2377,8 @@ export interface RectOptions<
   C extends EntityColorGiven = EntityColor,
   X extends string = never,
 > extends EntityOptions<V, T, W, L, I, Z, P, C, X> {
-  /** Rounds each corner with a quarter circle of this radius, at most half the shorter side. R2018 only. */
-  readonly radius?: V extends "R12" ? R12Polylines : Positive<R>;
+  /** Quarter circles up to half the shorter side. A radius of 0 leaves square corners. R2018 only. */
+  readonly radius?: V extends "R12" ? R12Polylines : NotNegative<R, typeof RECT_RADIUS>;
 }
 
 /**
@@ -4451,7 +4452,13 @@ export class DrawingBuilder<
         [x, y + h],
       ];
 
-      return this.#polyline(corners.map(pt), true, { radius: options.radius });
+      const radius = options.radius;
+
+      if (isNumber(radius) && radius < 0) refuse("geometry", RECT_RADIUS);
+
+      return this.#polyline(corners.map(pt), true, {
+        ...((this.dxf === "R12" || radius !== 0) && { radius }),
+      });
     });
   }
 

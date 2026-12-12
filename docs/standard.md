@@ -253,6 +253,8 @@ the standard's, and `fields` holds the values of title block fields the drawing'
   `measureText({ value, ...standard.textRoles.label }).length` is how long it plots.
 - **Views.** `const plan = d.view("plan", { scale: "1in-10ft" })` declares a view at a scale of
   the standard. `plan.paper(length)` turns a length on paper into drawing units at its scale.
+  Like `fromPaper`, it returns zero for a zero length or a result that rounds to zero at six
+  decimals. A size such as the height of a text still needs a positive length.
   Any number of viewports can show it at that scale. One may take the view's id by leaving
   `id` out; each other viewport gives an id of its own. Annotation drawn for the view shows in
   every viewport of it wherever it falls in the window. To split a plan at a match line, use

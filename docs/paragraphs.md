@@ -242,6 +242,12 @@ with each run of characters in one font and format, where it starts, and each un
 `paragraphInStyle(paragraph, style)` gives a paragraph in its text style, as `measureParagraph`
 takes it.
 
+To stack notes down a sheet, start each one below the last one's `bottom`, allowing the gap
+you need. `measureParagraph` returns `box` as `[left, bottom, right, top]` around the turned
+corners, with `height` measured along the drawing's Y axis. For a paragraph without ink,
+`box` is undefined, `height` is zero and `bottom` is the Y coordinate of `at`, or zero at
+the origin.
+
 tsdraft lays a paragraph out by the rules of the leading CAD app, in heights `h` of the paragraph,
 from the widths and the ink of each character that `FONT_METRICS` holds:
 

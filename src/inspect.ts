@@ -13,6 +13,7 @@ import {
   type XrefDrawings,
 } from "./blocks.ts";
 import { callOf, type CallSite } from "./callsite.ts";
+import { boxOf, type Box } from "./box.ts";
 import { dimensionPicture, pictureTexts, isDimension } from "./dimensions.ts";
 import { leaderBlock, leaderPicture } from "./leaders.ts";
 import { outlineWithin } from "./leader-outline.ts";
@@ -249,7 +250,7 @@ const FREE = 64;
 /** A block that draws nothing `inspectText` looks at, which stands in for one. */
 const NOTHING: Block = { name: "", entities: [] };
 
-export type Box = readonly [minX: number, minY: number, maxX: number, maxY: number];
+export { boxOf, type Box };
 
 /** What draws a text or an outline, as `TextOccurrence` names it, with the entity's layer. */
 interface Placed {
@@ -3144,27 +3145,6 @@ function innerBox(
     corners: [move(c0, 1, 1), move(c1, -1, 1), move(c2, -1, -1), move(c3, 1, -1)],
     height,
   };
-}
-
-export function boxOf(points: readonly Point[]): Box {
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i]!;
-
-    if (p[0] < minX) minX = p[0];
-
-    if (p[0] > maxX) maxX = p[0];
-
-    if (p[1] < minY) minY = p[1];
-
-    if (p[1] > maxY) maxY = p[1];
-  }
-
-  return [minX, minY, maxX, maxY];
 }
 
 /** Twice the area of a polygon, positive when its points run counterclockwise. */

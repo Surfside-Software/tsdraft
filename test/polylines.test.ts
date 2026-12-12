@@ -26,6 +26,17 @@ import { wrong, type Data } from "./values.ts";
 import { polylineBands, polylineSides, sideArc } from "../src/polylines.ts";
 import { svgWithin } from "../src/svg.ts";
 
+test("a rectangle of zero corner radius writes the same square corners as an omitted radius", () => {
+  const plain = createDrawing();
+  plain.rect([0, 0], 30, 20);
+  const square = createDrawing();
+  square.rect([0, 0], 30, 20, { radius: 0 });
+  assert.deepEqual(square.build(), plain.build());
+  assert.equal(toDXF(square.build()), toDXF(plain.build()));
+  // @ts-expect-error: R12 does not take the radius option.
+  assert.throws(() => createDrawing({ dxf: "R12" }).rect([0, 0], 30, 20, { radius: 0 }), /R12/);
+});
+
 const near = (a: number, b: number, tolerance = 1e-9): boolean => Math.abs(a - b) <= tolerance;
 
 const nearPoint = (a: Point, b: Point, tolerance = 1e-9): boolean =>

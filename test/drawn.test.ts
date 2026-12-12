@@ -295,13 +295,14 @@ test("under a standard the builder refuses a role, a view or a dimension style i
     "dimension-style-outside-standard",
     /^Dimension style "Standard" is in no standard: its name in the leading CAD app would be STANDARD, which that app takes for the dimension style Standard that every drawing has. Use one of the standard's dimension styles$/,
   );
+  assert.equal(plan.paper(0), 0);
   assert.throws(
-    // @ts-expect-error: a length on paper is greater than 0.
-    () => plan.paper(0),
+    // @ts-expect-error: a length on paper cannot be negative.
+    () => plan.paper(-1),
     (thrown) => {
       assert.ok(thrown instanceof DrawingError);
       assert.equal(thrown.diagnostics[0]?.rule, "geometry");
-      assert.equal(thrown.message, "The paper length must be greater than 0");
+      assert.equal(thrown.message, "The paper length cannot be negative");
       assert.match(thrown.diagnostics[0]?.call?.file ?? "", /test\/drawn\.test\.ts$/);
 
       return true;
@@ -386,7 +387,7 @@ test("under a standard the builder refuses a role, a view or a dimension style i
   refused(
     () => small.text([0, 0], "A", { role: "note", view: small.view("v", { scale: "tiny" }) }),
     "geometry",
-    /^height: .*written as 0/,
+    /^height: .*must be greater than 0/,
   );
 
   const millimetres = defineStandard({

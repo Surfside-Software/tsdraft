@@ -206,7 +206,8 @@ const WRITTEN_AS_ZERO =
 const TOO_LARGE =
   "This value must be under 1e100, because the leading CAD app reads only two exponent digits from DXF and would take 1e+100 for 1e+10";
 
-const PAPER_LENGTH = "The paper length must be greater than 0";
+const PAPER_LENGTH = "The paper length cannot be negative";
+export const RECT_RADIUS = "The corner radius of a rectangle cannot be negative";
 const RATIO = "The ratio must be greater than 0";
 
 const ARC_LOST =
@@ -833,7 +834,7 @@ export type Weights<W extends readonly number[], P extends readonly Point[]> =
     : typeof SPLINE_WEIGHTS;
 
 /** Resolves to `N` when it is a length on paper, and to the error message otherwise. */
-export type PaperLength<N extends number> = AboveZero<N, typeof PAPER_LENGTH>;
+export type PaperLength<N extends number> = N extends 0 ? N : AboveZero<N, typeof PAPER_LENGTH>;
 
 /** Resolves to `N` when it is a scale ratio, and to the error message otherwise. */
 export type Ratio<N extends number> = AboveZero<N, typeof RATIO>;
@@ -3662,7 +3663,7 @@ export function sizeProblem(value: number): string | undefined {
 /**
  * Returns what is wrong with a paper length, the ratio it plots at, or the
  * length in drawing units they give, or undefined when the result can be
- * written. The result is a size, so it is held to the limits of `sizeProblem`.
+ * written. A length may be zero. An entity that needs a positive size checks that itself.
  *
  * @param length - The length on paper, which must be a finite number.
  * @param ratio - The scale ratio, which must be a finite number.
@@ -3674,13 +3675,9 @@ export function paperLengthProblem(
   ratio: number,
   result: number,
 ): string | undefined {
-  if (!(length > 0)) return PAPER_LENGTH;
+  if (!(length >= 0)) return PAPER_LENGTH;
 
   if (!(ratio > 0)) return RATIO;
-
-  if (written(result) === 0) {
-    return `The result, ${result} drawing units, is written as 0, because tsdraft writes 6 decimals. Use a longer paper length or a larger ratio`;
-  }
 
   if (isTooLarge(result)) {
     return "The result is 1e100 drawing units or more, and the leading CAD app reads only two exponent digits from DXF. Use a shorter paper length or a smaller ratio";
