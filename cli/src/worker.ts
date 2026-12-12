@@ -447,6 +447,7 @@ interface Library extends OlderShxKey {
   readonly lint: (drawing: Drawing, options?: LintOptions) => Diagnostic[];
   /** A copy of tsdraft from before standards has none, and its `lint` takes no standard. */
   readonly defineStandard?: unknown;
+  readonly fromPaper?: (length: number, unit: PaperUnit, scale: PaperScale) => number;
   readonly toSVG: (drawing: Drawing, options?: PictureOptions) => string;
   /** The drawing as canonical JSON, and the drawing read from it. A copy from before them has neither. */
   readonly toJSON?: (drawing: Drawing) => string;
@@ -1973,13 +1974,28 @@ async function buildCode(request: BuildRequest): Promise<WorkerResult> {
         },
       };
 
+      const layouts = layoutSummaries(library, shown);
+
+      const sizes =
+        standard !== undefined && (!checked || refused)
+          ? undefined
+          : textSizes(
+              library,
+              shown.units,
+              layouts,
+              textCheck?.ratio,
+              standard === undefined ? "in" : ownField(standard, "paperUnits", isString),
+              standard === undefined ? 3 / 32 : ownField(standard, "minTextHeight", isNumber),
+            );
+
       const listed = {
         layers: layerSummaries(shown),
         blocks: blockSummaries(library, shown),
         inserts: insertSummaries(library, shown),
         dimensions: dimensionSummaries(library, shown),
         xrefs: xrefSummaries(library, shown, given),
-        layouts: layoutSummaries(library, shown),
+        layouts,
+        ...(sizes !== undefined && { textSizes: sizes }),
       };
 
       return {
@@ -4953,6 +4969,46 @@ function titleBlockPreviews(standard: unknown): [name: string, preview: Drawing]
     });
   } catch {
     return [];
+  }
+}
+
+/** One row per scale, including the one given for model space on the command line. */
+function textSizes(
+  library: Library,
+  units: Units,
+  layouts: readonly LayoutSummary[],
+  ratio: number | undefined,
+  paperUnits: string | undefined,
+  minimum: number | undefined,
+): DrawingSummary["textSizes"] {
+  const convert = library.fromPaper;
+
+  if (
+    !convert ||
+    (paperUnits !== "in" && paperUnits !== "mm") ||
+    minimum === undefined ||
+    !Number.isFinite(minimum) ||
+    minimum <= 0
+  )
+    return undefined;
+  const ratios = new Set<number>();
+
+  if (ratio !== undefined) ratios.add(ratio);
+
+  for (const layout of layouts) for (const v of layout.viewports) ratios.add(v.ratio);
+
+  try {
+    const model = [...ratios]
+      .sort((a, b) => a - b)
+      .map((ratio) => ({
+        ratio,
+        height: convert(minimum, paperUnits, { ratio, units }),
+      }));
+
+    return { paperUnits, minimum, model };
+  } catch {
+    // A scale or a length which cannot be written must not cost the drawing its pictures.
+    return undefined;
   }
 }
 

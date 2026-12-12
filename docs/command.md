@@ -58,6 +58,19 @@ Which of the other options to give can depend on the drawing. For example,
 under a standard a dimension in model space needs a view, and one on paper takes
 none. Use the project's type check and `render` to check that particular call.
 
+`tsdraft docs text-sizes` shows how tall to draw a 3/32 in note in model space
+at each built-in scale. To use a drawing script's own scales and minimum,
+save the full report with `tsdraft render plan.ts > report.json` and run
+`tsdraft docs text-sizes report.json`. This reads `drawing.textSizes` from the
+report without running the drawing again. Each viewport ratio and a ratio given
+with `--ratio` appear once. Use the largest ratio that shows the text.
+
+The minimum refers to the full-size sheet. A checked standard supplies
+`minTextHeight` and the paper units. A role can call for taller text. With no
+standard the table recommends 3/32 in. It does not check the letters on the sheet.
+The table is absent on a read or an edit, for an invalid or unchecked standard
+and with a library too old to convert a paper length.
+
 `tsdraft render <file> [--out <dir>] [--width <px>] [--draw-no-plot] [--pdf] [--drawing-json] [--dxf <path>] [--brief] [--check] [--ratio <n>] [--over <file.dxf> [--over-skip <layers>]] [--leader-layers <layers>]` builds once, runs `lint`,
 with the file's export `standard` when it has one,
 `inspectText` and, for a file that exports `intent`, `checkIntent`, writes `<name>.svg` and a `<name>.png` 1600 px wide to `out/` beside the

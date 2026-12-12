@@ -1434,6 +1434,14 @@ test("a drawing with a layout gets a picture of its sheet, and the state says wh
   const { state, status } = render(plan, "--width", "400");
   assert.equal(status, 2);
   assert.equal(state.drawing?.counts.layouts, 2);
+  assert.deepEqual(state.drawing?.textSizes, {
+    minimum: 3 / 32,
+    paperUnits: "in",
+    model: [
+      { ratio: 12, height: 3 / 32 },
+      { ratio: 120, height: 15 / 16 },
+    ],
+  });
   assert.deepEqual(state.drawing?.layouts, [
     {
       name: "A-101 plan",
@@ -1914,13 +1922,24 @@ ${exported}\n`,
       );
 
     write("export { standard };");
-    const held = render(file, "--out", join(dir, "out"));
+    const held = render(file, "--out", join(dir, "out"), "--ratio", "240");
     assert.equal(held.status, 2);
     const { id, version, hash } = BUILT_IN_STANDARD;
     assert.deepEqual(held.state.drawing?.standard, { id, version, hash, checked: true });
+    const minimum = BUILT_IN_STANDARD.minTextHeight;
+    assert.deepEqual(held.state.drawing?.textSizes, {
+      minimum,
+      paperUnits: "in",
+      model: [{ ratio: 240, height: 20 * minimum }],
+    });
     assert.ok(held.state.diagnostics.some((d) => d.rule === "layer-outside-standard"));
     write("");
     const alone = render(file, "--out", join(dir, "out"));
+    assert.deepEqual(alone.state.drawing?.textSizes, {
+      minimum: 3 / 32,
+      paperUnits: "in",
+      model: [],
+    });
     assert.deepEqual(
       [alone.status, alone.state.drawing?.standard, alone.state.diagnostics],
       [0, null, []],

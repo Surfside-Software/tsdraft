@@ -431,6 +431,15 @@ export interface DrawingSummary {
   readonly dxf: DxfVersion;
   /** The standard the drawing file exports as `standard`, or `null` when it exports none. */
   readonly standard: StandardSummary | null;
+  /** The minimum full-size paper height and its model heights for this drawing's scales.
+   * For a drawing script checked against a standard, the minimum is the standard's.
+   * Without one this is a recommendation of 3/32 in. Missing on a failed standard check,
+   * a read file or an older library without fromPaper. */
+  readonly textSizes?: {
+    readonly paperUnits: PaperUnit;
+    readonly minimum: number;
+    readonly model: readonly { readonly ratio: number; readonly height: number }[];
+  };
   /**
    * The smallest box around the entities on layers that are on, thawed and set to plot, in
    * drawing units, as `toSVG` works it out. A build that draws the layers that do not plot
