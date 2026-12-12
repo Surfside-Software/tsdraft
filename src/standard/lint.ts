@@ -38,7 +38,7 @@ import type {
 import { boxer } from "../extents.ts";
 import { STANDARD_FONT } from "../fonts.ts";
 import { written } from "../format.ts";
-import { grid, type Box } from "../inspect.ts";
+import { grid, lineworkInView, modelCorners, type Box } from "../inspect.ts";
 import { canonical } from "../json.ts";
 import { layerKey } from "../layers.ts";
 import { leaderPicture } from "../leaders.ts";
@@ -1281,6 +1281,7 @@ export function lintStandard(
     const frozen = (ref: LayerRef) => walk.frozen(ref) || frozenHere?.has(ref.name) === true;
     const texts: Lettered[] = [];
     const dimensions: Measured[] = [];
+    const geometry: ViewGeometry[] = [];
     const of = where.layout !== undefined ? ` of layout ${shown(where.layout)}` : "";
     filled(entities).forEach((entity, i) => {
       if (!isEntity(entity) || capped !== undefined) return;
@@ -1430,7 +1431,26 @@ export function lintStandard(
           return;
         }
 
-        if (entity.kind !== "insert") return;
+        if (entity.kind !== "insert") {
+          if (
+            view === undefined ||
+            where.layout !== undefined ||
+            entity.kind === "table" ||
+            (entity.kind === "underlay" && entity.on === false) ||
+            hidden({ name: walk.layer(entity.layer) })
+          )
+            return;
+
+          if (!spend(1)) throw CAPPED;
+          const box = guarded(() => dimensionBox([entity]));
+
+          if (dimensionBox.capped) throw CAPPED;
+
+          if (box) geometry.push({ about, label, view, box, drawn: entity });
+
+          return;
+        }
+
         const placed = walk.insert(entity);
 
         if (placed === undefined || frozen({ name: placed.layer })) return;
@@ -1451,7 +1471,7 @@ export function lintStandard(
       }
     });
 
-    return { texts, dimensions };
+    return { texts, dimensions, geometry };
   };
 
   const scaleLabel = (ratio: number): string =>
@@ -1474,6 +1494,10 @@ export function lintStandard(
       ),
       nearDimension: grid(
         space.dimensions.map((d) => d.box),
+        spend,
+      ),
+      nearGeometry: grid(
+        space.geometry.map((g) => g.box),
         spend,
       ),
     };
@@ -1548,12 +1572,18 @@ export function lintStandard(
       const ownKey = isString(own) && own.length <= 64 ? idKey(own) : undefined;
       const warned = new Set<unknown>();
 
-      const otherView = (item: Lettered | Measured) => {
+      const otherView = (item: Lettered | Measured | ViewGeometry) => {
         if (ownKey === undefined || item.view === undefined || idKey(item.view) === ownKey) return;
 
         if (warned.has(item.about.entity)) return;
         warned.add(item.about.entity);
-        const message = `${item.label}: It is drawn for the view ${shown(item.view)}, and is shown ${shownIn}, which shows another view at its scale. Keep each view's drawing in its own part of model space, out of the other's viewport, or freeze its layer in this viewport`;
+
+        const reason =
+          "drawn" in item
+            ? "which shows a different view"
+            : "which shows another view at its scale";
+
+        const message = `${item.label}: It is drawn for the view ${shown(item.view)}, and is shown ${shownIn}, ${reason}. Keep each view's drawing in its own part of model space, out of the other's viewport, or freeze its layer in this viewport`;
 
         if (spend(Math.floor(message.length / 32))) {
           warn("viewport-shows-other-view", message, item.about);
@@ -1605,6 +1635,23 @@ export function lintStandard(
         );
       }
 
+      // A wall or a grid has no plotted text height to give away a wrong view.
+      // Only linework explicitly dedicated to one view needs this check.
+      if (ownKey !== undefined && space.geometry.length > 0) {
+        const corners = modelCorners(view);
+        const candidates: number[] = [];
+        inView.nearGeometry(view.box, (j) => candidates.push(j));
+
+        for (const j of candidates.sort((a, b) => a - b)) {
+          if (!spend(1)) break;
+          const item = space.geometry[j]!;
+
+          if (idKey(item.view) === ownKey || !viewReaches(view, item.box)) continue;
+
+          if (guarded(() => lineworkInView(item.drawn, corners, spend))) otherView(item);
+        }
+      }
+
       if (capped === undefined && work > most) capped = `at viewport #${i} of ${name}`;
     });
 
@@ -1651,6 +1698,16 @@ export function lintStandard(
 interface Letters {
   readonly texts: Lettered[];
   readonly dimensions: Measured[];
+  readonly geometry: ViewGeometry[];
+}
+
+/** Model geometry explicitly drawn for one view. */
+interface ViewGeometry {
+  readonly drawn: Exclude<Entity, Insert>;
+  readonly about: Partial<Diagnostic>;
+  readonly label: string;
+  readonly box: Box;
+  readonly view: string;
 }
 
 /** The fields of an entity or a definition that the checks read or quote, each as given. */

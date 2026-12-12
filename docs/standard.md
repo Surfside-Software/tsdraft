@@ -276,6 +276,12 @@ the standard's, and `fields` holds the values of title block fields the drawing'
   that model space draws inside its window. Viewports and annotation keep the view's id in
   `view`, which the writers leave out, and `lint` warns `viewport-shows-other-view` of annotation
   that a viewport of another view shows at the same scale.
+- **Linework for one view.** For a wall that belongs only to the south elevation,
+  use `d.line(from, to, { view: south })`. This records which view you intended.
+  It leaves the wall at its model coordinates. Any viewport of a different
+  view showing the wall now gets `viewport-shows-other-view`, even at another
+  scale. Leave `view` out for shared geometry. To hide the wall in one
+  viewport, freeze its layer there.
 - **Inserts.** An insert in model space of a block drawn in paper units, such as a symbol whose
   texts have roles, names the view, `d.insert(name, at, { view: plan })`, and is scaled to plot
   at its size. An insert of any other block takes `scale`.

@@ -2,8 +2,8 @@
 // inherited keys and both forms of a call with and without a standard. The rules
 // for a key known only in one form still give their more specific refusals.
 const marked = ["id", "color", "transparency"];
-const entity = [...marked, "linetype", "lineweight", "linetypeScale", "pen"];
-const text = [...entity, "rotation", "align", "valign", "height", "style", "view", "role"];
+const entity = [...marked, "linetype", "lineweight", "linetypeScale", "pen", "view"];
+const text = [...entity, "rotation", "align", "valign", "height", "style", "role"];
 const dimension = [...marked, "style", "scale", "text", "textBelow", "textPlacement", "view"];
 const linear = [...dimension, "textAt", "textMove"];
 const radial = [...dimension, "textFromCenter"];

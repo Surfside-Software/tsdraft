@@ -42,6 +42,7 @@ import { within } from "./time-limit.ts";
 import { dataOf, fieldOf, isData, recordsIn, wrong, type Data, type Field } from "./values.ts";
 
 const styled = {
+  view: "plan",
   linetype: "DD",
   lineweight: 0.25,
   linetypeScale: 2,
@@ -103,7 +104,6 @@ export const kinds = {
   },
   text: {
     kind: "text",
-    view: "plan",
     layer: "0",
     at: [0, 4],
     height: 1,
@@ -115,7 +115,6 @@ export const kinds = {
   },
   paragraph: {
     kind: "paragraph",
-    view: "plan",
     layer: "0",
     at: [0, 8],
     height: 0.5,

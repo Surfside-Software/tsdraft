@@ -37,9 +37,11 @@ a standard. [AGENTS.md](../../AGENTS.md) has the rules that hold for every chang
   the drawing on first use, under `capitals` of the id, and in model space with the view's scale
   id after a dimension or leader style's: `DIMS-1in-10ft`. A view's id is taken when `view()`
   declares it. One viewport may use that id; each other viewport of the same view takes an id of
-  its own. The builder keeps the id of the view a viewport shows or a model-space annotation
-  names in its `view`, which no writer writes and `lint` reads to warn of a viewport of another
-  view that shows the annotation at the same scale.
+  its own. The builder keeps the id of the view a viewport shows or a model-space
+  entity names in its `view`, which neither writer writes. Check annotation in
+  another view at its scale, and dedicated linework at any scale. Use the grid
+  to find candidates and test the geometry against the turned window. Count
+  the points on each visit against the same limit as the rest of the checks.
 - `lint(drawing, { standard })` runs the rules of a standard in `src/standard/lint.ts` after the
   others, and without `standard` runs none of them. It takes the standard through `adopted` in
   `src/standard/made.ts`, as the builder does, and reads only what `TYPED` in `src/shape.ts` finds

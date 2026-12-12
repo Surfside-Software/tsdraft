@@ -529,19 +529,18 @@ interface Placed {
 }
 
 /**
- * What an annotation of model space holds of the view it was drawn for: a text, a paragraph, an
- * insert, a dimension or a leader that names a view under a standard.
+ * What an entity of model space holds of the view it was drawn for under a standard.
  */
 interface Viewed {
   /**
    * The id of the view the builder drew it for, which `view()` declared and the viewport that
    * shows the view takes. The writers write nothing for it. Under a standard, `lint` warns of a
-   * viewport of another view that shows it at the same scale.
+   * viewport of another view that shows it.
    */
   readonly view?: string;
 }
 
-interface EntityBase extends Placed {
+interface EntityBase extends Placed, Viewed {
   /** A linetype of the drawing, `"Continuous"`, `"ByBlock"` or `"ByLayer"`, the default. */
   readonly linetype?: string;
   /** In millimetres, one of `Lineweight`, or `"ByLayer"`, the default, `"ByBlock"` or `"Default"`. */
@@ -704,7 +703,7 @@ export type TextAlign = (typeof TEXT_ALIGNS)[number];
  */
 export type TextVerticalAlign = (typeof TEXT_VERTICAL_ALIGNS)[number];
 
-export interface Text extends EntityBase, Viewed {
+export interface Text extends EntityBase {
   readonly kind: "text";
   /**
    * The point `align` and `valign` justify the text to: with their defaults, the left end of
@@ -741,7 +740,7 @@ export type LineSpacingStyle = (typeof LINE_SPACING_STYLES)[number];
  * app's inline codes, such as `\L` for an underline and `\S1/2;` for a stacked fraction, which
  * `parseParagraph` reads. R2018 only.
  */
-export interface Paragraph extends EntityBase, Viewed {
+export interface Paragraph extends EntityBase {
   readonly kind: "paragraph";
   /** The point of its box `align` and `valign` name: with their defaults, its upper left corner. */
   readonly at: Point;
@@ -2185,6 +2184,11 @@ export interface EntityOptions<
       : LineweightOf<W> | "ByLayer" | "ByBlock" | "Default";
   /** A pen of the drawing's standard, whose lineweight the entity takes. */
   readonly pen?: Z extends Standard ? PenOfStandard<P, Z> : PenWithoutStandard;
+  /**
+   * The model view this linework belongs to, as returned by `view()`.
+   * Leave it out for geometry shared across views. It does not scale the linework.
+   */
+  readonly view?: Z extends Standard ? View : ViewWithoutStandard;
   /** Its own linetype scale, a positive number. Defaults to 1. R2018 only. */
   readonly linetypeScale?: V extends "R12" ? 1 : number;
 }
@@ -3494,6 +3498,9 @@ interface EntityView {
   readonly view?: string;
 }
 
+/** In a method body, the view is still unchecked until `#add` reads it. */
+type WithView<T> = Omit<T, "view"> & Pick<EntityGiven, "view">;
+
 interface EntityGiven {
   readonly id?: unknown;
   readonly color?: unknown;
@@ -4588,7 +4595,7 @@ export class DrawingBuilder<
     outline: readonly Point[],
     options: V extends "R12" ? R12Polylines : CloudOptions<A, T, W, L, I, Z, P, N, C, X>,
   ): this;
-  cloud(outline: readonly Point[], options: CloudOptions | R12Polylines): this {
+  cloud(outline: readonly Point[], options: WithView<CloudOptions> | R12Polylines): this {
     // SAFETY: the other types are messages that make a literal a compile error; a value of any
     // shape is checked field by field below, as one from plain JavaScript is.
     const o = options as CloudOptions;
@@ -4638,7 +4645,7 @@ export class DrawingBuilder<
   donut(
     center: Point,
     outside: number | R12Polylines,
-    options?: DonutOptions | R12Polylines,
+    options?: WithView<DonutOptions> | R12Polylines,
   ): this {
     // SAFETY: the other types are messages that make a literal a compile error; a value of any
     // shape is checked field by field below, as one from plain JavaScript is.
@@ -4877,7 +4884,7 @@ export class DrawingBuilder<
     at: Point,
     options: V extends "R12" ? R12Images : ImageOptions<IW, IH, T, W, L, I, Z, P, C, X>,
   ): this;
-  image(path: string, at: Point, options: ImageOptions | R12Images): this {
+  image(path: string, at: Point, options: WithView<ImageOptions> | R12Images): this {
     // SAFETY: the other types are messages that make a literal a compile error; a value of any
     // shape is checked field by field below, as one from plain JavaScript is.
     const o = options as ImageOptions;
@@ -8756,19 +8763,18 @@ export class DrawingBuilder<
     return { ...entry, ...entry.byDiscipline[discipline!] };
   }
 
-  /**
-   * The id of the view an annotation of model space was drawn for, under a standard, which the
-   * entity keeps. `make` has refused a view that this drawing did not declare, or that names a
-   * block or a layout.
-   */
+  /** The id the entity keeps. An annotation's own checks have already checked its view. */
   #viewOf(options: EntityGiven): EntityView {
     const { view } = options;
 
-    if (view === undefined || !this.#standard || this.#open || this.#sheet) return {};
-    const id = isKeyed(view) ? view.id : undefined;
-    const shown = isString(id) ? this.#views.get(idKey(id)) : undefined;
+    if (view === undefined) return {};
 
-    return shown?.view === view ? { view: shown.view.id } : {};
+    if (!this.#standard) refuse("role", DRAWN.viewWithoutStandard);
+
+    if (this.#open || this.#sheet)
+      refuse("role", "Only model space can name a view. Leave view out in a block or on a layout");
+
+    return { view: this.#declared(view, "role").view.id };
   }
 
   /** The view `view()` of this drawing returned, or a refusal under `rule`. */

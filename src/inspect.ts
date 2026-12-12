@@ -20,7 +20,9 @@ import { outlineWithin } from "./leader-outline.ts";
 import { leaderRepeats } from "./leader-walks.ts";
 import { boxer, type Boxer } from "./extents.ts";
 import { ellipsePoint, fitSpline, splinePolyline } from "./curves.ts";
-import { maskOf } from "./fills.ts";
+import { drawnLoops, loopOutline, maskOf } from "./fills.ts";
+import { imageCorners, imageFrame } from "./images.ts";
+import { underlayCorners, underlayFrame } from "./underlays.ts";
 import { tableMeasures, tableParagraph, tablePicture, type TablePicture } from "./tables.ts";
 import { tableCost } from "./table-walks.ts";
 import type {
@@ -38,7 +40,7 @@ import type {
   Units,
   Viewport,
 } from "./drawing.ts";
-import { validViewportView } from "./layouts.ts";
+import { validViewportView, type ViewportView } from "./layouts.ts";
 import { written } from "./format.ts";
 import { layerKey } from "./layers.ts";
 import { inStyle, measurer } from "./measure.ts";
@@ -50,6 +52,7 @@ import {
 } from "./paragraphs.ts";
 import { fromPaper, plotRatioProblem, type PaperScale } from "./paper.ts";
 import { paperInfo, type PaperInfo } from "./papers.ts";
+import { arcPoint, polylineBands, polylineSides } from "./polylines.ts";
 import { READ_PAPER, type ReadPaperLayout } from "./picture-marks.ts";
 import type { DrawingRead, ReadEntity } from "./read/model.ts";
 import { pictureDrawing, UNITS } from "./read/picture.ts";
@@ -2344,68 +2347,11 @@ export function inspectWithin(
         }
       };
 
-      /**
-       * Each piece of what one entity draws, where its matrix puts it, paying a unit for each point
-       * it reads: a straight piece to `straight` and an arc to `bent`.
-       */
-      const piecesOf = (
-        drawn: LineDrawn,
-        matrix: Matrix | undefined,
-        straight: (a: Point, b: Point) => void,
-        bent: (arc: Arc) => void,
-      ): void => {
-        const place = (p: Point): Point => (matrix ? mapPoint(matrix, p) : p);
-
-        if (drawn.kind === "line") {
-          if (spend(2)) straight(place(drawn.from), place(drawn.to));
-
-          return;
-        }
-
-        if (drawn.kind === "circle" || drawn.kind === "arc") {
-          if (!spend(1)) return;
-          const { center, radius } = drawn;
-
-          const sweep =
-            drawn.kind === "circle"
-              ? 360
-              : (((drawn.endAngle - drawn.startAngle) % 360) + 360) % 360 || 360;
-
-          const from = drawn.kind === "circle" ? 0 : drawn.startAngle;
-          bent({ center, r: radius, from, sweep });
-
-          return;
-        }
-
-        const listed: unknown = drawn.points;
-
-        if (!Array.isArray(listed) || !spend(listed.length)) return;
-        const points = filled(drawn.points);
-        // Each side's bulge is read by its index alone: a list of bulges longer than the points,
-        // which polylines may share, is never walked past them.
-        const bulges: unknown = drawn.bulges;
-
-        const bulgeAt = (i: number): number => {
-          const b: unknown = Array.isArray(bulges) ? bulges[i] : undefined;
-
-          return isNumber(b) ? b : 0;
-        };
-
-        const sides = drawn.closed && points.length > 2 ? points.length : points.length - 1;
-
-        for (let i = 0; i < sides && !capped; i++) {
-          const a = points[i]!;
-          const b = points[(i + 1) % points.length]!;
-          const arc = bulgeArc(a, b, bulgeAt(i));
-
-          if (arc) bent(arc);
-          else straight(place(a), place(b));
-        }
-      };
-
       /** Holds what one entity draws against the texts. */
       const lines = (drawn: LineDrawn, by: Placed, matrix: Matrix | undefined): void =>
         piecesOf(
+          spend,
+          () => capped,
           drawn,
           matrix,
           (a, b) => segment(a, b, by),
@@ -2459,6 +2405,8 @@ export function inspectWithin(
         walked((drawn, matrix) => {
           held.push([drawn, matrix]);
           piecesOf(
+            spend,
+            () => capped,
             drawn,
             matrix,
             (a, b) => {
@@ -4007,6 +3955,234 @@ type LineDrawn = Extract<Exclude<Entity, Insert>, { kind: "line" | "polyline" | 
 
 function isLinework(e: Exclude<Entity, Insert>): e is LineDrawn {
   return e.kind === "line" || e.kind === "polyline" || e.kind === "arc" || e.kind === "circle";
+}
+
+/**
+ * Each piece of what one entity draws, where its matrix puts it, paying a unit for each point
+ * it reads: a straight piece to `straight` and an arc to `bent`.
+ */
+function piecesOf(
+  spend: (cost: number) => boolean,
+  stopped: () => boolean,
+  drawn: LineDrawn,
+  matrix: Matrix | undefined,
+  straight: (a: Point, b: Point) => void,
+  bent: (arc: Arc) => void,
+): void {
+  const place = (p: Point): Point => (matrix ? mapPoint(matrix, p) : p);
+
+  if (drawn.kind === "line") {
+    if (spend(2)) straight(place(drawn.from), place(drawn.to));
+
+    return;
+  }
+
+  if (drawn.kind === "circle" || drawn.kind === "arc") {
+    if (!spend(1)) return;
+    const { center, radius } = drawn;
+
+    const sweep =
+      drawn.kind === "circle"
+        ? 360
+        : (((drawn.endAngle - drawn.startAngle) % 360) + 360) % 360 || 360;
+
+    const from = drawn.kind === "circle" ? 0 : drawn.startAngle;
+    bent({ center, r: radius, from, sweep });
+
+    return;
+  }
+
+  const listed: unknown = drawn.points;
+
+  if (!Array.isArray(listed) || !spend(listed.length)) return;
+  const points = filled(drawn.points);
+  // Each side's bulge is read by its index alone: a list of bulges longer than the points,
+  // which polylines may share, is never walked past them.
+  const bulges: unknown = drawn.bulges;
+
+  const bulgeAt = (i: number): number => {
+    const b: unknown = Array.isArray(bulges) ? bulges[i] : undefined;
+
+    return isNumber(b) ? b : 0;
+  };
+
+  const sides = drawn.closed && points.length > 2 ? points.length : points.length - 1;
+
+  for (let i = 0; i < sides && !stopped(); i++) {
+    const a = points[i]!;
+    const b = points[(i + 1) % points.length]!;
+    const arc = bulgeArc(a, b, bulgeAt(i));
+
+    if (arc) bent(arc);
+    else straight(place(a), place(b));
+  }
+}
+
+/** Internal. The corners of a viewport in model space, including its twist. */
+export function modelCorners(view: ViewportView): Point[] {
+  const [cos, sin] = turning(view.twist);
+  const x = view.width / view.scale / 2;
+  const y = view.viewHeight / 2;
+
+  const corner = (u: number, v: number): Point => [
+    view.center[0] + u * cos + v * sin,
+    view.center[1] - u * sin + v * cos,
+  ];
+
+  return [corner(-x, -y), corner(x, -y), corner(x, y), corner(-x, y)];
+}
+
+/**
+ * Internal. Does the view cut the actual geometry? A diagonal can miss the
+ * entire view even when the box around the line contains it.
+ */
+export function lineworkInView(
+  entity: Exclude<Entity, Insert>,
+  corners: readonly Point[],
+  spend: (cost: number) => boolean,
+): boolean {
+  const outline = (drawn: LineDrawn): boolean => {
+    let meets = false;
+
+    piecesOf(
+      spend,
+      () => meets,
+      drawn,
+      undefined,
+      (a, b) => {
+        meets = segmentApart(corners, a, b) === 0;
+      },
+      (arc) => {
+        meets = arcInto(corners, arc, true);
+      },
+    );
+
+    return meets;
+  };
+
+  const crosses = (points: readonly Point[]): boolean =>
+    points.some((a, i) => segmentApart(corners, a, points[(i + 1) % points.length]!) === 0);
+
+  // A filled loop can cover the whole view without crossing any edge. Starting
+  // with its chords, toggle the area between each chord and the arc it replaces.
+  const enclosesView = (loop: Polyline) => {
+    const p = corners[0]!;
+    let held = inside(p, loop.points);
+
+    if (!loop.bulges) return held;
+
+    for (const s of polylineSides(loop)) {
+      const arc = bulgeArc(s.from, s.to, s.bulge);
+
+      if (!arc || side(s.from, s.to, p) * s.bulge > 0) continue;
+
+      if (Math.hypot(p[0] - arc.center[0], p[1] - arc.center[1]) <= arc.r) held = !held;
+    }
+
+    return held;
+  };
+
+  if (isLinework(entity)) {
+    if (outline(entity)) return true;
+
+    if (entity.kind !== "polyline" || (!entity.width && !entity.widths)) return false;
+
+    if (!spend(entity.points.length)) return false;
+
+    for (const band of polylineBands(polylineSides(entity), entity.closed)) {
+      if (!band) continue;
+      const { startLeft, startRight, endLeft, endRight, arc, side: path } = band;
+      const points = [startLeft, endLeft, endRight, startRight];
+
+      if (!arc) {
+        if (crosses(points) || inside(corners[0]!, points)) return true;
+        continue;
+      }
+
+      if (path.startWidth === path.endWidth) {
+        const rim: Polyline = {
+          kind: "polyline",
+          layer: entity.layer,
+          closed: true,
+          points,
+          bulges: [path.bulge, 0, -path.bulge, 0],
+        };
+
+        if (outline(rim) || enclosesView(rim)) return true;
+        continue;
+      }
+
+      // The plot draws a tapered arc in chords of at most five degrees.
+      const n = Math.max(2, Math.ceil(Math.abs(arc.sweep) / (Math.PI / 36)));
+
+      if (!spend(2 * n + 2)) return false;
+
+      const edge = (sign: number) =>
+        Array.from({ length: n + 1 }, (_, i) => {
+          const t = i / n;
+          const width = path.startWidth + (path.endWidth - path.startWidth) * t;
+
+          return arcPoint(arc, t, arc.radius + (sign * width) / 2);
+        });
+
+      const face = [...edge(1), ...edge(-1).reverse()];
+
+      if (crosses(face) || inside(corners[0]!, face)) return true;
+    }
+
+    return false;
+  }
+
+  if (entity.kind === "point") return holds(corners, entity.at);
+
+  if (entity.kind === "ellipse" || entity.kind === "spline") {
+    const span = Math.min(
+      Math.hypot(corners[1]![0] - corners[0]![0], corners[1]![1] - corners[0]![1]),
+      Math.hypot(corners[2]![0] - corners[1]![0], corners[2]![1] - corners[1]![1]),
+    );
+
+    const points = curvePoints(entity, span / 4096, span / 64, spend);
+
+    return (
+      points !== undefined &&
+      outline({ kind: "polyline", layer: entity.layer, points, closed: false })
+    );
+  }
+
+  if (entity.kind === "hatch") {
+    if (!spend(entity.loops.length)) return false;
+    let filledHere = false;
+
+    for (const loop of drawnLoops(entity.loops)) {
+      if (!spend(loop.points.length)) return false;
+      const boundary = loopOutline(loop, entity.layer);
+
+      if (outline(boundary)) return true;
+
+      if (enclosesView(boundary)) filledHere = !filledHere;
+    }
+
+    return filledHere;
+  }
+
+  if (entity.kind === "wipeout")
+    return (
+      spend(entity.points.length) && (crosses(entity.points) || inside(corners[0]!, entity.points))
+    );
+
+  if (entity.kind === "image" || entity.kind === "underlay") {
+    if (!spend(entity.clip?.length ?? 0)) return false;
+    const frame = entity.kind === "image" ? imageFrame(entity) : underlayFrame(entity);
+    const page = entity.kind === "image" ? imageCorners(entity) : underlayCorners(entity);
+
+    if (polygonsApart(corners, page) > 0) return false;
+
+    if (!entity.clip || crosses(frame)) return true;
+
+    return inside(corners[0]!, frame) !== (entity.invertClip === true);
+  }
+
+  return false;
 }
 
 /** The most chords an arc an insert stretches unevenly is cut into, for `text-over-linework`. */
