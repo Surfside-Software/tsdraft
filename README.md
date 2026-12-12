@@ -20,8 +20,8 @@ R12. It needs no CAD program and runs in Node or a browser.
 writing is planned for tsdraft Pro, a paid hosted writer that is not part of the npm
 package. Pro is not for sale yet; it has a [waitlist](https://tsdraft.com/waitlist).
 
-Working as an agent? Connect tsdraft's MCP server, `npx tsdraft mcp` (in Claude Code,
-`claude mcp add tsdraft -- npx tsdraft mcp`), and read [the guide for agents](docs/guide.md) first.
+Using Claude Code or Codex? [Install the local plugin](#claude-code-and-codex).
+For other agents, connect `npx tsdraft mcp` and read [the guide for agents](docs/guide.md).
 
 [![npm](https://img.shields.io/npm/v/tsdraft?color=1aafc8)](https://www.npmjs.com/package/tsdraft)
 [![CI](https://img.shields.io/github/actions/workflow/status/Surfside-Software/tsdraft/ci.yml?branch=main&label=CI)](https://github.com/Surfside-Software/tsdraft/actions/workflows/ci.yml)
@@ -379,6 +379,32 @@ npm install tsdraft
 
 tsdraft is an ES module and needs Node 22 or later. The library imports nothing at run
 time, from npm or from Node.
+
+### Claude Code and Codex
+
+The free plugin gives each client the `draw` skill and runs the tsdraft MCP server on
+your machine. Use Node 22.18 or later with npm. From the root of a
+[tsdraft checkout](https://github.com/Surfside-Software/tsdraft), run the
+commands for your client.
+
+```sh
+# Claude Code
+claude plugin install tsdraft --marketplace ./
+
+# Codex
+codex plugin marketplace add ./
+codex plugin add tsdraft@surfside-software
+```
+
+Start a new session in a trusted drawing folder. Ask the agent to use `draw` to
+make a dimensioned plan, check it and show you the sheet. Drawing files run as
+code. Your client can send drawing content and previews to its model provider.
+
+The plugin starts the version of tsdraft pinned in [mcp.json](https://github.com/Surfside-Software/tsdraft/blob/main/plugins/tsdraft/mcp.json).
+The first run can download it from npm. Skip the manual MCP registration below
+if you use the plugin. For a project on another version, use its own CLI and guide.
+See [the plugin README](https://github.com/Surfside-Software/tsdraft/tree/main/plugins/tsdraft)
+for tool approvals and running without an interactive session.
 
 ## The `tsdraft` command and its MCP server
 

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "tsdraft",
+  "version": "0.7.0",
+  "description": "Draw and check 2D CAD plans with TypeScript, preview sheets and deliver DXF and PDF files locally.",
+  "author": { "name": "Surfside Software" },
+  "homepage": "https://tsdraft.com",
+  "repository": "https://github.com/Surfside-Software/tsdraft",
+  "license": "MIT",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "tsdraft",
+        "shortDescription": "Draw, check and plot 2D CAD plans locally.",
+        "developerName": "Surfside Software",
+        "category": "Productivity",
+        "capabilities": ["Read", "Write"],
+        "websiteURL": "https://tsdraft.com",
+        "defaultPrompt": ["Draw a dimensioned floor plan and show me the checked sheet."],
+        "brandColor": "#1AAFC8",
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/icon.png"
+      }
+    }
+  }
+}
