@@ -86,7 +86,28 @@ a fifth of an inch high at scale 1, and no frame.
 `tsdraft render` and `tsdraft dev` read each page's picture from beside its PDF, named
 `<file>.page<N>.png`, and warn of one that is missing with the command that draws it. Where the
 PDF is there, a `pageSize` that is not the page's is an error, and a page the PDF does not have
-is drawn as missing. An underlay of an xref is drawn as missing.
+is drawn as missing.
+
+An xref's PDF and page picture belong beside the drawing that places the page.
+The host can have its own file of the same name. If an attachment lacks its PDF,
+the picture shows a missing reference even when the host has a PDF at that path.
+
+When calling `toSVG` or `toPDF`, give an attachment its own `underlays` map.
+`readPicture` also needs the page sizes in inches because a saved drawing holds
+the page number and scale, and the PDF supplies the size.
+
+```ts
+readPicture(sheet, {
+  layout: "Plan",
+  xrefs: {
+    BASE: {
+      read: model,
+      pageSizes: { "arch.pdf": { "1": [11, 8.5] } },
+      underlays: { "arch.pdf": { "1": pagePng } },
+    },
+  },
+});
+```
 
 ## A page's size
 

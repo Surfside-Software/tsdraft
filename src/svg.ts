@@ -1481,7 +1481,7 @@ export function svgWithin(
    * first time an underlay shows it, or null for a page not given or not a PNG it can draw.
    */
   const pageId = (e: Underlay, from: Referenced | undefined): string | null => {
-    const given: unknown = from === undefined ? options.underlays : undefined;
+    const given: unknown = from === undefined ? options.underlays : from.underlays;
 
     if (!isObjectOrArray(given)) return null;
     const pagesOf: unknown = Object.getOwnPropertyDescriptor(given, e.path)?.value;

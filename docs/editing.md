@@ -731,8 +731,8 @@ has a separate definition.
 The drawing links to these files. Keep their paths relative to the source drawing
 when previewing the edit and to the written copy when delivering it. For the preview
 of page 2, put `details.pdf.page2.png` beside the PDF as
-[underlays](underlays.md) describes. A sheet that sees the PDF through an xref still
-shows the missing reference.
+[underlays](underlays.md) describes. A sheet that sees the page through an xref
+uses the files beside the drawing that places it, including through nested attachments.
 
 ### A later edit of the same name
 

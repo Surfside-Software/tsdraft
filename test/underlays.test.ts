@@ -3,8 +3,10 @@ import { test } from "node:test";
 import { deflateSync } from "node:zlib";
 import {
   createDrawing,
+  drawnXrefs,
   lint,
   readDXF,
+  readPicture,
   toDXF,
   toPDF,
   toSVG,
@@ -157,6 +159,39 @@ test("pages are named by their file and page, and a file of another folder takes
   ]).map((d) => d.name);
 
   assert.deepEqual(names, ["arch - 1", "arch - 2", "arch (2) - 1"]);
+});
+
+test("the host and its attachment take the same page name from different folders", async () => {
+  const own = { "arch.pdf": { "1": page(110, 85) } };
+  const other = { "arch.pdf": { "1": page(90, 60) } };
+  const child = base([underlay({ pageSize: [9, 6] })]);
+  const host = createDrawing({ units: "in" });
+  host.xref("PLAN", "model/plan.dwg", { attach: true }).insert("PLAN", [20, 0]);
+  host.underlay("arch.pdf", [0, 0], { pageSize: [11, 8.5] });
+  const drawing = host.build();
+
+  const xrefs = drawnXrefs(drawing, { PLAN: { drawing: child, underlays: other } });
+  const picture = toSVG(drawing, { xrefs, underlays: own });
+  assert.ok(picture.includes('data-pixels="110 85"'));
+  assert.ok(picture.includes('data-pixels="90 60"'));
+  assert.ok(!picture.includes("Missing or invalid reference"));
+
+  const source = await readDXF(toDXF(drawing), { geometry: true });
+  const read = await readDXF(toDXF(child), { geometry: true });
+  const pageSizes = { "arch.pdf": { "1": [11, 8.5] } } as const;
+
+  const { svg } = readPicture(source, {
+    pageSizes,
+    underlays: own,
+    xrefs: { PLAN: { read, pageSizes: { "arch.pdf": { "1": [9, 6] } }, underlays: other } },
+  });
+
+  assert.ok(svg.includes('data-pixels="110 85"'));
+  assert.ok(svg.includes('data-pixels="90 60"'));
+
+  const missing = readPicture(source, { pageSizes, underlays: own, xrefs: { PLAN: read } });
+  assert.ok(missing.svg.includes("Missing or invalid reference"));
+  assert.equal(missing.svg.match(/<use /g)?.length, 1);
 });
 
 test("the plot draws a page given, its frame by the drawing's setting, and a page not given as missing", () => {
