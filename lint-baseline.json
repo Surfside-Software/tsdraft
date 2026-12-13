@@ -2,9 +2,6 @@
   "cli/src/build.ts": {
     "unicorn(no-useless-spread)": 1
   },
-  "src/drawing.ts": {
-    "eslint(no-unused-vars)": 2
-  },
   "src/edit/dxf-change.ts": {
     "eslint(no-control-regex)": 1
   },
