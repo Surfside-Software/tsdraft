@@ -15,6 +15,16 @@
   can now read a drawing, finish an edit and exchange MCP messages over the
   original pipes.
 
+- A reader package now gets only `PATH`, `PATHEXT`, `SYSTEMROOT`, `WINDIR`, `TZ`,
+  `LANG`, `LANGUAGE` and `LC_*` from the command's environment, so tokens, keys and
+  proxy settings no longer reach it. A reader that read another variable must take
+  it another way.
+- A PNG the renderer has not finished in two minutes fails with a `RendererCrashed`
+  that says so, and the next picture is drawn in a new process. The renderer's heap
+  is capped at 4096 MB.
+- npm releases are published from a job that installs nothing and runs no package
+  script, and every action the release and CI workflows use is pinned to a commit.
+
 - Breaking: if you handle every text alignment, include `"middle"` in `TextAlign`.
   If you use the values of `DIMENSION_TEXT_FITS`, include `"outside"` alongside
   `"inside"` and `"leader"`.

@@ -42,7 +42,10 @@ installation, after the build and client setup. No account or model is needed.
 
 After the export pull request merges, publish a GitHub release tagged
 `v<version>` on the commit it made. The Release workflow checks that the tag
-matches the version, runs `pnpm verify` and publishes to npm through
-[trusted publishing](https://docs.npmjs.com/trusted-publishers), so no npm token
-is stored anywhere. npm adds a provenance attestation that links each version to
-the commit it was built from.
+matches the version, runs `pnpm verify` and packs the package in one job, then
+publishes that tarball to npm through
+[trusted publishing](https://docs.npmjs.com/trusted-publishers) in another, so no
+npm token is stored anywhere. Only the second job may ask for the OIDC token, and
+it installs nothing and runs no package script. npm adds a provenance attestation
+that links each version to the commit it was built from. Every action a workflow
+uses is pinned to a full commit SHA, with its version in a comment.

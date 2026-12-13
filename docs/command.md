@@ -40,8 +40,10 @@ export `standard`, the firm's standard the drawing is drawn to, which each build
 see [Standards](standard.md#the-command).
 
 Each build runs the file in a new child process, so a crash cannot take the command down and
-every build sees the code as it is now. `--timeout` is how long a build may run, 10 s by
-default and at most 2147483647 ms; a build that runs longer fails.
+every build sees the code as it is now. That process is no sandbox: the file runs with the
+permissions and the environment of the user who runs the command, so build only files you trust.
+`--timeout` is how long a build may run, 10 s by default and at most 2147483647 ms; a build that
+runs longer fails.
 
 ## Commands
 
@@ -956,7 +958,9 @@ is 1.
 ## When the renderer stops on a picture
 
 The renderer draws in a process of its own, which the command starts and `tsdraft dev` keeps.
-A fault in the renderer ends that process and not the command:
+Its heap is capped at 4096 MB, and on Linux the kernel ends it before the command when memory
+runs short. A picture it has not finished in two minutes ends the process, and counts as one it
+stopped on. A fault in the renderer ends that process and not the command:
 
 - `tsdraft render` gives the picture it stopped on `"png": null` and a `pngError` that says the
   renderer stopped while it drew this picture. A picture the renderer answers it cannot draw
@@ -1075,6 +1079,8 @@ Each file read gives the reader's package name and version, or tsdraft's for a b
 
 Each file is read in a Node process of its own, which gets the file's bytes on its stdin and its
 name without folders, never its path, and ends when it has answered. At most two run at once.
+Of the command's environment it gets only `PATH`, `PATHEXT`, `SYSTEMROOT`, `WINDIR`, `TZ`, `LANG`,
+`LANGUAGE` and `LC_*`, so no token, key, proxy or `NODE_OPTIONS` reaches a reader.
 
 | Limit                                         | Default |
 | --------------------------------------------- | ------- |
@@ -1119,7 +1125,9 @@ reader's alone:
 | 22, 24 | write a file, start a process or a worker, load a native addon, or read outside the packages |
 | 26     | do any of those, or reach the network                                                        |
 
-On Node 22 and 24 nothing stops a reader from opening a network connection. Node calls its
+On Node 22 and 24 nothing stops a reader from opening a network connection and sending what it
+reads elsewhere. The command uses a reader that a project's dependencies declare without asking,
+so adding a package that declares one trusts it as much as running its code. Node calls its
 permission model a seat belt for trusted code, not a boundary against malicious code: a reader is
 code you chose to install, as any dependency is, and these limits hold its mistakes. Under the
 model a reader can import the files of its own package and `tsdraft`, and nothing else, so a

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -123,6 +124,76 @@ test(
 
     const { png } = await toPNG(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>`, 10);
     assert.equal(png.subarray(1, 4).toString(), "PNG");
+  },
+);
+
+// Each case runs in a process of its own, whose first picture goes to a renderer's process that
+// is a stand-in: one that never answers, and one that ends as it gets the picture. The two
+// pictures after it go to a new process, and the script ends of itself.
+test(
+  "the picture a renderer never finishes or dies on fails alone, and the next ones are drawn",
+  { skip: pngUnavailable() ?? (process.platform === "win32" && "needs a shell script") },
+  (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "tsdraft-renderer-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const png = JSON.stringify(new URL("../src/png.ts", import.meta.url).href);
+
+    const stub = (name: string, onMessage: string): string => {
+      const script = join(dir, `${name}.js`);
+      writeFileSync(script, `process.on("message", () => { ${onMessage} });\n`);
+      const program = join(dir, name);
+      writeFileSync(
+        program,
+        `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)}\n`,
+        { mode: 0o755 },
+      );
+
+      return program;
+    };
+
+    const outcomes = (program: string): string[] => {
+      const script = join(dir, "case.ts");
+      writeFileSync(
+        script,
+        `import { renderLimits, toPNG } from ${png};
+renderLimits.deadlineMs = 500;
+const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>';
+const node = process.execPath;
+// \`fork\` starts the renderer with this program, as the first picture is asked for.
+process.execPath = ${JSON.stringify(program)};
+const first = toPNG(svg, 10);
+const rest = [toPNG(svg, 10), toPNG(svg, 10)];
+process.execPath = node;
+const settled = await Promise.allSettled([first, ...rest]);
+process.stdout.write(JSON.stringify(settled.map((o) => o.status === "fulfilled" ? "drawn" : o.reason.message)));
+`,
+      );
+
+      const run = spawnSync(process.execPath, [script], {
+        encoding: "utf8",
+        timeout: 30_000,
+        killSignal: "SIGKILL",
+      });
+
+      assert.equal(run.signal, null, "it ended of itself");
+      assert.equal(run.status, 0, run.stderr);
+
+      return JSON.parse(run.stdout);
+    };
+
+    // It heeds no SIGTERM, and ends when the script's channel closes, should the script be ended.
+    assert.deepEqual(outcomes(stub("never", "process.on('SIGTERM', () => {});")), [
+      "No PNG: the renderer @resvg/resvg-js did not finish this picture within 0.5 s, and was " +
+        "ended. Use the SVG. Other pictures are not affected",
+      "drawn",
+      "drawn",
+    ]);
+    assert.deepEqual(outcomes(stub("dies", "process.exit(3);")), [
+      "No PNG: the renderer @resvg/resvg-js stopped while it drew this picture (exit code 3). " +
+        "Use the SVG. Other pictures are not affected",
+      "drawn",
+      "drawn",
+    ]);
   },
 );
 

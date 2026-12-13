@@ -21,7 +21,9 @@
   keeps while the command runs, and starts again when it dies. resvg stops its process on
   some pictures, and the command must outlive that: the picture it died on gets a `pngError`,
   its own in `outputs.layouts`, and every other output and the exit code are as they would
-  have been. The same holds when the process cannot start. Each request is settled once: an
+  have been. The same holds when the process cannot start, and when a picture passes its
+  deadline, `renderLimits.deadlineMs`: the process is killed with SIGKILL, since a stuck one may
+  not heed SIGTERM, and the next picture goes to a new one. Each request is settled once: an
   `error` listener stays on the process for its whole life, and a send that fails counts as
   the process gone. `render` starts the process before the build, so that it loads while the drawing
   is built. A test that makes the renderer abort runs the command under
@@ -186,8 +188,10 @@
   `process.allowedNodeEnvironmentFlags`, the process runs under it with read access to
   tsdraft's folder and the reader's, by real path, and to the one link to tsdraft beside a
   reader pnpm installed. Never pass another `--allow-` flag, and never let `NODE_OPTIONS` reach
-  the process: either would allow what the limits deny. Import a reader by its real path, since
-  Node refuses a path through a link outside the allowed folders even when its target is inside.
+  the process: either would allow what the limits deny. The process gets only the variables
+  `readerEnvironment` keeps, so no secret of the command's environment reaches a reader. Import
+  a reader by its real path, since Node refuses a path through a link outside the allowed
+  folders even when its target is inside.
   A busy reader never runs the process's own check on its parent, so `prlimit` also caps its CPU
   time at the time limit and 30 seconds where `prlimit` exists, and only there, and the
   parent ends live reads on SIGINT and SIGTERM,

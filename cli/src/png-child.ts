@@ -1,6 +1,7 @@
 // The process that draws PNGs for the command. The renderer is a native module, and a fault in
 // it ends the process it runs in, so it runs here and not in the command: `png.ts` starts this
 // process, sends it one picture at a time and starts another when this one dies.
+import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import type { renderAsync as RenderAsync } from "@resvg/resvg-js";
@@ -52,6 +53,13 @@ export interface Rendered {
 export type PngAnswer = { readonly id: number } & (Rendered | { readonly error: string });
 
 let render: typeof RenderAsync | undefined;
+
+// Where the machine runs short of memory, the kernel ends this process before the command.
+try {
+  writeFileSync("/proc/self/oom_score_adj", "1000");
+} catch {
+  // Not Linux, or not allowed: the heap's cap and the picture's deadline still hold.
+}
 
 const attribute = (value: string): string =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");

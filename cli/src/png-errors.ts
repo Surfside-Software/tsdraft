@@ -18,20 +18,28 @@ export class PngTooLarge extends Error {
 
 /**
  * The renderer gave no PNG for a picture: its process could not be started, died while it drew
- * the picture, or answered that it cannot draw it. The next picture is drawn all the same, by a
- * new process when this one is gone.
+ * the picture, did not finish it within its deadline and was ended, or answered that it cannot
+ * draw it. The next picture is drawn all the same, by a new process when this one is gone.
  */
 export class RendererCrashed extends Error {
   /** Always `"RendererCrashed"`. */
   override readonly name = "RendererCrashed";
 
-  constructor(how: string, when: "starting" | "drawing" | "answered") {
-    super(
-      when === "starting"
-        ? `No PNG: the renderer's process could not start (${how}). Use the SVG`
-        : `No PNG: the renderer @resvg/resvg-js ${
-            when === "drawing" ? "stopped while it drew" : "could not draw"
-          } this picture (${how}). Use the SVG. Other pictures are not affected`,
-    );
+  constructor(how: string, when: "starting" | "drawing" | "answered" | "late") {
+    super(crashMessage(how, when));
   }
+}
+
+function crashMessage(how: string, when: "starting" | "drawing" | "answered" | "late"): string {
+  if (when === "starting")
+    return `No PNG: the renderer's process could not start (${how}). Use the SVG`;
+  const others = "Use the SVG. Other pictures are not affected";
+
+  if (when === "late") {
+    return `No PNG: the renderer @resvg/resvg-js did not finish this picture within ${how}, and was ended. ${others}`;
+  }
+
+  const what = when === "drawing" ? "stopped while it drew" : "could not draw";
+
+  return `No PNG: the renderer @resvg/resvg-js ${what} this picture (${how}). ${others}`;
 }
