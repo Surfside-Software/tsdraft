@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
+
+Read a DWG locally, look up builder options from the command line and check the printed
+size of text on a sheet. If you use a custom standard or handle every diagnostic, review
+the breaking changes below before upgrading.
+
+- Find a drawing task in the [docs index](docs/README.md), compare options in tables
+  and check the result against an example. Existing section links still work.
+- Run `tsdraft docs d.leader` to look up a builder call. Run `tsdraft --help` to pick
+  a command, then add `--help` to that command for its options.
 
 - Read a DWG locally with `readDWG`, `tsdraft shows`, `render`, `dev` or the MCP server.
   The built-in reader supports the 2000, 2004, 2007, 2010, 2013 and 2018 file formats.

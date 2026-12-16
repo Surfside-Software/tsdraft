@@ -17,14 +17,12 @@ can see each change.
 R12. It needs no CAD program and runs in Node or a browser.
 
 **Can I read a DWG locally?** Yes. The [built-in reader](docs/reading.md#dwg)
-in this checkout supports DWG file formats from 2000 through 2018. The npm package
-`tsdraft@0.7.0` predates it and needs a separate reader, even with the plugin.
-To try the built-in reader, run `pnpm install` and `pnpm build` in a
-[checkout](#development), then query or preview the sample drawing.
+in tsdraft 0.8.0 and later supports DWG file formats from 2000 through 2018.
+Install tsdraft in your project, then use your drawing path and sheet name.
 
 ```sh
-node cli/dist/cli.js shows test/workshop.dwg --sheet A-101
-node cli/dist/cli.js render test/workshop.dwg
+npx tsdraft shows plan.dwg --sheet A-101
+npx tsdraft render plan.dwg
 ```
 
 **Does tsdraft write DWG?** No. The library writes DXF, which CAD programs open. DWG
