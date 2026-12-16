@@ -1,8 +1,10 @@
 # The Drawing format
 
-A `Drawing` is plain data: its units, layers, linetypes, text styles and entities, with no
-methods. `lint`,
-`toDXF` and `toSVG` all read it, and it can be saved as JSON and read back.
+A `Drawing` is plain data. It holds units, layers, linetypes, text styles and entities without
+methods. `lint`, `toDXF` and `toSVG` all accept it.
+
+To save a copy, call `toJSON`. Load it with `fromJSON` using the same tsdraft version. The example
+checks that both drawings produce identical DXF.
 
 ```ts
 import { createDrawing, fromJSON, toDXF, toJSON } from "tsdraft";
@@ -19,141 +21,155 @@ toDXF(read) === toDXF(drawing); // true
 
 ## Format 0
 
-Every drawing has `format: 0`. The format version says how the `Drawing` object is laid out. It
-is separate from `dxf`, the DXF version the drawing is written for.
+Keep the code that builds the drawing. **Format 0 can change between releases.** A later tsdraft
+may add, rename or remove fields and may be unable to read earlier JSON. Treat JSON as a
+same-version copy until a stable format above 0 supports round trips with blocks and layouts.
 
-Format 0 carries no promise of stability. A later version of tsdraft may add, rename or remove
-fields without reading drawings saved by this one, so save the code that builds a drawing, and
-treat its JSON as a copy made by one version of tsdraft for the same version to read. A stable
-format with a version above 0 comes once a drawing with blocks and layouts can be saved and
-read back.
+| Field       | Meaning                                                             |
+| ----------- | ------------------------------------------------------------------- |
+| `format: 0` | Required shape of the `Drawing` data, even for hand-written objects |
+| `dxf`       | DXF version for output                                              |
 
-A drawing lists its text styles in `textStyles`, and leaves the field out when it has none but
-`Standard`. A text has `style`, `align` and `valign` only where they differ from `"Standard"`,
-`"left"` and `"baseline"`, so a drawing that uses none of them has the JSON it had before they
-existed.
+`lint` accepts plain data without throwing. It reports `format` for an unsupported version, an
+unknown `kind`, a non-array list, or a missing, unexpected or mistyped field. It identifies the
+value by path, like [`fromJSON`](#fromjson). `toDXF` refuses invalid data.
 
-A linetype has `marks` only where it draws a text or a shape, and a polyline `linetypeGeneration`
-only where it is `true`, so a drawing with neither has the JSON it had before they existed.
+### Fields omitted at defaults
 
-Every entity but a table, an insert, a dimension and a leader included, has a `color` where it has
-one of its own: an index from 1 to 255, `"ByBlock"`, or a true color `[red, green, blue]`. A drawing whose
-entities draw ByLayer has the JSON it had before colors existed. [Colors](colors.md) describes them.
-Every entity but a table has a `transparency` where it has one of its own: a whole percent from 0 to
-90, or `"ByBlock"`, as [Transparency](transparency.md) describes.
+Empty optional collections and default settings generally have no key. Drawings that use none of a
+new feature's settings keep their earlier representation.
 
-A drawing lists its blocks in `blocks`, and leaves the field out when it has none. A block has
-a `name`, its `entities`, and where they differ from their defaults a `base` point and its
-`attributes`: each a `tag`, a `value`, a `layer` and the fields of a text, with a `prompt`
-where it is not the tag. An insert is an entity of kind `"insert"`, in `drawing.entities` or in
-a block's `entities`, with its `layer`, `block` and `at`, and `scale` as `[x, y]`, `rotation`
-and `attributes`, an object of values by tag, only where they are set. It has no linetype or
-lineweight. A drawing with no block has the JSON it had before blocks existed.
-[Blocks](blocks.md) describes them.
+| Feature                            | When the field appears                                                        |
+| ---------------------------------- | ----------------------------------------------------------------------------- |
+| `textStyles`                       | A style besides `Standard` exists.                                            |
+| Text `style`, `align` and `valign` | Values differ from `"Standard"`, `"left"` and `"baseline"` respectively.      |
+| Linetype `marks`                   | The pattern includes text or a shape.                                         |
+| Polyline `linetypeGeneration`      | The value is `true`.                                                          |
+| [`color`](colors.md)               | Override with an index 1–255, `"ByBlock"` or true color `[red, green, blue]`. |
+| [`transparency`](transparency.md)  | Override with a whole percent 0–90 or `"ByBlock"`.                            |
 
-A drawing lists the files it references in `xrefs`, and leaves the field out when it has none.
-An xref has a `name` and a `path`, and nothing else. An insert places one by naming it in
-`block`, as it names a block. A drawing with no xref has the JSON it had before xrefs existed.
-[Xrefs](xrefs.md) describes them.
+Color and transparency apply to all entities except tables, including inserts, leaders and
+dimensions. ByLayer is the implicit default.
 
-A drawing lists its sheets in `layouts`, and leaves the field out when it has none. A layout
-has a `name`, a `paper`, its `viewports` and its `entities`, which are the same kinds as model
-space's, and a `plotStyle` where it is not `"monochrome.ctb"`. A viewport has a `layer`, a
-`corner`, a `width` and a `height` on the paper, the `center` of its view in model space and
-its `ratio`, and an `id` where it has one. A drawing with no layout has the JSON it had before
-layouts existed. [Layouts](layouts.md) describes them.
+### Blocks and references
 
-A drawing lists its dimension styles in `dimensionStyles`, and leaves the field out when it
-has none. A style has a `name`, a `textHeight`, an `arrowSize`, an `extensionOffset`, an
-`extensionBeyond`, a `textGap` and a `precision`, and where they are set a `textStyle`, an
-`arrowhead`, a `scale`, a `prefix`, a `suffix`, `suppressZeros`, `feetInchZeros`, a
-`measurementScale`, a `fraction`, a `fractionScale`, a `textPlacement`, a `textFit`, a `textMove`, a
-`dimensionLineweight` and an `extensionLineweight`. A
-linear or aligned dimension is an entity of kind `"linear-dimension"` or `"aligned-dimension"`, in
-`drawing.entities` or in a layout's `entities`, with its `layer`, `style`, `from` and `to`,
-and `text`, `textBelow`, `textAt`, `textMove`, `textPlacement` and `scale` where set. A linear one has
-`line`, a point of its dimension line, and an
-`angle` where it does not measure along X, from -360 to 360; the builder keeps it from 0 up to 360. An aligned one has `offset`. Neither has a
-linetype or a lineweight. A drawing with no dimension has the JSON it had before dimensions
-existed. An `"ordinate-dimension"` has `axis`, `origin`, `feature` and `leaderEnd` in place of
-`from`, `to` and the dimension line. It accepts the same text and scale options.
-[Dimensions](dimensions.md) describes them.
+See [Blocks](blocks.md) and [Xrefs](xrefs.md) for placement and inheritance.
 
-A drawing lists its leader styles in `leaderStyles`, and leaves the field out when it has none.
-A style has a `name`, a `textHeight`, an `arrowSize`, a `landing` and a `gap`, and where they
-are set a `textStyle`, an `arrowhead`, an `attachment`, a `direction`, a `verticalAttachment`, a
-`frame`, a `shaft`, a `block`, a `blockConnection`, a `blockScale` and a `scale`. A leader is an entity of kind `"leader"`, in `drawing.entities` or in a
-layout's `entities`, with its `layer`, `style`, `text`, the paragraphs of its note from the top,
-`at`, where its shafts meet, and `shafts`, each a list of points from its tip. Where it has them
-of its own it has a `side`, an `attachment`, a `verticalAttachment`, a `width`, a `frame`, a
-`mask`, a `shaft`, `farShafts`, the shafts of a root on the note's far side, a `textStyle`, a
-`textHeight`, an `arrowSize`, a `landing` and a `gap`. A leader whose content is a block has no
-`text`, and a `block` and, where it sets them, `attributes`. It has no linetype
-or lineweight. A drawing with no leader has the JSON it had before leaders existed.
-[Leaders](leaders.md) describes them.
+| Record               | Fields                                                                                       |
+| -------------------- | -------------------------------------------------------------------------------------------- |
+| `blocks` entry       | `name` and `entities`. Nondefault `base` point and `attributes` when present.                |
+| Attribute definition | `tag`, `value`, `layer` and text fields. `prompt` appears if different from the tag.         |
+| `xrefs` entry        | `name` and `path`. An attachment can also set `attach`.                                      |
+| `"insert"` entity    | `layer`, `block` and `at`. Optional `scale` as `[x, y]`, `rotation` and `attributes` by tag. |
 
-A table is an entity of kind `"table"`, in `drawing.entities` or a layout's `entities`, never a
-block's, with its `layer`, `style`, `at` and `columns`, and `rows`, each a list of a cell for each
-column: a string, an object with the fields it sets, or `null` where another cell spans it. Where
-it has them it has a `rotation`, a `title`, a `titleHeight`, a `header`, a `headerHeight` and
-`rowHeights`. Its table style is in `drawing.tableStyles`, with its `name` and `textHeight` and
-where it sets them a `textStyle`, margins and the cell styles `title`, `header` and `data`. A
-drawing with no table has the JSON it had before tables existed. [Tables](tables.md) describes
-them.
+An insert names a block or xref in `block`. Look in `drawing.entities`, a block or a sheet.
+Inserts have no linetype or lineweight of their own.
 
-A paragraph is an entity of kind `"paragraph"`, in `drawing.entities`, a block's `entities` or a
-layout's `entities`, with its `layer`, `at`, `height`, `value` and `rotation`, as a text has them,
-and where they are set a `width`, a `style`, an `align` of `"center"` or `"right"`, a `valign` of
-`"middle"` or `"bottom"`, a `lineSpacing` other than 1, a `lineSpacingStyle` of `"exactly"`, and
-the `linetype` and `lineweight` of every entity. Its value holds `\P` for each paragraph break.
-A drawing with no paragraph has the JSON it had before paragraphs existed.
-[Paragraphs](paragraphs.md) describes them.
+### Layouts and viewports
 
-An image is an entity of kind `"image"`, in `drawing.entities`, a block's `entities` or a layout's
-`entities`, with its `layer`, its file's `path` and `pixels`, its lower-left corner `at`, its
-`width` and `height` in drawing units, and where they are set a `rotation`, a `clip`, a list of
-points, `invertClip` and `transparent`, each `true`, and the `linetype` and `lineweight` of every
-entity, which its frame is drawn in. `imageFrame: false` on the drawing hides every image's frame.
-A drawing with no image has the JSON it had before images existed. [Images](images.md) describes
-them.
+Each entry in [`layouts`](layouts.md) holds `name`, `paper`, `viewports` and sheet `entities`.
+`plotStyle` appears when different from `"monochrome.ctb"`.
 
-An underlay is `{ "kind": "underlay" }` in `entities`, with its `layer`, its file's `path`, its
-`pageSize` in inches and its lower-left corner `at`, and where they are set its `page`, `scale`,
-`rotation`, `clip`, `invertClip`, `fade`, `contrast`, `monochrome` and `on`, and the `linetype`
-and `lineweight` of every entity. `underlayFrame` on the drawing is `false` or `"screen"` where it
-is set. [Underlays](underlays.md) describes them.
+Each viewport has a `layer`, paper-space `corner`, `width` and `height`, model-space `center` and
+a `ratio`. It can also carry an `id`, `frozenLayers` and `twist`.
 
-A hatch is an entity of kind `"hatch"`, with its `layer` and its `loops`, each `{ points }` and
-where a side is an arc its `bulges`, one for each side, its `pattern` or its `gradient` where it
-is not solid, and the `linetype` and `lineweight` of every entity. A pattern is `{ name }` of one of the drawing's
-`patterns`, with its `scale`, `angle` and `origin` where they are set, or `{ spacing }` of lines
-of its own, with its `angle`, `crossed` and `origin`. `patterns` on the drawing holds its hatch
-patterns, each `{ name, description, lines }` and each line `{ angle, base, offset, dashes }`, the
-dashes where it has them. A gradient is `{ name, angle, centered }` where they are set, with its
-`colors`, two `[red, green, blue]`, or its `color` and `tint`. A wipeout is an entity of kind
-`"wipeout"`, with its `layer` and its `points`.
-`wipeoutFrame: false` on the drawing hides every wipeout's frame. A paragraph's `mask` and a
-dimension style's `textMask` are written where they are set. A drawing with none of them has the
-JSON it had before they existed. [Fills, wipeouts and masks](fills.md) describes them.
+### Dimension records
 
-An ellipse is an entity of kind `"ellipse"`, with its `layer`, `center`, `majorAxis` and `ratio`,
-and for an arc of it its `startParameter` and `endParameter`. A spline is an entity of kind
-`"spline"`: through fit points, with its `fitPoints` and where they are set its `startTangent`,
-`endTangent` and `closed`; or by its control points, with its `controlPoints`, `degree` and
-`knots`, and where they are set its `weights` and `closed`. Each has the `linetype` and
-`lineweight` of every entity. A drawing with neither has the JSON it had before they existed.
-[Ellipses and splines](curves.md) describes them.
+See [Dimensions](dimensions.md) for all dimension kinds. The `dimensionStyles` collection stores
+these settings.
 
-A point is an entity of kind `"point"`, with its `layer` and `at`, and where it is set its
-`rotation`, with the `linetype` and `lineweight` of every entity. The drawing's `pointStyle` gives
-the figure every point plots as. A drawing with neither has the JSON it had before they existed.
-[Points](points.md) describes them.
+| Group               | Fields                                                                                                |
+| ------------------- | ----------------------------------------------------------------------------------------------------- |
+| Required            | `name`, `textHeight`, `arrowSize`, `extensionOffset`, `extensionBeyond`, `textGap`, `precision`       |
+| Optional appearance | `textStyle`, `arrowhead`, `scale`, `dimensionLineweight`, `extensionLineweight`                       |
+| Optional values     | `prefix`, `suffix`, `suppressZeros`, `feetInchZeros`, `measurementScale`, `fraction`, `fractionScale` |
+| Optional placement  | `textPlacement`, `textFit`, `textMove`                                                                |
 
-A drawing written by hand needs `format: 0` too. `lint` reports a drawing without it, or with
-another version, under the rule `format`, and `toDXF` refuses to write it. `lint` takes any
-plain data and never throws: a list that is not an array, an entity of an unknown `kind`, a
-missing field, a field of the wrong type and a field it does not know are each an error, with
-the path to the value as `fromJSON` gives it.
+Look for these dimension entities in model space or layouts. They share `layer` and `style`.
+Optional overrides include `text`, `textBelow`, `textAt`, `textMove`, `textPlacement` and `scale`.
+They have no entity linetype or lineweight.
+
+| Kind                   | Geometry                                                                                                                                                   |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"linear-dimension"`   | `from`, `to` and a point `line` on the dimension line. `angle` for measurement off the X axis, from −360 to 360. The builder normalizes it to 0 up to 360. |
+| `"aligned-dimension"`  | `from`, `to` and `offset`                                                                                                                                  |
+| `"ordinate-dimension"` | `axis`, `origin`, `feature` and `leaderEnd`                                                                                                                |
+
+### Leader records
+
+[Leaders](leaders.md) use `leaderStyles`. Find `"leader"` entities in model space or on layouts.
+Like dimensions, they omit their own linetype and lineweight.
+
+| Style group             | Fields                                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------------- |
+| Required                | `name`, `textHeight`, `arrowSize`, `landing`, `gap`                                         |
+| Optional note and line  | `textStyle`, `arrowhead`, `attachment`, `direction`, `verticalAttachment`, `frame`, `shaft` |
+| Optional block and size | `block`, `blockConnection`, `blockScale`, `scale`                                           |
+
+A leader has `layer`, `style`, `at` where the shafts meet, and `shafts` as lists of points
+starting at each tip.
+
+- A note stores `text` as paragraphs from the top. A block leader replaces `text` with `block` and
+  optional `attributes`.
+- The far root's shafts appear as `farShafts` when set.
+- Overrides include `side`, `attachment`, `verticalAttachment`, `width`, `frame`, `mask`, `shaft`,
+  `textStyle`, `textHeight`, `arrowSize`, `landing` and `gap`.
+
+### Tables and paragraphs
+
+A [`"table"`](tables.md) belongs to model space or a layout. Blocks cannot hold tables.
+
+| Record                  | Fields                                                                                                  |
+| ----------------------- | ------------------------------------------------------------------------------------------------------- |
+| Table                   | `layer`, `style`, `at`, `columns` and `rows`                                                            |
+| Row                     | One entry per column. String, cell object or `null` for a position covered by a span.                   |
+| Optional table settings | `rotation`, `title`, `titleHeight`, `header`, `headerHeight` and `rowHeights`                           |
+| `drawing.tableStyles`   | `name` and `textHeight` with optional `textStyle`, margins and cell styles `title`, `header` and `data` |
+
+A [`"paragraph"`](paragraphs.md) can appear in model space, a block or a layout. It stores
+`layer`, `at`, `height`, `value` and `rotation`, plus any `linetype` and `lineweight`. Paragraph
+breaks in `value` use `\P`.
+
+Optional keys include `width` and `style`, `align` for `"center"` or `"right"`, `valign` for
+`"middle"` or `"bottom"`, `lineSpacing` other than 1 and `lineSpacingStyle` set to `"exactly"`.
+
+### Images and underlays
+
+Both carry `layer`, file `path`, lower-left `at` and any frame `linetype` and `lineweight`. Other
+placement settings include `rotation`, a `clip` point list and `invertClip`.
+
+| Kind                         | Size and visibility                                                                                                                                                                                                   |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`"image"`](images.md)       | File `pixels` and drawing `width` and `height`. Optional `transparent` and `invertClip` appear when true. Set `imageFrame: false` on the drawing to hide all frames. Images can be in model space, blocks or layouts. |
+| [`"underlay"`](underlays.md) | `pageSize` in inches. Optional `page`, `scale`, `fade`, `contrast`, `monochrome` and `on`. Drawing `underlayFrame` is `false` or `"screen"` when set.                                                                 |
+
+### Hatches, wipeouts and masks
+
+A `"hatch"` has `layer`, `loops` and any `linetype` and `lineweight`. Each loop contains
+`{ points }` with one entry in `bulges` per side if it has arcs. A nonsolid hatch adds `pattern`
+or `gradient`.
+
+| Choice             | Representation                                                                                                                 |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| Named pattern      | `{ name }` with optional `scale`, `angle` and `origin`                                                                         |
+| Spaced lines       | `{ spacing }` with optional `angle`, `crossed` and `origin`                                                                    |
+| Drawing `patterns` | Each definition has `name`, optional `description` and `lines`. Each line has `angle`, `base`, `offset` and optional `dashes`. |
+| Gradient           | `colors` as two RGB triples, or `color` and `tint`, plus `name`, `angle` and `centered` where set                              |
+
+A `"wipeout"` carries `layer` and `points`. `wipeoutFrame: false` hides all frames. Paragraphs can
+set `mask` and dimension styles can set `textMask`. See [Fills, wipeouts and masks](fills.md).
+
+### Curves and points
+
+These entities carry `layer` and can have `linetype` and `lineweight`. See
+[Ellipses and splines](curves.md) and [Points](points.md).
+
+| Kind                      | Geometry                                                                         |
+| ------------------------- | -------------------------------------------------------------------------------- |
+| `"ellipse"`               | `center`, `majorAxis`, `ratio`. An arc adds `startParameter` and `endParameter`. |
+| `"spline"` through points | `fitPoints` with optional `startTangent`, `endTangent` and `closed`              |
+| `"spline"` by controls    | `controlPoints`, `degree` and `knots`, with optional `weights` and `closed`      |
+| `"point"`                 | `at` and optional `rotation`. The drawing's `pointStyle` applies to all points.  |
 
 ## Ids
 
@@ -168,19 +184,21 @@ entity's index in `drawing.entities` does not. A diagnostic about the entity car
 `toSVG` writes it on the entity's element as `data-id`, beside `data-entity`.
 
 - An id has 1 to 64 characters: the letters A to Z and a to z, digits, `.`, `-` and `_`.
-- No two entities of a drawing share an id. Ids are compared without regard to case, so
-  `Door-1` and `door-1` are the same id, and each is kept as it was written.
+- No two entities of a drawing share an id. Ids are compared without regard to case, so `Door-1`
+  and `door-1` are the same id, and each is kept as it was written.
 - Ids are optional. An entity without one gets none.
 
-A wrong literal id is a compile error. The builder checks every id when the code runs, and
-`lint` reports them under the rules `id` and `duplicate-id`. The DXF writers do not write ids.
+A wrong literal id is a compile error. The builder checks every id when the code runs, and `lint`
+reports them under the rules `id` and `duplicate-id`. The DXF writers do not write ids.
 
 ### An id gives a handle
 
-In an R2018 DXF every object has a handle, a number that is unique in the drawing and written
-in hexadecimal. The leading CAD app names an object by its handle. When another drawing attaches
+In an R2018 DXF every object has a handle, a number that is unique in the drawing and written in
+hexadecimal. The leading CAD app names an object by its handle. When another drawing attaches
 yours as an xref and someone dimensions one of your entities there, the dimension holds that
 entity's handle and nothing else about it.
+
+#### What stays linked
 
 An entity with an id gets a handle that comes from the id alone:
 
@@ -190,26 +208,27 @@ import { idHandle } from "tsdraft";
 idHandle("column-A1"); // "1C53484D4C9BAB"
 ```
 
-- The entity keeps that handle when other entities, layers, linetypes and text styles are
-  added, removed or reordered, and when the entity itself changes. That much is guaranteed.
-- What another drawing has tied to the handle is the leading CAD app's to place. A dimension on the
-  ends of a line or the quadrants of a circle follows the entity when it moves and the xref is
+- The entity keeps that handle when other entities, layers, linetypes and text styles are added,
+  removed or reordered, and when the entity itself changes. That much is guaranteed.
+- What another drawing has tied to the handle is the leading CAD app's to place. A dimension on
+  the ends of a line or the quadrants of a circle follows the entity when it moves and the xref is
   reloaded. That is not promised when the entity becomes another kind of entity, or when a
   polyline gains, loses or reorders vertices.
-- An entity with no id gets the next handle counted up from 1, after the tables. Add a layer
-  or an entity in front of it and it has another handle. The leading CAD app then leaves a dimension
-  that was on it where it stood, or ties it to whichever object has the old handle now, and reports
-  neither.
-- Renaming an id gives the entity another handle. Changing only its capitals does not:
-  `Door-1` and `door-1` give one handle, as they are one id.
-- Giving an id to an entity that had none moves its handle once, from the counted one to the
-  id's. Whatever another drawing had tied to the entity is lost at that moment.
-- In a drawing in which no entity has an id, every handle is counted, and `$HANDSEED` is the
-  next one.
+- An entity with no id gets the next handle counted up from 1, after the tables. Add a layer or an
+  entity in front of it and it has another handle. The leading CAD app then leaves a dimension
+  that was on it where it stood, or ties it to whichever object has the old handle now, and
+  reports neither.
+- Renaming an id gives the entity another handle. Changing only its capitals does not: `Door-1`
+  and `door-1` give one handle, as they are one id.
+- Giving an id to an entity that had none moves its handle once, from the counted one to the id's.
+  Whatever another drawing had tied to the entity is lost at that moment.
+- In a drawing in which no entity has an id, every handle is counted, and `$HANDSEED` is the next
+  one.
 
-The handle is worked out like this. Let `h` be the 64-bit FNV-1a hash of the ASCII bytes of
-the id in lower case, with the offset basis `cbf29ce484222325` and the prime `100000001b3`.
-The handle is
+#### Derive a stable handle
+
+The handle is worked out like this. Let `h` be the 64-bit FNV-1a hash of the ASCII bytes of the id
+in lower case, with the offset basis `cbf29ce484222325` and the prime `100000001b3`. The handle is
 
 ```text
 2^52 + ((h AND (2^52 - 1)) XOR (h >> 52))
@@ -219,55 +238,52 @@ For `column-A1`, `h` is the hash of `column-a1` and the handle is `1C53484D4C9BA
 `idHandle` returns for an id will not change in any later version of tsdraft, because another
 drawing may hold the handle. `idHandle` throws on a string that is not a valid id.
 
-A block's own objects, its attribute definitions and the attributes of an insert that has an
-id take handles from their names in the same way: see [Handles](blocks.md#handles). So do a
-dimension style and the block of a dimension's picture: see [Handles](dimensions.md#handles).
-A leader style and the block of a leader's arrowhead do too: see [Handles](leaders.md#handles).
+A block's own objects, its attribute definitions and the attributes of an insert that has an id
+take handles from their names in the same way: see [Handles](blocks.md#handles). So do a dimension
+style and the block of a dimension's picture: see [Handles](dimensions.md#handles). A leader style
+and the block of a leader's arrowhead do too: see [Handles](leaders.md#handles).
 
-Handles from ids lie from `10000000000000` to `1FFFFFFFFFFFFF`, far above the counted ones,
-and a drawing that has ids has a `$HANDSEED` of `20000000000000`. The leading CAD app numbers the
+#### Handle ranges and collisions
+
+Handles from ids lie from `10000000000000` to `1FFFFFFFFFFFFF`, far above the counted ones, and a
+drawing that has ids has a `$HANDSEED` of `20000000000000`. The leading CAD app numbers the
 objects it adds from the seed up, so they stay clear of every handle an id can give.
 
-Two ids can give one handle, though among a million ids the chance is about 1 in 10,000.
-The leading CAD app discards a drawing in which two objects have one handle, so the builder refuses
+Two ids can give one handle, though among a million ids the chance is about 1 in 10,000. The
+leading CAD app discards a drawing in which two objects have one handle, so the builder refuses
 the second id and `lint` reports it under the rule `id-handle`, naming both. Change one of them.
 
-The R12 writer writes no handles. The rule holds for a drawing made for R12 all the same,
-because `toDXF` can write any drawing as R2018.
+The R12 writer writes no handles. The rule holds for a drawing made for R12 all the same, because
+`toDXF` can write any drawing as R2018.
 
 ## toJSON
 
 `toJSON(drawing)` returns the drawing as canonical JSON, so that equal drawings give the same
 string:
 
-- no white space;
-- the keys of every object sorted by UTF-16 code unit, whatever order they were set in;
-- each number in the shortest form that reads back as the same number, as `JSON.stringify`
-  writes it, except that negative zero is written `-0`;
-- a field whose value is `undefined` left out.
+- No whitespace between tokens.
+- Object keys sorted by UTF-16 code unit, independent of insertion order.
+- The shortest round-tripping number, as in `JSON.stringify`, except negative zero stays `-0`.
+- Fields with `undefined` values omitted.
 
 It writes the drawing as it is and does not run `lint`. It throws when the drawing holds a value
 JSON cannot, such as `NaN`.
 
 ## fromJSON
 
-`fromJSON(json)` takes a JSON string, or the value `JSON.parse` gives, and returns the
-`Drawing`. A value that passes is returned as it is, not copied. It throws a `DrawingError`
-whose `diagnostics` name every problem:
+Pass a JSON string or the value from `JSON.parse` to `fromJSON(json)`. It returns a valid
+`Drawing` directly, without copying it. A `DrawingError` lists each problem in `diagnostics`.
 
-- a `format` it does not know, which is anything but the number 0;
-- a field it does not know, at any level, such as `entities[3]: unknown field "thickness"`;
-- an entity `kind` it does not know;
-- a missing field, or a value of the wrong type;
-- in a value that did not come from JSON text: an object that is not a plain object, a field
-  that is inherited, hidden, or a getter or setter, and an array with an empty slot, with a key
-  that is not an index, or without the methods of `Array`;
-- every error `lint` finds, so a drawing that was read has passed each check the builder makes,
-  and `check-capped`, which says `lint` stopped short of checking it all, as `toDXF` refuses it.
+| Check                    | Causes of rejection                                                                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Version                  | `format` is anything other than the number 0.                                                                                         |
+| Shape                    | Missing, unknown or mistyped fields at any level, or an unknown entity `kind`. For example, `entities[3]: unknown field "thickness"`. |
+| Object supplied directly | Non-plain object, inherited or hidden field, getter or setter. Arrays with gaps, non-index keys or missing `Array` methods.           |
+| Drawing validity         | Every lint error, plus `check-capped` when lint could not finish. `toDXF` refuses that case too.                                      |
 
 All but the last have the rule `format`. Nothing is dropped or defaulted. A drawing that went
-through `toJSON` and `fromJSON` gives the same DXF, and equals the original with every field
-whose value is `undefined` removed, since `toJSON` leaves those out.
+through `toJSON` and `fromJSON` gives the same DXF, and equals the original with every field whose
+value is `undefined` removed, since `toJSON` leaves those out.
 
 When a key is repeated in JSON text, the last value is kept, as `JSON.parse` does. So
 `{"format":1,"format":0, …}` is read as format 0.
@@ -283,8 +299,7 @@ has:
 - `layout`, the name of the layout the entity is on, when it is on one;
 - `id`, the entity's id, when it has one;
 - `call`, the line that called the builder method that drew the entity, as
-  `{ file, line, column }`, when the
-  builder recorded it.
+  `{ file, line, column }`, when the builder recorded it.
 
 ```ts
 const d = createDrawing({ recordCalls: true });
@@ -294,32 +309,39 @@ lint(d.build());
 //    entity: 0, id: "stub", call: { file: "file:///home/you/plan.ts", line: 2, column: 3 } }]
 ```
 
-Recording the call of every entity more than doubles the time the builder takes, so it is off
-unless `createDrawing({ recordCalls: true })` asks for it. A tool that runs drawing files can
-ask for it in every drawing by setting `globalThis.TSDRAFT_RECORD_CALLS = true` before the
-files run. The option, when given, wins. `callOf(list, index)` gives the call that drew an item of
-a list of a drawing the builder made, such as `callOf(drawing.entities, 12)` or
-`callOf(drawing.layouts[0].viewports, 1)`, or `undefined` when none was recorded.
+### Record the source location
 
-A diagnostic about a block's definition has `block`, and one about an attribute definition has
-`block` and `attribute`, its tag. One about a layout has `layout`, and one about a viewport has
-`layout`, `viewport`, its index in the layout's viewports, and its `id` when it has one.
+Recording every call more than doubles builder time, so it defaults to off. Use
+`createDrawing({ recordCalls: true })` for one drawing. A tool can set
+`globalThis.TSDRAFT_RECORD_CALLS = true` before running files. An explicit drawing option wins.
 
-The builder's `layer`, `linetype`, `textStyle`, `block`, `attribute`, `layout`, `viewport` and entity methods throw a `DrawingError` when a call breaks a
-rule. Its message is the problem, and its one diagnostic has the `rule`, the `id` or the `layer`
-the call named, and the `call` that threw. That location costs nothing until a call fails, so it
-is always there.
+`callOf(list, index)` returns the recorded call or `undefined`. For example, use
+`callOf(drawing.entities, 12)` or `callOf(drawing.layouts[0].viewports, 1)`.
 
-`call` is the line that called `d.line()` or another builder method. When a helper function or
-a package draws the entity, `call` is the line inside that helper or package, not the line of
-your code that called it.
+| Problem location     | Diagnostic fields                          |
+| -------------------- | ------------------------------------------ |
+| Block definition     | `block`                                    |
+| Attribute definition | `block` and `attribute` tag                |
+| Layout               | `layout`                                   |
+| Viewport             | `layout`, `viewport` index and `id` if set |
+
+### Trace a failed call
+
+The builder's `layer`, `linetype`, `textStyle`, `block`, `attribute`, `layout`, `viewport` and
+entity methods throw a `DrawingError` when a call breaks a rule. Its message is the problem, and
+its one diagnostic has the `rule`, the `id` or the `layer` the call named, and the `call` that
+threw. That location costs nothing until a call fails, so it is always there.
+
+`call` is the line that called `d.line()` or another builder method. When a helper function or a
+package draws the entity, `call` is the line inside that helper or package, not the line of your
+code that called it.
 
 `call` is read from the JavaScript engine's stack: through `Error.captureStackTrace` where the
 engine has it, and from the `stack` of a new error otherwise. `file` is what the stack names: a
 `file://` URL for an ES module in Node, a path for CommonJS, and a URL in a browser. `call` is
-left out whenever the engine gives no usable stack, or the caller's line cannot be told apart
-from tsdraft's own. A location is never a guess.
+left out whenever the engine gives no usable stack, or the caller's line cannot be told apart from
+tsdraft's own. A location is never a guess.
 
-The calls are kept beside the drawing and are not part of its data, because they hold paths of
-the machine it was built on. They are not in `toJSON`, a drawing read by `fromJSON` has none,
-and a copy of `drawing.entities` loses them.
+The calls are kept beside the drawing and are not part of its data, because they hold paths of the
+machine it was built on. They are not in `toJSON`, a drawing read by `fromJSON` has none, and a
+copy of `drawing.entities` loses them.

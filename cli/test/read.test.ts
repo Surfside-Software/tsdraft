@@ -610,6 +610,38 @@ test("a read comes back checked, with the reader that read it", async () => {
   assert.ok("read" in (await readDrawingFile(file("prints.dwg"), a!)));
 });
 
+test("a reader is given none of the command's secrets, proxies or NODE_OPTIONS", async () => {
+  const given = {
+    TSDRAFT_TEST_TOKEN: "a-token",
+    AWS_SECRET_ACCESS_KEY: "a-key",
+    HTTPS_PROXY: "http://user:password@proxy.example:8080",
+    npm_config__authToken: "an-npm-token",
+    NODE_OPTIONS: "--no-warnings",
+    TZ: "America/New_York",
+    LC_ALL: "C",
+  };
+
+  const before = Object.fromEntries(Object.keys(given).map((name) => [name, process.env[name]]));
+  Object.assign(process.env, given);
+
+  try {
+    const result = await readDrawingFile(file("environment.dwg"), a!);
+    const names = /^the reader threw: (.*)$/.exec("skipped" in result ? result.skipped : "");
+    assert.ok(names, JSON.stringify(result));
+    const passed = names[1]!.split(" ");
+    assert.ok(passed.includes("TZ") && passed.includes("LC_ALL"), names[1]);
+
+    for (const name of passed) {
+      assert.match(name, /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|TZ|LANG|LANGUAGE|LC_.*)$/i);
+    }
+  } finally {
+    for (const [name, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
 test("a read in format 0 comes back in the current format, and one with format 1's fields or a later format is refused", async () => {
   const old = await readDrawingFile(file("old-names.dwg"), a!);
   assert.ok("read" in old, JSON.stringify(old));

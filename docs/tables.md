@@ -1,9 +1,10 @@
 # Tables
 
-A table is a schedule, a legend or a calculation in rows and columns: a title row across its
-columns, a header row and data rows. In the file it is one table entity and not lines and text,
-so a drafter adds a row, resizes a column or edits a cell with CAD's own table commands. tsdraft
-draws tables in R2018 drawings only.
+Use `d.table` in an R2018 drawing for a schedule, legend or calculation. A drafter can edit cells,
+resize columns and add rows with CAD table commands.
+
+This door schedule has four columns. The SIZE header spans two columns, D2 spans two rows and the
+last cell holds a block.
 
 ```ts
 const d = createDrawing({ units: "in" });
@@ -38,12 +39,14 @@ d.layout("A-601", { paper: "ARCH D" }, () => {
 });
 ```
 
+**Check the sheet.** In A-601, the two size columns sit beneath one heading. The second D2 row
+starts with `null` so the widths still line up.
+
 ## A table style
 
-Every table names a table style, which says how its cells are drawn. `d.tableStyle(definition)`
-defines one, once, under a name no other style has, and before the first table that names it.
-`"Standard"` is the leading CAD app's own, which tsdraft writes beside a drawing's styles, and a
-drawing neither defines it nor draws in it.
+Define a named style with `d.tableStyle(definition)` before the first table that uses it. Each
+name must be unique. The leading CAD app reserves `"Standard"`. tsdraft writes that style
+alongside yours, but you cannot define or use it.
 
 | Field              | What it sets                                                                                    |
 | ------------------ | ----------------------------------------------------------------------------------------------- |
@@ -56,11 +59,18 @@ drawing neither defines it nor draws in it.
 | `header`           | The cell style of the header row.                                                               |
 | `data`             | The cell style of the data rows.                                                                |
 
-A cell style may set `textStyle`, `textHeight`, `align` (`"left"`, `"center"` or `"right"`),
-`valign` (`"top"`, `"middle"` or `"bottom"`), `color` and `fill`, each a color index from 1 to
-255, and `lineweight`, the lineweight in millimetres of its cells' borders. A title's and a
-header's content is centered across and up and down unless its style says otherwise, and a data
-cell's is centered across at the top.
+### Set cell defaults
+
+Title and header cells center their contents both ways. Data cells start at the top center.
+Override them separately in `title`, `header` or `data`.
+
+| Cell setting              | Options                           |
+| ------------------------- | --------------------------------- |
+| `textStyle`, `textHeight` | Typeface style and text size      |
+| `align`                   | `"left"`, `"center"` or `"right"` |
+| `valign`                  | `"top"`, `"middle"` or `"bottom"` |
+| `color`, `fill`           | Color index from 1 to 255         |
+| `lineweight`              | Border thickness in millimetres   |
 
 ## A table
 
@@ -79,6 +89,8 @@ cell's is centered across at the top.
 | `headerHeight` | The least height of the header row.                                              |
 | `rowHeights`   | The least height of each data row, or `null` for as tall as its cells need.      |
 
+### Fill a cell or span
+
 Each row holds a cell for each column. A cell is its text, as a string, or an object:
 
 | Field             | What it sets                                                                       |
@@ -93,24 +105,31 @@ Each row holds a cell for each column. A cell is its text, as a string, or an ob
 | `color`           | The color index of its text.                                                       |
 | `fill`            | The color index it is filled with, as a swatch.                                    |
 
-A cell that another spans is `null`, so `rows[r][c]` is always column `c`. A span stays inside
-the header or inside the data rows.
+Keep one entry per column, even across a span. Put `null` in each covered position so `rows[r][c]`
+always refers to column `c`. A span stays within the header or the data rows. It cannot cross
+between them.
 
 ## How a table is laid out
 
-The leading CAD app lays a table out again whenever a drafter edits it, so tsdraft draws it as
-that app does:
+Use `measureTable` before placing anything beneath the table. An edit in the leading CAD app lays
+the table out again, following these rules.
 
-- A cell's text wraps at the column's width less two horizontal margins, as paragraph text does,
-  but a word wider than that breaks before each character whose ink would pass it.
-- Each row is as tall as its tallest cell needs: its text's box, and at least four thirds of its
-  text's height, plus two vertical margins; or its block, at its scale, plus the margins. A row
-  is never shorter than the height given for it. A cell that spans rows grows the last of them.
-- A block in a cell is placed by its box, as a text would be by `align` and `valign`. A block
-  scaled to fit takes all it draws, a layer that does not plot included.
-- A table in a referenced drawing draws the block in each of its cells too.
-- A border between two cells is drawn in the lineweight of the row it is the top of, and pieces of
-  one line run on while they share a lineweight.
+### Text and row height
+
+- Text wraps at the column width minus two horizontal margins. A long word breaks before the first
+  character whose ink would cross the boundary.
+- Allow the greater of the text box and four thirds of the text height, plus two vertical margins.
+  For a block, allow the scaled block height plus those margins.
+- The tallest cell sets the row height, subject to its specified minimum. Extra height from a
+  spanning cell goes into the last covered row.
+
+### Blocks and borders
+
+- `align` and `valign` place a block by its box. Scaling to fit includes its geometry on
+  nonplotting layers.
+- Tables in referenced drawings also show the blocks in their cells.
+- A shared border uses the lineweight of the row below it. Adjacent pieces join while the
+  lineweight matches.
 
 `measureTable(options, style, textStyles, blocks)` gives a table's width and height, and the
 height of each row, as `d.table` lays it out, for placing what goes below it.

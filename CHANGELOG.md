@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
+
+Read a DWG locally, look up builder options from the command line and check the printed
+size of text on a sheet. If you use a custom standard or handle every diagnostic, review
+the breaking changes below before upgrading.
+
+- Find a drawing task in the [docs index](docs/README.md), compare options in tables
+  and check the result against an example. Existing section links still work.
+- Run `tsdraft docs d.leader` to look up a builder call. Run `tsdraft --help` to pick
+  a command, then add `--help` to that command for its options.
 
 - Read a DWG locally with `readDWG`, `tsdraft shows`, `render`, `dev` or the MCP server.
   The built-in reader supports the 2000, 2004, 2007, 2010, 2013 and 2018 file formats.
@@ -14,6 +23,16 @@
 - Linux environments that present a child process with an empty input stream
   can now read a drawing, finish an edit and exchange MCP messages over the
   original pipes.
+
+- A reader package now gets only `PATH`, `PATHEXT`, `SYSTEMROOT`, `WINDIR`, `TZ`,
+  `LANG`, `LANGUAGE` and `LC_*` from the command's environment, so tokens, keys and
+  proxy settings no longer reach it. A reader that read another variable must take
+  it another way.
+- A PNG the renderer has not finished in two minutes fails with a `RendererCrashed`
+  that says so, and the next picture is drawn in a new process. The renderer's heap
+  is capped at 4096 MB.
+- npm releases are published from a job that installs nothing and runs no package
+  script, and every action the release and CI workflows use is pinned to a commit.
 
 - Breaking: if you handle every text alignment, include `"middle"` in `TextAlign`.
   If you use the values of `DIMENSION_TEXT_FITS`, include `"outside"` alongside

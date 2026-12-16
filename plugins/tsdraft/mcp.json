@@ -4,7 +4,7 @@
     "tsdraft": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "tsdraft@0.7.0", "mcp"]
+      "args": ["-y", "tsdraft@0.8.0", "mcp"]
     }
   }
 }

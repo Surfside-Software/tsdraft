@@ -99,18 +99,15 @@ function changedAttribute(
       ? { ...a, value, at: a.alignAt, startFrom: "alignment" }
       : { ...a, value };
 
-  return { ...a, value, ...placedFields(a, placed) };
+  return { ...a, value, ...placedFields(placed) };
 }
 
 /** The fields a placement sets on a text, its start where the read worked one out. */
-function placedFields(
-  t: {
-    readonly stored: readonly [number, number];
-    readonly at: readonly [number, number];
-    readonly startFrom: string;
-  },
-  placed: { stored: readonly [number, number]; height: number; widthFactor: number },
-) {
+function placedFields(placed: {
+  stored: readonly [number, number];
+  height: number;
+  widthFactor: number;
+}) {
   return {
     stored: placed.stored,
     at: placed.stored,
@@ -170,7 +167,7 @@ export function changedEntity(
         };
       } else {
         const { widthFactor: _, ...rest } = out;
-        out = { ...rest, value, ...placedFields(out, placed) };
+        out = { ...rest, value, ...placedFields(placed) };
       }
     } else if (out.kind === "mtext") {
       const value =

@@ -185,14 +185,6 @@ const OPTIONAL: ReadonlyMap<string, readonly Optional[]> = new Map(
   } satisfies Record<string, readonly Optional[]>),
 );
 
-/** The kinds a DXF move writes. */
-export const MOVED_KINDS: ReadonlySet<string> = new Set([
-  ...KINDS.keys(),
-  "HATCH",
-  "MULTILEADER",
-  "OLE2FRAME",
-]);
-
 /** The extrusion of a record, +1 for +Z, -1 for -Z, and 0 for any other. */
 export function facingOf(groups: readonly HeldGroup[]): 1 | -1 | 0 {
   let x = 0;

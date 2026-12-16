@@ -44,6 +44,9 @@ export async function readDrawingFile(chunks, name) {
 
   if (name.startsWith("reads-outside")) readFileSync(join(tmpdir(), `${name}.txt`));
 
+  // Throws the names of the variables its process was given.
+  if (name.startsWith("environment")) throw new Error(Object.keys(process.env).sort().join(" "));
+
   if (name.startsWith("prints"))
     for (let i = 0; i < 10_000; i++) console.log("a reader that prints");
 

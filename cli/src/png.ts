@@ -1,6 +1,8 @@
 // Draws the preview SVG as a PNG with resvg, which needs no browser and no system program. The
 // renderer runs in a process of its own, `png-child.ts`, because a fault in its native module
-// ends the process it is in.
+// ends the process it is in. Each picture has a deadline, and the process a cap on its heap: a
+// picture that holds the renderer too long, or that is too large for the machine's memory, costs
+// that picture alone.
 import { fork, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -51,7 +53,13 @@ interface Waiting {
   readonly failed: (error: Error) => void;
 }
 
+/** How long one picture may take, and the most heap the renderer's process may hold. */
+export const renderLimits = { deadlineMs: 120_000, heapMb: 4096 };
+
 let child: ChildProcess | undefined;
+
+/** Ends the process at the deadline of the picture it is drawing. */
+let deadline: ReturnType<typeof setTimeout> | undefined;
 
 /** The pictures asked for, in order. The first is the one the process is drawing. */
 const queue: Waiting[] = [];
@@ -71,7 +79,7 @@ export function startRenderer(): Error | undefined {
     started = fork(childPath, [], {
       serialization: "advanced",
       stdio: ["ignore", "ignore", "ignore", "ipc"],
-      execArgv: [],
+      execArgv: [`--max-old-space-size=${renderLimits.heapMb}`],
     });
   } catch (error) {
     // SAFETY: `fork` throws an Error, such as E2BIG for an environment too large to pass on.
@@ -96,13 +104,21 @@ export function startRenderer(): Error | undefined {
   });
 
   // Once only for a process, however many of its events say that it is gone.
-  const ended = (how: string): void => {
+  const ended = (how: string | RendererCrashed): void => {
     if (child !== started) return;
     child = undefined;
-    // A process that is still there after a failed send would keep the command from ending.
-    started.kill();
-    // The picture it was drawing is the one it died on. The rest go to a new process.
-    queue.shift()?.failed(new RendererCrashed(how, running ? "drawing" : "starting"));
+    // A process that is still there after a failed send or its deadline would keep the command
+    // from ending. One that is stuck may not heed SIGTERM.
+    started.kill("SIGKILL");
+
+    // The picture it was drawing is the one it died on, or ran out of time on. The rest go to a
+    // new process.
+    const failure =
+      how instanceof RendererCrashed
+        ? how
+        : new RendererCrashed(how, running ? "drawing" : "starting");
+
+    queue.shift()?.failed(failure);
     next();
   };
 
@@ -114,11 +130,13 @@ export function startRenderer(): Error | undefined {
   return undefined;
 }
 
-/** What to call when a process is found to be gone. */
-const ends = new WeakMap<ChildProcess, (how: string) => void>();
+/** What to call when a process is found to be gone, or has passed its deadline. */
+const ends = new WeakMap<ChildProcess, (how: string | RendererCrashed) => void>();
 
 /** Sends the first waiting picture to the process, starting one when there is none. */
 function next(): void {
+  clearTimeout(deadline);
+  deadline = undefined;
   // A process that cannot start fails the picture it was started for, and the next one tries
   // again. A loop, so that a long queue of failures cannot overflow the stack.
   let failed = queue.length > 0 ? startRenderer() : undefined;
@@ -144,6 +162,11 @@ function next(): void {
   // While a picture is being drawn the command waits for the answer, or for the process to end.
   to.ref();
   to.channel?.ref();
+  // Set before the send, so that a send that fails at once and moves the queue on clears it.
+  deadline = setTimeout(
+    () => ends.get(to)?.(new RendererCrashed(`${renderLimits.deadlineMs / 1000} s`, "late")),
+    renderLimits.deadlineMs,
+  );
 
   try {
     to.send(waiting.request, (error) => error && gone(error));

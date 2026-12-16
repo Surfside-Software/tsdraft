@@ -1,8 +1,9 @@
 // Reads drawing files, each in a process of its own, `read-child.ts`, which ends when it has
 // answered. A reader is code the user installed, and these limits hold its mistakes: the file's
-// size, the process's heap, the time and CPU time, the size and shape of the answer, and no core
-// dump. Where Node has its permission model, the process may not write files, start processes or
-// start workers, and reads only tsdraft's package and the reader's.
+// size, the process's heap, the time and CPU time, the size and shape of the answer, no core
+// dump, and none of the command's environment but what `readerEnvironment` keeps. Where Node
+// has its permission model, the process may not write files, start processes or start workers,
+// and reads only tsdraft's package and the reader's.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, readFileSync, realpathSync } from "node:fs";
@@ -208,6 +209,28 @@ export function readDrawingFiles(
   );
 }
 
+const PASSED = new Set(["PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "TZ", "LANG", "LANGUAGE"]);
+
+/**
+ * The variables a reading process starts with: `PATH` and `PATHEXT`, to find `prlimit`;
+ * `SYSTEMROOT` and `WINDIR`, without which Node on Windows cannot start or hash; and `TZ`,
+ * `LANG`, `LANGUAGE` and `LC_*`, so a date or a text is read in the user's time zone and locale
+ * as before. Nothing else reaches a reader: no token, key or proxy, and no `NODE_OPTIONS`, which
+ * would add its flags to the process's and could allow what is denied. Windows names a variable
+ * in any case, so the names are compared in capitals.
+ */
+function readerEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const kept: NodeJS.ProcessEnv = {};
+
+  for (const [name, value] of Object.entries(env)) {
+    const key = name.toUpperCase();
+
+    if (value !== undefined && (PASSED.has(key) || key.startsWith("LC_"))) kept[name] = value;
+  }
+
+  return kept;
+}
+
 /** A file's extension as `ReaderPackage.modules` keys it: `.dwg` for `A-101.DWG`. */
 export const extension = (file: string): string =>
   /\.[^./\\]*$/.exec(file)?.[0].toLowerCase() ?? "";
@@ -246,9 +269,7 @@ function run(
   const seconds = Math.ceil(timeoutMs / 1000) + 30;
   const cpu = `--cpu=${seconds}:${seconds + 5}`;
   const args = prlimit ? ["--core=1:1", cpu, "--", process.execPath, ...node] : node;
-  // NODE_OPTIONS would add its own flags to the process's, and could allow what is denied.
-  const env = { ...process.env };
-  delete env["NODE_OPTIONS"];
+  const env = readerEnvironment(process.env);
 
   if (!watching) {
     watching = true;

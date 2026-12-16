@@ -28,7 +28,7 @@ import type {
   Viewport,
 } from "../drawing.ts";
 import { matchedIndex } from "../colors.ts";
-import { nearestFont, FONTS } from "../fonts.ts";
+import { nearestFont } from "../fonts.ts";
 import { isObjectOrArray, isString } from "../guards.ts";
 import { layerKey, layoutNameKey } from "../layers.ts";
 import { measureText } from "../measure.ts";
@@ -2115,6 +2115,3 @@ function viewportOf(
     ...(twist !== 0 && { twist: twist > 180 ? twist - 360 : twist }),
   };
 }
-
-/** True for a font of `FONTS`. */
-export const isKnownFont = (font: string): boolean => Object.hasOwn(FONTS, font);

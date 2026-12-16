@@ -1,81 +1,128 @@
 # Layer names
 
-This page covers what the leading CAD app does with the characters in a layer name, and
-what `lint` checks because of it. [Rules](rules.md) lists the other rules for layer names.
+A CAD layer name identifies a group of drawing objects. For example, `A-WALL` groups wall outlines
+so you can hide them or change their lineweight together.
+
+## Layer name examples
+
+These four layers come from the
+[office plan in the DXF guide](https://tsdraft.com/guides/javascript-dxf-library#a-drawing-in-typescript-start-to-finish).
+
+| Layer name    | What goes on it                 |
+| ------------- | ------------------------------- |
+| `A-WALL`      | Wall outlines and fills         |
+| `A-DOOR`      | Door panels and swing arcs      |
+| `A-ANNO`      | Room names such as `OFFICE 101` |
+| `A-ANNO-DIMS` | Width and depth dimensions      |
+
+Here `A` means architectural. Your project may use different names. Check the
+[drawing standard](standard.md) before adding a layer.
+
+## Put geometry on a layer
+
+```ts
+import { createDrawing } from "tsdraft";
+
+const d = createDrawing({ units: "in" });
+d.layer("A-WALL", { color: 7, lineweight: 0.5 }, () => {
+  d.line([0, 0], [192, 0]);
+});
+export default d.build();
+```
+
+The 192-inch line belongs to `A-WALL`. Hide that layer in CAD and the line disappears. To add
+another wall, reuse the same layer name.
+
+## Fix a rejected name
+
+Use `A-WALL` instead of `A/WALL`. A slash is illegal in a layer name. Remove leading or trailing
+spaces, and reuse the declared spelling. A name can fail lookup yet still count as a duplicate
+during `AUDIT`.
+
+| Symptom                                  | Check                                                                   |
+| ---------------------------------------- | ----------------------------------------------------------------------- |
+| Undefined layer despite similar spelling | [Case matching](#layer-names-and-case)                                  |
+| Duplicate names                          | [Pairs treated as duplicates](#layer-names-that-audit-calls-duplicates) |
+| A name invalidates the drawing           | [Rejected characters](#layer-name-characters)                           |
+
+See [Rules](rules.md) for the other layer-name checks.
 
 ## Linetype names
 
-The leading CAD app holds linetype names to the rules of layer names and compares them the
-same way, so this page applies to linetype names too. `DASHED` and `dashed` are
-one linetype. Linetype names follow the R2018 layer-name rules, because an R12
-drawing cannot define a linetype.
+`DASHED` and `dashed` name one linetype. Linetype names follow the same lookup and character rules
+as R2018 layer names. R12 cannot define a linetype.
 
 ## Text style names
 
-Text style names follow the rules of layer names and are compared the same way, so this page
-applies to them too. `NOTES` and `notes` are one text style.
+`NOTES` and `notes` name one text style. Text styles use the same character and comparison rules
+as layers.
 
 ## Layer names and case
 
-The leading CAD app lower-cases a layer name one character at a time, from a table of its
-own that is older and smaller than Unicode's. An entity on `mixedcase`, `café`,
-`αβγ` or `СЛОЙ` goes on a layer declared as `MixedCase`, `CAFÉ`, `ΑΒΓ` or `Слой`,
-and `lint` accepts it. That app does not pair these, and `lint` reports the
-entity's layer as undefined:
+The leading CAD app lowercases one character at a time using a smaller, older table than
+Unicode's. `lint` follows that lookup.
+
+| Declared layer | Spelling on the entity | Lookup          |
+| -------------- | ---------------------- | --------------- |
+| `MixedCase`    | `mixedcase`            | Match           |
+| `CAFÉ`         | `café`                 | Match           |
+| `ΑΒΓ`          | `αβγ`                  | Match           |
+| `Слой`         | `СЛОЙ`                 | Match           |
+| `ΟΔΟΣ`         | `οδοσ`                 | Match           |
+| `ΟΔΟΣ`         | `οδος`                 | Undefined layer |
+
+### Spellings that fail lookup
 
 - `ΟΔΟΣ` and `οδος`, because of the final sigma `ς`. `οδοσ` does match.
 - `STRASSE` and `straße`, and `TITLE` and `tıtle` with a dotless `ı`.
 - `Ÿ` and `ÿ`, `İ` and `i`, and the title-case digraphs such as `ǅ`.
-- Georgian, Cherokee and most other letters that gained a case after Unicode
-  5.1.
+- Georgian, Cherokee and most other letters that gained a case after Unicode 5.1.
 
-Where `AUDIT` would take the entity's spelling for the declared layer's, as it
-does for `STRASSE` and `straße`, the message says so. The leading CAD app adds a layer for
-the entity, and `AUDIT` then reports a duplicate name.
+Where `AUDIT` would take the entity's spelling for the declared layer's, as it does for `STRASSE`
+and `straße`, the message says so. The leading CAD app adds a layer for the entity, and `AUDIT`
+then reports a duplicate name.
 
 ## Layer names that AUDIT calls duplicates
 
-The leading CAD app's `AUDIT` compares layer names another way than that app looks them up.
-It reports "Duplicate name" for some pairs of layers that that app keeps as two.
-`lint` reports the second layer of such a pair as a duplicate, which is an
-error, for these kinds of pair. Each kind holds in either letter case and
-inside a longer name, so `Hauptstraße 12` and `HAUPTSTRASSE 12` are a pair.
+`AUDIT` can report “Duplicate name” for two layers that the app keeps separate. `lint` flags the
+second declaration as an error for the pairs below.
 
-- Single letters: `σ` and `ς`, `Ÿ` and `ÿ`, `ß` and `ẞ`, a title-case digraph
-  such as `ǅ` and `ǆ`, and a few others.
-- A letter and the letters it stands for: `ß` and `ss`, `æ` and `ae`, `œ` and
-  `oe`, `ĳ` and `ij`, `þ` and `th`, `ǆ` and `dž`, `ǉ` and `lj`, `ǌ` and `nj`,
-  `ǳ` and `dz`, the ligatures `ﬀ`, `ﬁ`, `ﬂ`, `ﬃ`, `ﬄ` and `ﬆ`, and `ȸ`, `ȹ`,
-  `ʪ`, `ʫ`, `ꜳ`, `ꜵ`, `ꜷ`, `ꜹ`, `ꜽ`, `ꝏ` and `ᴂ`.
-- A composed character and its decomposed form, such as `é` and an `e` with a
-  combining acute accent, with its marks in any order Unicode counts as the
-  same, such as a dot below before or after a circumflex. Hangul syllables are
-  an exception, and so are 40 Arabic, Indic, Myanmar, kana, Hebrew and CJK
-  compatibility characters: `AUDIT` keeps those apart from their decomposed
+The comparison applies in either case and inside longer names. For example, `Hauptstraße 12`
+collides with `HAUPTSTRASSE 12`.
+
+### Pairs caught by lint
+
+- Single letters: `σ` and `ς`, `Ÿ` and `ÿ`, `ß` and `ẞ`, a title-case digraph such as `ǅ` and `ǆ`,
+  and a few others.
+- A letter and the letters it stands for: `ß` and `ss`, `æ` and `ae`, `œ` and `oe`, `ĳ` and `ij`,
+  `þ` and `th`, `ǆ` and `dž`, `ǉ` and `lj`, `ǌ` and `nj`, `ǳ` and `dz`, the ligatures `ﬀ`, `ﬁ`,
+  `ﬂ`, `ﬃ`, `ﬄ` and `ﬆ`, and `ȸ`, `ȹ`, `ʪ`, `ʫ`, `ꜳ`, `ꜵ`, `ꜷ`, `ꜹ`, `ꜽ`, `ꝏ` and `ᴂ`.
+- A composed character and its decomposed form, such as `é` and an `e` with a combining acute
+  accent, with its marks in any order Unicode counts as the same, such as a dot below before or
+  after a circumflex. Hangul syllables are an exception, and so are 40 Arabic, Indic, Myanmar,
+  kana, Hebrew and CJK compatibility characters: `AUDIT` keeps those apart from their decomposed
   forms.
-- A name with a soft hyphen, U+00AD, inside it or in front of it, and the same
-  name without.
+- A name with a soft hyphen, U+00AD, inside it or in front of it, and the same name without.
 
-`AUDIT` reports more pairs than these, so a drawing that passes `lint` can still
-get a "Duplicate name" from `AUDIT`. The rule is kept narrow so that `lint` does
-not report a pair that `AUDIT` accepts. What it leaves out:
+### Pairs only AUDIT may catch
 
-- A name that ends with a soft hyphen and the same name without it, and a soft
-  hyphen in front of a combining mark or a Hangul jamo. `AUDIT` reports some of
-  those pairs and not others. It does not report `coop` and `coop` followed by a
-  soft hyphen. Two names that both end with a soft hyphen are compared like any
-  others.
-- Compatibility characters that `AUDIT` takes for their plain forms, such as a
-  modifier letter `ʰ` and `h`, `㎏` and `kg`, and Arabic presentation forms.
-- Characters that `AUDIT` cannot tell from an unassigned one, such as `Ԥ`,
-  U+0524, and `Ꙡ`, U+A660. Two names that differ only in such characters are
-  duplicates to it.
+A clean lint result can still lead to a duplicate-name warning in `AUDIT`. The lint rule leaves
+these cases out to avoid false reports.
+
+- A name that ends with a soft hyphen and the same name without it, and a soft hyphen in front of
+  a combining mark or a Hangul jamo. `AUDIT` reports some of those pairs and not others. It does
+  not report `coop` and `coop` followed by a soft hyphen. Two names that both end with a soft
+  hyphen are compared like any others.
+- Compatibility characters that `AUDIT` takes for their plain forms, such as a modifier letter `ʰ`
+  and `h`, `㎏` and `kg`, and Arabic presentation forms.
+- Characters that `AUDIT` cannot tell from an unassigned one, such as `Ԥ`, U+0524, and `Ꙡ`,
+  U+A660. Two names that differ only in such characters are duplicates to it.
 
 ## Layer name characters
 
-The leading CAD app refuses these characters in a layer name, so `lint` does too. Over any
-of them but the last row's, that app discards the whole drawing. All are outside
-ASCII, so they only concern R2018 drawings.
+**Check R2018 names before export.** The leading CAD app discards the entire drawing for every
+range below except the last. `lint` rejects all of them. These are non-ASCII characters, so they
+affect R2018 only.
 
 | Characters                                                                 | What they are                                              |
 | -------------------------------------------------------------------------- | ---------------------------------------------------------- |

@@ -2869,7 +2869,7 @@ class DwgReader {
 
     switch (kind) {
       case "INSERT":
-        return this.#insert(rec, own, type, space, block, target_);
+        return this.#insert(rec, own, space, block, target_);
       case "ATTDEF":
         // A space keeps no attribute definition, but counts one that does not show.
         if (!block && target_ && hidden(rec)) return add(target_.other, "invisible");
@@ -3148,7 +3148,6 @@ class DwgReader {
   #insert(
     rec: Rec,
     own: number,
-    type: number,
     space: Space | undefined,
     block: BlockDraft | undefined,
     target_: Target | undefined,

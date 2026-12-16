@@ -108,6 +108,9 @@ export function sizesFromReport(file: string): string | undefined {
 /** A guide section, a builder call or the list of both. An unknown topic has no answer. */
 export function docs(topic?: string): string | undefined {
   if (topic?.toLowerCase() === "text-sizes") return noteSizes();
+
+  if (topic?.toLowerCase() === "command")
+    return readFileSync(new URL("../../docs/command.md", import.meta.url), "utf8");
   const guide = readFileSync(new URL("../../docs/guide.md", import.meta.url), "utf8");
 
   if (topic?.toLowerCase() === "guide") return guide;
@@ -118,6 +121,7 @@ export function docs(topic?: string): string | undefined {
   if (topic === undefined) {
     return [
       "Run tsdraft docs <topic> for one section or call, or tsdraft docs guide for the whole guide.",
+      "Run tsdraft docs command for the full command reference.",
       "",
       "Guide sections",
       ...pages.map((p) => "  " + slug(p.title)),

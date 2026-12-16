@@ -1,19 +1,15 @@
 # Images
 
-An image is a raster file, a PNG or a JPEG, drawn at a size in drawing units: an aerial under a
-site plan, a vicinity map, a logo in a title block, a standard detail kept as a picture. The
-drawing holds the file's path and its size in pixels, and nothing of what it shows. CAD programs
-load the file each time they open the drawing. In the file it is an `IMAGE`, with the file's
-definition, an `IMAGEDEF`, which every image of that file shares.
+Use `d.image` to put a PNG or JPEG on an R2018 drawing. **Send the image with the drawing.** CAD
+programs reload the original file each time they open it. The drawing stores the relative path and
+pixel dimensions.
 
-Images are R2018 only. The builder and `lint` refuse one in an R12 drawing.
+For a PDF page, use an [underlay](underlays.md).
 
 ## Drawing one
 
-`d.image(path, at, options)` places the file at `path` with its lower-left corner at `at`, `width`
-drawing units wide. `pixels` are the file's own width and height in pixels, which `rasterSize`
-reads from its bytes. Its height defaults to the width times the file's height over its width,
-so its pixels are square:
+`d.image(path, at, options)` anchors the lower-left corner at `at`. Here `aerial.png` starts at
+`[-50, -40]` and spans 400 ft. Draw it first so later linework appears above it.
 
 ```ts
 import { readFileSync } from "node:fs";
@@ -26,30 +22,35 @@ d.layer("C-IMAG", { color: 8 }, () => {
 });
 ```
 
-`path` starts from the folder of the drawing's file, with `\` or `/` between folders, such as
-`"aerial.png"` or `"../survey/aerial.png"`. The writers write it with `\`, as CAD programs save
-one. An absolute path is refused: a CAD program looks for its file there and nowhere else, so on
-another machine it finds none.
+### Position and size
 
-`pixels` must be the file's. A CAD program draws the file's own pixels at the size each pixel has
-in the drawing, so an image whose file has other pixels plots at the wrong size, and cut.
-`toSVG`, `toPDF` and `tsdraft render` refuse such a file.
+| Argument   | What to supply                                                                                                              |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `path`     | Relative to the drawing file, such as `"aerial.png"` or `"../survey/aerial.png"`. Both `/` and `\` work. The file uses `\`. |
+| `at`       | Lower-left corner and rotation center                                                                                       |
+| `pixels`   | Actual file width and height in pixels, from `rasterSize`                                                                   |
+| `width`    | Width in drawing units                                                                                                      |
+| `height`   | Omit to keep square pixels and the original proportions. Override to stretch.                                               |
+| `rotation` | Degrees counterclockwise                                                                                                    |
 
-`height` stretches the image, and `rotation` turns it about its lower-left corner, in degrees
-counterclockwise. In a block, an insert's scale and rotation place it as they place the rest of
-the block, and a negative scale mirrors it.
+In a block, the insert scales and turns the image. A negative scale mirrors it.
 
-Each file is written once, as one definition that every image of it names, with `\` and `/` taken
-as one. Two images of one file must give it the same `pixels`. The definition is named by the
-file's name without its extension, with a number after it where another file took the name
-first. A drawing cannot hold a definition no image uses: [reading](reading.md) has the ones a
-file holds.
+**If the image is cut off or prints at the wrong size**, compare `pixels` with the current file.
+CAD programs size the stored pixels individually. `toSVG`, `toPDF` and `tsdraft render` reject a
+mismatch.
+
+### Reuse a file
+
+Each `IMAGE` using the same file points to one `IMAGEDEF`. Both path separators count alike. All
+placements must agree on pixel dimensions.
+
+The definition takes the filename without its extension, with a number for collisions. New
+drawings cannot add an unused definition. [Reading](reading.md) returns those already in a file.
 
 ## Clipping
 
-`clip` hides what lies outside an outline, in the drawing's coordinates. Two points are opposite
-corners of a rectangle along the image's sides; three or more are a polygon, which the writers
-close. Points outside the image are kept: the image shows inside both its outline and the clip.
+Set `clip` in drawing coordinates. Two opposite corners make a rectangle aligned with the image,
+even if it is rotated. Three or more points make a polygon. The writer closes it for you.
 
 ```ts
 // The part of the aerial around the lot.
@@ -63,25 +64,22 @@ d.image("aerial.png", [-50, -40], {
 });
 ```
 
-On a turned image the two corners are taken along its sides, so they name a rectangle turned with
-it. `invertClip: true` shows the image outside the clip and hides what the clip holds.
+The visible area is the overlap of the image and clip. Use `invertClip: true` to show the image
+outside the clip instead.
 
-A CAD program paints the part of a clip that reaches past its image white, which hides what is
-drawn before the image there. `toSVG` and `toPDF` leave that part unpainted.
+Clip points beyond the image stay in the file. A CAD program paints the excess area white, hiding
+earlier content. `toSVG` and `toPDF` leave that area unpainted.
 
 ## Frames, transparency and order
 
-Each image has a frame: its outline, or its clip's, past the image too, or the hole alone for an
-inverted clip, drawn in the image's layer, color and lineweight after the image. `imageFrame:
-false` on the drawing hides every frame, in the plot too, as a sheet with a logo or an aerial
-wants.
+- **Hide every frame.** Set `imageFrame: false` on the drawing. This also removes frames on the
+  plot.
+- **Show transparent PNG pixels.** Set `transparent: true`. Otherwise a transparent pixel plots in
+  its stored color. JPEG has no transparency.
+- **Keep labels visible.** Place labels after the image. The image covers earlier entities.
 
-A PNG's transparent pixels show what is behind them only with `transparent: true`. Without it the
-image is opaque, and a transparent pixel plots in the color the file gives it. A JPEG has no
-transparency.
-
-An image hides what is drawn before it and is hidden by what is drawn after it, in the order of
-the drawing. Draw an aerial first, and the linework over it.
+A visible frame draws last in the image's layer, color and lineweight. It follows the image
+outline or the clip, even beyond the image. An inverted clip frames only the hole.
 
 ## Plotting
 
@@ -94,28 +92,34 @@ toSVG(drawing, { layout: "C-101", images });
 toPDF(drawing, { images, deflate: zlib.deflateSync });
 ```
 
-The picture holds each file once, as a data URL, and the PDF holds it once as it is: a JPEG, and a
-PNG with no transparency to show, as their own data, and any other PNG decoded, with its
-transparency as a soft mask. A browser drops the colors of a pixel with no alpha, which CAD
-programs plot for an image not marked `transparent`, so the picture holds a PNG with transparency
-again without it for such an image: the file without its `tRNS` chunk, or for an alpha channel
-its colors decoded and stored uncompressed. A PNG with an alpha channel of more than 4,194,304
-pixels is held as it is instead, its pixels with no alpha see-through in the picture, and the PDF
-plots it opaque. A JPEG is drawn as its pixels are stored, whatever its EXIF says, as
-CAD programs plot it. An image whose file is not given, or is neither a PNG nor a JPEG, is drawn
-as a CAD program draws one whose file it cannot find: its frame, with its path written inside it.
+### Check the plotted file
 
-An xref's images take their files from the xref's own, whose paths start from its drawing's
-folder, never from the sheet's: give them with the drawing, as `{ drawing, images }` among
-`xrefs`. Without them, an xref's images are drawn as images whose files are missing.
+A missing or unsupported file produces a frame with its path inside. JPEG uses the stored pixels
+regardless of EXIF orientation.
+
+| File                                     | How the output stores it                                                                                                                                  |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| JPEG or PNG with no transparency to show | Original data in the PDF. One data URL per file in the SVG.                                                                                               |
+| PNG with visible transparency            | The PDF decodes it and uses a soft mask.                                                                                                                  |
+| PNG that should look opaque              | The SVG also keeps an opaque copy, stripping `tRNS` or storing uncompressed colors for an alpha channel. Browsers otherwise discard colors at zero alpha. |
+
+**Large PNGs.** Above 4,194,304 pixels, a PNG with an alpha channel stays unchanged in the SVG.
+Zero-alpha pixels show through there. The PDF plots it opaque when transparency is off.
+
+### Include an xref's images
+
+Resolve each path from the referenced drawing's folder. Supply `{ drawing, images }` in `xrefs`.
+Images omitted there appear as missing files even if the sheet has images of its own.
 
 ```ts
 toSVG(sheet, { images, xrefs: { BASE: { drawing: base, images: baseImages } } });
 ```
 
+### Preview from the command line
+
 `tsdraft render` and `tsdraft dev` read each image's file from the drawing file's folder, and warn
-of one that is missing. Its pixels must be the file's, or the build reports an error and draws
-the frame.
+of one that is missing. Its pixels must be the file's, or the build reports an error and draws the
+frame.
 
 ## What lint refuses
 
