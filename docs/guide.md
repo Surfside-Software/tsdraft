@@ -30,7 +30,7 @@ table below names only when the task needs it. The pages are beside this one, in
 | Change a firm's drawing                                   | An edit file and `tsdraft write`                                                                        | [editing.md](editing.md)                                                         |
 | Plot to PDF                                               | `render` with `pdf`                                                                                     | [plotting.md](plotting.md)                                                       |
 | Every rule `lint` holds                                   | The diagnostic's `rule`                                                                                 | [rules.md](rules.md)                                                             |
-| The command, the MCP tools and the JSON in full           | `tsdraft --help`                                                                                        | [command.md](command.md)                                                         |
+| The command, the MCP tools and the JSON in full           | `tsdraft docs command`                                                                                  | [command.md](command.md)                                                         |
 
 ## Setup
 

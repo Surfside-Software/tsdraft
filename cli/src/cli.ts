@@ -21,195 +21,104 @@ if (major < 22 || (major === 22 && minor < 18) || (major === 23 && minor < 6)) {
   process.exit(1);
 }
 
-const HELP = `Usage:
-  tsdraft render <file> [--out <dir>] [--width <px>] [--timeout <ms>] [--pdf]
-                        [--drawing-json] [--dxf <path>] [--draw-no-plot]
-                        [--view <x0,y0,x1,y1> [--layout <name>]]
-                        [--brief] [--check]
-                        [--ratio <n>] [--over <file.dxf> [--over-skip <layers>]]
-                        [--leader-layers <layers>]
-  tsdraft dev <file> [--port <n>] [--timeout <ms>] [--draw-no-plot]
-  For a DXF, a DWG or an edit file, either takes [--reader <package or folder>]
-  tsdraft shows <drawing file> [--sheet <layout> | --layout <layout>]
-                [--near <x,y> [--within <d>]] [--xref <name>=<file>]... [--reader <package>]
-  tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>]
-                [--reader <package>] [--timeout <ms>]
-  tsdraft docs [topic]
-  tsdraft docs text-sizes [report.json]
-  tsdraft mcp
-  tsdraft feedback --kind <kind> --subject <subject> [--expected <text>]
-                   [--actual <text>] [--workaround <text>]
-  tsdraft feedback mode [on | off]
-  tsdraft feedback list [--json]
+const HELP = `Usage: tsdraft <command> [options]
 
-A drawing file is a TypeScript module whose default export is a Drawing, or a
-function that returns one. You can also open a DXF or a DWG directly. The
-built-in DWG reader supports the 2000 through 2018 file formats. The pictures
-show model space and each layout as it plots. The JSON's read-picture warnings
-say what the pictures could not draw as the file holds it.
+Create, inspect and edit CAD drawings with TypeScript.
 
-An edit file, whose default export is editDrawing(...), is drawn as the file it
-edits will plot after the edit, with a second picture of what the edit changes:
-what it does not reach faint, what it erases dashed in red, what it moves or
-stretches dashed in amber where it was and drawn where it goes, and what it copies
-or adds drawn where it goes. The JSON's edit
-gives each statement with its call and its box, and lintEdit's errors exit 2. A
-file whose SHA-256 is not the edit's is drawn as it is, with an edit-hash error.
-An edit file that gives ratio, the scale model space plots at (240 for
-1" = 20'), hears of each text and leader it adds or moves that comes within
-1/32 in on paper of other text, a leader, linework or a symbol, and of two
-leaders that cross by more than 1/64 in, as inspectReadText warns with a scale.
-Without ratio it hears of no linework.
+  render     Export a drawing and print a JSON report
+  dev        Preview a drawing as you edit it
+  shows      List entities in a drawing or sheet
+  write      Apply edits to drawing files
+  docs       Read the guide and reference offline
+  mcp        Start the MCP server
+  feedback   Manage feedback reports and sharing
 
-render  Builds the file once, writes <name>.svg and <name>.png to --out (default:
-        an out folder beside the file), and prints the result as JSON. Exits 0
-        when it built with no lint errors, 2 when lint reported errors, and 1
-        when the build failed before lint could report or a picture could not be
-        written. Without the optional PNG renderer it
-        writes the SVG, gives the reason as outputs.pngError and exits as above.
-        Read the pictures at the paths in outputs. A picture this run did not
-        write is removed from the default out folder, and left alone in --out;
-        a run with --view removes only an earlier view.
-        A drawing with layouts also gets <name>.layout-<layout>.svg and .png for
-        each, the sheet as it plots, listed in outputs.layouts. An edit file also
-        gets <name>.changes.svg and .png, and <name>.layout-<layout>.changes.svg
-        and .png, listed in outputs.changes, unless it gives an xref a new path.
-        With --pdf it also plots the sheets: <name>.pdf, the set, a page for each
-        layout in order, as outputs.pdf, and <name>.layout-<layout>.pdf for each
-        sheet alone, as outputs.layouts[].pdf.
-        With --drawing-json it also writes <name>.drawing.json, the whole drawing
-        as toJSON writes it, which fromJSON reads back, as outputs.drawingJson.
-shows   Reads a DXF, a DWG or a file with an installed reader. Prints as JSON
-        what it shows: with --sheet, the layout's paper and what each
-        viewport that is on shows of model space, through inserts and xrefs, with
-        each box on the paper; with --layout, the layout's paper alone; else model
-        space. With --near, only what comes within --within of the point, nearest
-        first. Each entity comes with its handle, the inserts it was reached
-        through, its kind, layer, color, box and text. An xref is followed only
-        where --xref gives its file. A file is read once for each hash of its bytes,
-        and the read is kept in the project's node_modules/.cache/tsdraft.
-dev     Serves a live preview on localhost that rebuilds on every save of the
-        file or a file it imports. Also serves /state.json, which with
-        ?after=<build> waits for a newer build, /drawing.svg, /drawing.png?width=,
-        /drawing.pdf, the set, and /events. Add layout=<name> to a picture's URL
-        for a layout's sheet, and for an edit file changes=1 for the picture of
-        what it changes.
-
-docs    Lists guide sections and builder calls. Give a topic such as setup or
-        linearDimension to read it offline.
-
-mcp     Serves the command as an MCP server on stdin and stdout, for an agent
-        whose harness speaks MCP, such as \`claude mcp add tsdraft -- npx tsdraft mcp\`.
-        Its tool render builds a file as render does and answers with a short
-        brief of the build and the pictures as images; execute runs a JavaScript
-        program over builds and reads, and answers with only what it returns.
-
-feedback  Files a report of where tsdraft got in an agent's way, for its
-        maintainer. Off unless the user turns it on with mode on, or
-        TSDRAFT_FEEDBACK=on, which wins over the saved mode. With it on, only a
-        report's id, kind, subject and tsdraft version leave the machine; its
-        texts never do. --kind is bug, confusing, missing_capability,
-        wrong_docs or other. --subject is a command, an MCP tool (render,
-        execute), a part of the library (lint, toSVG, toDXF, standard, edit,
-        read, measureText) or general. --expected, --actual and --workaround,
-        at most 300 characters each, stay in the copy saved in
-        TSDRAFT_FEEDBACK_DIR or tsdraft's state folder. DO_NOT_TRACK,
-        TSDRAFT_TELEMETRY=0 and CI stop the send and keep the copy. A report is
-        sent once, when it is filed, and what became of the send is recorded in
-        its copy. list prints the saved reports.
-        What is sent, and what never is: https://github.com/Surfside-Software/tsdraft/blob/main/docs/command.md#agent-feedback
-
-write   Makes the edited copy of the file each edit file names, and prints the
-        job as JSON. An edit file is a TypeScript module whose default export is
-        editDrawing({ file, sha256, name }, ...). A copy goes to the source's
-        path from the job's root under --out (default: an out folder beside the
-        edit files), only once the checks of every job pass on it: read back,
-        structure, before and after, lint and the changed sheets. The root is
-        --root, or the deepest folder that holds every source and every sheet
-        the edits name. A source whose SHA-256 is not the edit's is refused; a
-        lock beside it is a warning, and an edit lintEdit gives an error for is
-        refused. files[].diagnostics holds what lintEdit gives, errors first:
-        each error of a refused edit, and the warnings of any, such as a font
-        the pictures draw in another. A warning never changes the exit code. It
-        never writes a source's own path but with --in-place. Exits 0 when every
-        copy was written, and 2 when any was not, with the reason in
-        files[].reason and the check of the source that refused it in
-        files[].refusedBy. A .dwg needs an installed package that edits it, or
-        --reader.
-        With --in-place, it writes each copy into the firm's file itself, and
-        every file of the job or none: a lock beside a source refuses it, and
-        once all pass, each source's lock and SHA-256 are checked again, the
-        source is renamed to <name>.bak, an older one removed first, and the
-        copy takes its place. The pictures still go to --out.
-
---width    PNG width in pixels. Default 1600.
---view     With render, draws one rectangle and nothing else, as <name>.view.svg
-           and .png, listed in outputs.view: from its lower-left corner x0,y0
-           to its upper-right x1,y1, in drawing units of model space. Use it to
-           read small text, and give it the bounds of a diagnostic. It limits
-           only the pictures: --drawing-json and --dxf still write the whole
-           drawing.
---layout   With --view, the rectangle is on this layout's sheet, in paper units.
---pdf      With render, plots the sheets to PDF as well, as listed above.
---drawing-json  With render, writes the drawing of a drawing file as JSON as
-           well, as listed above, with every path and text it holds. The same
-           drawing gives the same bytes. None is written, and one from an earlier
-           run is removed, when the build reports an error, when the drawing
-           holds a value that is not plain data or names a file by an absolute
-           path or one outside the project, when its JSON does not read back as
-           the same bytes, and for a DXF, a DWG or an edit file:
-           outputs.drawingJsonError says why.
---dxf      With render, writes the drawing's DXF, as toDXF writes it, to this
-           path, as outputs.dxf. When the build reports an error, none is
-           written, the file at the path is removed, and outputs.dxfError says
-           why; a build that fails leaves it alone. For an edit file of a DXF it
-           writes the edited copy, as write makes it, with write's checks and
-           refusals: it replaces only a copy a write or a render made there, and
-           leaves the path alone when it writes none. For one of a DWG,
-           dxfError gives the write command. A run that would exit 0 and writes
-           no DXF exits 1. The path ends in .dxf.
---brief    With render, prints the brief that mcp's render answers with, in
-           place of the whole JSON: ok, code, counts, the diagnostics counted by
-           rule and the first of them, and the pictures, with paths from the
-           working folder.
---check    With render, also runs the project's own TypeScript as tsc --noEmit
-           while it builds, as the JSON's typescript. An option name the types
-           lack, which the build drops, is a tsc error: a run that would exit 0
-           then exits 2. It checks the whole project, in
-           the nearest folder with a tsconfig.json from the drawing's up to its
-           package.json's. Without TypeScript or a tsconfig.json there,
-           typescript.error says why and the exit code is the build's.
---ratio    With render of a drawing file, the scale model space plots at, as
-           fromPaper takes it: 480 for 1" = 40'. Its text warnings then hold
-           model space's text to 1/32 in on paper clear of other text and of
-           leaders, as inspectText warns with a scale. Without it, text warns
-           only where it overlaps.
---over     With render of a drawing file, a DXF the drawing is drawn over and
-           does not include, such as a survey. Its text and leaders warn where
-           they come near the file's text, leaders, linework and symbols, the
-           last two only with --ratio; the file's own against each other never.
-           A warning's overHandle names the file's entity.
---over-skip  Layers of --over to leave out, comma-separated, such as contours.
---leader-layers  Layers of the drawing, comma-separated, whose lines and open
-           polylines are leaders: each chain of them is one, whose note is the
-           text nearest one of its ends. It then warns where it comes near any
-           other text, or crosses another leader.
---draw-no-plot  Draws the layers that do not plot too. The pictures leave them
-           out by default, as a plot does.
---reader   Choose a reader by package name in the project or by folder path.
-           For DWG, tsdraft looks in the project, then beside this command,
-           then uses its built-in reader. Writing a DWG needs an editor.
-           DXF always uses the built-in reader.
---port     Default 4610. When it is taken and no port was given, a free one.
---timeout  How long a build may run. Default 10000, at most 2147483647. The
-           build of a DXF or a DWG takes at least 150000, as long as its read
-           may take.
-
-Misuse prints this to stderr and exits 64, so stdout holds only JSON.
-
-docs/guide.md in this package tells an agent how to work with tsdraft:
-https://tsdraft.com/docs/guide
+Run tsdraft <command> --help for options, e.g. tsdraft render --help.
 `;
+
+const COMMAND_HELP = {
+  render: `Usage: tsdraft render <file> [options]
+
+Write SVG and PNG files and print a JSON report.
+Example: tsdraft render plan.ts --pdf --brief
+
+  --out <dir>              Output folder (default: out beside the file)
+  --width <px>             PNG width (default: 1600)
+  --pdf                    Plot layouts to PDF
+  --drawing-json           Save the drawing as JSON
+  --dxf <path>             Export to a .dxf file
+  --view <x0,y0,x1,y1>     Draw only this rectangle
+  --layout <name>          Use sheet coordinates for --view
+  --draw-no-plot           Include non-plotting layers
+  --brief                  Print a shorter report
+  --check                  Run the project's TypeScript checker
+  --ratio <n>              Check text at plot scale 1:n
+  --over <file.dxf>        Check text against an underlying DXF
+  --over-skip <layers>     Ignore these DXF layers (comma-separated)
+  --leader-layers <layers> Treat lines on these layers as leaders (comma-separated)
+  --reader <package|dir>   Choose a DWG reader
+  --timeout <ms>           Build time limit (default: 10000)`,
+  dev: `Usage: tsdraft dev <file> [options]
+
+Start a local preview that updates on save.
+Example: tsdraft dev plan.ts --port 5000
+
+  --port <n>              Listen on this port (default: 4610 or a free port)
+  --draw-no-plot          Include non-plotting layers
+  --reader <package|dir>  Choose a DWG reader
+  --timeout <ms>          Build time limit (default: 10000)`,
+  shows: `Usage: tsdraft shows <file> [options]
+
+List entities as JSON. By default, search model space.
+Example: tsdraft shows plan.dxf --near 10,20 --within 5
+
+  --sheet <name>          Search the sheet including its viewports
+  --layout <name>         Search paper space only, instead of --sheet
+  --near <x,y>            Sort by distance from this point
+  --within <d>            Limit the search radius around --near
+  --xref <name>=<file>    Follow this external reference (repeatable)
+  --reader <package|dir>  Choose a DWG reader`,
+  write: `Usage: tsdraft write <edit.ts>... [options]
+
+Check edits, write copies and print the results as JSON.
+Example: tsdraft write edits.ts --out revised
+
+  --out <dir>             Output folder (default: out beside the edits)
+  --root <dir>            Preserve paths relative to this folder
+  --in-place              Replace originals and overwrite prior .bak backups
+  --reader <package|dir>  Choose a DWG editor
+  --timeout <ms>          Build time limit (default: 10000)`,
+  docs: `Usage: tsdraft docs [topic]
+
+List topics or read one offline.
+
+  tsdraft docs setup                Get started
+  tsdraft docs line                 Look up a builder call
+  tsdraft docs guide                Read the entire guide
+  tsdraft docs command              Read the full command reference
+  tsdraft docs text-sizes [report.json]  Look up text heights by scale`,
+  mcp: `Usage: tsdraft mcp
+
+Serve the render and execute tools over standard input and output.
+Example: claude mcp add tsdraft -- npx tsdraft mcp`,
+  feedback: `Usage: tsdraft feedback --kind <kind> --subject <subject> [options]
+       tsdraft feedback mode [on|off]
+       tsdraft feedback list [--json]
+
+Sharing is off by default. When enabled, only the report ID, kind, subject
+and tsdraft version are sent. Free text stays local.
+Example: tsdraft feedback --kind bug --subject render
+
+  --kind <kind>        bug, confusing, missing_capability, wrong_docs or other
+  --subject <subject>  A command, tool, library feature or general
+  --expected <text>    What you expected (up to 300 characters)
+  --actual <text>      What happened (up to 300 characters)
+  --workaround <text>  How you worked around it (up to 300 characters)`,
+};
+
+function isCommand(name: string): name is keyof typeof COMMAND_HELP {
+  return Object.hasOwn(COMMAND_HELP, name);
+}
 
 // `tsdraft mcp` gives `process.stdout.write` to stderr, so the end waits on the streams' own.
 // Each stream's first failure is kept from the start, before anything is written, so that a
@@ -265,7 +174,7 @@ const PORT_MOST = 65_535;
 const PLOT_RATIO_LEAST = 0.01;
 const PLOT_RATIO_MOST = 1_000_000;
 
-/** A command used wrongly: it ends with the problem and the help on stderr, and exit code 64. */
+/** A command used wrongly: it ends with the problem and a help hint on stderr, and exit code 64. */
 class Misuse extends Error {}
 
 function usage(problem: string): never {
@@ -336,8 +245,18 @@ async function main(): Promise<number | undefined> {
 
   const [command, target] = positionals;
 
-  if (values.help) {
+  if (args.length === 0 || (values.help && command === undefined)) {
     process.stdout.write(HELP);
+
+    return 0;
+  }
+
+  if (command === undefined) usage("Give a command.");
+
+  if (!isCommand(command)) usage(`Unknown command ${JSON.stringify(command)}.`);
+
+  if (values.help) {
+    process.stdout.write(COMMAND_HELP[command] + "\n");
 
     return 0;
   }
@@ -362,10 +281,6 @@ async function main(): Promise<number | undefined> {
     process.stdout.write(answer);
 
     return 0;
-  }
-
-  if (!command || !["render", "dev", "shows", "write", "mcp", "feedback"].includes(command)) {
-    usage("Give a command: render, dev, shows, write, docs, mcp or feedback.");
   }
 
   const FEEDBACK_FLAGS = ["kind", "subject", "expected", "actual", "workaround", "json"] as const;
@@ -693,7 +608,9 @@ try {
   code = await main();
 } catch (error) {
   if (!(error instanceof Misuse)) throw error;
-  process.stderr.write(`${error.message}\n\n${HELP}`);
+  const command = args[0];
+  const name = command && isCommand(command) ? `tsdraft ${command}` : "tsdraft";
+  process.stderr.write(`${error.message}\nRun ${name} --help for usage.\n`);
   code = USAGE;
 }
 

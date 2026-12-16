@@ -7,6 +7,9 @@ preview. `tsdraft mcp` serves the same builds to an agent whose harness speaks M
 [The MCP server](#the-mcp-server) says, and the guide works through it. [The guide for agents](guide.md)
 is the short version of this page, written for an agent.
 
+Run `tsdraft` to list commands and `tsdraft render --help` for render options.
+Read this page offline with `tsdraft docs command`.
+
 ```sh
 npm i -D tsdraft
 npx tsdraft render plan.ts
@@ -88,7 +91,7 @@ file, and prints one JSON object. `<name>` is the file's name without its extens
 a drawing file, a DXF or a DWG of the same name, so that each file's pictures are its own. With `--view`, it writes one rectangle of the drawing and
 no other picture: see [A closer look](#a-closer-look). It exits 0 when the drawing built with no lint errors, 2 when `lint` reported
 errors, and 1 when the build failed before `lint` could report or a picture could not be
-written. Wrong usage prints help to stderr
+written. Wrong usage prints the error and a help hint to stderr
 and exits 64, so stdout only ever holds the JSON. The command ends once its output has left it.
 When stdout cannot take it, as on a full disk, it exits 1 with the error on stderr; a reader that
 closes the pipe early, as `head` does, ends it quietly with its own exit code, and so does a

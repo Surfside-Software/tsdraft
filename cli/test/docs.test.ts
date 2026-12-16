@@ -139,3 +139,38 @@ test("the command reads the installed reference from an empty folder and refuses
 
     assert.deepEqual(readdirSync(dir), []);
   }));
+
+test("help fits on one screen and usage errors point to the relevant command", () => {
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, [join(import.meta.dirname, "../src/cli.ts"), ...args], {
+      encoding: "utf8",
+    });
+
+  const overview = run();
+  assert.equal(overview.status, 0);
+  assert.equal(overview.stderr, "");
+  assert.ok(overview.stdout.trimEnd().split("\n").length <= 16);
+  assert.equal(run("--help").stdout, overview.stdout);
+  assert.equal(run("-h").stdout, overview.stdout);
+  assert.doesNotMatch(overview.stdout, /--width/);
+
+  for (const command of ["render", "dev", "shows", "write", "docs", "feedback", "mcp"]) {
+    assert.ok(overview.stdout.includes("  " + command + " "));
+    const help = run(command, "--help");
+    assert.equal(help.status, 0);
+    assert.equal(help.stderr, "");
+    assert.ok(help.stdout.startsWith("Usage: tsdraft " + command));
+    assert.ok(help.stdout.trimEnd().split("\n").length <= 24);
+    assert.equal(help.stdout.includes("--width"), command === "render");
+  }
+
+  assert.equal(
+    run("docs", "command").stdout,
+    readFileSync(new URL("../../docs/command.md", import.meta.url), "utf8"),
+  );
+  const missing = run("render");
+  assert.equal(missing.status, 64);
+  assert.equal(missing.stdout, "");
+  assert.equal(missing.stderr, "Give a drawing file.\nRun tsdraft render --help for usage.\n");
+  assert.equal(run("typo").stderr, 'Unknown command "typo".\nRun tsdraft --help for usage.\n');
+});

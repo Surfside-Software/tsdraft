@@ -3310,7 +3310,7 @@ test("only a failed write to stdout changes the exit code", (t) => {
     assert.match(help.stdout, /^Usage:/);
     const misuse = run(["draw"], [full, "pipe"]);
     assert.equal(misuse.status, 64);
-    assert.match(misuse.stderr, /^Give a command/);
+    assert.match(misuse.stderr, /^Unknown command/);
 
     // The help, which goes to stdout, cannot be written.
     const lost = run(["--help"], [full, "pipe"]);
