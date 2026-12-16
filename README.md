@@ -17,7 +17,7 @@ can see each change.
 R12. It needs no CAD program and runs in Node or a browser.
 
 **Can I read a DWG locally?** Yes. The [built-in reader](docs/reading.md#dwg)
-in tsdraft 0.8.0 and later supports DWG file formats from 2000 through 2018.
+in tsdraft 0.8.1 and later supports DWG file formats from 2000 through 2018.
 Install tsdraft in your project, then use your drawing path and sheet name.
 
 ```sh

@@ -15,6 +15,21 @@ These readers leave the original file unchanged. To make changes, see
 
 ## DWG
 
+Use the built-in reader to preview a file or inspect a sheet. Replace `plan.dwg` and `A-101`
+with your filename and layout name.
+
+```sh
+npx tsdraft render plan.dwg
+npx tsdraft shows plan.dwg --sheet A-101
+```
+
+`render` reports where it saved the preview. `shows` lists the objects visible on that sheet.
+
+Neither command changes the DWG. Saving a DWG edit requires a
+[separate editor](editing.md#register-a-dwg-editor).
+
+### Read a DWG in TypeScript
+
 `readDWG(input, options)` accepts a `Uint8Array` or an async iterable of byte chunks. It collects
 up to 1 GB of streamed bytes to follow offsets in the file.
 

@@ -4,6 +4,10 @@
 [`--in-place`](#writing-into-the-firms-file---in-place) to replace the source and save a backup. A
 SHA-256 check ensures edits apply only to the bytes you reviewed.
 
+**Check the file format first.** The npm package can save DXF edits. It can also
+[read and preview DWG files](reading.md#dwg). To save a DWG edit, install a
+[compatible editor](#register-a-dwg-editor).
+
 ## Choose an operation
 
 | Goal                                | Start with                                                                                                                            |

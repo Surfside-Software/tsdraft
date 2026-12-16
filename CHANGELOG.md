@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.1
+
+This is the first 0.8 release on npm. The 0.8.0 release passed verification but stopped before
+publication because the package output directory was missing. The workflow now creates that
+directory. The library and command have the changes listed under 0.8.0 below.
+
+The docs are easier to read. Paragraphs are short, rule lists are tables, and walkthroughs are
+numbered steps. Headings, links and code examples are unchanged. The reading page shows how to
+preview a DWG and inspect a sheet from the command line.
+
 ## 0.8.0
 
 Read a DWG locally, look up builder options from the command line and check the printed
