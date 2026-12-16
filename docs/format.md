@@ -21,18 +21,22 @@ toDXF(read) === toDXF(drawing); // true
 
 ## Format 0
 
-Keep the code that builds the drawing. **Format 0 can change between releases.** A later tsdraft
-may add, rename or remove fields and may be unable to read earlier JSON. Treat JSON as a
-same-version copy until a stable format above 0 supports round trips with blocks and layouts.
+**Keep the code that builds the drawing.** Format 0 can change between releases. A later version of
+tsdraft may add, rename or remove fields and fail to read earlier JSON.
+
+Use JSON for same-version copies until a stable format above 0 supports round trips with blocks and
+layouts.
 
 | Field       | Meaning                                                             |
 | ----------- | ------------------------------------------------------------------- |
 | `format: 0` | Required shape of the `Drawing` data, even for hand-written objects |
 | `dxf`       | DXF version for output                                              |
 
-`lint` accepts plain data without throwing. It reports `format` for an unsupported version, an
-unknown `kind`, a non-array list, or a missing, unexpected or mistyped field. It identifies the
-value by path, like [`fromJSON`](#fromjson). `toDXF` refuses invalid data.
+`lint` checks plain data without throwing. Like [`fromJSON`](#fromjson), it identifies invalid
+values by path. `toDXF` refuses invalid data.
+
+The `format` rule covers unsupported versions, unknown `kind` values, lists that aren't arrays and
+missing, unexpected or mistyped fields.
 
 ### Fields omitted at defaults
 
@@ -85,15 +89,19 @@ these settings.
 | Optional values     | `prefix`, `suffix`, `suppressZeros`, `feetInchZeros`, `measurementScale`, `fraction`, `fractionScale` |
 | Optional placement  | `textPlacement`, `textFit`, `textMove`                                                                |
 
-Look for these dimension entities in model space or layouts. They share `layer` and `style`.
-Optional overrides include `text`, `textBelow`, `textAt`, `textMove`, `textPlacement` and `scale`.
-They have no entity linetype or lineweight.
+Dimension entities in model space and layouts share `layer` and `style`. They have no entity
+linetype or lineweight.
 
-| Kind                   | Geometry                                                                                                                                                   |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `"linear-dimension"`   | `from`, `to` and a point `line` on the dimension line. `angle` for measurement off the X axis, from −360 to 360. The builder normalizes it to 0 up to 360. |
-| `"aligned-dimension"`  | `from`, `to` and `offset`                                                                                                                                  |
-| `"ordinate-dimension"` | `axis`, `origin`, `feature` and `leaderEnd`                                                                                                                |
+Optional overrides include `text`, `textBelow`, `textAt`, `textMove`, `textPlacement` and `scale`.
+
+| Kind                   | Geometry                                                                                      |
+| ---------------------- | --------------------------------------------------------------------------------------------- |
+| `"linear-dimension"`   | `from`, `to` and a point `line` on the dimension line. Use `angle` to measure off the X axis. |
+| `"aligned-dimension"`  | `from`, `to` and `offset`                                                                     |
+| `"ordinate-dimension"` | `axis`, `origin`, `feature` and `leaderEnd`                                                   |
+
+For a linear dimension, `angle` accepts −360° to 360°. The builder normalizes it to at least 0° and
+less than 360°.
 
 ### Leader records
 
@@ -138,10 +146,13 @@ Optional keys include `width` and `style`, `align` for `"center"` or `"right"`, 
 Both carry `layer`, file `path`, lower-left `at` and any frame `linetype` and `lineweight`. Other
 placement settings include `rotation`, a `clip` point list and `invertClip`.
 
-| Kind                         | Size and visibility                                                                                                                                                                                                   |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`"image"`](images.md)       | File `pixels` and drawing `width` and `height`. Optional `transparent` and `invertClip` appear when true. Set `imageFrame: false` on the drawing to hide all frames. Images can be in model space, blocks or layouts. |
-| [`"underlay"`](underlays.md) | `pageSize` in inches. Optional `page`, `scale`, `fade`, `contrast`, `monochrome` and `on`. Drawing `underlayFrame` is `false` or `"screen"` when set.                                                                 |
+| Kind                         | Size and visibility                                                                                       |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------- |
+| [`"image"`](images.md)       | File `pixels` and drawing `width` and `height`. Optional `transparent` and `invertClip` appear when true. |
+| [`"underlay"`](underlays.md) | `pageSize` in inches. Optional `page`, `scale`, `fade`, `contrast`, `monochrome` and `on`.                |
+
+Images can appear in model space, blocks or layouts. Set `imageFrame: false` on the drawing to hide
+all image frames. When present, the drawing's `underlayFrame` is `false` or `"screen"`.
 
 ### Hatches, wipeouts and masks
 
@@ -156,8 +167,10 @@ or `gradient`.
 | Drawing `patterns` | Each definition has `name`, optional `description` and `lines`. Each line has `angle`, `base`, `offset` and optional `dashes`. |
 | Gradient           | `colors` as two RGB triples, or `color` and `tint`, plus `name`, `angle` and `centered` where set                              |
 
-A `"wipeout"` carries `layer` and `points`. `wipeoutFrame: false` hides all frames. Paragraphs can
-set `mask` and dimension styles can set `textMask`. See [Fills, wipeouts and masks](fills.md).
+A `"wipeout"` carries `layer` and `points`. Set `wipeoutFrame: false` to hide all wipeout frames.
+
+For text backgrounds, paragraphs can set `mask` and dimension styles can set `textMask`. See [Fills,
+wipeouts and masks](fills.md).
 
 ### Curves and points
 
@@ -173,34 +186,34 @@ These entities carry `layer` and can have `linetype` and `lineweight`. See
 
 ## Ids
 
-An entity may have an `id`, set through the options of the call that draws it:
+To name an entity, pass `id` to the call that draws it.
 
 ```ts
 d.circle([5, 5], 2, { id: "column-A1" });
 ```
 
-An id is a name for one entity that stays the same while the code around it changes, which the
-entity's index in `drawing.entities` does not. A diagnostic about the entity carries it, and
-`toSVG` writes it on the entity's element as `data-id`, beside `data-entity`.
+An id stays with the entity even if edits change its index in `drawing.entities`. Diagnostics
+include the id. In SVG, look for `data-id` beside `data-entity` on the entity's element.
 
-- An id has 1 to 64 characters: the letters A to Z and a to z, digits, `.`, `-` and `_`.
-- No two entities of a drawing share an id. Ids are compared without regard to case, so `Door-1`
-  and `door-1` are the same id, and each is kept as it was written.
-- Ids are optional. An entity without one gets none.
+- Use 1 to 64 characters from A–Z, a–z, digits, `.`, `-` and `_`.
+- Choose a unique id across the drawing. The builder preserves case but treats `Door-1` and `door-1`
+  as the same id.
+- If you omit the id, the builder leaves it unset.
 
-A wrong literal id is a compile error. The builder checks every id when the code runs, and `lint`
-reports them under the rules `id` and `duplicate-id`. The DXF writers do not write ids.
+An invalid literal id causes a compile error. The builder checks every id at runtime, and `lint`
+reports problems under `id` and `duplicate-id`. DXF writers omit ids.
 
 ### An id gives a handle
 
-In an R2018 DXF every object has a handle, a number that is unique in the drawing and written in
-hexadecimal. The leading CAD app names an object by its handle. When another drawing attaches
-yours as an xref and someone dimensions one of your entities there, the dimension holds that
-entity's handle and nothing else about it.
+The leading CAD app identifies each object in an R2018 DXF by its handle, a hexadecimal number
+unique to the drawing.
+
+Suppose another drawing attaches yours as an xref. A dimension in that drawing stores only the
+handle of the entity it measures in yours.
 
 #### What stays linked
 
-An entity with an id gets a handle that comes from the id alone:
+With an id, the entity's handle depends on that id alone.
 
 ```ts
 import { idHandle } from "tsdraft";
@@ -208,50 +221,65 @@ import { idHandle } from "tsdraft";
 idHandle("column-A1"); // "1C53484D4C9BAB"
 ```
 
-- The entity keeps that handle when other entities, layers, linetypes and text styles are added,
-  removed or reordered, and when the entity itself changes. That much is guaranteed.
-- What another drawing has tied to the handle is the leading CAD app's to place. A dimension on
-  the ends of a line or the quadrants of a circle follows the entity when it moves and the xref is
-  reloaded. That is not promised when the entity becomes another kind of entity, or when a
-  polyline gains, loses or reorders vertices.
-- An entity with no id gets the next handle counted up from 1, after the tables. Add a layer or an
-  entity in front of it and it has another handle. The leading CAD app then leaves a dimension
-  that was on it where it stood, or ties it to whichever object has the old handle now, and
-  reports neither.
-- Renaming an id gives the entity another handle. Changing only its capitals does not: `Door-1`
-  and `door-1` give one handle, as they are one id.
-- Giving an id to an entity that had none moves its handle once, from the counted one to the id's.
-  Whatever another drawing had tied to the entity is lost at that moment.
-- In a drawing in which no entity has an id, every handle is counted, and `$HANDSEED` is the next
-  one.
+The entity keeps its handle even when you change the entity itself. Adding, removing or reordering
+other entities, layers, linetypes or text styles also leaves the handle unchanged.
+
+| Change               | Effect on the handle                                                                                 |
+| -------------------- | ---------------------------------------------------------------------------------------------------- |
+| Rename the id        | The entity gets a new handle.                                                                        |
+| Change only the case | `Door-1` and `door-1` give the same handle.                                                          |
+| Assign the first id  | The id replaces the counted handle with a stable one. Other drawings lose their links to the entity. |
+
+The leading CAD app decides where to place linked dimensions after an xref reload. Dimensions on
+line ends or circle quadrants follow the entity when it moves.
+
+A dimension may lose its target if the entity changes kind or a polyline gains, loses or reorders
+vertices.
+
+**Without an id**, the entity gets the next handle in a sequence that starts at 1 and counts the
+tables first. Adding a layer or an earlier entity changes that handle.
+
+The app may leave a dimension in place or attach it to the new owner of the old handle. Neither case
+triggers a warning.
+
+If no entity has an id, the writer counts every handle and sets `$HANDSEED` to the next one.
 
 #### Derive a stable handle
 
-The handle is worked out like this. Let `h` be the 64-bit FNV-1a hash of the ASCII bytes of the id
-in lower case, with the offset basis `cbf29ce484222325` and the prime `100000001b3`. The handle is
+To reproduce `idHandle`, start with the lowercase id.
+
+1. Hash its ASCII bytes with 64-bit FNV-1a. Use `cbf29ce484222325` as the offset basis and
+   `100000001b3` as the prime.
+2. Substitute the hash `h` into this formula for the handle.
 
 ```text
 2^52 + ((h AND (2^52 - 1)) XOR (h >> 52))
 ```
 
-For `column-A1`, `h` is the hash of `column-a1` and the handle is `1C53484D4C9BAB`. What
-`idHandle` returns for an id will not change in any later version of tsdraft, because another
-drawing may hold the handle. `idHandle` throws on a string that is not a valid id.
+For `column-A1`, `h` is the hash of `column-a1` and the handle is `1C53484D4C9BAB`.
 
-A block's own objects, its attribute definitions and the attributes of an insert that has an id
-take handles from their names in the same way: see [Handles](blocks.md#handles). So do a dimension
-style and the block of a dimension's picture: see [Handles](dimensions.md#handles). A leader style
-and the block of a leader's arrowhead do too: see [Handles](leaders.md#handles).
+Future versions of tsdraft will keep returning the same handle because other drawings may depend on
+it. For an invalid id, `idHandle` throws.
+
+These objects also derive stable handles from names.
+
+| Reference                           | Objects                                                                                     |
+| ----------------------------------- | ------------------------------------------------------------------------------------------- |
+| [Blocks](blocks.md#handles)         | A block's own objects, its attribute definitions and the attributes of an insert with an id |
+| [Dimensions](dimensions.md#handles) | Dimension styles and the blocks that hold dimension pictures                                |
+| [Leaders](leaders.md#handles)       | Leader styles and arrowhead blocks                                                          |
 
 #### Handle ranges and collisions
 
-Handles from ids lie from `10000000000000` to `1FFFFFFFFFFFFF`, far above the counted ones, and a
-drawing that has ids has a `$HANDSEED` of `20000000000000`. The leading CAD app numbers the
-objects it adds from the seed up, so they stay clear of every handle an id can give.
+Handles from ids range from `10000000000000` to `1FFFFFFFFFFFFF`, well above counted handles.
+Drawings with ids use `20000000000000` as `$HANDSEED`. The leading CAD app assigns new handles from
+that seed upward.
 
-Two ids can give one handle, though among a million ids the chance is about 1 in 10,000. The
-leading CAD app discards a drawing in which two objects have one handle, so the builder refuses
-the second id and `lint` reports it under the rule `id-handle`, naming both. Change one of them.
+Among a million ids, the chance of two sharing a handle is about 1 in 10,000. The app discards
+drawings with duplicate handles.
+
+The builder refuses the second id. If `lint` reports `id-handle`, change one of the two ids it
+names.
 
 The R12 writer writes no handles. The rule holds for a drawing made for R12 all the same, because
 `toDXF` can write any drawing as R2018.
@@ -281,25 +309,26 @@ Pass a JSON string or the value from `JSON.parse` to `fromJSON(json)`. It return
 | Object supplied directly | Non-plain object, inherited or hidden field, getter or setter. Arrays with gaps, non-index keys or missing `Array` methods.           |
 | Drawing validity         | Every lint error, plus `check-capped` when lint could not finish. `toDXF` refuses that case too.                                      |
 
-All but the last have the rule `format`. Nothing is dropped or defaulted. A drawing that went
-through `toJSON` and `fromJSON` gives the same DXF, and equals the original with every field whose
-value is `undefined` removed, since `toJSON` leaves those out.
+The first three checks use the `format` rule. `fromJSON` neither drops fields nor fills in defaults.
 
-When a key is repeated in JSON text, the last value is kept, as `JSON.parse` does. So
-`{"format":1,"format":0, …}` is read as format 0.
+A `toJSON` and `fromJSON` round trip preserves the DXF. The drawing matches the original except that
+`toJSON` omits fields with `undefined` values.
+
+Like `JSON.parse`, `fromJSON` keeps the last value of a repeated key in JSON text. For example,
+`{"format":1,"format":0, …}` means format 0.
 
 ## What a diagnostic carries
 
-A `Diagnostic` from `lint` has a `rule`, a `severity` and a `message`. One about an entity also
-has:
+Every `Diagnostic` from `lint` has a `rule`, a `severity` and a `message`. Entity diagnostics also
+identify the affected entity.
 
-- `entity`, the entity's index in `drawing.entities`, or in the entities of `block` or of
-  `layout`;
-- `block`, the name of the block the entity is in, when it is in one;
-- `layout`, the name of the layout the entity is on, when it is on one;
-- `id`, the entity's id, when it has one;
-- `call`, the line that called the builder method that drew the entity, as
-  `{ file, line, column }`, when the builder recorded it.
+| Field    | Meaning                                                                     |
+| -------- | --------------------------------------------------------------------------- |
+| `entity` | Index in `drawing.entities` or the containing block's or layout's entities  |
+| `block`  | Name of the containing block, if any                                        |
+| `layout` | Name of the containing layout, if any                                       |
+| `id`     | Entity id, if set                                                           |
+| `call`   | Builder call that drew the entity, as `{ file, line, column }`, if recorded |
 
 ```ts
 const d = createDrawing({ recordCalls: true });
@@ -311,9 +340,11 @@ lint(d.build());
 
 ### Record the source location
 
-Recording every call more than doubles builder time, so it defaults to off. Use
-`createDrawing({ recordCalls: true })` for one drawing. A tool can set
-`globalThis.TSDRAFT_RECORD_CALLS = true` before running files. An explicit drawing option wins.
+Recording every call more than doubles builder time, so it defaults to off. An explicit drawing
+option takes precedence.
+
+- For one drawing, use `createDrawing({ recordCalls: true })`.
+- For a tool, set `globalThis.TSDRAFT_RECORD_CALLS = true` before running files.
 
 `callOf(list, index)` returns the recorded call or `undefined`. For example, use
 `callOf(drawing.entities, 12)` or `callOf(drawing.layouts[0].viewports, 1)`.
@@ -327,21 +358,26 @@ Recording every call more than doubles builder time, so it defaults to off. Use
 
 ### Trace a failed call
 
-The builder's `layer`, `linetype`, `textStyle`, `block`, `attribute`, `layout`, `viewport` and
-entity methods throw a `DrawingError` when a call breaks a rule. Its message is the problem, and
-its one diagnostic has the `rule`, the `id` or the `layer` the call named, and the `call` that
-threw. That location costs nothing until a call fails, so it is always there.
+When a call breaks a rule, the builder throws a `DrawingError` describing the problem. This applies
+to `layer`, `linetype`, `textStyle`, `block`, `attribute`, `layout`, `viewport` and entity methods.
 
-`call` is the line that called `d.line()` or another builder method. When a helper function or a
-package draws the entity, `call` is the line inside that helper or package, not the line of your
-code that called it.
+The error carries one diagnostic with the `rule` and the `id` or `layer` the call named. Even with
+recording off, the builder looks up `call` on failure at no cost to successful calls.
 
-`call` is read from the JavaScript engine's stack: through `Error.captureStackTrace` where the
-engine has it, and from the `stack` of a new error otherwise. `file` is what the stack names: a
-`file://` URL for an ES module in Node, a path for CommonJS, and a URL in a browser. `call` is
-left out whenever the engine gives no usable stack, or the caller's line cannot be told apart from
-tsdraft's own. A location is never a guess.
+`call` points to the line that invoked `d.line()` or another builder method. If a helper or package
+drew the entity, look inside that helper or package.
 
-The calls are kept beside the drawing and are not part of its data, because they hold paths of the
-machine it was built on. They are not in `toJSON`, a drawing read by `fromJSON` has none, and a
-copy of `drawing.entities` loses them.
+The builder reads the JavaScript stack through `Error.captureStackTrace` when available. Otherwise
+it reads a new error's `stack`.
+
+| Environment    | `file` from the stack |
+| -------------- | --------------------- |
+| Node ES module | `file://` URL         |
+| CommonJS       | Path                  |
+| Browser        | URL                   |
+
+The builder omits `call` if the stack is unusable or it can't distinguish the caller's line from its
+own.
+
+Recorded calls contain local paths, so the builder stores them separately from drawing data.
+`toJSON` omits them, `fromJSON` restores none and copying `drawing.entities` loses them.

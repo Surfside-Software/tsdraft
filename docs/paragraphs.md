@@ -16,9 +16,10 @@ d.paragraph("ALL WORK SHALL COMPLY WITH THE CODES IN FORCE.", {
 });
 ```
 
-This note starts at the upper left corner `[1, 20]`. Its capitals are 0.1 drawing units tall and
-its lines wrap at 4 units. Omit `width` to break only at explicit line feeds and fit the box to
-the widest line.
+The note starts at the upper left corner `[1, 20]`. Its capitals are 0.1 drawing units tall and its
+lines wrap at 4 units.
+
+Omit `width` to break only at explicit line feeds and fit the box to the widest line.
 
 | Option             | How it places the note                                                          | Default                                |
 | ------------------ | ------------------------------------------------------------------------------- | -------------------------------------- |
@@ -41,9 +42,11 @@ d.paragraph(notes, { at: [1, 12], width: 3, columns: { height: 6 } });
 d.paragraph(notes, { at: [1, 4], width: 3, columns: { heights: [6, 4] } });
 ```
 
-Set `width` for **one column**. A line that would extend below its column's height moves to the
-top of the next one. Use `\N` to force a break. In a final column that takes all remaining lines,
-`\N` just breaks the line.
+Set `width` for **one column**. A line that would extend below its column's height moves to the top
+of the next one.
+
+Use `\N` to force a column break. In a final column that takes all remaining lines, `\N` just breaks
+the line.
 
 | `columns`           | What happens when the text runs long                                                                                           |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
@@ -169,9 +172,8 @@ d.paragraph(
 
 ### Paragraph formatting
 
-`paragraphFormat(properties)` writes a `\p` code. The helper includes `x` for units of text
-height. Without it, numbers in a file start in drawing units. After the first `x` they stay in
-heights.
+`paragraphFormat(properties)` writes a `\p` code with `x` for units of text height. In a file,
+numbers start in drawing units and stay in heights after the first `x`.
 
 | Property                  | Meaning                                                                           | Reset in a file              |
 | ------------------------- | --------------------------------------------------------------------------------- | ---------------------------- |
@@ -202,22 +204,27 @@ formatting errors, start with the code named in the message.
 | `%%c` in SHX                      | Use TrueType for the diameter sign `Ø`. The narrower SHX symbol measures approximately when read.              |
 | Invalid character                 | Remove U+0000–U+001F except tab, U+007F, characters above U+FFFF and private-use U+E800–U+E8FF.                |
 
-**When a check runs.** TypeScript detects `%%c` in the scope of an explicit SHX code. Only the
-builder and `lint` know the style's font and reject characters above U+FFFF. Template literal
-types keep a surrogate pair together.
+TypeScript catches `%%c` under an explicit SHX code. Only the builder and `lint` know the style's
+font.
 
-**Existing files.** For measurement only, an unknown `\f` uses the nearest font. An unknown `\F`
-uses the surrounding SHX font or `simplex.shx`. A replacement value can retain a file text's exact
-font code. A font in a style alone gives no such allowance. See
-[Editing a firm's drawing](editing.md).
+The builder and `lint` also reject characters above U+FFFF. TypeScript template literal types keep
+surrogate pairs together.
+
+#### Unknown fonts in existing files
+
+For measurement only, tsdraft substitutes the nearest font for an unknown `\f`. For an unknown `\F`,
+it uses the surrounding SHX font or `simplex.shx`.
+
+When [editing a firm's drawing](editing.md), replacement text can retain the original text's exact
+font code. A font named only in a style gets no such allowance.
 
 ### Unsupported options and ranges
 
 - **Tabs and spacing.** Remove unknown `\p` options, right (`tr`), center (`tc`) and decimal
   (`td`) stops, and minimum-spacing `sa`.
-- **Numbers.** Use positive height and width factors with up to 15 digits before the decimal
-  point. Keep angle within ±85°, `\A` at 0, 1 or 2, color index at most 257 and true color at
-  most 16777215.
+- **Size.** Use positive height and width factors with up to 15 digits before the decimal point.
+- **Angle and alignment.** Keep the angle within ±85° and `\A` at 0, 1 or 2.
+- **Color.** The maximum color index is 257. True color goes up to 16777215.
 - **Codes.** Character spacing (`\T`), overline (`\O`), dimension breaks (`\X`) and code-page
   characters (`\M+NXXXX`) have no paragraph layout.
 - **Stacks.** Replace lowercase parts such as `\Sx/y;`. The metrics cover digits and capitals.
@@ -225,22 +232,24 @@ font code. A font in a style alone gives no such allowance. See
 
 ### Column and size errors
 
-1. Supply a positive width for columns, nonnegative gutter and positive column heights. Use an
-   integer count or list length from 1 to 1,000. Without columns `\N` warns and breaks the line
-   like `\P`.
+1. Use positive column widths and heights and a nonnegative gutter. Supply an integer count or list
+   length from 1 to 1,000.
 2. Check that height and any width stay positive when written. The spacing factor must already be
    0.25–4 before rounding.
 3. Verify `align`, `valign` and `lineSpacingStyle` against the placement options and check that
    the drawing defines the style.
+
+Without columns, `\N` triggers a warning and breaks the line like `\P`.
 
 ## How a paragraph is laid out
 
 Use `measureParagraph` to reserve space for the finished note. Use `layoutParagraph` for
 individual runs, bars and underlines before rotation and placement.
 
-The extents, `toSVG`, `toPDF`, `inspectText` and initial DXF view use the same layout. Inputs use
-the writers' six-decimal precision for height, width, spacing, style width factor and oblique
-angle. The calculation draws on `measureText` widths and the ink bounds in `FONT_METRICS`.
+The extents, `toSVG`, `toPDF`, `inspectText` and initial DXF view share this layout. It uses
+`measureText` widths and ink bounds from `FONT_METRICS`.
+
+Height, width, spacing, style width factor and oblique angle use the writers' six-decimal precision.
 
 ```ts
 const { lines, corners, frame } = measureParagraph({
@@ -262,40 +271,61 @@ full width. Its ink occupies a different box.
 | `box`        | `[left, bottom, right, top]` enclosing the rotated corners |
 | `height`     | Extent along the drawing's Y axis                          |
 
-To stack notes, subtract your gap from the last `bottom`. A blank paragraph has no `box`, zero
-height and `bottom` equal to the Y coordinate of `at` (zero at the origin). Use
-`paragraphInStyle(paragraph, style)` to obtain the styled input.
+To stack notes, subtract your gap from the last `bottom`. Use `paragraphInStyle(paragraph, style)`
+to obtain the styled input.
+
+A blank paragraph has no `box`, zero height and `bottom` equal to the Y coordinate of `at` (zero at
+the origin).
 
 ### Why a line wraps
 
-In the rules below, `h` is the paragraph's capital height.
+Lines break at spaces or before tabs. A word wider than the box stays whole and extends past it. In
+the rules below, `h` is the paragraph's capital height.
 
-- A run is characters of one font, face and format, set by their advances. The next run starts
-  where the last one's advances end, or where its last character's ink ends where that is further,
-  as after an `f`.
-- A line starts at the left of its first character's ink and ends at the right of its last one's.
-  It keeps the spaces it starts with and drops those it ends with. `"left"` puts that start on
-  `at`, `"right"` that end, and `"center"` the middle of the two: the width moves no line.
+A **run** groups characters with the same font, face and format. Each character's advance tells the
+layout how far to move the pen.
 
-- **Breaks.** A line breaks at a space or before a tab. It keeps the next word if the advances
-  before it plus its ink fit the width, measured from the line's first point. Ignore the left edge
-  of the first letter. A word wider than the box stays whole and extends past it.
-- **Stacks and slant.** For a word with a stack, test the part after the last stack or the final
-  stack if it ends the word. Leaned text adds twice the last letter's lean, regardless of width
-  factor.
-- **Indents.** With a width, the first line adds the first-line indent to the left indent, clamped
-  to the box. Later lines start at the left indent and all wrap at the right indent. A word
-  reaching the full width leaves an indented line or one containing a tab. Indents alone cannot
-  move a line without a width.
+The next run starts where those advances end. If the last character's ink reaches farther, as with
+an `f`, the next run starts there.
+
+#### Check whether a word fits
+
+1. Add the advances from the line's first point up to the next word. Ignore the left edge of the
+   line's first letter.
+2. Add the word's ink width. For a word containing stacks, test the part after the last stack, or
+   that stack if it ends the word.
+3. For slanted text, add twice the last letter's lean regardless of width factor.
+4. Keep the word if the total fits the width.
+
+Lines keep leading spaces and drop trailing spaces. The first character's left ink edge and last
+character's right ink edge define the line ends.
+
+With `"left"`, the start sits on `at`. With `"right"` or `"center"`, the end or midpoint sits there.
+Width alone never moves a line.
+
+#### Apply indents
+
+Without a width, indents alone cannot move a line. With a width, all lines wrap at the right indent.
+
+- On the first line, add the first-line indent to the left indent. Keep the start inside the box.
+- Start later lines at the left indent.
+- On an indented line or one with a tab, move a word to the next line even if it just reaches the
+  full width.
 
 #### How tabs move text
 
 A tab wraps with the following word. After it, measure wrapping as if the line started at the
 stop. The next letter's ink starts there.
 
-| With a width                                                                                                                                                                                             | Without a width                                                                                                   |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| From the box's left edge, try the left indent and specified stops. Use the first that puts the next letter's first point past the pen, then multiples of `4h`. Ignore stops at or past the right indent. | Count the left indent and multiples of `4h` from the line's first letter. A tab before that letter has no effect. |
+**With a width**, measure stops from the box's left edge. Ignore stops at or beyond the right
+indent.
+
+1. Try the left indent, then the specified stops.
+2. Take the first that puts the next letter's first point past the pen.
+3. If none works, try multiples of `4h`.
+
+**Without a width**, count the left indent and multiples of `4h` from the line's first letter. A tab
+before that letter has no effect.
 
 #### Alignment and justification
 
@@ -310,52 +340,94 @@ stop. The next letter's ink starts there.
 
 #### Mixed formatting on one line
 
-Each run uses its own height, width factor and slant. The tallest run sets the top and contributes
-a third of its height below, followed by a third of the paragraph height. Use `\A1;` to center
-following runs on the tallest run or `\A2;` to top-align them.
+Each run uses its own height, width factor and slant. The tallest run sets the top and contributes a
+third of its height below, followed by a third of the paragraph height.
 
-After a slanted run, allow for the lean at the top of its final capital. Position a line by its
-first point instead of ink when spaces or tabs have their own format or when the last retained
-character differs in format from trailing spaces.
+Use `\A1;` to center following runs on the tallest run or `\A2;` to align their tops. After a
+slanted run, allow for the lean at the top of its final capital.
+
+These formatting changes shift the alignment reference from the ink edge to the line's first point.
+
+- Spaces or tabs have their own format.
+- The last retained character and the trailing spaces have different formats.
 
 ### Vertical spacing
 
-- In columns, a line starts the next column when its box reaches below its column's height: its
-  ink with `"at-least"` spacing, `h/3` below its baseline with `"exactly"`, and the box of the
-  paragraph's own spacing. It stands at the column's top as a first line does, and the next column
-  is the width and the gutter further along.
-- With `"at-least"` spacing, each line takes `lineSpacing` times its ascent, a third of the height
-  of what reaches highest, and `h/3`. Its ascent is how far its letters reach above the baseline,
-  at least `h`, as an `Å` or a stack reaches further: a plain line takes `5h/3`. The first line's
-  top is the top of the box, and the box ends at the bottom of the last line's ink.
-- With `"exactly"`, the first baseline is `h` below the top of the box and each next one
-  `lineSpacing` times `5h/3` below it, whatever the lines hold, and the box ends `h/3` below the
-  last.
-- **Paragraph override.** A spacing factor `f` uses `f` times 5/4 of the ascent and the third of a
-  height beneath it. For ordinary capitals at factor 1, this is `5h/3`. The bottom stays within
-  that distance from the last line's top.
-- **Exact override.** With value `v`, place the baseline `v` below the top and the next line
-  `5v/3` below. The box ends `2v/3` below the last baseline, less `4/3` of the excess of `v` over
-  `h`.
-- The room before a paragraph comes before its first line, the first paragraph's too, and is a
-  quarter of a height at least; the room after one comes before the next, and not at the top of a
-  column. Once a `\p` code has `x`, the numbers of each code after it are in heights too.
+Use `"at-least"` to accommodate tall characters or `"exactly"` for fixed baseline spacing. A line
+whose box extends below its column starts at the top of the next column.
+
+Each column starts one column width plus the gutter beyond the previous one. A paragraph spacing
+override sets its own line box.
+
+#### Minimum spacing
+
+With `"at-least"`, the first line starts at the top of the box. The box ends at the bottom of the
+last line's ink.
+
+Each line takes `lineSpacing × (ascent + allowance + h/3)`. A plain line at the default spacing
+takes `5h/3`.
+
+| Term      | How to measure it                                                                                                 |
+| --------- | ----------------------------------------------------------------------------------------------------------------- |
+| Ascent    | How far letters reach above the baseline, at least `h` for ordinary capitals. An `Å` or a stack can reach higher. |
+| Allowance | One third of the tallest run's height. Use zero if a stack reaches higher than every run.                         |
+
+#### Fixed baselines
+
+With `"exactly"`, the first baseline sits `h` below the box top. Each subsequent baseline sits
+`lineSpacing × 5h/3` lower regardless of content. The box ends `h/3` below the last baseline.
+
+#### Paragraph spacing overrides
+
+A factor `f` sets the distance between line tops to `f × 5/4 × (ascent + allowance)`. For ordinary
+capitals at factor 1, this is `5h/3`.
+
+The box extends below the last line's top by the smaller of that distance and `ascent + allowance`.
+
+An exact value `v` sets each baseline `v` below its line's top. The next line starts `5v/3` lower.
+
+The box ends `2v/3` below the last baseline, less `4/3` of any excess of `v` over `h`.
+
+#### Space between paragraphs
+
+- `before` adds space above the first line, even in the first paragraph. A positive value reserves
+  at least `h/4`.
+- `after` adds space before the next paragraph. It has no effect at the top of a column.
+
+Once a `\p` code includes `x`, subsequent codes also use text heights.
 
 ### Fonts and bars
 
-- The style's width factor scales everything along a line. In a TrueType font its oblique angle
-  moves where a line starts by its first letter's bottom, and where it ends by its ascent, times
-  the angle's tangent.
-- An underline runs from a run's first character to the end of its last one's advance, and through
-  a tab from the pen to the stop, at the font's descent in a TrueType font and `h/5` below the
-  baseline in an SHX font. A strike-through runs `h/2` above it.
-- A bold run is in its font's bold face, with that face's own widths and ink.
-- **Fraction.** Center both parts on a bar as wide as the wider part's ink. The numerator starts
-  at the top of the stack with baseline `h/6` above the bar. The denominator starts `h/6` below
-  and shares the line's baseline.
-- **Other stacks.** Use `^` for left-aligned parts without a bar, `#` for a slash between parts. A
-  superscript sits `h/3` up over a space. A subscript sits on the baseline under an empty top. The
-  font sets the gap to the next character.
+The style's width factor scales everything along a line. Bold runs use the bold face's own widths
+and ink.
+
+In TrueType, multiply the first letter's bottom by the tangent of the oblique angle to find the
+shift at the start. Multiply the ascent by that tangent for the end.
+
+#### Underlines and strike-throughs
+
+An underline spans the run from the first character through the final character's advance. Across a
+tab, it runs from the pen to the stop.
+
+| Stroke             | Position                 |
+| ------------------ | ------------------------ |
+| TrueType underline | At the font's descent    |
+| SHX underline      | `h/5` below the baseline |
+| Strike-through     | `h/2` above the baseline |
+
+#### Fractions and other stacks
+
+Center both parts of a fraction on a bar as wide as the wider part's ink. The font sets the gap from
+a stack to the next character.
+
+| Part or code | Position                                                             |
+| ------------ | -------------------------------------------------------------------- |
+| Numerator    | Starts at the top of the stack with its baseline `h/6` above the bar |
+| Denominator  | Starts `h/6` below the bar and shares the line's baseline            |
+| `^`          | Left-aligns the parts without a bar                                  |
+| `#`          | Draws a slash between the parts                                      |
+| Superscript  | Sits `h/3` up over a space                                           |
+| Subscript    | Sits on the baseline under an empty top                              |
 
 ### When measurements are estimates
 
@@ -372,10 +444,12 @@ in or extending off the paper.
 
 ## In the picture and the plot
 
-**SVG.** `toSVG` emits a `data-paragraph` group with separate runs for stack parts and pen lines
-for underlines, strike-throughs, bars and slashes. TrueType uses the starting point and advances.
-SHX uses the laid-out endpoints. Bold runs use `font-weight="bold"` and the bold capital height
-from `capHeightOf(font, true)`.
+`toSVG` emits a `data-paragraph` group with separate runs for stack parts and pen lines for
+underlines, strike-throughs, bars and slashes.
+
+- TrueType uses the starting point and advances.
+- SHX uses the laid-out endpoints.
+- Bold runs use `font-weight="bold"` and the bold capital height from `capHeightOf(font, true)`.
 
 **PDF.** Supply the bold file under the key from `boldFontKey`, for example
 `{ "Arial Bold": bytes }` in `fonts`. Otherwise `toPDF` falls back to Helvetica-Bold, Times-Bold

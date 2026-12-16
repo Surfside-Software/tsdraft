@@ -108,8 +108,8 @@ and uses the first match.
 
 ### Read a pattern definition
 
-A `.pat` entry starts with `*NAME, description`. Each following row defines one family of parallel
-lines. Write `angle, x, y, dx, dy` followed by any dashes. A semicolon starts a comment.
+Start a `.pat` entry with `*NAME, description`. For each family of parallel lines, write a row of
+`angle, x, y, dx, dy` followed by any dashes. A semicolon starts a comment.
 
 | Part of the row | Meaning                                                                                            |
 | --------------- | -------------------------------------------------------------------------------------------------- |
@@ -141,8 +141,10 @@ d.hatch(slab, { pattern: { spacing: 0.25, angle: 45, crossed: true } });
 | Coverage      | Up to 1,000,000 lines across the bounding box. Increase scale or spacing if there are too many.           |
 | Placed values | Below the 1e100 limit after scaling, rotation and translation                                             |
 
-`toSVG` and `toPDF` clip lines to odd loop counts. Dashes start at the base point. Dots are
-zero-length round ends. Where a line coincides with a loop side, the side draws once.
+`toSVG` and `toPDF` clip lines to areas inside an odd number of loops. Where a line coincides with a
+loop side, the side draws once.
+
+Dashes start at the base point. Dots are zero-length round ends.
 
 ### Recover a saved pattern
 
@@ -158,11 +160,13 @@ zero-length round ends. Where a line coincides with a loop side, the side draws 
 Call `hatchPatternOf(hatch)`. A solid hatch, missing pattern data or unrenderable pattern such as
 a nonpositive scale gives `undefined`.
 
-For a match, register any returned `pattern` with `d.patterns([pattern])`. Pass `choice` as the
-`pattern` option of `d.hatch`. Named definitions retain their placement with origin `[0, 0]`. For
-spaced lines the choice gives spacing, angle, origin and crossing.
+With `const found = hatchPatternOf(hatch)`, reuse a match in two steps.
 
-With `const found = hatchPatternOf(hatch)`, use the result as follows.
+1. Register any returned `pattern` with `d.patterns([pattern])`.
+2. Pass `choice` as the `pattern` option of `d.hatch`.
+
+Named definitions retain their placement with origin `[0, 0]`. For spaced lines, `choice` gives
+spacing, angle, origin and crossing.
 
 ```ts
 if (found?.pattern) d.patterns([found.pattern]);
@@ -223,17 +227,21 @@ exchange the two colors.
 
 ### Check the extent and color
 
-The box includes the full extent of arcs. Zero width or height gives no fill. At angles other than
-quarter turns, linear, cylinder and curved gradients span the box rotated back by the angle. Spots
-use the longer side, taking it from the rotated box at odd multiples of 45°.
+The bounding box includes the full extent of arcs. A box with zero width or height gets no fill.
+
+| Gradient                   | Extent                                                                                           |
+| -------------------------- | ------------------------------------------------------------------------------------------------ |
+| Linear, cylinder or curved | At angles other than quarter turns, use the box rotated back by the gradient angle.              |
+| Spot                       | Use the longer side of the box. At odd multiples of 45°, use the longer side of the rotated box. |
 
 Gradients keep their colors even under `monochrome.ctb`. SVG uses `linearGradient` or
-`radialGradient`. PDF uses shading. Both interpolate within one color level. The leading CAD app
-triangulates the picture, so colors can differ by a few levels, especially near corners of a
-rotated box.
+`radialGradient` and PDF uses shading. Both interpolate within one color level.
 
-**Black.** The leading CAD app treats pure black as a missing gradient color. tsdraft writes and
-draws `[0, 0, 1]` instead.
+The leading CAD app triangulates the picture, so colors can differ by a few levels, especially near
+corners of a rotated box.
+
+**Black.** The leading CAD app treats pure black as a missing gradient color. The writer and
+renderer use `[0, 0, 1]` instead.
 
 ### Validate and read a gradient
 
@@ -243,14 +251,16 @@ draws `[0, 0, 1]` instead.
 - The builder and `lint` enforce these rules. TypeScript also catches invalid literals except
   `NaN` and `Infinity` angles, which have type `number`.
 
-`readDXF` and `readDWG` return the stored `gradient` name (for example `LINEAR` or
-`INVSPHERICAL`), `angle` in degrees, `centered`, the first two `colors` as `0xRRGGBB` and, for a
-single color, the single-precision `tint`.
+`readDXF` and `readDWG` return the stored `gradient` name (such as `LINEAR` or `INVSPHERICAL`),
+`angle` in degrees and `centered`.
+
+Look in `colors` for the first two colors as `0xRRGGBB`. Single-color gradients also include a
+single-precision `tint`.
 
 ## Wipeouts
 
-`d.wipeout(points)` draws a polygon of three or more corners in the paper's color, which hides
-what is drawn before it and is hidden by what is drawn after:
+Use `d.wipeout(points)` to hide earlier geometry behind a polygon of three or more corners. It fills
+the polygon with the paper color. Later geometry draws over it.
 
 ```ts
 d.layer("A-ANNO-WIPE", { color: 7 }, () =>
@@ -263,13 +273,14 @@ d.layer("A-ANNO-WIPE", { color: 7 }, () =>
 );
 ```
 
-Its frame, the polygon drawn in its pen, shows and plots unless `Drawing.wipeoutFrame` is `false`.
-It is one setting for every wipeout of the drawing, as CAD programs hold it. A sheet whose
-wipeouts are masks behind notes wants it `false`.
+By default, the wipeout's pen draws a visible frame that also plots. To mask areas behind notes, set
+`Drawing.wipeoutFrame` to `false`. This CAD setting applies to every wipeout.
 
-`lint` refuses a wipeout of fewer than 3 points, one whose points lie on one line once rounded to
-the 6 decimals tsdraft writes, and one whose sides cross: CAD programs hide nothing behind one of
-those. The points may end with the first again.
+`lint` rejects polygons that would hide nothing in CAD. You can repeat the first point at the end.
+
+- Supply at least 3 points.
+- Make sure the points don't all fall on one line after rounding to six decimals.
+- Keep the sides from crossing.
 
 ## Masks
 

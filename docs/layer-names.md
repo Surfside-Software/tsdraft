@@ -35,9 +35,10 @@ another wall, reuse the same layer name.
 
 ## Fix a rejected name
 
-Use `A-WALL` instead of `A/WALL`. A slash is illegal in a layer name. Remove leading or trailing
-spaces, and reuse the declared spelling. A name can fail lookup yet still count as a duplicate
-during `AUDIT`.
+Use `A-WALL` instead of `A/WALL` because a slash is illegal in a layer name. Remove leading or
+trailing spaces, and reuse the declared spelling.
+
+A name can fail lookup yet still count as a duplicate during `AUDIT`.
 
 | Symptom                                  | Check                                                                   |
 | ---------------------------------------- | ----------------------------------------------------------------------- |
@@ -94,14 +95,17 @@ collides with `HAUPTSTRASSE 12`.
 
 - Single letters: `σ` and `ς`, `Ÿ` and `ÿ`, `ß` and `ẞ`, a title-case digraph such as `ǅ` and `ǆ`,
   and a few others.
-- A letter and the letters it stands for: `ß` and `ss`, `æ` and `ae`, `œ` and `oe`, `ĳ` and `ij`,
-  `þ` and `th`, `ǆ` and `dž`, `ǉ` and `lj`, `ǌ` and `nj`, `ǳ` and `dz`, the ligatures `ﬀ`, `ﬁ`,
-  `ﬂ`, `ﬃ`, `ﬄ` and `ﬆ`, and `ȸ`, `ȹ`, `ʪ`, `ʫ`, `ꜳ`, `ꜵ`, `ꜷ`, `ꜹ`, `ꜽ`, `ꝏ` and `ᴂ`.
+- A letter and the letters it stands for, including these pairs and ligatures.
+  - `ß` and `ss`, `æ` and `ae`, `œ` and `oe`, `ĳ` and `ij`, `þ` and `th`
+  - `ǆ` and `dž`, `ǉ` and `lj`, `ǌ` and `nj`, `ǳ` and `dz`
+  - Ligatures `ﬀ`, `ﬁ`, `ﬂ`, `ﬃ`, `ﬄ` and `ﬆ`
+  - Other letters `ȸ`, `ȹ`, `ʪ`, `ʫ`, `ꜳ`, `ꜵ`, `ꜷ`, `ꜹ`, `ꜽ`, `ꝏ` and `ᴂ`
 - A composed character and its decomposed form, such as `é` and an `e` with a combining acute
-  accent, with its marks in any order Unicode counts as the same, such as a dot below before or
-  after a circumflex. Hangul syllables are an exception, and so are 40 Arabic, Indic, Myanmar,
-  kana, Hebrew and CJK compatibility characters: `AUDIT` keeps those apart from their decomposed
-  forms.
+  accent.
+  - Marks can appear in any order Unicode treats as equivalent, such as a dot below before or after
+    a circumflex.
+  - `AUDIT` keeps Hangul syllables distinct from their decomposed forms. It also distinguishes 40
+    Arabic, Indic, Myanmar, kana, Hebrew and CJK compatibility characters from theirs.
 - A name with a soft hyphen, U+00AD, inside it or in front of it, and the same name without.
 
 ### Pairs only AUDIT may catch
@@ -109,10 +113,10 @@ collides with `HAUPTSTRASSE 12`.
 A clean lint result can still lead to a duplicate-name warning in `AUDIT`. The lint rule leaves
 these cases out to avoid false reports.
 
-- A name that ends with a soft hyphen and the same name without it, and a soft hyphen in front of
-  a combining mark or a Hangul jamo. `AUDIT` reports some of those pairs and not others. It does
-  not report `coop` and `coop` followed by a soft hyphen. Two names that both end with a soft
-  hyphen are compared like any others.
+- A soft hyphen at the end of only one name or before a combining mark or a Hangul jamo. `AUDIT`
+  reports only some pairs.
+  - For example, `AUDIT` does not report `coop` and `coop` followed by a soft hyphen.
+  - If both names end with a soft hyphen, `AUDIT` compares them as usual.
 - Compatibility characters that `AUDIT` takes for their plain forms, such as a modifier letter `ʰ`
   and `h`, `㎏` and `kg`, and Arabic presentation forms.
 - Characters that `AUDIT` cannot tell from an unassigned one, such as `Ԥ`, U+0524, and `Ꙡ`,

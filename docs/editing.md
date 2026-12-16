@@ -1,11 +1,8 @@
 # Editing a firm's drawing
 
-An edit changes selected parts of an existing drawing. It checks the source file's SHA-256 so the
-instructions run only against the bytes you reviewed.
-
-**By default, `tsdraft write` creates an edited copy.** The explicit
-[`--in-place` option](#writing-into-the-firms-file---in-place) replaces the source and saves a
-backup.
+**`tsdraft write` edits a copy by default.** Use
+[`--in-place`](#writing-into-the-firms-file---in-place) to replace the source and save a backup. A
+SHA-256 check ensures edits apply only to the bytes you reviewed.
 
 ## Choose an operation
 
@@ -56,8 +53,8 @@ content.
 
 ### Write a repeatable edit
 
-Pass a callback as the second argument. **It can run more than once.** Produce the same edit every
-time and leave external state unchanged.
+The second argument is a callback. It can run repeatedly, so produce the same edit without changing
+external state.
 
 - `(e) => { ... }` uses handles you already know.
 - `(e, read) => { ... }` gets the source geometry on first use.
@@ -90,13 +87,15 @@ entities, shifts two down by 14.25 units and turns another 90° at half size aro
 
 ### What erasing removes
 
-`e.erase(...handles)` also removes owned records such as insert attributes, polyline vertices,
-extension dictionaries, image reactors and text fields. A dimension or table picture survives if
-another record still names its block.
+`e.erase(...handles)` removes owned records, including insert attributes, polyline vertices,
+extension dictionaries, image reactors and text fields. Dimension and table pictures survive if
+another record names their block.
 
-Erasure removes references from groups, sort tables, reactors, block insert lists and field lists.
-An empty group remains. The one unread kind you can erase is an unplaceable or rejected
-`OLE2FRAME` listed in a space's `unread`.
+Erasure clears references from groups, sort tables, reactors, block insert lists and field lists.
+Empty groups remain.
+
+Among unread objects, you can erase only an unplaceable or rejected `OLE2FRAME` in the space's
+`unread`.
 
 ### How a move works
 
@@ -115,35 +114,42 @@ An empty group remains. The one unread kind you can erase is an unplaceable or r
 
 ### Check before moving or erasing
 
-Call `lintEdit(edit, read)` for diagnostics available from the read. It returns them without
-throwing.
+`lintEdit(edit, read)` returns diagnostics without throwing.
 
-- **Handles.** Name each handle once. Select an owner instead of an isolated attribute or picture
-  entity. For `edit-only`, include both original and destination in the partial read.
-- **Blocks.** A named block inserted once can be edited in its own coordinates with
-  `edit-block-definition`. Repeated, anonymous and referenced blocks are refused, including xref
-  names in any case or with `|` and partial reads missing any inserts.
-- **Transforms.** Keep legacy leaders with their notes and translate them together. Avoid scaling
-  tables, insert arrays or paragraphs with absolute height codes. Shared dimension pictures, 3D
-  solids, regions and bodies cannot be moved.
-- **Locked layers.** A move or erasure gives `edit-locked-layer`.
+| Diagnostic              | What to check                                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `edit-twice`            | Name each handle once.                                                                                            |
+| `edit-part`             | Select the owner of the attribute or picture entity. Leave shared dimension pictures in place.                    |
+| `edit-only`             | Include source and destination in the partial read.                                                               |
+| `edit-block-definition` | For a named block inserted once or unused, this warning means you're editing its definition in block coordinates. |
+| `edit-block`            | Include every insert in the read. Exclude repeated, anonymous, xref and nested blocks.                            |
+| `edit-leader-note`      | Translate legacy leaders with their notes.                                                                        |
+| `edit-transform`        | Avoid scaling tables, insert arrays and paragraphs with absolute height codes.                                    |
+| `edit-modeler`          | Leave 3D solids, regions and bodies in place.                                                                     |
+| `edit-locked-layer`     | This warning leaves the layer locked. Verify you intend to move or erase the object.                              |
 
-The writer also checks original records. Keep associative hatches and dimensions with their
-targets. Erasing a measured target while keeping its associative dimension fails. Other refusals
-include unhandled references to erased objects, dynamic block definitions and duplicate handles.
+The block check treats names containing `|` and case variants of xref names as references.
+
+Keep associative hatches and dimensions with their targets. Erasing a measured target also requires
+erasing its associative dimension.
+
+The writer checks original records for unhandled references to erased objects, dynamic block
+definitions and duplicate handles.
 
 ### Upright labels
 
-`uprightTurns(read, { viewport, twist })` finds model text and paragraphs that the viewport, named
-by its handle, shows at angles greater than 90° through 270°, counterclockwise from the sheet's
-+X. Within 1e-9° of either boundary, it leaves upward text alone and turns downward text. It skips
-mirrored text and text in blocks or attributes. It finds labels only in the same file as the
-viewport: a sheet showing the model through an xref returns `[]` for those labels.
+`uprightTurns(read, { viewport, twist })` finds upside-down model text and paragraphs in the
+viewport's file. It skips mirrored text, block text and attributes. For labels shown through an
+xref, it returns `[]`.
 
-Omit `twist` to use the file's twist, or give the new twist in degrees if the edit changes it. For
-each returned `{ handle, transform }`, call `e.move([handle], transform)` to turn the label 180°
-about its box center (the first column's width and the layout height for a paragraph). If two
-viewports show the same text at conflicting angles, you can make it upright in only one.
+1. Supply the viewport handle. Omit `twist` for the stored angle or pass the new angle in degrees.
+2. For each `{ handle, transform }`, call `e.move([handle], transform)` to rotate 180° about the box
+   center. Paragraphs use first-column width and layout height.
+
+Angles run counterclockwise from the sheet's +X axis. The function selects angles above 90° through
+270°. Within 1e-9° of either boundary, it turns downward text only.
+
+If two views conflict, choose which one should show the label upright.
 
 ## Copy
 
@@ -152,9 +158,8 @@ viewports show the same text at conflicting angles, you can make it upright in o
 e.copy(["4360A", "4360C", "4368F"], { by: [2400, 0] });
 ```
 
-The example keeps the original design and places three copies 2,400 units to its right. `e.copy`
-uses the [move transform](#how-a-move-works) and appends each copy in its original space. A copied
-insert joins its block's insert list.
+`e.copy` applies the [move transform](#how-a-move-works) and appends copies in the original space,
+here 2,400 units to the right. Copied inserts join their blocks' insert lists.
 
 ### What a copy keeps
 
@@ -167,12 +172,12 @@ insert joins its block's insert list.
 | Associative hatch        | Association only if the same statement copies every handle in every loop's `boundaries`          |
 | Dimension or multileader | Measurement or callout without its association, even if the targets are copied                   |
 
-Each copied anonymous insert gets its own block, even for two copies of one insert. The new blocks
-reference their own copies and list only the new inserts.
+Even two copies of one anonymous insert get separate blocks listing only their own inserts.
+References within a statement point to corresponding copies. Other layer, style and block references
+stay unchanged.
 
-References within a statement point to the corresponding copies. Other layers, styles and blocks
-keep their original references. External reactors drop out, so copies join no groups. Extended
-data survives except for the mark identifying an edit's addition.
+Copies lose external reactors and join no groups. They retain extended data except an addition's
+edit mark.
 
 ### Predict copied handles
 
@@ -185,25 +190,27 @@ Start at `$HANDSEED`. Process statements, then handles in each statement, in the
 4. Allocate remaining records hidden from the read, including `SEQEND`, polyline vertices, owned
    dictionaries, `BLOCK` and `ENDBLK`.
 
-`editedRead` predicts the handles both writers assign. Its `header.handseed` follows the visible
-allocations. The file seed also accounts for hidden records. Handles beyond `FFFFFFFFFFFFFFFF` are
-refused.
+`editedRead` predicts both writers' handles. Its `header.handseed` follows visible allocations,
+while the file seed also accounts for hidden records. Handles cannot exceed `FFFFFFFFFFFFFFFF`.
 
 ### Fix a refused copy
 
-| Diagnostic                      | Check                                                                                                                                                          |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `edit-copy`                     | Use model space or layout paper. Exclude definition contents, viewports, images, underlays, tables, field text and inserts with field attributes.              |
-| `edit-copy` on a block          | Avoid dynamic states (`stateOf`), including nested ones. Limit new anonymous blocks to 1,000 per insert and 10,000 across copies. Refused copies do not count. |
-| `edit-part`                     | Check whether another record also names the dimension picture.                                                                                                 |
-| `edit-twice`                    | Remove duplicate handles and overlaps with erase, move, stretch, vertices or change. Avoid earlier additions the same edit name replaces.                      |
-| `edit-unread-object`            | Choose an entity the reader supports.                                                                                                                          |
-| `edit-leader-note`, `edit-only` | Keep old leaders with their notes and include the destination in the read.                                                                                     |
+| Diagnostic             | Check                                                                                                                                                          |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `edit-copy`            | Use model space or layout paper. Exclude definition contents, viewports, images, underlays, tables, field text and inserts with field attributes.              |
+| `edit-copy` on a block | Avoid dynamic states (`stateOf`), including nested ones. Limit new anonymous blocks to 1,000 per insert and 10,000 across copies. Refused copies do not count. |
+| `edit-part`            | Check whether another record also names the dimension picture.                                                                                                 |
+| `edit-twice`           | Remove duplicate handles and overlaps with erase, move, stretch, vertices or change. Avoid earlier additions the same edit name replaces.                      |
+| `edit-unread-object`   | Choose an entity the reader supports.                                                                                                                          |
+| `edit-leader-note`     | Copy old leaders with their notes.                                                                                                                             |
+| `edit-only`            | Include the destination in the read.                                                                                                                           |
 
 [Move restrictions](#check-before-moving-or-erasing) still apply. Writers check each statement
-against actual records and refuse fields, annotative scale contexts, undecodable data and
-associative network members except inserts whose anonymous blocks are rebuilt. In DXF, copying a
-sort table must stay within the reader's table and entry limits.
+against actual records.
+
+- Exclude fields, annotative scale contexts and undecodable data.
+- Exclude associative network members except inserts whose anonymous blocks the writer rebuilds.
+- In DXF, keep copied sort tables within the reader's table and entry limits.
 
 ## Mirror
 
@@ -232,8 +239,8 @@ e.copy(["4380B", "4380C", "4380D"], {
 });
 ```
 
-Choose two distinct points on the mirror line. The first two calls reverse door geometry in place.
-The last call keeps the restroom and adds a reflected copy.
+Pick two distinct points on the mirror line. The first two calls reverse doors in place. The last
+keeps the restroom and adds a reflected copy.
 
 | Intent                                               | Call                                                        |
 | ---------------------------------------------------- | ----------------------------------------------------------- |
@@ -241,14 +248,14 @@ The last call keeps the restroom and adds a reflected copy.
 | Keep both versions                                   | `e.copy(handles, { mirror: line })`                         |
 | Translate after reflection                           | Include `by`. Omit `about`, `rotate` and `scale`.           |
 
-This corresponds to `MIRROR` with `MIRRTEXT` 0. A mirror line with nearly identical endpoints is
-refused.
+This matches `MIRROR` with `MIRRTEXT` 0. The edit refuses nearly identical endpoints.
 
 ### What changes under reflection
 
-- **Insert.** X scale changes sign and rotation follows the reflection. A second reflection
-  reverses a negative X scale. Dynamic inserts keep the state block (`*U`), dictionary, grips,
-  block data, attributes and values.
+- **Insert.** X scale changes sign and rotation follows the reflection. A second reflection reverses
+  a negative X scale.
+- **Dynamic insert.** The state block (`*U`), dictionary, grips, block data, attributes and values
+  stay intact.
 - **Geometry.** Reflect lines, lightweight and 2D polylines, circles, arcs, ellipses and
   parameters, splines, points, 2D solids and traces. Reverse bulges and swap arc endpoints.
 - **Label.** Text and attributes remain readable. Justification, style and backward or upside-down
@@ -298,8 +305,8 @@ e.vertices("1035F0F", {
 
 ### Move points in a crossing window
 
-`e.stretch(handles, { window, by })` acts only on the named entities. Two opposite corners define
-`window`. Points on the edge count as inside. Here the selected points move down 14.25 units.
+`e.stretch(handles, { window, by })` acts only on the named entities. Define `window` by two
+opposite corners, including the edges. Here the selected points move down 14.25 units.
 
 | Selection                                           | Result                                                                                                                        |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -322,9 +329,10 @@ points directly.
   fail to join end to start. Move the whole hatch or erase and redraw it.
 - **Degenerate geometry.** Keep arc midpoints out of the window if an end stays outside. Avoid
   collapsing polyline sides, hatch loops or 2D solids.
-- **Unsupported objects.** Exclude ellipses, splines, leaders of either kind, tables, images,
-  wipeouts, underlays, viewports and OLE frames. `STRETCH` in CAD resizes an OLE frame from its upper left
-  regardless of the selection.
+- **Unsupported objects.** Exclude ellipses, splines, both leader kinds, tables, images, wipeouts,
+  underlays, viewports and OLE frames.
+
+CAD's `STRETCH` resizes an OLE frame from its upper left regardless of the selection.
 
 The writer refuses a partial stretch of a measured object unless you erase the associative
 dimension. Partial arcs, hatches and 2D solids require a view from above.
@@ -344,9 +352,8 @@ polyline. Omit `bulges` to keep existing ones. Widths stay unchanged.
 The writer refuses fitted 2D polylines and boundaries or targets of associative hatches or
 dimensions unless the edit also erases the dependent object.
 
-Stretch and vertex changes affect the same owned records as moves. Keep each handle in one
-statement only. A viewport clip moves only with its viewport. Editing it separately gives
-`edit-part`.
+Stretch and vertex changes affect the same owned records as moves. Use each handle in one statement
+only. For `edit-part` on a clip, move it with its viewport.
 
 ### Inspect the proposed state
 
@@ -399,56 +406,62 @@ below.
 
 #### Keep existing paragraph codes
 
-A full value can preserve an unrecognized `\p` code, such as `\pxi-3,l3,q*;`, when the original
-has the identical code in the **same paragraph**. Count paragraphs at `\P`, `\N` and stored line
-feeds. The content between `\p` and `;` can be at most 256 characters.
+To retain an unrecognized `\p` code like `\pxi-3,l3,q*;` in a full value, copy it exactly from the
+**same paragraph**.
 
-The copy retains the code. The picture applies only the recognized part. `edit-paragraph-code`
-warns once per statement, showing up to four codes truncated to 64 characters each and counting
-any others. A refusal can identify the paragraph that actually held the code.
+- Count paragraphs at `\P`, `\N` and stored line feeds. A refusal can identify the original
+  paragraph.
+- Limit the content between `\p` and `;` to 256 characters.
+
+With `edit-paragraph-code`, the copy keeps the code but the picture applies only the recognized
+part. One warning per statement lists up to four codes truncated to 64 characters each and counts
+the rest.
 
 #### Keep or replace line endings
 
-A paragraph line feed reads like `\P` except inside a stack, where it is ignored. Other controls
-U+0000–U+001F except tab, and U+007F, disappear from paragraph layout. A carriage return and line
-feed therefore make one break. Single-line text keeps the characters in place.
+In paragraphs, a line feed acts like `\P` except inside stacks, which ignore it. A carriage return
+plus line feed makes one break.
+
+Paragraph layout drops other controls in U+0000–U+001F except tab, plus U+007F. Single-line text
+keeps them.
 
 **Substring edits preserve stored controls.** For example,
 `{ replace: ["NOTE\nSECOND", "NOTE SECOND"] }` works across `\P` but fails across a stored line
 feed. Replace the words on either side separately.
 
-A complete value replaces all old controls. The new value must exclude U+0000–U+001F except tab,
-and U+007F. The message names the code point. For form feed U+000C, check for a string containing
-`\f` where you intended `\\f`.
+A complete value replaces all old controls. Exclude U+0000–U+001F except tab, and U+007F. If the
+message names form feed U+000C, look for `\f` where you intended `\\f`.
 
 #### Keep a file's font codes
 
-When a paragraph contains a font outside `FONTS`, start from its stored value and change the
-words. A full replacement can retain a `\f` or `\F` code already found in the file.
+For fonts outside `FONTS`, edit the stored words or reuse an existing `\f` or `\F` code in a full
+replacement.
 
-1. Match letter, name, case, folder, extension and options such as `|b0|i0|c0|p34` exactly. An
-   alias or empty `\f;` fails.
-2. If only a style names the font, use the style without a font code. Fonts in `FONTS` keep their
-   usual checks. New drawings use only that list.
-3. For a refusal, check for different options, a different code letter, a name over 255 characters
-   or an incomplete scan.
+- Match letter, name, case, folder, extension and options like `|b0|i0|c0|p34` exactly. Aliases and
+  empty `\f;` fail.
+- If only a style names the font, use that style without a code. New drawings require `FONTS`, whose
+  usual checks still apply.
+- If refused, also check for names over 255 characters or an incomplete scan.
 
 The scan covers paragraph text, attributes, multileader notes, table cells and dimension text in
-retained spaces and blocks. It skips stack parts, where `\F` is literal, and anything outside
-`only` or past read limits. Strings of 256 or more characters share a 64 Mi character limit and
-repeated strings count once.
+retained spaces and blocks.
 
-**`edit-font`.** The copy keeps the exact code. One warning per statement names fonts and preview
-substitutes. For `\f` the picture takes the nearest face. For `\F` it takes the surrounding SHX
-font or `simplex.shx`. The substitution affects drawing and measurement only.
+- It skips stacks (where `\F` is literal) and content outside `only` or beyond read limits.
+- Strings of 256 or more characters share a 64 Mi character limit. Repeats count once.
+
+**`edit-font`** names fonts and preview substitutes once per statement. The copy keeps the exact
+code. Only drawing and measurement use substitutes.
+
+- `\f` uses the nearest face.
+- `\F` uses the surrounding SHX font or `simplex.shx`.
 
 ### Resize text and columns
 
-`height` adjusts single-line or paragraph height. Aligned text takes height from its two
-endpoints. `width` sets paragraph wrapping. Both preserve point and attachment.
+Use `height` for single-line or paragraph text and `width` for paragraph wrapping. Both preserve
+point and attachment. Aligned text takes its height from its two endpoints.
 
-A single column takes the new width as its column width. Avoid changing width on multiple columns
-or forcing the content into a second column.
+For one column, `width` sets the column width. Avoid changing the width of multiple columns or
+forcing content into a second column.
 
 #### Preserve dynamic column breaks
 
@@ -467,26 +480,32 @@ or more heights keep their normal rules.
 
 ### Check justified labels in DXF and DWG
 
-Changing text or height can move the start of a justified label. Aligned and fitted labels adjust
-height or width factor to stay between the original points. Measurements use `FONTS` or a
-[supplied TrueType file](text.md#using-a-truetype-file). [Middle](reading.md) also needs ink
-heights.
+Changing text or height can shift a justified label's start. Aligned and fitted labels adjust height
+or width factor to stay between the original points.
 
-A reliable start can be impossible with missing measurements, leading or trailing spaces on
-centered or right text, `%%` codes, unmeasured characters, or text drawn backward or upside down.
+Measure with `FONTS` or a [supplied TrueType file](text.md#using-a-truetype-file).
+[Middle](reading.md) also needs ink heights.
+
+Check for these causes of an uncertain start.
+
+- Missing measurements or unmeasured characters
+- Leading or trailing spaces on centered or right-justified text
+- `%%` codes, backward text or upside-down text
 
 | Format | If the start is uncertain                                                                                                                |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | DXF    | Write the computed start when available. Otherwise keep the stored one for CAD to recalculate.                                           |
 | DWG    | CAD uses stored start and size. `lintEdit` reports `edit-change` based on `fileFormat` or the writer's `format`, regardless of filename. |
 
-Check the message for style, font and reason. For a standalone label, erase and add left-justified
-text at an explicit point. An attribute can only be erased with its insert, so the same workaround
-does not apply to an individual attribute.
+For `edit-change`, check the style, font and reason in the message. Replace a standalone label by
+erasing it and adding left-justified text at an explicit point. Erasing an attribute requires
+erasing its entire insert.
 
-**Length.** `MOST_STORED_TEXT` is 65,534 characters in a DWG. `storedLength` counts a `\M+` escape
-with a digit from 1 to 5 and four hex digits as eight characters. The limit applies to new text,
-notes and attributes and to paragraph values the copy stores again, even when unchanged.
+**DWG length.** `MOST_STORED_TEXT` is 65,534 characters. This covers new text, notes and attributes,
+plus paragraph values the copy stores again, even unchanged.
+
+`storedLength` counts a `\M+` escape as eight characters when a digit from 1 to 5 and four hex
+digits follow it.
 
 **Writer-only refusal.** A downward extrusion plus a backward flag can cancel in the read. Even
 after a clean `lintEdit`, the writer can refuse a change that would move this label's start or
@@ -508,20 +527,21 @@ note box and drops the stale compatibility picture so CAD can redraw it.
 
 #### Clear a mask that hides too much
 
-Set `boxHeight: 0` to fit the stored box to the text. This is the only accepted new height for the
-box. Inspect `boxHeight` on the read. A tall box can mask geometry below the note in CAD.
+For a non-annotative leader without columns, inspect `boxHeight` on the read. If the mask hides
+geometry below the note, set `boxHeight: 0` to fit the text. Zero is the only accepted box height
+for this edit.
 
-**The preview cannot show this fix.** It already fits the mask to the text. A box-only change
-therefore produces no changed-sheet picture. You need a non-annotative leader with a note outside
-columns.
+**Check in CAD.** The preview already fits the mask, so a box-only change produces no changed-sheet
+picture.
 
 #### Diagnose `edit-multileader`
 
 - **Warning.** An unmeasured font or approximate code leaves the note at the stored position.
 - **Refusal.** Exclude block content, missing notes, landings on both sides and turned landings.
-- **Writer checks.** Avoid annotative notes, columns, rotated notes without leader lines and line
-  spacing other than 1. Stay within 65,534 characters per note and 5,000 per line. An overlong
-  line can prevent CAD from opening the drawing.
+- **Writer checks.** Avoid annotative notes, columns and rotated notes without leader lines. Use
+  line spacing 1.
+- **Length.** Stay within 65,534 characters per note and 5,000 per line. An overlong line can
+  prevent CAD from opening the drawing.
 
 ### Set an entity's pen
 
@@ -534,16 +554,18 @@ A 2D polyline carries the pen changes to its vertices.
 | `trueColor`     | `0xRRGGBB` with nearest index alongside                                          |
 | `linetype`      | Existing linetype, `ByLayer` or `ByBlock`                                        |
 | `lineweight`    | Hundredths of a millimeter (35 means 0.35 mm), `ByLayer`, `ByBlock` or `Default` |
-| `linetypeScale` | Entity scale for the pattern                                                     |
+| `linetypeScale` | Entity scale for the pattern (group 48)                                          |
 
 ### Edit a layer or viewport
 
 `e.layer(name, changes)` modifies a layer table record. Set `on`, `frozen`, `locked`, `plot`,
 `color`, `trueColor`, `linetype` or `lineweight`.
 
-**Xref layers.** For `XREF|LAYER`, the host records its override and sets `$VISRETAIN` to 1 so a
-reload preserves it. A DWG host with `VISRETAIN` 0 lacks these records and refuses the change. Use
-a host linetype or one it holds from the xref, such as `SURVEY|PHANTOM2`.
+For `XREF|LAYER`, the host stores the override and sets `$VISRETAIN` to 1 to preserve it on reload.
+Use a host linetype or one it holds from the xref, such as `SURVEY|PHANTOM2`.
+
+For `edit-layer`, check that the host has a layer record. A DWG host with `VISRETAIN` 0 lacks xref
+layer records and refuses the change.
 
 **Viewport.** Use `e.viewport(handle, changes)` to modify only that viewport.
 
@@ -553,15 +575,17 @@ a host linetype or one it holds from the xref, such as `SURVEY|PHANTOM2`.
 | Change visibility       | `on`, and layer lists `freeze` and `thaw`                                            |
 | Move or resize on paper | Lower-left `corner`, `width` and `height` in paper units. Omitted fields stay fixed. |
 
-A larger frame shows more of the model at the same center and ratio. For a clipped viewport,
-changing the frame would leave the outline behind and is refused.
+A larger frame shows more of the model at the same center and ratio. For `edit-viewport` on a
+clipped viewport, keep the frame fixed. Changing it would leave the outline behind.
 
 ### Before retrying a change
 
-Check that the entity has the property, `from` matches exactly once, the file defines the layer,
-linetype or tag, and the new view fits inside `only`. A change inside a repeatedly inserted block
-fails. A singly inserted block gives `edit-block-definition`. A locked layer gives
-`edit-locked-layer`.
+- **`edit-change`.** Check that the property exists, `from` matches once and the file defines the
+  layer, linetype or tag.
+- **`edit-viewport`.** Fit the new view inside one area or layout window covered by `only`.
+- **`edit-block`.** Avoid repeated blocks. For `edit-block-definition`, verify the singly inserted
+  block's coordinates.
+- **`edit-locked-layer`.** Confirm the change to the object on the locked layer.
 
 ## A new path for an xref
 
@@ -575,30 +599,30 @@ export default editDrawing(
 );
 ```
 
-Use `read.xrefs` to find the block name and current path. `e.xref(name, { path })` matches the
-name as CAD does. It preserves inserts, layer overrides, clips and attachment or overlay mode.
+Find the block name and path in `read.xrefs`. `e.xref(name, { path })` uses CAD name matching and
+preserves inserts, layer overrides, clips and attachment or overlay mode.
 
-**Resolve a relative path from the host drawing's folder.** The edit file may be elsewhere. The
-writer stores the path exactly as supplied, including slash direction and whether it's absolute or
-relative.
+**Resolve relative paths from the host drawing's folder.** The edit file can live elsewhere. The
+writer preserves absolute or relative paths and slash direction.
 
 ### Verify a path change
 
-Put repaths in their own job. Each edit contains only `e.xref` statements. Leave out `sheets`. The
-`before-after` check verifies the path in the file.
+Run `e.xref` statements in a separate job without `sheets`. The `before-after` check verifies the
+stored path.
 
 | Format | What can change                                                                                                                                                       |
 | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | DXF    | Only group 1 in each named `BLOCK`. Line endings and bytes after `EOF` stay identical.                                                                                |
 | DWG    | Only the path in each named block record. Other drawing records retain their bytes. The enclosing sections are rewritten and last-saved application sections omitted. |
 
-If all the paths are already correct, the whole copy matches the source byte for byte. A DWG
-dependency list may still show the old path. CAD uses the block record.
+If all paths already match, the copy is byte-identical to the source. CAD uses the block record even
+if a DWG dependency list shows the old path.
 
-**Render the written copy.** The `edit-xref` warning explains why `render` and `dev` preview the
-source and the changed-sheet check passes without drawing a new picture. Keep relative paths valid
-from the destination folder. Use a sibling output folder or
-[write in place](#writing-into-the-firms-file---in-place).
+**For `edit-xref`, render the written copy.** `render` and `dev` preview the source. The
+changed-sheet check passes without a new picture.
+
+Keep relative paths valid by choosing a sibling output folder or
+[writing in place](#writing-into-the-firms-file---in-place).
 
 ### Repath several sheets
 
@@ -617,8 +641,8 @@ A shell expands `*.repath.edit.ts` to the edit filenames. From either `2_Sheets`
 A failed sheet does not block independent copies. With `--in-place`, all sheets must succeed
 before any original is replaced.
 
-Mixing a repath with other types of edits stops both with `edit-xref`. Files rejected before
-construction, for example by a hash mismatch or read failure, do not count toward that check.
+Mixing repaths with other edits stops both (`edit-xref`). Split the job. Files rejected before
+construction, including hash mismatches and read failures, don't count.
 
 ### Select xrefs from the read
 
@@ -639,16 +663,12 @@ export default editDrawing(
 
 ### Resolve `edit-xref`
 
-Check the host before checking the spelling.
+- **Job.** Remove `sheets` and unrelated statements, including revisions and additions. Avoid names
+  that replace previous additions.
+- **Ownership.** For `BASE|SITE`, edit the drawing attaching `SITE`. Exclude ordinary blocks.
+- **Identity.** Match exactly one xref with an unshared block record and one existing path.
 
-- **Job.** Remove `sheets` and unrelated statements, including revisions and additions. Choose a
-  name that won't replace additions from a previous edit.
-- **Ownership.** For `BASE|SITE`, edit the drawing that attaches `SITE`. An ordinary block is not
-  an xref.
-- **Identity.** Find exactly one xref by that name, with an unshared block record and exactly one
-  stored path. A repath replaces an existing value.
-
-Then check the path itself.
+Check the replacement path against these limits.
 
 | Check               | Requirement                                                                                                            |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -707,9 +727,8 @@ export default editDrawing(
 Name a layer on every addition. You can add entities to existing spaces. You cannot add layouts or
 viewports here.
 
-**Reuse definitions.** Layers, linetypes, blocks and styles resolve against the source file.
-Supply a layer name without options to reuse it. A conflicting definition produces
-`file-definition`. You can define a missing name.
+Reuse the source file's layers, linetypes, blocks and styles. For `file-definition`, remove the
+conflicting options or define a missing name. A layer name alone reuses the file's definition.
 
 Use `Standard` for the file's standard multileader, dimension or table style. A standard's text
 role or leader `styleName` can select an existing style. A new drawing refuses `styleName` set to
@@ -725,15 +744,15 @@ A [regular TrueType file](text.md#using-a-truetype-file) enables justified label
 multileaders in a named file style except `Standard`. It also helps an edited note stay against
 its landing.
 
-If a glyph or format prevents measurement, a new multileader or column layout fails. An existing
-note keeps its position with a warning. Inspect line breaks on the plot. Glyph boxes may extend
+If a glyph or format prevents measurement, new multileaders and column layouts fail. Existing notes
+keep their position with a warning. Check line breaks on the plot because glyph boxes can extend
 beyond the ink.
 
 ### Fit a dimension to an existing style
 
-An entity's `linetypeScale` uses group 48. A dimension can override `DIMSCALE` with `scale`
-through `ACAD`, `DSTYLE` extended data. For ticks, `lineExtension` (`DIMDLE`) sets how far the
-line continues past each extension line. It defaults to arrow size.
+Set `scale` to override `DIMSCALE` through `ACAD`, `DSTYLE` extended data. For ticks,
+`lineExtension` (`DIMDLE`) controls how far the line continues past each extension line and defaults
+to arrow size.
 
 Linear or aligned text can move outside when `DIMTIX` is 0, `DIMTOFL` is 1 and `DIMATFIT` is 3.
 [The file's choice of movement](dimensions.md#a-text-that-does-not-fit) comes from `DIMTMOVE`.
@@ -744,9 +763,15 @@ Linear or aligned text can move outside when `DIMTIX` is 0, `DIMTOFL` is 1 and `
 | 1            | Draw a leader               |
 | 2            | Move clear without a leader |
 
-Text stays inside for `DIMSOXD` 1, arrows at least twice text height, level outside text
-(`DIMTOH` 1) on an angled dimension, or a leader with centered text and closed filled arrows.
-`lintEdit` warns when the text needs to move under these or other unsupported settings.
+Text stays inside in the cases below. `lintEdit` warns if text needs to move under these or other
+unsupported settings.
+
+- `DIMSOXD` is 1.
+- Arrows are at least twice the text height.
+- An angled dimension uses level outside text (`DIMTOH` 1).
+- A leader combines centered text with closed filled arrows.
+
+**Set placement explicitly**
 
 - **Move one label.** Set [`textAt` and `textMove`](dimensions.md#placing-the-text-yourself). Copy
   an old `textAt` only for `placed: true`. Otherwise let the measurement follow the endpoints.
@@ -756,21 +781,23 @@ Text stays inside for `DIMSOXD` 1, arrows at least twice text height, level outs
 
 ### Track additions across edits
 
-Handles start from `$HANDSEED` in a fixed order. Entities come first, then their blocks, table
-records and objects. Running the same edit on the same source gives the same handles.
+On the same source, rerunning an edit repeats the handle sequence from `$HANDSEED`. Entities come
+first, then blocks, table records and objects.
 
-Each new entity, table record or named block gets a `TSDRAFT` mark. A format 1 mark holds five
-strings, including the format, edit name, addition ID, original handle and `markHash`. The readers
-return `mark` only for that shape with a handle.
+Each new entity, table record or named block gets a `TSDRAFT` mark. Readers return `mark` only for
+format 1's five strings, including a handle.
 
-- Choose case-insensitively unique IDs. Reserve `@` for generated names such as `@model/3` and
+- **Fields.** Format, edit name, addition ID, original handle and `markHash`.
+- **IDs.** Keep IDs unique regardless of case. Reserve `@` for generated names like `@model/3` and
   `@layout/Sheet1/3` for fourth items.
-- Find the additions in `edits`, with uppercase handles without leading zeros. The named object
-  dictionary's `TSDRAFT` dictionary holds an `XRECORD` per edit. Group 70 gives the format, group
-  1 the ID and group 2 the handle.
-- Check `markUnchanged(entity)`. It requires both original handle and matching hash. CAD copies
-  made by `COPY`, `MIRROR` and `ARRAY` keep another object's handle in the mark. Moving an object
-  changes its hash. A save alone preserves marks in either format.
+- **Handles.** `edits` lists uppercase handles without leading zeros.
+
+In the named object dictionary, `TSDRAFT` holds one `XRECORD` per edit. Groups 70, 1 and 2 give
+format, ID and handle respectively.
+
+`markUnchanged(entity)` requires the original handle and matching hash. Moving changes the hash,
+while `COPY`, `MIRROR` and `ARRAY` keep the original object's handle in the mark. Saving alone
+preserves marks in either format.
 
 ### Adding an image or PDF page
 
@@ -786,15 +813,18 @@ e.model((m) =>
 );
 ```
 
-Here the drawing has a layer named `MAPS`. Give the image's size in pixels and the PDF page's size
-in inches. A repeated placement can share the same file definition on several sheets. Different
-folders can hold files of the same name. Each PDF page has a separate definition.
+The example uses the existing `MAPS` layer. Give image dimensions in pixels and PDF page dimensions
+in inches.
 
-The drawing links to these files. Keep their paths relative to the source drawing when previewing
-the edit and to the written copy when delivering it. For the preview of page 2, put
-`details.pdf.page2.png` beside the PDF as [underlays](underlays.md) describes. A sheet that sees
-the page through an xref uses the files beside the drawing that places it, including through
-nested attachments.
+Placements across sheets can share definitions, but each PDF page needs its own. Different folders
+can hold same-named files.
+
+The drawing links to these files. Resolve relative paths from the source for previews and from the
+written copy for delivery.
+
+- To preview page 2, place `details.pdf.page2.png` beside the PDF as [underlays](underlays.md)
+  describes.
+- Through xrefs, even nested attachments, sheets use files beside the drawing that places the page.
 
 ### A later edit of the same name
 
@@ -815,6 +845,8 @@ handle.
 
 #### Resolve an addition refusal
 
+For `edit-addition`, check the drawing first, then the styles and placement.
+
 - **Drawing.** Check the drawing shape, the 100,000-item limit, a `$HANDSEED` above every handle,
   unique IDs across spaces and matching definitions.
 - **Style.** Check for an unsupported arrowhead or justified text in `Standard` when the font
@@ -822,8 +854,8 @@ handle.
 - **Placement.** A style with level text can refuse an angled linear or aligned dimension or a
   radial dimension with text along the radius.
 
-Check warnings for layers that are off, frozen, nonplotting, `Defpoints`, `0` or frozen in a
-viewport.
+For `edit-addition-layer`, check for off, frozen or nonplotting layers, `Defpoints`, `0` and layers
+frozen in a viewport.
 
 #### Will the addition plot too lightly?
 
@@ -841,9 +873,11 @@ const warnings = lintEdit(edit, read, {
 });
 ```
 
-Supply table files as byte arrays keyed by filename. Project tables take precedence over
-built-ins. The check knows the four named plot styles used in pictures and `Screening 25%.ctb`,
-`Screening 50%.ctb` and `Screening 75%.ctb`. True color plots as given.
+Supply table files as byte arrays keyed by filename. Project tables take precedence over built-ins.
+True color plots as given.
+
+The check recognizes the four named plot styles used in pictures plus `Screening 25%.ctb`,
+`Screening 50%.ctb` and `Screening 75%.ctb`.
 
 An unknown or unreadable table leaves screening unchecked. The picture still uses the drawing
 colors for an unknown table. This check covers only the edited file's layouts and excludes printer
@@ -895,8 +929,8 @@ standard, as for `d.leader`.
 | `arrowSize`, `landing`, `gap`      | Size the leader in drawing units.                                                                                                          |
 | `view`, `role`                     | Preserve the standard's leader options.                                                                                                    |
 
-Start at 3 in. Raise `reachInches` only for a note that needs it. Use straight-line styles. Curved
-styles and file styles without leader lines cannot be measured for this search.
+Raise the 3 in default only where needed. Choose straight leaders because the search cannot measure
+curved styles or file styles without leader lines.
 
 #### Retry an unplaced note
 
@@ -924,43 +958,49 @@ and written leaders will render.
 
 #### How placement works
 
-1. **Search.** Try fixed points before paths and crowded locations first. Landing candidates use a
-   1/8 in grid, finer for short reaches and 1/4 in beyond 1½ in. Keep notes level and away from
-   the tip.
-2. **Route.** Prefer a clear straight leader. Try one bend, then up to three. Score by length plus
-   1/4 in per bend or wrapped line and 1/2 in for the other side.
-3. **Retry.** Move a failed callout to the front and retry the set up to four times. Keep the
-   fewest failures. With at least three first passes' worth of work remaining, protect unplaced
-   tips that have only one possible position. Try swaps with the six nearest placements.
-4. **Shorten the landing.** When `landing` is implicit, try 1/16 in or half the style length at
-   1/8 in extra cost, then no landing at 1/4 in extra. Inspect the returned `landing`.
+The search keeps notes level and away from the tip. Placement cost starts at the leader's paper
+length.
 
-**Optional longer reaches.** With `tryLongerReaches: true`, callouts without an explicit reach can
-retry alone at 6 in, then 8 in. If needed the whole set retries at each distance. Prefer more
-placements, then lower cost. A lengthened result reports `reachInches`.
+1. **Search.** Try fixed points before paths. Prioritize crowded locations.
+   Use a 1/8 in grid, finer for short reaches and 1/4 in beyond 1½ in.
+2. **Route.** Try a straight leader, then one bend, then up to three. Add 1/4 in per bend or wrapped
+   line and 1/2 in for the opposite side.
+3. **Retry.** Move a failed callout to the front and retry the set up to four times. Keep the result
+   with the fewest failures.
+4. **Swap.** If the remaining budget covers three more first passes, protect unplaced tips with
+   only one possible position. Try swaps with the six nearest placements.
+
+Without an explicit `landing`, the search tries the shorter of 1/16 in and half the style length,
+then no landing. These add 1/8 in and 1/4 in respectively. Inspect the returned `landing`.
+
+With `tryLongerReaches: true`, notes without explicit reaches retry alone at 6 in, then 8 in. If
+needed, the whole set retries at each distance.
+
+The search favors more placements, then lower cost. Lengthened results report `reachInches`.
 
 Placement is deterministic and work is bounded per callout. Expect a few tenths of a second for
 about 15 notes over 400 entities. Longer retries can take up to three times as long.
 
 #### Include visible xrefs
 
-Use model space and the edit's own `ratio`. A missing or different ratio or a call from `e.layout`
-throws.
+Call from model space with the edit's `ratio`. Calls from `e.layout` or with a missing or mismatched
+ratio throw.
 
-Supply `xrefs` as for `inspectReadText`. Include visible references inserted directly, through a
-block or as an attachment inside another reference. Nest attachments under the host, for example
-`{ CHILD: { read, xrefs: { SUB: read } } }`.
+Forward the edit callback's third parameter, `xrefs`, to reuse the
+[read cache](command.md#the-read-cache) shared by rendering, `tsdraft dev` and `tsdraft write`. You
+need no separate DWG reader.
 
-- Skip nested overlays. At the top level, skip inserts on frozen layers and on nonplotting layers
-  unless `drawNoPlot` includes them.
-- For layers inside an xref, supply the reads because the host controls visibility.
-- A missing read or `null` throws. To deliberately ignore a missing file, provide an empty
-  drawing's read under that name.
+Attachments can extend 16 drawings deep, with 32 total reads. Saving a reference rebuilds it.
 
-Forward the edit function's third parameter. It uses the same
-[read cache](command.md#the-read-cache) as the render, `tsdraft dev` and `tsdraft write`.
-Attachments follow files down to 16 drawings and 32 total reads. The edit needs no separate DWG
-reader. Saving a reference rebuilds it.
+When supplying `xrefs` yourself, follow `inspectReadText`.
+
+- Include visible direct inserts and references through blocks. Nest attachments under their host,
+  for example `{ CHILD: { read, xrefs: { SUB: read } } }`.
+- Skip nested overlays. At top level, skip inserts on frozen layers. Skip nonplotting layers unless
+  `drawNoPlot` includes them.
+- Supply reads for layers inside xrefs because the host controls visibility.
+- A missing read or `null` throws. To ignore a missing file deliberately, use an empty drawing's
+  read under its name.
 
 ```ts
 export default editDrawing(
@@ -974,8 +1014,8 @@ export default editDrawing(
 );
 ```
 
-Name all three parameters explicitly. A default or rest parameter among them prevents loading and
-accessing `xrefs` throws. Missing or unreadable files are omitted.
+Name all three parameters explicitly. A default or rest parameter prevents loading, so accessing
+`xrefs` throws. Automatic loading omits missing or unreadable files.
 
 #### Return placements without drawing
 
@@ -998,11 +1038,12 @@ definitions overlap, the builder's text and leader styles determine measurements
 
 Use `as: "lines"` for a recipient that reads lines instead of multileaders.
 
-- Each note becomes a paragraph in the same box. An open polyline runs from the tip through the
-  bend and `at` to the end of the landing, without an arrowhead.
-- Both use the current layer unless `leaderLayer` sends the polyline elsewhere.
-- Clearance checks read these polylines as leaders. Two lines that meet end to end look like one
-  leader, so tips cannot be shared. For `no-room` at a shared tip, supply `within`.
+Each note becomes a paragraph in the same box. An open polyline without an arrowhead runs from the
+tip through the bend and `at` to the landing end. Both use the current layer unless `leaderLayer`
+redirects the polyline.
+
+Clearance checks treat these polylines as leaders. Lines meeting end to end look like one leader, so
+tips cannot coincide. For `no-room` at a shared tip, supply `within`.
 
 ```ts
 import { readFileSync, writeFileSync } from "node:fs";
@@ -1051,9 +1092,11 @@ drawCallouts(
 );
 ```
 
-For `tip-on-text`, read the distance to the nearest clear point. Set `within` in drawing units, up
-to 1 in on paper. The search tries `to` first, then nearby points at twice the offset in cost.
-Check `leader.to` and `path` for the actual tip.
+For `tip-on-text`, check the distance to the nearest clear point. Set `within` in drawing units, up
+to 1 in on paper.
+
+The search tries `to` first, then nearby points at a cost of twice the offset. Check `leader.to` and
+`path` for the actual tip.
 
 Use `along` if any point on a line works. Retry every unplaced note with a larger tolerance,
 `maxLines`, a manual split or its own `reachInches`.
@@ -1066,9 +1109,8 @@ drawCallouts(d, survey, [{ ...crossing, within: 1.9 }], lines);
 
 #### Include labels without leaders
 
-Submit all text together so the notes clear the labels. Use `kind: "label"` for text such as a
-run's length and slope or a station beside a tick. Labels go first. Leaders can route around them
-with up to three bends.
+Use `kind: "label"` for a run's length and slope or a station beside a tick. Submit all text
+together. The search places labels first so leaders can route around them with up to three bends.
 
 | Option              | Effect                                                                                  |
 | ------------------- | --------------------------------------------------------------------------------------- |
@@ -1195,12 +1237,14 @@ Count from 0 in the **original grid**. Use `ScheduleRow` for a required `after` 
 
 ### Resolve a schedule `EditError`
 
-| Check         | What to look for                                                                                                                                     |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Window        | Missing grid, disconnected interior grids of two or more cells, or text at row height outside the columns                                            |
-| Row           | Invalid row index, mismatched cell counts, a replacement for a cell without exactly one text, an entity ending inside the row or an unsupported copy |
-| Text          | Aligned, fitted, mirrored or justified in `Standard` with a different font from the one measured                                                     |
-| Other content | A paragraph with a true-color mask or a partial ellipse                                                                                              |
+| Check          | What to do                                                                                                               |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Window         | Include the grid. Check for text at row height outside the columns.                                                      |
+| Interior grids | Look for disconnected groups of two or more cells.                                                                       |
+| Row            | Check the row index and cell count. Look for entities ending inside the row or unsupported copies.                       |
+| Replacement    | Choose a cell containing exactly one text.                                                                               |
+| Text           | Check for aligned, fitted or mirrored text, or justified text in `Standard` with a font different from the measured one. |
+| Other content  | Look for a paragraph with a true-color mask or a partial ellipse.                                                        |
 
 Middle justification needs measurements for the new letters. Single-line text keeps underline and
 overline.
@@ -1249,34 +1293,39 @@ corner gets a cloud in that corner.
 
 #### Size and route
 
-- **Size.** Plotted `arc` and `offset` default to 3/8 in and 1/8 in, or 10 mm and 3 mm. Model
-  clouds scale by the first visible viewport or `$DIMSCALE`.
-- **Shape.** Each cloud is a closed revision-layer polyline of outward 110° arcs, as with
-  `REVCLOUD`. Stay within the paper drawing including its border. A whole-sheet cloud fails.
-- **Route.** The default rectangle nudges outward to clear text, including text through viewports.
-  If it cannot clear the text within bounds, it stays put and warns. Choose
-  `route: rectangleRoute` to skip the nudge, or supply a route.
+Clouds are closed revision-layer polylines with outward 110° arcs, as in `REVCLOUD`. Stay within the
+paper drawing including its border. Whole-sheet clouds fail.
+
+- **Plotted size.** `arc` defaults to 3/8 in or 10 mm, `offset` to 1/8 in or 3 mm.
+- **Model scale.** Use the first visible viewport or `$DIMSCALE`.
+- **Route.** The default rectangle shifts outward to clear text, including through viewports. If
+  blocked within bounds, it stays put and warns.
+
+Set `route: rectangleRoute` to skip the adjustment or supply your own route.
 
 ### Place the delta
 
 `rev.delta(at, options)` or `e.delta` inserts the file's delta block on the revision layer and
 writes the revision number into its attribute. A missing block fails.
 
-Pass a point with `layout` or `model: true`. To place the delta just outside the upper right of a
-cloud, pass `{ cloud }`. Existing inserts in that space determine scale. Otherwise use 1 on paper
-or the cloud's scale in the model.
+Pass a point with `layout` or `model: true`, or pass `{ cloud }` to place the delta just outside the
+cloud's upper right corner.
+
+Existing inserts in that space determine scale. Otherwise use 1 on paper or the cloud's scale in the
+model.
 
 ### Fill the revision row
 
 Choose a form for `rev.row(where)`.
 
-| Form                                     | Behavior                                                                                                                                 |
-| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `{ grid: { window, layout } }`           | Fill the empty row next to the last filled one, or add a row with `e.row`. The grid grows upward if numbered rows sit above the heading. |
-| `{ titleBlock: handle }` or `{ layout }` | Use `e.change` to fill attributes after the last numbered row, such as `REV1`, `DATE1`, `DESC1` and `BY1`.                               |
+| Form                                     | Behavior                                                                                                   |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `{ grid: { window, layout } }`           | Fill the empty row next to the last filled one or add one with `e.row`.                                    |
+| `{ titleBlock: handle }` or `{ layout }` | Use `e.change` to fill attributes after the last numbered row, such as `REV1`, `DATE1`, `DESC1` and `BY1`. |
 
-A grid uses headings such as `NO.`, `DATE`, `DESCRIPTION` and `BY` or your explicit `columns`. A
-merged cell with text counts as filled on every row it spans.
+The grid grows upward if numbered rows sit above the heading. Match headings like `NO.`, `DATE`,
+`DESCRIPTION` and `BY` or supply `columns`. A merged cell with text counts as filled on every row it
+spans.
 
 For attribute rows, supply `tags` or use numbered prefixes `REV`, `REV_NO`, `DATE`, `REV_DATE`,
 `DESC`, `DESCRIPTION`, `BY` or `INITIALS`. A match must start at the beginning. `NOTE1`,
@@ -1284,13 +1333,14 @@ For attribute rows, supply `tags` or use numbered prefixes `REV`, `REV_NO`, `DAT
 
 ### Resolve layer and block names
 
-1. Set `record.layer` explicitly for a partial read. Otherwise the edit looks for a revision-named
-   layer with existing clouds (such as `G-ANNO-REVS`), the delta layer or a unique revision layer.
-   For numbered layers, use the current revision's number.
-2. A cloud shape alone is ambiguous because shrubs can look identical. Set `record.delta.block` or
-   supply an attributed block named for a delta or revision.
-3. Set `record.delta.tag` for the number. Otherwise use the sole attribute or one with a number
-   prefix like `REV` or `DELTA`. `SHEET_NO` doesn't qualify.
+For a partial read, set `record.layer` explicitly. For numbered layers, use the current revision's
+number. Cloud shape alone is ambiguous because shrubs can look identical.
+
+| Setting              | How the edit infers it                                                                               |
+| -------------------- | ---------------------------------------------------------------------------------------------------- |
+| `record.layer`       | Revision-named layer with existing clouds (like `G-ANNO-REVS`), delta layer or unique revision layer |
+| `record.delta.block` | Attributed block named for a delta or revision                                                       |
+| `record.delta.tag`   | Sole attribute or number prefix like `REV` or `DELTA`. `SHEET_NO` doesn't qualify.                   |
 
 ### Resolve `edit-revision-cloud`
 
@@ -1311,12 +1361,13 @@ indices and addition positions used to write the row.
 
 - **Order and inputs.** Declare one revision before its cloud, delta or row. Check argument
   shapes.
-- **Visibility.** Check for missing handles, mixed layouts, invisible targets, a window without
-  area or space, too many arcs or an entire sheet inside the cloud.
+- **Visibility.** Check for missing handles, mixed layouts or invisible targets.
+- **Cloud.** Give the window an area and a space. Check for too many arcs or an entire sheet inside
+  the cloud.
 - **Definitions.** Resolve missing or ambiguous layers, blocks and number or row tags. Check for
   deltas on a different layer from the named revision layer.
-- **Grid.** Look for an unfilled grid above its heading, an unnumbered continuation after the last
-  numbered row, or a cell spanning multiple rows or fields.
+- **Grid.** Check for an unfilled grid above its heading or an unnumbered continuation after the
+  last numbered row. Avoid cells spanning multiple rows or fields.
 - **Capacity.** Use at most one row per grid or title block. Check for a title block with all
   revision rows filled.
 
@@ -1342,9 +1393,10 @@ layouts and specified `sheets`, once per visible appearance on a changed sheet.
 | `unchanged`  | Check the recorded answer for that frame.                                                              |
 | `unanswered` | Review it even if the write passed.                                                                    |
 
-Find the frame by `file` and `handle`. The report includes `sheet`, `layout` and paper `box` as
-`[left, bottom, right, top]`. A viewport index is zero-based. For a link, `source` can show its
-stored path. The command never follows it.
+Find frames by `file` and `handle`. Each entry gives `sheet`, `layout` and paper `box` as
+`[left, bottom, right, top]`. Viewport indices start at zero.
+
+For links, `source` can show the stored path. The command never follows it.
 
 Even if the picture stays unchanged, the report keeps explicit answers and stale crops. An answer
 without a visible frame warns. Neither call modifies or recalculates a workbook.
@@ -1366,17 +1418,20 @@ In `dev`, press **C** or choose **Changes**. The changes SVG is available at
 | Dashed amber and full strength | Before and after a move, stretch or change |
 | Full strength only             | Addition or copy                           |
 
-The changes view covers the file's model and layouts. A layer change redraws every picture. A
-SHA-256 mismatch draws the original. Statements with lint errors stay out of the preview.
+The changes view covers model space and layouts. A layer change redraws every picture.
+
+A SHA-256 mismatch shows the original. The preview skips statements with lint errors.
 
 ### Find a change on a sheet
 
-For each model edit, `sheets` can list host files. The picture substitutes the edited read
-wherever a sheet references that model. Its layouts determine which model-space areas to read.
+List host files in `sheets`. Their layouts determine which areas to read. The preview substitutes
+the edited model wherever referenced.
 
-Look in `outputs.layouts` for `<sheet's file name>/<layout>` and `file`. Sheets sharing a filename
-use their supplied paths. The JSON `edit` gives calls, handles and boxes in the model and on
-sheets. Diagnostics name the statement's call.
+In `outputs.layouts`, find `<sheet's file name>/<layout>` and `file`. Same-named sheets use their
+supplied paths.
+
+The JSON `edit` lists calls, handles and boxes in model and sheet coordinates. Diagnostics identify
+the statement's call.
 
 - **Block members.** For one insert, the box follows its base point, scale and rotation and covers
   both positions. Move in block coordinates. Editing the insert covers the whole block.
@@ -1413,10 +1468,12 @@ edit.
 | Erase     | Omit the record and its line endings.                                                                                                 |
 | Move      | Update only point, angle and size values. Use the shortest round-tripping numbers. Add omitted defaults such as rotation when needed. |
 
-Entities go at the end of their space. New block definitions append to `BLOCKS` with `BLOCK`,
-members and `ENDBLK`. Block and table records increase their table counts. Objects append to
-`OBJECTS` with dictionary entries and classes to `CLASSES`. Inserts join the block's list.
-`$HANDSEED` advances beyond all new handles.
+The writer advances `$HANDSEED` past all new handles.
+
+- Entities append to their space. Inserts join the block's list.
+- New definitions append to `BLOCKS` as `BLOCK`, members and `ENDBLK`. Block and table records
+  increase table counts.
+- Objects append to `OBJECTS` with dictionary entries, classes to `CLASSES`.
 
 ### Register a DWG editor
 
@@ -1491,8 +1548,7 @@ Unreadable groups produce one `unreadable` defect. The check never throws.
 
 ## `tsdraft write`
 
-By default, `tsdraft write` makes an edited copy for each input and prints one JSON job report.
-Use a separate output directory to keep originals intact.
+Use a separate output directory for edited copies. `tsdraft write` prints one JSON report per job.
 
 ```text
 tsdraft write <edit file>... [--in-place] [--out <dir>] [--root <dir>] [--reader <package>] [--timeout <ms>]
@@ -1503,26 +1559,24 @@ See [`--dxf`](command.md#commands) for the output record.
 
 ### Follow a write through the checks
 
-1. **Load.** Read each edit file and locate its source. Supply only one edit per source.
-2. **Check access.** A neighboring `.dwl` or `.dwl2` lock, in any case, warns for an ordinary
-   copy. For in-place writes a lock stops the job.
-3. **Verify identity.** Compare the source SHA-256 with the planned hash. A changed file gives
-   `refusedBy: "sha256"`.
-4. **Lint.** Read `diagnostics` in the report. Errors come first and block the edit. Warnings such
-   as `edit-font` identify the call and leave the exit code alone.
-5. **Build.** Create the copy and run the first four checks in a separate process. Verify that the
-   temporary file in the destination folder has the same bytes that passed.
-6. **Compare sheets.** Draw the entire job with all passing copies in place. If an earlier check
-   failed for a file, keep its source in these pictures and report its own `sheets` check as
-   skipped.
-7. **Finish.** Rename only copies passing all five checks. Read the JSON for the check and reason
-   behind any failure.
+1. **Load.** Supply one edit per source. The writer locates each source from its edit file.
+2. **Check access.** A neighboring `.dwl` or `.dwl2` lock in any case warns for ordinary copies and
+   stops in-place writes.
+3. **Verify identity.** For `refusedBy: "sha256"`, plan the edit again against the current source
+   hash.
+4. **Lint.** Read `diagnostics`. Errors come first and block the edit. Warnings like `edit-font`
+   identify the call without changing the exit code.
+5. **Build.** A separate process creates each copy and runs the first four checks. The temporary
+   file in the destination folder must match the passing bytes.
+6. **Compare sheets.** Draw the job using passing copies. For each failed file, show the source
+   instead and report its `sheets` check as skipped.
+7. **Finish.** The writer renames only copies passing all five checks. The JSON identifies failed
+   checks and their causes.
 
 ### Review changed sheets
 
-The final check covers each edited file's layouts and every named sheet. Compare the original
-project against the same project with passing copies substituted. Xref lookup uses paths stored in
-the project.
+Compare each edited layout and named sheet before and after substituting passing copies. Xref lookup
+follows stored project paths.
 
 - **Model references.** Use areas visible through layouts. Follow nested attachments and combine
   areas when several inserts reach the same reference.
@@ -1533,10 +1587,11 @@ the project.
 - **Repaths.** These pass the sheet check without pictures and give `edit-xref`. Keep them in a
   [separate job](#a-new-path-for-an-xref).
 
-For each difference, find `file`, `layout`, `png` and `pdf` in the checks for every affected edit.
-The 1,600-pixel-wide PNG and plotted PDF use `<name>.layout-<layout>` under the relative file
-path. Collisions get a number. A paper outside `PAPERS` uses the read's units and medium rotation
-for the PDF.
+Each affected edit's checks list `file`, `layout`, `png` and `pdf` per difference. The
+1,600-pixel-wide PNG and plotted PDF use `<name>.layout-<layout>` under the relative path, numbered
+for collisions.
+
+For paper outside `PAPERS`, the PDF uses the read's units and medium rotation.
 
 ### Locate and rerun the output
 
@@ -1548,9 +1603,10 @@ models and sheets.
   already owns a destination, choose a different root or output folder.
 - `.tsdraft-write.json` tracks written copies and pictures by SHA-256 and records the sheet for
   each picture relative to the output folder. A link cannot stand in for this record.
-- A rerun replaces its own files only when their bytes still match. It preserves unrelated
-  entries, user edits and links. Unreferenced pictures and recorded pictures of layouts no longer
-  changed are removed unless reached through a link.
+- A rerun replaces its own files only when their bytes still match. It preserves unrelated entries,
+  user edits and links.
+- Unless reached through a link, the writer removes unreferenced pictures and recorded pictures of
+  layouts that no longer change.
 
 **Exit status.** Expect 0 when every copy was written and 2 otherwise. Without a PNG renderer,
 nothing is written. For DWG install a compatible editor found like a reader (see
@@ -1569,14 +1625,15 @@ nothing is written. For DWG install a compatible editor found like a reader (see
 | `sha256`             | The source changed. Plan a fresh edit against the current bytes.                                                                       |
 | `job`                | Another file failed or was refused. No source should change.                                                                           |
 
-The writer checks temporary files in each source's folder. After all five checks pass, it rechecks
-locks and hashes. It removes the old backup, renames the source to `.bak` and installs the copy
-with the original permissions. If that second rename fails it restores the backup and rolls back
-preceding replacements.
+The writer tests temporary files beside each source. After all five checks pass, it rechecks locks
+and hashes.
 
-Check `backup` for the old file and `copy` for the source path. Sheet pictures still go to
-`--out`. The same plan cannot run twice in place because its original hash now belongs to the
-backup.
+1. Delete the old backup and rename the source to `.bak`.
+2. Install the copy with the original permissions.
+3. If this second rename fails, restore the backup and roll back earlier replacements.
+
+Check `backup` for the old file and `copy` for the source path. Pictures still go to `--out`. You
+cannot repeat the plan in place because the backup now holds the original hash.
 
 Keep drawings closed during the write. On a shared folder someone could open a file between the
 last check and the rename. The backup keeps the file they opened.

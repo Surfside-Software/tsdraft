@@ -61,7 +61,7 @@ npm i -D tsdraft typescript @types/node
 `npm init` can set `"type": "commonjs"`. Set `type=module` so Node accepts the drawing's `import`.
 A file named `.mts` works without that setting.
 
-Save this `tsconfig.json`, so `tsc` checks the rules tsdraft holds as types:
+Save this `tsconfig.json` so `tsc` checks the CAD rules tsdraft encodes as types.
 
 ```json
 {
@@ -77,19 +77,20 @@ Save this `tsconfig.json`, so `tsc` checks the rules tsdraft holds as types:
 }
 ```
 
-Use only TypeScript that can be erased: no enums, namespaces or parameter properties. Import your
+Use only erasable TypeScript. Never use enums, namespaces or parameter properties. Import your
 own files with their `.ts` extension.
 
 ### Connect the MCP server
 
-Connect the MCP server from your project folder. Its tools resolve paths from there. In Claude
-Code, run `claude mcp add tsdraft -- npx tsdraft mcp`. It serves this page as the skill `draw`.
-Without MCP, the command runs the same loop from the shell.
+Connect from your project folder so the MCP tools resolve paths from there. In Claude Code, run
+`claude mcp add tsdraft -- npx tsdraft mcp`.
+
+The server provides this page as the skill `draw`. Without MCP, run the same loop from the shell.
 
 ## A drawing file
 
-A drawing file is a TypeScript module whose default export is a drawing, or a function that
-returns one. Save this as `plan.ts`:
+Export a drawing or a function that returns one as the TypeScript module's default export. Save this
+example as `plan.ts`.
 
 ```ts
 import { createDrawing, DASHED, fromPaper } from "tsdraft";
@@ -126,34 +127,42 @@ export default d.build();
 
 ### Coordinates, layers and IDs
 
-- Coordinates are in drawing units, Y up. Angles are degrees counterclockwise from +X. A color is
-  an index from 1 to 255, a lineweight is in millimetres.
-- What is drawn inside a `layer()` callback goes on that layer.
-- An `id` names an entity you will want to find again: 1 to 64 letters, digits, `.`, `-` and `_`,
-  once in a drawing. A diagnostic about the entity carries it.
-- A point is `readonly [x, y]`. Written into a call, `[0, 0]` is one; held in a variable it
-  becomes `number[]`, which the compiler refuses. Hold a point `as const`, and options with
-  `satisfies TableOptions` (or the type they go to), never a cast.
+Use drawing units with Y up. Measure angles in degrees counterclockwise from +X. Use color indices
+1–255 and lineweights in millimetres.
+
+Everything you draw inside a `layer()` callback goes on that layer.
+
+Give entities you need to find again a unique `id` within the drawing. Use 1–64 letters, digits,
+`.`, `-` or `_`. Diagnostics include the entity's ID.
+
+A point is a `readonly [x, y]`. Pass `[0, 0]` directly in a call. In a variable, TypeScript infers
+`number[]` by default and rejects the call.
+
+Store points with `as const` and options with `satisfies TableOptions` (or the appropriate type).
+Never cast them.
 
 ### Size the annotation
 
-- Size every text height, symbol, gap and the linetype scale in model space with `fromPaper` from
-  one `view`, never as a bare number of drawing units, so annotation keeps its plotted size when
-  the scale changes. On a layout, lengths are on the paper already.
-- Under a standard, one view can be shown by several viewports, such as a plan split across
-  sheets. Annotation drawn for the view shows in each of them.
-- Never guess how long a text is: `measureText({ value, height, font }).length` gives the length
-  it plots at. A capital of `txt.shx`, the font of the `Standard` style, is far wider than most
-  screen fonts, so a note sized by eye runs long.
-- A note of more than one line is one `d.paragraph`, which wraps at its width; never break it into
-  texts of one line. Space the lines of a column of texts one and a half text heights apart or
-  more.
-- Draw a dimension, a leader, a table and a repeated symbol as that object, never from lines and
-  text: a drafter who opens the file must be able to edit it as one.
+In model space, use `fromPaper` with one `view` for every text height, symbol, gap and linetype
+scale. Never hardcode drawing units. This keeps plotted sizes constant across scale changes.
+
+On a layout, lengths are already in paper units.
+
+Under a standard, several viewports can show one view, as in a plan split across sheets. Its
+annotation appears in each viewport.
+
+- Measure plotted length with `measureText({ value, height, font }).length`. Never guess. The
+  `Standard` font, `txt.shx`, has wider capitals than most screen fonts, so notes sized by eye run
+  long.
+- Use one `d.paragraph` per multiline note. It wraps at its width. Never split it into separate
+  single-line text objects.
+- Space lines in a column of texts at least one and a half text heights apart.
+- Draw dimensions, leaders, tables and repeated symbols as editable objects. Never assemble them
+  from lines and text. A drafter must be able to edit each as one.
 
 ## The builder's calls
 
-Each row is a call that builds, in order, for a drawing in feet with no standard.
+The rows build one drawing in feet without a standard. Run them in order.
 
 Under a [standard](standard.md#what-the-builder-refuses), a text role (`role`) replaces `height`
 and `style`, a view replaces `ratio`, and a sheet format replaces `paper`. The builder refuses
@@ -195,31 +204,34 @@ Find the available options in the type named by each call's declaration in
 
 ### Dimensions
 
-| Call                                                                                                                                                                   | Draws                                                          |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `d.dimensionStyle({ name: "PLAN", textHeight: 3 / 32, arrowSize: 1 / 16, extensionOffset: 1 / 16, extensionBeyond: 1 / 8, textGap: 1 / 16, precision: 1, scale: 10 })` | sizes on paper, times `scale`, here `fromPaper(1, "in", view)` |
-| `d.linearDimension([0, 20], [20, 20], [0, 17], { style: "PLAN" })`                                                                                                     | the third point is on the dimension line                       |
-| `d.alignedDimension([0, 20], [20, 30], 3, { style: "PLAN" })`                                                                                                          | along the two points, `offset` away                            |
-| `d.radiusDimension([30, 25], [32, 25], { style: "PLAN" })`, `d.diameterDimension([30, 25], [32, 25], { style: "PLAN" })`                                               |                                                                |
-| `d.joggedRadiusDimension([0, 0], [30, 40], [20, 20], [24, 30], { style: "PLAN" })`                                                                                     |                                                                |
-| `d.angularDimension([0, 0], [10, 0], [0, 10], [5, 5], { style: "PLAN" })`                                                                                              | at `vertex`, its arc through the last point                    |
-| `d.arcLengthDimension([30, 25], 4, 0, 90, [34, 29], { style: "PLAN" })`                                                                                                |                                                                |
-| `d.ordinateDimension([10, 5], [10, -5], { style: "PLAN", axis: "x" })`                                                                                                 | the X or Y of a point from `origin`                            |
+| Call                                                                                                                     | Draws                                                      |
+| ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| `const marks = { arrowSize: 1 / 16, extensionOffset: 1 / 16, extensionBeyond: 1 / 8 }`                                   | mark sizes on paper                                        |
+| `d.dimensionStyle({ name: "PLAN", ...marks, textHeight: 3 / 32, textGap: 1 / 16, precision: 1, scale: 10 })`             | paper sizes times `scale`, here `fromPaper(1, "in", view)` |
+| `d.linearDimension([0, 20], [20, 20], [0, 17], { style: "PLAN" })`                                                       | the third point is on the dimension line                   |
+| `d.alignedDimension([0, 20], [20, 30], 3, { style: "PLAN" })`                                                            | along the two points, `offset` away                        |
+| `d.radiusDimension([30, 25], [32, 25], { style: "PLAN" })`, `d.diameterDimension([30, 25], [32, 25], { style: "PLAN" })` |                                                            |
+| `d.joggedRadiusDimension([0, 0], [30, 40], [20, 20], [24, 30], { style: "PLAN" })`                                       |                                                            |
+| `d.angularDimension([0, 0], [10, 0], [0, 10], [5, 5], { style: "PLAN" })`                                                | at `vertex`, its arc through the last point                |
+| `d.arcLengthDimension([30, 25], 4, 0, 90, [34, 29], { style: "PLAN" })`                                                  |                                                            |
+| `d.ordinateDimension([10, 5], [10, -5], { style: "PLAN", axis: "x" })`                                                   | the X or Y of a point from `origin`                        |
 
 ### Leaders, tables and sheets
 
-| Call                                                                                                                                                                                                                      | Draws                                        |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| `d.leaderStyle({ name: "NOTE", textHeight: 3 / 32, arrowSize: 1 / 8, landing: 1 / 8, gap: 1 / 16, scale: 10 })`                                                                                                           | as for a dimension style                     |
-| `d.leader(["EXISTING TREE", "TO REMAIN"], { style: "NOTE", at: [70, 20], to: [60, 5] })`                                                                                                                                  | a note pointing at `to`; shafts meet at `at` |
-| `d.tableStyle({ name: "SCHEDULE", textHeight: 0.1 })`                                                                                                                                                                     |                                              |
-| `d.layout("A-101", { paper: "ARCH D" }, (sheet) => { d.table({ style: "SCHEDULE", at: [28, 22], columns: [0.6, 2], rows: [["D1", "SOLID CORE"]] }); sheet.viewport([1, 2], 26, 21, { center: [30, 30], ratio: 120 }); })` | a sheet, in inches, and what it holds        |
-| `d.build()`                                                                                                                                                                                                               | the drawing, which the file exports          |
+| Call                                                                                                                                       | Draws                                        |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- |
+| `d.leaderStyle({ name: "NOTE", textHeight: 3 / 32, arrowSize: 1 / 8, landing: 1 / 8, gap: 1 / 16, scale: 10 })`                            | as for a dimension style                     |
+| `d.leader(["EXISTING TREE", "TO REMAIN"], { style: "NOTE", at: [70, 20], to: [60, 5] })`                                                   | a note pointing at `to`; shafts meet at `at` |
+| `d.tableStyle({ name: "SCHEDULE", textHeight: 0.1 })`                                                                                      |                                              |
+| `const drawSchedule = () => d.table({ style: "SCHEDULE", at: [28, 22], columns: [0.6, 2], rows: [["D1", "SOLID CORE"]] })`                 | table position and contents                  |
+| `d.layout("A-101", { paper: "ARCH D" }, (sheet) => { drawSchedule(); sheet.viewport([1, 2], 26, 21, { center: [30, 30], ratio: 120 }); })` | a sheet in inches with a table and viewport  |
+| `d.build()`                                                                                                                                | the drawing, which the file exports          |
 
-Under a standard, `d.view(id, { scale })`, `sheet.zone(name)` and `sheet.titleBlock(fields)` lay
-out a sheet, as [A sheet](#a-sheet) says. `d.image(path, at, options)` and
-`d.underlay(path, at, options)` place a file, and `d.patterns(text)` reads the firm's pattern
-file: see their pages in [Start with the task](#start-with-the-task).
+Under a standard, lay out [a sheet](#a-sheet) with `d.view(id, { scale })`, `sheet.zone(name)` and
+`sheet.titleBlock(fields)`.
+
+Use `d.image(path, at, options)` and `d.underlay(path, at, options)` to place files. Read the firm's
+pattern file with `d.patterns(text)`. See the pages in [Start with the task](#start-with-the-task).
 
 ## The loop
 
@@ -234,9 +246,8 @@ Check and build in one call.
 | the `render` tool, `{ "file": "plan.ts", "check": true, "dxf": "plan.dxf" }` | `npx tsdraft render plan.ts --brief --check --dxf plan.dxf` |
 | the first pictures come as images                                            | open each PNG at its path in `pictures`                     |
 
-`check` runs the project's `tsc` beside the build. tsdraft holds the rules CAD programs enforce as
-types, so a wrong argument or a misspelt option is a compile error there, with the type it
-expects. The build alone strips the types.
+`check` runs the project's `tsc` alongside the build. It flags wrong arguments and misspelt options
+and shows the expected type. The build alone strips types.
 
 **Read `typescript.ok` too.** With no lint errors, `dxf` writes the file even if `tsc` reports an
 error.
@@ -286,25 +297,27 @@ The command exits with the brief's `code`.
 | 1    | Build failed. Check the line at `error.at`.                                              |
 | 2    | `lint` or `tsc` reported errors.                                                         |
 
-If `ok` is false, there is no drawing to inspect. Fix errors first at the call or line named by `at`.
+If `ok` is false, there is no drawing to inspect. Fix errors first at the call or line named by
+`at`.
 
 `rules` counts all diagnostics. `more` counts those omitted from the brief. If the file printed
 anything, including `console.warn` checks, `log` shows the end of that output.
 
 ### 2. Look at the pictures
 
-Each sheet that holds something comes before model space. The brief says whether the drawing
-breaks a rule; only the picture shows whether it is the drawing you meant. On a sheet, look for
-text the viewport frame cuts, upside-down labels (see
-[`uprightTurns`](editing.md#upright-labels)), and additions that clash with what the viewport
-shows.
+Inspect each nonempty sheet before model space, in the order shown. The brief reports rule
+violations. Only the pictures show whether you drew what you meant.
+
+On each sheet, look for text cut by the viewport frame, upside-down labels (see
+[`uprightTurns`](editing.md#upright-labels)) and additions that clash with the viewport contents.
 
 ### 3. Look closer
 
 At 1600 pixels wide an ARCH D sheet shows 3/32" text just 4 pixels high. Zoom in to read the
 title block and notes.
 
-- Build again with `view` (`--view x0,y0,x1,y1`). Give the lower-left and upper-right corners of a rectangle slightly larger than the diagnostic's `bounds`.
+- Build again with `view` (`--view x0,y0,x1,y1`). Give the lower-left and upper-right corners of a
+  rectangle slightly larger than the diagnostic's `bounds`.
 - For a sheet, also set `layout` (`--layout`) and give the rectangle in paper units.
 - Inside a block, the diagnostic uses local coordinates. No view draws those bounds directly.
 
@@ -312,18 +325,20 @@ title block and notes.
 
 After each edit, check the brief and pictures again.
 
-The pictures are the drawing as it plots, on a dark background: a layer that is off, frozen or set
-not to plot is left out, and `drawNoPlot` draws the ones set not to plot.
+Pictures show the plot on a dark background. They omit off, frozen and nonplotting layers. Use
+`drawNoPlot` to include nonplotting layers.
 
-A text is as long and its capitals as tall in the PNG as on the plot, so a text that runs past a
-line there runs past it on paper; only the letters' shapes differ, since an SHX font is drawn in a
-typeface of the renderer's.
+Text length and capital height match the plot. If text crosses a line in the PNG, it crosses it on
+paper.
+
+Only letter shapes differ because the renderer substitutes its own typeface for SHX fonts.
 
 ### Inspect a build with `execute`
 
-With MCP, `execute` runs a JavaScript program over builds and answers with only what it returns.
-Use it for what the brief leaves out, such as each insert, dimension or viewport, and to run a
-whole turn of the loop in one call when you know the change:
+With MCP, `execute` runs JavaScript over builds and sends back only the return value. Use it to
+inspect individual inserts, dimensions or viewports omitted from the brief.
+
+When you know the change, run a whole turn of the loop in one call.
 
 ```js
 edit({ file: "plan.ts", find: "d.line([50, 30], [50, 30]", replace: "d.line([50, 30], [50, 25]" });
@@ -334,124 +349,152 @@ show(s.outputs.layouts[0]?.png ?? s.outputs.png);
 return brief(s);
 ```
 
-Without MCP, `npx tsdraft render plan.ts` with no `--brief` prints the whole build as JSON, which
-[command.md](command.md#the-json) describes; read it with a program rather than by eye.
+Without MCP, run `npx tsdraft render plan.ts` without `--brief`. Read the full
+[JSON build](command.md#the-json) with a program.
 
 ## Check each change
 
-| The change                 | Check it with                                                                     | What the check does not establish                                   |
-| -------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| A new call or new options  | `check`                                                                           | That the value is the one you meant                                 |
-| Any edit                   | The brief: `code`, then each diagnostic                                           | That the drawing is the one meant: a clean build is only valid      |
-| Geometry, sizes, positions | The brief's `extents`, and the picture                                            | A measurement: read it from the code or with `execute`, not by eye  |
-| Text, notes, a title block | The `text-` warnings, then a `view` of each at full size                          | That the wording is right                                           |
-| A sheet                    | The sheet's picture (step 2 above) and each viewport's `shows` in the whole build | That linetypes look right in model space: judge dashes on the sheet |
-| What the drawing holds     | `execute` (MCP) or the whole JSON: inserts, attributes, dimensions, layouts       |                                                                     |
-| The DXF you hand over      | Writing it: `toDXF` refuses a drawing with lint errors                            | How a CAD program draws it beyond the rules tsdraft holds           |
+| Change                     | Check                                                                                       | Limits                                                                               |
+| -------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| New call or options        | `check`                                                                                     | Confirm the value yourself.                                                          |
+| Any edit                   | Read the brief's `code`, then each diagnostic.                                              | A clean build only establishes validity. Check that the drawing matches your intent. |
+| Geometry, sizes, positions | The brief's `extents` and the picture                                                       | Read measurements from code or with `execute`. Never measure by eye.                 |
+| Text, notes, title block   | `text-` warnings, then a full-size `view` of each                                           | Check wording yourself.                                                              |
+| A sheet                    | Inspect the sheet (step 2) and each viewport's `shows` in the whole build.                  | Judge dashes on the sheet. Linetypes can look different in model space.              |
+| Drawing contents           | Inspect inserts, attributes, dimensions and layouts with `execute` (MCP) or the whole JSON. |                                                                                      |
+| Final DXF                  | Write it. `toDXF` refuses drawings with lint errors.                                        | CAD programs can draw it differently beyond the rules tsdraft checks.                |
 
 ### Read the warnings
 
-A `text-` warning is about a text as it plots: it lies over another text, a leader passes through
-it, it runs past the border, cell or room it starts in, or it runs off the paper. Fit it with
-`measureText`.
+A `text-` warning flags a problem with plotted text. Use `measureText` to fit it.
+
+- Text overlaps other text or a leader crosses it.
+- Text runs beyond its starting border, cell or room, or off the paper.
 
 For an edit, the render checks new and moved text against existing text and leaders and the edit's
 own content. It skips conflicts among unchanged objects.
 
 Set the edit source's `ratio` to the plot scale, such as 240 for 1" = 20'. This checks 1/32 in of
-clearance on paper around notes and leaders. See [editing.md](editing.md) for the checks against
-text, leaders and linework.
+clearance on paper around notes and leaders.
 
-On a crowded sheet, let `drawCallouts` place the notes clear by those rules
-([editing.md](editing.md#callouts-placed-clear)). Keep its default reach of 3 in on paper, and
-raise `reachInches` only for a callout that comes back `no-room`, never for the whole call.
+See [editing.md](editing.md) for checks against text, leaders and linework.
 
-A callout that comes back `work-limit` needs a call with fewer callouts, or a reach raised only
-for the ones that need it.
+On a crowded sheet, use [`drawCallouts`](editing.md#callouts-placed-clear) to place notes clear of
+obstacles by those rules. Keep the default reach of 3 in on paper.
+
+Only raise `reachInches` for an individual callout that returns `no-room`. Never raise it for the
+whole call.
+
+For `work-limit`, retry with fewer callouts or increase reach only for those that need it.
 
 A `footprint-` warning says a building crosses a setback.
 
-When the model is small and far from the origin, the build warns `picture-far-from-origin`: look
-at it with `view`, which draws true anywhere.
+For small models far from the origin, the build warns `picture-far-from-origin`. Inspect with
+`view`, which draws accurately anywhere.
 
 ## A sheet
 
-A drawing has two spaces, and each thing goes in one of them:
+Draw the site and building at real size in **model space**. Keep plan annotation there too,
+including dimensions and labels. Size it with `fromPaper` for the viewport's ratio.
 
-- **Model space** holds what is real, at its real size: the site, the building, and the annotation
-  read in the plan, such as dimensions and labels, sized with `fromPaper` for the ratio of the
-  viewport that shows it.
-- **A layout** is a sheet of paper, in inches: the border, the title block, the notes, the legend,
-  each view's title, the north arrow and the graphic scale, each at the size it plots.
+Draw the **layout** in inches at plotted size. Include the border, title block, notes, legend, each
+view's title, north arrow and graphic scale.
 
-Never draw the sheet in model space, scaled up around the plan: a drafter who opens the file finds
-the notes many times their size, and no sheet to plot.
+Never scale up a sheet around the plan in model space. A drafter would find oversized notes and no
+sheet to plot.
 
-Start a sheet from
+Start from
 [`examples/site-plan.ts`](https://github.com/Surfside-Software/tsdraft/blob/main/examples/site-plan.ts)
-in the tsdraft repository, `../examples/site-plan.ts` from this page in a copy of the repository,
-and change its import `"../src/index.ts"` to `"tsdraft"`.
+in the tsdraft repository (`../examples/site-plan.ts` relative to this page). Change its import from
+`"../src/index.ts"` to `"tsdraft"`.
 
-It is drawn to a standard: a text names a `role`, which gives its style and height; each drawing
-on the sheet is a view, `d.view("plan", { scale: "1in-10ft" })`, that its annotation names; its
-layout takes a `sheetFormat`, and `sheet.titleBlock()` places the border and the title block.
+The example uses a standard.
 
-Under a standard a layer, role or scale the standard lacks is a compile error: add it to
-`defineStandard`, never draw around it.
+- Give text a `role` for its style and height.
+- Declare each drawing as a view with `d.view("plan", { scale: "1in-10ft" })`. Name that view in its
+  annotation.
+- Give the layout a `sheetFormat`. Place the border and title block with `sheet.titleBlock()`.
 
-- `sheet.viewport(corner, width, height, { center, ratio })` shows model space on the paper;
-  `ratio` is the one `fromPaper` takes, 120 for 1" = 10'. Put it on a layer that does not plot
-  unless its border should plot.
-- Each drawing on a sheet is a view of its own, in a part of model space of its own, far enough
-  from the others that no viewport takes in another's drawing.
-- In a drawing with a layout, `linetypeScale` is a length of paper.
-- Keep a border inside the paper.
+Missing layers, roles or scales cause compile errors under a standard. Add them to `defineStandard`.
+Never work around them.
 
-[layouts.md](layouts.md) has papers, viewports and the page setup, and [standard.md](standard.md)
-the standard.
+Use `sheet.viewport(corner, width, height, { center, ratio })` to show model space on paper. Use the
+same `ratio` as `fromPaper`, such as 120 for 1" = 10'.
+
+- Put the viewport on a nonplotting layer unless its border should plot.
+- Give each view its own area of model space. Space the drawings far enough apart that no viewport
+  includes another drawing.
+- With a layout, `linetypeScale` is a length on paper.
+- Keep the border inside the paper.
+
+See [layouts.md](layouts.md) for papers, viewports and page setup, and [standard.md](standard.md)
+for the standard.
 
 ## Hand it over
 
-- **The DXF:** `npx tsdraft render plan.ts --dxf plan.dxf`, or `dxf` in the `render` tool, writes
-  it when the build has no lint errors. In a script, `writeFileSync("plan.dxf", toDXF(drawing))`;
-  `toDXF` throws a `DrawingError` that lists the errors.
-- **The sheets as PDF:** `pdf: true` (`--pdf`) writes the set as `plan.pdf`, a page for each
-  layout in order, and each sheet as `plan.layout-<layout>.pdf`, with its TrueType fonts embedded.
-- **A change to a firm's drawing:** an edit file, in the same loop: `dxf` writes the edited copy
-  of a DXF once `tsdraft write`'s checks pass, and replaces only a copy tsdraft made, which
-  `.tsdraft-write.json` in the path's folder lists, never the firm's file. With a DWG editor
-  installed, `npx tsdraft write rev-1.edit.ts` writes a DWG copy.
+### DXF
 
-  **`--in-place` saves over the original** and keeps it as `<name>.bak`. See
-  [editing.md](editing.md).
+Run `npx tsdraft render plan.ts --dxf plan.dxf` or set `dxf` in the `render` tool. Both write the
+file when the build has no lint errors.
 
-- **A person watching:** run `npx tsdraft dev plan.ts` in the background and give them the address
-  it prints, `http://127.0.0.1:4610` unless the port is taken. The page redraws on each save. A
-  line they paste from it is a reference: `plan.ts:42:7 entities[12]` names the call that drew
-  what they clicked, which is the line to edit, and `view [x0, y0, x1, y1]`, with
-  `layout "<name>"` on a sheet, is a box to give render's `view` and `layout`.
+In a script, use `writeFileSync("plan.dxf", toDXF(drawing))`. On lint errors, `toDXF` throws a
+`DrawingError` listing them.
 
-Say what you made, which checks ran and what they showed, and what no check covered.
+### PDF sheets
+
+Set `pdf: true` (`--pdf`) for `plan.pdf`, one page per layout in order. You also get each sheet as
+`plan.layout-<layout>.pdf` with its TrueType fonts embedded.
+
+### A firm's drawing
+
+Use an edit file in the same loop. Once the `tsdraft write` checks pass, `dxf` writes an edited DXF
+copy.
+
+It only replaces copies tsdraft made and listed in `.tsdraft-write.json` in the destination folder.
+It never replaces the firm's file by default.
+
+With a DWG editor installed, run `npx tsdraft write rev-1.edit.ts` for a DWG copy.
+
+**`--in-place` overwrites the original** and saves it as `<name>.bak`. See [editing.md](editing.md).
+
+### A person watching
+
+Run `npx tsdraft dev plan.ts` in the background. Share the address it prints
+(`http://127.0.0.1:4610` unless the port is taken). The page redraws on each save.
+
+Use any reference they paste from the page.
+
+| Reference                   | What to do                                                                           |
+| --------------------------- | ------------------------------------------------------------------------------------ |
+| `plan.ts:42:7 entities[12]` | Edit the call at that line. It drew what they clicked.                               |
+| `view [x0, y0, x1, y1]`     | Give the box to render's `view`. On a sheet, pass `layout "<name>"` to `layout` too. |
+
+### Report the result
+
+Say what you made, which checks ran, what they showed and what no check covered.
 
 ## What tsdraft cannot draw yet
 
-- A block read from another file. An xref references a whole DWG, and the pictures draw it only
-  from a drawing the file exports as `xrefs`: see [xrefs.md](xrefs.md).
-- Attributes that are hidden or constant.
-- A viewport that is not a rectangle.
-- A paper other than `ARCH A`–`E` and `ANSI A`–`D`, landscape; a paper in portrait; a page setup
-  for another plotter.
-- The spacing of characters in a paragraph, `\T`, and an overline, `\O`.
-- A color of a color book.
-- DWG output. Reading and previewing DWGs work locally with tsdraft alone.
-- A new drawing drawn over a read one: the drawing takes nothing from the read, and its pictures
-  do not show it. `drawCallouts` places its notes clear of the read
-  ([editing.md](editing.md#notes-over-a-file-you-do-not-deliver)), and
-  `tsdraft render plan.ts --ratio 480 --over survey.dxf` holds its text clear of it, as
-  [command.md](command.md#the-json) says. To change a firm's DXF, write an edit file.
+- A block read from another file. An xref references a whole DWG. To show the xref in pictures,
+  export its drawing in `xrefs` (see [xrefs.md](xrefs.md)).
+- Hidden or constant attributes.
+- Nonrectangular viewports.
+- Paper outside landscape `ARCH A`–`E` and `ANSI A`–`D`, including portrait paper, or page setup for
+  another plotter.
+- Paragraph character spacing (`\T`) and overlines (`\O`).
+- Color book colors.
+- DWG output. tsdraft alone can read and preview DWGs locally.
+- A new drawing over a read file. It imports nothing from that file and its pictures omit the file.
 
-When a drawing needs one of these, say so. Do not imitate it with something that will mislead
+To keep notes clear of a read file, use
+[`drawCallouts`](editing.md#notes-over-a-file-you-do-not-deliver). For text clearance, use
+[`tsdraft render plan.ts --ratio 480 --over survey.dxf`](command.md#the-json).
+
+To change a firm's DXF, write an edit file.
+
+If a drawing needs an unsupported feature, say so. Do not imitate it with something that will
+mislead
 whoever opens the file.
 
-When the user has turned on [agent feedback](command.md#agent-feedback), report where tsdraft got
-in your way with the `feedback` tool or `tsdraft feedback`, and tell the user the report's id.
+If the user enabled [agent feedback](command.md#agent-feedback), report where tsdraft got in your
+way with the `feedback` tool or `tsdraft feedback`. Tell the user the report's ID.

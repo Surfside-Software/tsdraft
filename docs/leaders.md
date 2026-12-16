@@ -3,8 +3,8 @@
 Use `d.leader` to point a note at one or more features. The arrow tips go in `to`. The shafts meet
 at `at`, where a short horizontal line called the landing leads to the note.
 
-The first note below points to one wall. The second shares a note between two arrows. Each stays
-editable as one CAD multileader. Use R2018.
+Use R2018 to keep each note editable as one CAD multileader. The first note below points to one
+wall. The second shares a note between two arrows.
 
 ```ts
 const d = createDrawing({ units: "ft" });
@@ -38,9 +38,8 @@ d.layer("A-ANNO-NOTE", {}, () => {
 
 ## A leader style
 
-Every leader names a leader style, which says how it is drawn. `d.leaderStyle(definition)` defines
-one. A style is defined once, under a name no other style has, and before the first leader that
-names it.
+Define each leader style once with `d.leaderStyle(definition)`. Give it a unique name before drawing
+any leader that uses it. Every leader names a style.
 
 | Field                | What it sets                                                                                      |
 | -------------------- | ------------------------------------------------------------------------------------------------- |
@@ -102,17 +101,23 @@ d.leader(
 
 ### Position the tips and note
 
-| Option  | Meaning                                                                                                                                                           |
-| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `style` | Leader style name                                                                                                                                                 |
-| `at`    | Point where the shafts meet and the landing starts                                                                                                                |
-| `to`    | A point for one straight shaft, or a list with one entry per shaft. For bends, give a list of points starting at the tip and ending at the last bend before `at`. |
-| `side`  | Note position relative to `at`. Use `"left"` or `"right"` for horizontal styles, `"above"` or `"below"` for vertical.                                             |
-| `id`    | Unique [entity ID](format.md#ids)                                                                                                                                 |
+| Option  | Meaning                                                                                                               |
+| ------- | --------------------------------------------------------------------------------------------------------------------- |
+| `style` | Leader style name                                                                                                     |
+| `at`    | Point where the shafts meet and the landing starts                                                                    |
+| `to`    | One point for a straight shaft or a list with one entry per shaft                                                     |
+| `side`  | Note position relative to `at`. Use `"left"` or `"right"` for horizontal styles, `"above"` or `"below"` for vertical. |
+| `id`    | Unique [entity ID](format.md#ids)                                                                                     |
 
-By default the note extends away from the first shaft. Compare `at` with the last point before it.
-A horizontal style goes right when `at` is at or to the right of that point. A vertical one goes
-above when `at` is at or above it.
+For a shaft with bends, list the points from the tip to the last bend before `at`.
+
+By default, the note extends away from the first shaft. Compare `at` with the preceding point on
+that shaft.
+
+| Style      | Default position                                                 |
+| ---------- | ---------------------------------------------------------------- |
+| Horizontal | Right if `at` is at or to the right of the point, otherwise left |
+| Vertical   | Above if `at` is at or above the point, otherwise below          |
 
 For a second set of shafts, supply `toFarSide` in the same form as `to`. The second root mirrors
 the distance to the note on the opposite side, including above or below. Both roots follow when a
@@ -155,9 +160,9 @@ curve extends to the tip without an arrowhead.
   Right-side notes align left. Left-side notes align right.
 - **Vertical.** Center the note one gap above or below `at`, without a landing. `"line"` draws a
   note-width line through `at`.
-- **Attachment.** Lines use [paragraph layout](paragraphs.md) and wrap at `width`. For
-  `"first-line"`, the midpoint of the first line aligns with `at`. Its height includes the
-  capitals and the last line's descent.
+- **Wrapping.** Lines use [paragraph layout](paragraphs.md) and wrap at `width`.
+- **Attachment.** With `"first-line"`, the first line's midpoint aligns with `at`. Line height
+  includes the capitals and the last line's descent.
 - **Underline.** Continue the landing beneath the selected line to the note edge, stopping before
   any frame.
 - **Frame and mask.** The frame sits one gap outside the note. The mask draws first, extending by
@@ -200,10 +205,16 @@ d.layer("C-ANNO-TEXT", () =>
 );
 ```
 
-The builder defines the style's leader style on first use: `NOTES-1in-10ft` for the style `notes`
-in a view at `1in-10ft`, with a scale of `view.paper(1)`, and `NOTES` on a layout. A drawing under
-a standard defines no leader style of its own. `role` gives one leader the text style and height
-of another role, and a size of its own is a length on paper.
+Under a standard, the drawing cannot define its own leader styles. The builder creates each style on
+first use.
+
+| Where you use `notes` | Style the builder creates                   |
+| --------------------- | ------------------------------------------- |
+| View at `1in-10ft`    | `NOTES-1in-10ft` with scale `view.paper(1)` |
+| Layout                | `NOTES`                                     |
+
+To give one leader another role's text style and height, set `role` on the leader. Specify
+individual sizes as lengths on paper.
 
 ## The preview
 
@@ -216,8 +227,7 @@ masks.
 | `data-part`                                           | Child marked `mask`, `shaft`, `landing`, `arrowhead`, `underline`, `frame` or `text` |
 | `data-mask="background"`                              | Background mask filled white, available for viewers with another background          |
 
-`inspectText` takes each line of a leader's note for a text where the picture puts it, so it warns
-of a note that plots over another text.
+`inspectText` checks each note line at its plotted position and warns if it overlaps other text.
 
 ## What lint reports
 
@@ -226,44 +236,52 @@ The builder and `lint` report invalid leaders as `leader-style`, `duplicate-lead
 
 ### Names and sizes
 
-- A style's name follows the rules of a dimension style's name, and no two styles have names the
-  leading CAD app takes for one.
-- `Standard` is not defined and not named. Every drawing with a leader style has that style, with
-  the leading CAD app's own values, and that app skips a second style of the name.
-- A style's text style, and a leader's own, is one the drawing defines. Each holds it by its
-  handle, which would lead to no style.
-- A text height is greater than 0. The arrow size, the landing and the gap are 0 or more, and the
-  scale is greater than 0.
+Use a unique name that follows dimension style naming rules. The leading CAD app must treat each
+name as distinct.
+
+- Reserve `Standard`. The writer includes it with the app's defaults alongside other leader styles.
+  The app skips redefinitions. Choose another style for leaders.
+- Define every text style a leader or leader style uses so its handle resolves.
+- Set text height and scale above 0. Arrow size, landing and gap can be 0 or greater.
 
 ### Note content and options
 
-- A leader whose content is a block names a block of the drawing, and sets none of `text`,
-  `attachment`, `verticalAttachment`, `width`, `frame`, `mask`, `textStyle` and `textHeight`. Its
-  attributes are strings.
-- An arrowhead is one of `LEADER_ARROWHEADS`, an attachment one of `LEADER_ATTACHMENTS`, a side
-  one of `LEADER_SIDES`, a direction one of `LEADER_DIRECTIONS`, a vertical attachment one of
-  `LEADER_VERTICAL_ATTACHMENTS`, a frame `true` or `false`, a width greater than 0 and a mask as
-  above.
-- Every paragraph of a note is text with none of `\`, `{` and `}`, which the leading CAD app reads
-  as the formatting of the note. One is not empty or all spaces.
+For a block leader, name a block in the drawing and use strings for its attributes. Omit `text`,
+`attachment`, `verticalAttachment`, `width`, `frame`, `mask`, `textStyle` and `textHeight`.
+
+For a note, include at least one line with a character other than a space. Omit `\`, `{` and `}`
+from every paragraph because the leading CAD app reads them as formatting.
+
+| Option               | Valid values                                                     |
+| -------------------- | ---------------------------------------------------------------- |
+| `arrowhead`          | `LEADER_ARROWHEADS`                                              |
+| `attachment`         | `LEADER_ATTACHMENTS`                                             |
+| `side`               | `LEADER_SIDES`                                                   |
+| `direction`          | `LEADER_DIRECTIONS`                                              |
+| `verticalAttachment` | `LEADER_VERTICAL_ATTACHMENTS`                                    |
+| `frame`              | `true` or `false`                                                |
+| `width`              | Greater than 0                                                   |
+| `mask`               | `true`, `false` or the color and offset settings described above |
 
 ### Geometry and placement
 
-- A leader has a shaft, and each shaft starts with its tip. Its tip and the point after it, or
-  `at` for a straight shaft, are not one point once they are written with 6 decimals: CAD would
-  have no direction to point the arrowhead in.
-- Every number a leader draws is under 1e100: each size of its style and its own times the scale,
-  and each point of its picture. A text height, and an arrow size other than 0, times the scale is
-  not written as 0.
-- A leader names a style the drawing defines.
-- A leader is not in a block. tsdraft writes a leader in model space or on a layout, where a
-  drafter moves it as one.
-- No block is named `_Open`, `_Dot` or `_None`, in any case of their letters. The leading CAD app
-  draws the arrowheads of a leader with the blocks of those names.
-- An R12 drawing has no leaders.
+Draw each leader in model space or on a layout so a drafter can move it as one object. Blocks and
+R12 drawings cannot contain leaders.
 
-`lint` warns of a line of a note with `%%`, which the leading CAD app reads as the start of a
-control code, as it does in any text.
+Give the leader at least one shaft. Start each shaft at its tip. The next point, or `at` for a
+straight shaft, must remain distinct from the tip after rounding to six decimals.
+
+Without that separation, CAD has no direction for the arrowhead.
+
+| Check         | Requirement                                                                                                  |
+| ------------- | ------------------------------------------------------------------------------------------------------------ |
+| Style         | Name a leader style the drawing defines.                                                                     |
+| Numeric range | Keep every picture coordinate and every scaled size from the style or leader below 1e100 in magnitude.       |
+| Rounding      | Scaled text height and any nonzero arrow size must stay nonzero when written.                                |
+| Block names   | Reserve `_Open`, `_Dot` and `_None` in every case. The leading CAD app uses those blocks to draw arrowheads. |
+
+`lint` warns when a note line contains `%%`. The leading CAD app treats it as the start of a control
+code in any text.
 
 ### Standard diagnostics
 
@@ -300,5 +318,5 @@ CAD draws each multileader from its records. There is no saved picture.
 
 ## What is not drawn yet
 
-A block in place of the note draws its attributes centered by their ink, where CAD programs center
-a label of a multileader's block by its advances: 0.0055 inch apart for a `1` 0.1 inch high.
+For block leaders, the preview centers attribute labels by their ink. CAD programs use character
+advances. For a `1` that is 0.1 inch high, the centers differ by 0.0055 inch.

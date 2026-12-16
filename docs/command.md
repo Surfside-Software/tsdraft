@@ -15,14 +15,14 @@ and run the commands from there.
 
 ## Before you run a file
 
-**Only build files you trust.** Each build starts a new child process with your permissions and
-environment. This isolates crashes and reloads the current code. It does not sandbox that code.
+**Only build files you trust.** Each build runs in a fresh child process with your permissions and
+environment. This isolates crashes and reloads your code without sandboxing it.
 
-- Use Node.js 22.18 or later for the CLI. Node strips the types from the drawing file. Older
-  versions report the requirement. The library itself runs on Node 22.
-- Use `"type": "module"` in `package.json` for a `.ts` drawing. If `npm init` set the type to
-  `"commonjs"`, use `.mts` or change the type so Node accepts `import`.
-- The CLI has been tested only on Linux.
+| Requirement            | Details                                                                                                                                |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Node.js 22.18 or later | Node strips types from drawing files. Older versions report the CLI requirement. The library itself runs on Node 22.                   |
+| ES modules             | For `.ts`, set `"type": "module"` in `package.json`. If `npm init` set `"commonjs"`, change it or use `.mts` so Node accepts `import`. |
+| Platform               | We have tested the CLI only on Linux.                                                                                                  |
 
 Run `tsdraft` to list commands, `tsdraft render --help` for options and `tsdraft docs command` for
 this page offline.
@@ -56,9 +56,6 @@ Two optional exports add checks to every build.
 - [`intent`](intent.md) describes constraints such as the setbacks around a footprint.
 - [`standard`](standard.md#the-command) names the firm's drawing standard.
 
-A build that exceeds `--timeout` fails. The default is 10 seconds and the maximum is 2147483647
-ms.
-
 ## Commands
 
 ### Look up a call
@@ -74,9 +71,11 @@ of TypeScript.
 | `tsdraft docs linearDimension` or `tsdraft docs d.linearDimension` | Arguments and options, including inherited options |
 | `tsdraft docs sheet.viewport`                                      | The same information for a sheet method            |
 
-The tables use this build's R2018 types and comments. A dash means the column forbids the option.
-“Required” means the type requires it. Other options depend on the drawing. Under a standard, for
-instance, a dimension in model space needs a view. A dimension on paper takes none.
+The tables use this build's R2018 types and comments. A dash forbids the option in that column.
+“Required” means the type requires it.
+
+Other requirements depend on the drawing. Under a standard, a dimension in model space needs a view.
+A dimension on paper takes none.
 
 If the builder reports `unknown-option`, check the top-level keys, even in objects passed through
 a variable. The error names the command for that call's table. Check your particular call with the
@@ -92,47 +91,64 @@ scales and minimum instead, follow these steps.
 3. Use the largest ratio that shows the text. Each viewport ratio and any `--ratio` value appears
    once.
 
-| Condition                 | Which minimum applies                                                                                                           |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Checked standard          | `minTextHeight` in the standard's paper units, at full size. A role can set its own minimum.                                    |
-| Standard with `issueSize` | `issuedMinimum` gives the printed general minimum. Half-size printing halves it. Model heights stay the same.                   |
-| No standard               | `render` warns if letters from a drawing script print below 3/32 in on a layout, in a viewport that shows them or at `--ratio`. |
+| Condition                 | Which minimum applies                                                                                             |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Checked standard          | `minTextHeight` in the standard's paper units, at full size. A role can set its own minimum.                      |
+| Standard with `issueSize` | `issuedMinimum` gives the printed general minimum. Half-size printing halves it. Model heights stay the same.     |
+| No standard               | For drawing scripts, `render` warns below 3/32 in on a layout, in a viewport showing the letters or at `--ratio`. |
 
 A read or edit has no table. Neither does a build with an invalid or unchecked standard, or a
 library too old to convert a paper length.
 
 ### Render a drawing
 
-`tsdraft render <file>` builds once. It runs `lint` with any exported `standard`, checks text with
-`inspectText` and runs `checkIntent` when the file exports `intent`. It writes pictures and prints
-one JSON object.
+`tsdraft render <file>` builds once, writes pictures and prints [one JSON object](#the-json). For
+`plan.ts`, open `out/plan.svg` or `out/plan.png`.
 
-| Option                                      | What changes                                                                                                                                                       |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--out <dir>`                               | Write pictures here instead of `out/` beside the input file.                                                                                                       |
-| `--width <px>`                              | Change the PNG width from 1600 px.                                                                                                                                 |
-| `--draw-no-plot`                            | Include layers marked not to plot. Also works with `dev`.                                                                                                          |
-| `--view x0,y0,x1,y1`                        | Write just [one rectangle](#a-closer-look) of the drawing.                                                                                                         |
-| `--layout <name>`                           | Use sheet coordinates for `--view`.                                                                                                                                |
-| `--reader <package or dir>`                 | Select a DWG reader for [an existing file](#open-a-dxf-or-dwg).                                                                                                    |
-| `--timeout <ms>`                            | Set the build time limit, normally 10000 ms.                                                                                                                       |
-| `--pdf`                                     | [Plot the sheets](#plot-pdf-files) and the set.                                                                                                                    |
-| `--drawing-json`                            | [Save the complete drawing as data](#save-the-drawing-as-json).                                                                                                    |
-| `--dxf <path>`                              | [Write a DXF](#write-a-dxf) or an [edited copy](#write-an-edited-dxf).                                                                                             |
-| `--brief`                                   | Print [a shorter report](#read-a-brief-report).                                                                                                                    |
-| `--check`                                   | [Type-check the project](#check-types) alongside the build.                                                                                                        |
-| `--ratio <n>`                               | Check text at this [viewport ratio](#find-the-model-height-for-a-printed-note).                                                                                    |
-| `--over <file.dxf>`, `--over-skip <layers>` | [Check annotations over another drawing](editing.md#notes-over-a-file-you-do-not-deliver). Use `--over-skip` only with `--over`, with comma-separated layer names. |
-| `--leader-layers <layers>`                  | Treat lines on these comma-separated layers as leaders.                                                                                                            |
+For a drawing script, `render` runs `lint` with any exported `standard`, then `inspectText`. If the
+script exports `intent`, it also runs `checkIntent`.
+
+#### Choose the pictures
+
+| Option                      | Effect                                                                                 |
+| --------------------------- | -------------------------------------------------------------------------------------- |
+| `--out <dir>`               | Write pictures here. The default is `out/` beside the input file.                      |
+| `--width <px>`              | Set the PNG width. The default is 1600 px.                                             |
+| `--draw-no-plot`            | Include layers marked not to plot. Also works with `dev`.                              |
+| `--view x0,y0,x1,y1`        | Draw just [one rectangle](#a-closer-look).                                             |
+| `--layout <name>`           | Use sheet coordinates for `--view`.                                                    |
+| `--reader <package or dir>` | Select a DWG reader for [an existing file](#open-a-dxf-or-dwg). Also works with `dev`. |
+
+#### Request other files
+
+| Option           | Output                                                              |
+| ---------------- | ------------------------------------------------------------------- |
+| `--pdf`          | [One PDF per sheet and a set](#plot-pdf-files)                      |
+| `--drawing-json` | [The complete drawing as data](#save-the-drawing-as-json)           |
+| `--dxf <path>`   | [A new DXF](#write-a-dxf) or [an edited copy](#write-an-edited-dxf) |
+
+#### Configure the build and checks
+
+| Option                     | Effect                                                                                                                                              |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--timeout <ms>`           | Fail builds that exceed this time. The default is 10000 ms (10 seconds) and the maximum is 2147483647 ms.                                           |
+| `--brief`                  | Print [a shorter report](#read-a-brief-report).                                                                                                     |
+| `--check`                  | [Type-check the project](#check-types) alongside the build.                                                                                         |
+| `--ratio <n>`              | Check text at this [viewport ratio](#find-the-model-height-for-a-printed-note).                                                                     |
+| `--over <file.dxf>`        | [Check annotations over another drawing](editing.md#notes-over-a-file-you-do-not-deliver). See [plot-scale checks](#check-clearance-at-plot-scale). |
+| `--over-skip <layers>`     | Skip these comma-separated layer names. Requires `--over`.                                                                                          |
+| `--leader-layers <layers>` | Treat lines on these comma-separated layers as leaders.                                                                                             |
 
 #### Find the current pictures
 
-Read the paths in `outputs`. By default, `plan.ts` produces `out/plan.svg` and `out/plan.png`. For
-a DXF or DWG, the name keeps its extension if another drawing file, DXF or DWG shares the base
-name in that folder. For example, `plan.ts` and `plan.dxf` produce `plan.svg` and `plan.dxf.svg`.
+Use the paths in `outputs` to find this run's pictures. A DXF or DWG keeps its extension if another
+drawing script, DXF or DWG shares its base name in that folder.
 
-The command writes each picture to a temporary file beside the destination, then renames it.
-Readers get a complete file. A link at the destination gets replaced.
+For example, with both `plan.ts` and `plan.dxf` in one folder, `render` writes `plan.svg` and
+`plan.dxf.svg`.
+
+`render` writes each picture to a temporary file beside its destination, then renames it so readers
+get a complete file. This replaces any link at the destination.
 
 | Output location              | What happens to a picture skipped on this run                                                 |
 | ---------------------------- | --------------------------------------------------------------------------------------------- |
@@ -152,14 +168,16 @@ frozen or set not to plot are normally absent.
 | `2`  | The checks reported errors. Inspect the diagnostics and, with `--check`, the TypeScript result.  |
 | `64` | Wrong usage. The message and help hint go to standard error.                                     |
 
-Standard output stays available for JSON. The command waits for its output to finish. A write
-failure such as a full disk goes to standard error. If a reader such as `head` closes the pipe
-early, `render` ends quietly with its own exit code. Failure of standard error alone has the same
-effect.
+`render` reserves standard output for JSON and waits for writes to finish. `tsdraft dev` normally
+serves until you stop it.
 
-`tsdraft dev` normally serves until you stop it. If its log reader closes the pipe, it exits 0
-without writing more to standard error. Other failures on standard output end the server with code
-1 and a message on standard error. Failure of standard error alone leaves it serving.
+If a write to standard output fails, for example on a full disk, both commands report it on standard
+error and exit 1. Two exceptions apply.
+
+| Stream failure                          | `render`                        | `dev`                                              |
+| --------------------------------------- | ------------------------------- | -------------------------------------------------- |
+| A reader such as `head` closes the pipe | Exits quietly with its own code | Exits 0 without further messages on standard error |
+| Only standard error fails               | Exits quietly with its own code | Keeps serving                                      |
 
 ### Open a DXF or DWG
 
@@ -168,17 +186,18 @@ Pass the file directly to `render` or `dev`. Both read geometry within the
 [model space and each layout](reading.md#the-picture-of-a-read-file). They look for images,
 underlay pages and shape files relative to the input file's own folder.
 
-Use `--reader <package or folder>` to select a DWG reader. A `read-picture` warning identifies a
-difference between the preview and the file. The build gets at least 150 seconds for the read.
+A `read-picture` warning identifies a difference between the preview and the file. See
+[reader selection](#which-reader) and [time limits](#files-and-time-limits) for both commands.
 
 ### Preview an edit
 
 Pass a file that exports `editDrawing(...)` as its default. Both `render` and `dev` use
 `editedRead` to show model space and each layout as they will plot after the edit.
 
-**Check the hash first.** If the source SHA-256 differs, the picture shows the unchanged source
-and the report includes `edit-hash`. Diagnostics from `lintEdit` appear first in `diagnostics`.
-Its errors give exit code 2.
+**Check the hash first.** If the source SHA-256 differs, the preview shows the unchanged source and
+the report includes `edit-hash`.
+
+`lintEdit` diagnostics come first in `diagnostics`. Its errors give exit code 2.
 
 #### Read the change picture
 
@@ -192,20 +211,24 @@ Its errors give exit code 2.
 Find these files in `outputs.changes`. Model space uses `<name>.changes.svg` and `.png`. Each of
 the file's own sheets uses `<name>.layout-<layout>.changes.svg` and `.png`.
 
-For an edit to a model file, `sheets` can name other sheets that reference it. Each preview
-substitutes the edited read for the xref. In `outputs.layouts` look for
-`<sheet's file name>/<layout>` and the sheet's `file`. Use that same name with `--view` and
-`--layout`.
+To preview an edit in other sheets that reference the model file, list them in `sheets`. Each
+preview substitutes the edited read for the xref.
+
+1. In `outputs.layouts`, find the sheet's `file` and its name, `<sheet's file name>/<layout>`.
+2. Use that name with `--view` and `--layout`.
 
 #### Files and time limits
 
-- The [read cache](#the-read-cache) respects the edit's `only`. The picture uses the file's own
-  pens and the xrefs, images and pages beside it.
-- A third parameter on the edit function receives the xref reads. This also works in `write`.
-  Another file format needs its reader to preview an edit.
-- The reads get the same allowance as a build of the source file, at least 150 seconds. The rest
-  of the build has the usual `--timeout`. In [`write`](editing.md#tsdraft-write), reads share the
-  edit process's time instead.
+The [read cache](#the-read-cache) respects the edit's `only`. The picture uses the file's own pens
+and the xrefs, images and pages beside it.
+
+The edit function receives xref reads as its third parameter, including in `write`. To preview edits
+in another format, supply its reader.
+
+| Command                             | Time for reads                                                                                          |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `render` or `dev`                   | At least 150 seconds for a source file or edit. The usual `--timeout` applies to the rest of the build. |
+| [`write`](editing.md#tsdraft-write) | Reads share the edit process's time.                                                                    |
 
 See the [edit preview](editing.md#the-preview) for the full workflow.
 
@@ -222,54 +245,54 @@ Without `--pdf`, every PDF field is `null`.
 Each PDF uses the same sheet picture as the PNG. The plotter embeds just the letters used from
 each TrueType file. See [Plotting](plotting.md).
 
-- `pdfFonts` lists each face by its PostScript name, such as `ArialMT` or `LiberationSans`. For
-  SHX or a missing TrueType file, it lists `Helvetica`, `Times-Roman` or `Courier`. These faces
-  are not embedded.
-- `pdfMissing` lists characters those faces lack. They print as `?`.
-- A sheet that fails to plot has a `null` PDF and a reason in `pdfError`. The set is skipped.
-  Processing continues with the same exit code.
+| Field        | What to check                                                                                                                                                   |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pdfFonts`   | PostScript names such as `ArialMT` or `LiberationSans`. For SHX or missing TrueType files, the plotter uses unembedded `Helvetica`, `Times-Roman` or `Courier`. |
+| `pdfMissing` | Characters the faces lack. They print as `?`.                                                                                                                   |
+| `pdfError`   | Why a sheet's PDF is `null`. If a sheet fails, `render` skips the set and continues with the same exit code.                                                    |
 
-The command skips plotting when `drawing.omitted` lists objects rejected by `lint`. Plots run one
-at a time, each in its own process with a two-minute limit.
+When `drawing.omitted` lists objects rejected by `lint`, `render` skips plotting. Otherwise it plots
+one PDF at a time, each in its own process with a two-minute limit.
 
 ### Save the drawing as JSON
 
 **Check the contents before sharing.** Even with `--view`, `--drawing-json` saves the whole
 drawing, including file paths, notes and title block fields.
 
-Use `outputs.drawingJson` to find `<name>.drawing.json`. It contains the default export as data,
-without its source code. The same drawing produces the same bytes, so you can store it, compare
-builds or pass it to another converter.
+Find `<name>.drawing.json` in `outputs.drawingJson`. It contains the default export without source
+code. Identical drawings produce identical bytes for storage, comparisons or conversion.
 
-The copy of tsdraft imported by the drawing uses `toJSON` to write canonical JSON. The command
-writes a temporary file beside the destination, then renames it. `fromJSON` reads it back as the
-same drawing.
+The command writes [canonical JSON](#conditions-for-a-reusable-file) to a temporary file beside the
+destination, then renames it.
 
 #### Conditions for a reusable file
 
-The command saves a drawing only if all four conditions hold.
+`render` saves a drawing only if it passes all four checks.
 
-1. The build has no errors and `lint` checked the whole drawing without `check-capped`.
-2. The drawing contains only plain data. It has no getter, proxy, symbol key, class instance,
-   field missing from `Object.keys` or extra property on a list. JSON could lose these or capture
-   just one reading.
-3. Every image, underlay, xref and linetype shape file stays inside the project, both as written
-   and through every link. This applies whatever the imported library calls a mark's shape.
-4. The drawing's copy of tsdraft reads the bytes with `fromJSON` and writes them back unchanged
-   with `toJSON`.
+| Check      | Requirement                                                                                                           |
+| ---------- | --------------------------------------------------------------------------------------------------------------------- |
+| Build      | No errors. `lint` checked the whole drawing without `check-capped`.                                                   |
+| Plain data | No getters, proxies, symbol keys, class instances, fields missing from `Object.keys` or extra properties on lists.    |
+| Assets     | Every image, underlay, xref and linetype shape file stays inside the project, both as written and through every link. |
+| Round trip | The drawing's copy of tsdraft reads the bytes with `fromJSON` and writes them unchanged with `toJSON`.                |
 
-Resolve paths from the drawing file's folder. The project root is the nearest enclosing folder
-with a `package.json`, or the drawing file's folder if none exists. Absolute paths, drives and
-URLs such as `file:` and `https:` are refused.
+The plain data check prevents JSON from losing fields or capturing just one reading. The asset check
+covers every name the imported library uses for a mark’s shape.
+
+Resolve paths from the drawing file's folder. The project root is the nearest enclosing folder with
+a `package.json`, or the drawing file's folder if none exists.
+
+`render` refuses absolute paths, drives and URLs such as `file:` and `https:`.
 
 #### Missing JSON and cleanup
 
-- For a failed condition, DXF, DWG, edit file or failed build, `outputs.drawingJson` is `null`.
-  Read `outputs.drawingJsonError`. The build's exit code stands unless the file cannot be written,
-  which exits 1.
-- **With the flag**, a run that writes no JSON removes an earlier `<name>.drawing.json`, even in a
-  custom `--out` folder.
-- **Without the flag**, both fields are absent and cleanup touches only the default `out/` folder.
+If `outputs.drawingJson` is `null`, read `outputs.drawingJsonError`. This happens for failed checks,
+failed builds, DXFs, DWGs and edit files. Only a write failure overrides the build's exit code with 1.
+
+| Option                   | What happens to an earlier `<name>.drawing.json`                                           |
+| ------------------------ | ------------------------------------------------------------------------------------------ |
+| With `--drawing-json`    | If this run writes no JSON, `render` removes the old file even in a custom `--out` folder. |
+| Without `--drawing-json` | `render` cleans only the default `out/` folder and omits both report fields.               |
 
 Use the version of tsdraft that wrote the file or a later version that still reads its format.
 Since 0.6.0, `fromJSON` refuses the old `shape` key of a linetype mark. The current key is
@@ -294,9 +317,11 @@ cannot lead back to the drawing file. A DXF or DWG input cannot be converted thi
 ### Write an edited DXF
 
 For an edit file, `--dxf <path>` uses the same checks and writes the same bytes as
-[`tsdraft write`](#writing-an-edited-copy). The build must report no error and finish writing its
-other outputs first. The changed-sheet previews used for checking are discarded. Use the change
-picture to inspect the edit.
+[`tsdraft write`](#writing-an-edited-copy). The build must report no errors and finish writing its
+other outputs first.
+
+`render` discards the changed-sheet previews it used for checks. Inspect the edit in the
+[change picture](#read-the-change-picture).
 
 #### When replacement is allowed
 
@@ -309,31 +334,35 @@ or a sheet named by the edit. A link or other non-record at the record path also
 
 #### If the copy fails
 
-1. Read `outputs.dxfError`. A refusal exits 1. The source, SHA-256 and edit on **every** load must
-   match the build. The source path must still lead to the same file.
-2. If no copy was written, the destination is unchanged. If the copy succeeded but saving its
-   record failed, the file remains and a later write will refuse to replace it.
-3. For a DWG edit, use the command in `outputs.dxfError`. The copy keeps the source format. It
-   goes into an output folder beside the edit file. Use `--out <another folder>` if the
-   destination would be the source.
+Read `outputs.dxfError`. A refusal exits 1. On **every** load, the source, SHA-256 and edit must
+match the build, and the source path must still resolve to the same file.
 
-`tsdraft write` also accepts multiple edits as one job. Its explicit `--in-place` mode writes into
-the firm's file.
+| Failure                        | What happens next                                                |
+| ------------------------------ | ---------------------------------------------------------------- |
+| No copy written                | The destination stays unchanged.                                 |
+| Copy written but record failed | The file remains. Later writes will refuse to replace it.        |
+| DWG edit                       | Use the command in `outputs.dxfError` to keep the source format. |
+
+The DWG copy goes into an output folder beside the edit file. If that would overwrite the source,
+use `--out <another folder>`.
+
+For multiple edits or explicit `--in-place` writes, see
+[Writing an edited copy](#writing-an-edited-copy).
 
 ### Read a brief report
 
-`--brief` prints the [MCP render brief](#the-mcp-server) with paths relative to the working
-folder. It gives the build result, exit code, counts, totals by rule, the first 12 diagnostics and
-each picture's path. It changes neither the exit code nor the files written.
+`--brief` prints the [MCP render brief](#the-mcp-server) with paths relative to the working folder.
+See [Fields in the brief](#fields-in-the-brief) for counts, diagnostics and picture paths.
+
+The flag leaves the exit code and files unchanged.
 
 ### Check types
 
 `--check` runs the project's own `tsc --noEmit` alongside the build. It searches from the
 drawing's folder up to the nearest `package.json` for the closest `tsconfig.json`.
 
-**Check the whole project.** An error in another file counts. A TypeScript error changes an
-otherwise successful exit from 0 to 2. Type checking also catches unsupported options that a
-runtime call can ignore.
+The check covers the whole project, including other files. A TypeScript error changes exit 0 to 2.
+Type checking also catches unsupported options that a runtime call can ignore.
 
 | Field                    | Meaning                                                                                                |
 | ------------------------ | ------------------------------------------------------------------------------------------------------ |
@@ -359,22 +388,23 @@ drawing and shows the error.
 
 #### Find the call behind a mark
 
-- Pan, zoom and toggle layers. The page marks layers that are off, frozen or set not to plot.
-  Their entities are normally hidden.
-- Click a diagnostic to locate its entity and the call that drew it.
-- Click an entity or viewport border to copy its reference. If the browser blocks copying, select
-  the line the page shows.
-- Shift-drag to copy `view [x0, y0, x1, y1]` for `render --view`. On a sheet, the box uses paper
-  units and includes `layout "<name>"` for `--layout`. Otherwise it uses drawing units.
+Pan, zoom and toggle layers to inspect the drawing. The page marks off, frozen and nonplotting
+layers and normally hides their entities.
 
-For example, `plan.ts:42:7 entities[12] id "wall-n" layer A-WALL` names the call, its path (the
-diagnostic's `item`) and the ID and layer. A reference can also include a block. Clicking inside
-an insert selects the insert. On a sheet, model entities name their viewport, such as
+| Action                             | Result                                                                                                                              |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Click a diagnostic                 | Locate its entity and the call that drew it.                                                                                        |
+| Click an entity or viewport border | Copy its reference. If the browser blocks copying, select the displayed line. Clicking inside an insert selects the insert.         |
+| Shift-drag                         | Copy `view [x0, y0, x1, y1]` for `render --view` in drawing units. On sheets, get paper units and `layout "<name>"` for `--layout`. |
+
+Read `plan.ts:42:7 entities[12] id "wall-n" layer A-WALL` as the call location, entity path (the
+diagnostic's `item`), ID and layer.
+
+References can include a block. On a sheet, model entities also name their viewport, such as
 `in layouts[0].viewports[1]`.
 
-The page uses `toSVG` linetypes, pen weights and text styles. Text has its plotted length. The
-browser selects a typeface, using the style's font when available, so letter height is
-approximate. Use the [PNG](#fonts-in-a-png) for exact heights.
+The page uses `toSVG` linetypes, pen weights and text styles. The browser uses the style's font when
+available. Text has its plotted length, but use the [PNG](#fonts-in-a-png) for exact heights.
 
 #### Read the preview without a browser
 
@@ -400,13 +430,17 @@ approximate. Use the [PNG](#fonts-in-a-png) for exact heights.
 | `drawnViewports` | When `drawing.omitted` lists a skipped viewport, map each drawn `data-viewport` to its index in `viewports` |
 | `sheets`         | The picture's `name` and the `layout` index into `layouts`                                                  |
 
-Project files use project-relative paths. A DXF, DWG, edit file or library without `callOf`
-supplies no calls. A reference then starts at the path. For example, `layout "<name>" entities[3]`
-refers to a sheet entity.
+Project files use project-relative paths. A DXF, DWG, edit file or library without `callOf` supplies
+no calls.
 
-Each response includes `x-tsdraft-session`. State and picture responses also name their build in
-`x-tsdraft-build`. PNG requests stop at 16 million pixels. If the server narrows a request,
-`x-tsdraft-width` gives the actual width.
+Without a call, a reference starts at the path. For example, `layout "<name>" entities[3]` refers to
+a sheet entity.
+
+| Response header     | When to read it                                                                    |
+| ------------------- | ---------------------------------------------------------------------------------- |
+| `x-tsdraft-session` | Every response identifies the session.                                             |
+| `x-tsdraft-build`   | State and picture responses identify the build.                                    |
+| `x-tsdraft-width`   | If the server narrows a PNG to fit 16 million pixels, this gives the actual width. |
 
 The page links the current sheet and set PDFs. Their URLs are in `/state.json` under
 `outputs.layouts[].pdf` and `outputs.pdf`.
@@ -425,17 +459,25 @@ prints [what the drawing shows](reading.md#what-a-sheet-shows) as JSON.
 | `--xref <name>=<file>`                      | Follow this reference by name at any depth. Repeat for other names.                  |
 | `--reader <package>`                        | Select a reader.                                                                     |
 
-**Check for partial results.** Only explicitly supplied xrefs are followed. Inside an xref only
-attachments load. Overlays stop there. Each attachment site counts toward the 64-read limit. Depth
-stops at 16. Beyond either limit the JSON reports `xrefsCapped`.
+**Check for partial results.** `shows` follows only the xrefs you supply. Inside an xref it follows
+attachments and skips overlays.
 
-The answer gives the file, reader, xrefs followed, `entities` and `capped`. Look at `from`
-(`memory`, `disk` or `file`) for the read source and `skipped` for an unreadable xref. For an OLE
-frame, `object.kind` identifies a workbook, picture or other object. The command reports a linked
-path in `object.source` without opening it.
+Each attachment site counts toward the 64-read limit. Depth stops at 16. Beyond either limit, look
+for `xrefsCapped`.
 
-Exit 0 means an answer. Exit 1 means an unreadable file or missing layout. Exit 64 means wrong
-usage, such as a second input file or a flag from another command.
+| Result field              | What to check                                                   |
+| ------------------------- | --------------------------------------------------------------- |
+| `file`, `reader`, `xrefs` | The input, reader and references followed                       |
+| `entities`, `capped`      | What the drawing shows and whether the result reached its limit |
+| `from`, `skipped`         | Read source (`memory`, `disk` or `file`) and unreadable xrefs   |
+| `object.kind`             | For an OLE frame, a workbook, picture or other object           |
+| `object.source`           | Linked path, which `shows` reports without opening              |
+
+| Exit code | Meaning                                                                  |
+| --------- | ------------------------------------------------------------------------ |
+| `0`       | The command returned an answer.                                          |
+| `1`       | The file was unreadable or the layout was missing.                       |
+| `64`      | Wrong usage, such as a second input file or a flag from another command. |
 
 The first example includes the referenced floor plan. The second narrows it to a point.
 
@@ -447,8 +489,9 @@ tsdraft shows A-102.dwg --sheet A-102 --near 12.5,8 --within 0.25 --xref "FLOOR 
 ## The MCP server
 
 Start `tsdraft mcp` from the project folder. Both [MCP](https://modelcontextprotocol.io) tools
-resolve paths from that folder. The client communicates over standard input and output. To
-register it in Claude Code, run this command.
+resolve paths from there and communicate with the client over standard input and output.
+
+Run this command to register the server in Claude Code.
 
 ```sh
 claude mcp add tsdraft -- npx tsdraft mcp
@@ -460,11 +503,13 @@ ends the server immediately.
 
 ### Build once with `render`
 
-This tool writes the same pictures to `out/` as `tsdraft render`. It returns a JSON brief plus
-images. A brief usually takes hundreds to a few thousand characters. The full JSON for a set can
-exceed 100,000.
+The MCP tool writes the same pictures to `out/` as [`tsdraft render`](#render-a-drawing) and returns
+a JSON brief with images.
 
-Set `images` to 0–8. The default is 2. The server returns pictures in this order.
+A brief typically takes hundreds to a few thousand characters. The full JSON for a set can exceed
+100,000 characters.
+
+Set `images` to 0–8 (default 2). The server chooses pictures in this order.
 
 1. The requested view.
 2. An edit's change pictures.
@@ -480,29 +525,31 @@ The tool accepts `view`, `layout`, `pdf`, `drawingJson`, `dxf`, `check`, `drawNo
 
 #### Fields in the brief
 
-| Field         | What it is                                                                                                                           |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `ok`, `code`  | Whether the file built, and the exit code `render` would give: 0, 2 for lint errors, 1                                               |
-| `error`       | Why the build failed, with `at`, the line to fix, as `file:line:column`                                                              |
-| `counts`      | `drawing.counts`, with `units` and `extents` beside it                                                                               |
-| `layouts`     | Each layout, its paper and its number of viewports                                                                                   |
-| `rules`       | Every diagnostic, counted by its rule                                                                                                |
-| `diagnostics` | The first 12, errors first, each with `at`, the call that made it, `where` and `bounds`                                              |
-| `more`        | How many diagnostics `diagnostics` leaves out                                                                                        |
-| `pictures`    | Each picture, what it `shows`, its `svg` and `png` paths, `attached` when it is an image, and `blank` for a sheet that holds nothing |
-| `pdf`, `log`  | The set's PDF, with `pdf`, and the end of what the drawing file printed                                                              |
-| `drawingJson` | The drawing's JSON, with `drawingJson`, or `drawingJsonError`, why it was not written                                                |
-| `dxf`         | The drawing's DXF, with `dxf`, or `dxfError`, why it was not written                                                                 |
-| `typescript`  | With `check`, `ok`, tsc's first 12 diagnostics, each `at` its line, and `more`, or `error`, why tsc could not run                    |
+| Field         | What it is                                                                                                   |
+| ------------- | ------------------------------------------------------------------------------------------------------------ |
+| `ok`, `code`  | Whether the file built and the [`render` exit code](#exit-codes-and-streams) (`0`, `2` or `1`)               |
+| `error`       | Why the build failed, with `at`, the line to fix, as `file:line:column`                                      |
+| `counts`      | `drawing.counts`, with `units` and `extents` beside it                                                       |
+| `layouts`     | Each layout, its paper and its number of viewports                                                           |
+| `rules`       | Every diagnostic, counted by its rule                                                                        |
+| `diagnostics` | The first 12, errors first, each with `at`, the call that made it, `where` and `bounds`                      |
+| `more`        | How many diagnostics `diagnostics` leaves out                                                                |
+| `pictures`    | What each picture `shows`, its `svg` and `png` paths, `attached` for an image and `blank` for an empty sheet |
+| `pdf`, `log`  | The set's PDF with `pdf`, and the end of the drawing file's output                                           |
+| `drawingJson` | With `drawingJson`, the drawing's JSON path or `drawingJsonError` explaining why the file is missing         |
+| `dxf`         | With `dxf`, the DXF path or `dxfError` explaining why the file is missing                                    |
+| `typescript`  | With `check`, the [type-check result](#check-types)                                                          |
 
 ### Combine steps with `execute`
 
-**Only enable this server for an agent you already trust to run code.** The program runs with the
-server user's permissions, just like a drawing file.
+**Only enable this server for an agent you trust to run code.** Like a drawing file, the program
+runs with the server user's permissions.
 
-Pass JavaScript as the body of an async function. One program can edit a file, type-check it,
-build the drawing and zoom in on diagnostics. Only its return value, logs and selected images go
-back to the agent. A large set stays out of context unless you return it.
+Pass JavaScript as the body of an async function. One program can edit a file, type-check it, build
+the drawing and zoom in on diagnostics.
+
+The agent receives only the return value, logs and selected images. A large set stays out of context
+unless you return it.
 
 | Inside the program              | What it does                                                                                                                |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
@@ -515,20 +562,26 @@ back to the agent. A large set stays out of context unless you return it.
 | `tsdraft`                       | Use the library directly.                                                                                                   |
 
 `check()` returns `{ ok, typescript, diagnostics }`. Each diagnostic has `severity`, `code` and
-`message`. A file diagnostic also has `file`, `line` and `column`. The compiler stops when the
-program ends or after one minute.
+`message`. File diagnostics add `file`, `line` and `column`.
 
 #### Results and limits
 
-- On success, `ok` is true. Read `value` for the result and `logs` for printed text.
-- On failure, `ok` is false. Check `error.kind`, `message`, `line` and `column`. Kinds are
-  `SyntaxError`, `Uncaught`, `NotJSON`, `TooLarge`, `Timeout` and `Exit`. A failed program or
-  build sets `isError`.
-- A result over 40,000 JSON characters is refused in full. The error describes the contents.
-  Return only the fields you need.
-- Each program runs in its own process for up to two minutes by default. `timeout` can raise this
-  to ten minutes. When the process answers, timers stop and queued renders from that program never
-  start. Globals do not carry over.
+Read `ok` first. On success, `ok` is true and `value` holds the result. Look in `logs` for printed
+text.
+
+On failure, `ok` is false. Check `error.kind`, `message`, `line` and `column`. A failed program or
+build sets `isError`.
+
+Possible kinds are `SyntaxError`, `Uncaught`, `NotJSON`, `TooLarge`, `Timeout` and `Exit`.
+
+| Limit                       | Behavior                                                                                                                |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| 40,000 JSON characters      | The server rejects larger results in full. The error describes the contents so you can return just the fields you need. |
+| Two minutes per program     | Raise `timeout` to allow up to ten minutes.                                                                             |
+| One minute for the compiler | The compiler stops sooner if the program ends.                                                                          |
+
+Each program runs in its own process. When it answers, timers stop and its queued renders never
+start. Globals do not carry over.
 
 #### Return a picture and a summary
 
@@ -554,8 +607,8 @@ for (const d of s.diagnostics.filter((d) => d.bounds && !d.block).slice(0, 3)) {
 return brief(s);
 ```
 
-Builds run one at a time. The server keeps a process waiting with the library loaded between
-calls, as `tsdraft dev` does, and ends with its input.
+The server runs one build at a time. Like `tsdraft dev`, it keeps a process waiting with the library
+loaded between calls.
 
 While [agent feedback](#agent-feedback) is on, the server lists a third tool, `feedback`, and its
 instructions say when to call it.
@@ -585,16 +638,27 @@ stay local.
 
 ### What leaves the machine
 
-| Field     | What it is                                                                                                                                                                                     |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`      | A new random UUID for each report, so reports cannot be tied to a machine or to each other                                                                                                     |
-| `kind`    | `bug`, `confusing`, `missing_capability`, `wrong_docs` or `other`                                                                                                                              |
-| `subject` | A command (`render`, `dev`, `shows`, `write`, `mcp`, `feedback`), a tool (`execute`), a part of the library (`lint`, `toSVG`, `toDXF`, `standard`, `edit`, `read`, `measureText`) or `general` |
-| `tsdraft` | tsdraft's version as `major.minor.patch`, such as `0.6.0`, with any suffix such as `-beta.1` stripped; `unknown` unless it starts with three numbers of at most three digits each              |
+| Field     | What it is                                                                                 |
+| --------- | ------------------------------------------------------------------------------------------ |
+| `id`      | A new random UUID for each report, so reports cannot be tied to a machine or to each other |
+| `kind`    | `bug`, `confusing`, `missing_capability`, `wrong_docs` or `other`                          |
+| `subject` | A command, tool, library feature or `general`                                              |
+| `tsdraft` | Version as `major.minor.patch`, such as `0.6.0`, without suffixes such as `-beta.1`        |
 
-Every payload contains exactly these four fields. One function constructs and validates them. It
-rejects extra fields, unlisted kinds or subjects and IDs that tsdraft did not generate. The ID is
-created when the report is filed. Saved copies are never posted.
+| Subject type | Values                                                              |
+| ------------ | ------------------------------------------------------------------- |
+| Command      | `render`, `dev`, `shows`, `write`, `mcp`, `feedback`                |
+| Tool         | `execute`                                                           |
+| Library      | `lint`, `toSVG`, `toDXF`, `standard`, `edit`, `read`, `measureText` |
+| Other        | `general`                                                           |
+
+A version must start with three numbers of at most three digits each. Otherwise, `tsdraft` is
+`unknown`.
+
+One function builds and validates these four fields. It rejects extra fields, unlisted kinds or
+subjects and IDs that tsdraft didn't generate.
+
+The command generates the ID at filing time and never posts saved copies.
 
 The payload contains no stable ID, runtime, operating system, client, machine name or username. A
 send has no cookie, authorization or header identifying the machine. The receiving server can see
@@ -602,10 +666,10 @@ the connection's IP address.
 
 ### What stays on the machine
 
-A report may also hold `expected`, `actual` and `workaround`, up to 300 characters each, in the
-agent's own words. They are never sent. They are kept, as written, in the report's copy on the
-machine, for the user to read, or for a maintainer to collect from their own machines. Any other
-field the agent gives is dropped.
+The agent's `expected`, `actual` and `workaround` text stays local, exactly as written, up to 300
+characters per field. The command drops any other fields the agent supplies.
+
+Users can read the local copies. Maintainers can collect reports from their own machines.
 
 The command saves `<id>.json` before sending. It uses `TSDRAFT_FEEDBACK_DIR` first, then
 `$XDG_STATE_HOME/tsdraft/feedback`, then the platform default.
@@ -617,15 +681,17 @@ The command saves `<id>.json` before sending. It uses `TSDRAFT_FEEDBACK_DIR` fir
 | Other    | `~/.local/state/tsdraft/feedback`                |
 
 Run `tsdraft feedback list` to list copies or `tsdraft feedback list --json` to see each one in
-full. Each records the time, whether the command or server filed it, and the `status`. For
-`not sent` or `failed`, read `reason`. A successful send records `sent`.
+full.
+
+Each copy records the time, whether the command or server filed it, and the `status`. A successful
+send records `sent`. For `not sent` or `failed`, read `reason`.
 
 ### Modes
 
-| Mode  | What happens                                                                                                                                                                    |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `off` | The default. The `feedback` tool is not listed, the server's instructions do not mention it, nothing of it is loaded, and `tsdraft feedback` says how to turn it on and exits 1 |
-| `on`  | `tsdraft feedback` and the `feedback` tool save each report and send its four fields                                                                                            |
+| Mode  | Command                                                                 | MCP server                                                                           |
+| ----- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `off` | `tsdraft feedback` explains how to enable feedback and exits 1.         | The server loads no feedback code and omits the tool from its list and instructions. |
+| `on`  | `tsdraft feedback` saves each report and tries to send its four fields. | The `feedback` tool does the same.                                                   |
 
 Use `tsdraft feedback mode on` or `tsdraft feedback mode off`. These commands write
 `feedback.json` to `$XDG_CONFIG_HOME/tsdraft` if set. Otherwise they use the platform default.
@@ -634,9 +700,10 @@ Use `tsdraft feedback mode on` or `tsdraft feedback mode off`. These commands wr
 - Windows uses `%APPDATA%\tsdraft`.
 - Other platforms use `~/.config/tsdraft`.
 
-`TSDRAFT_FEEDBACK=on` or `TSDRAFT_FEEDBACK=off` overrides the file. Other values count as off. The server
-reads the mode at startup and rechecks the mode and opt-outs before posting. Switch it off during
-a session to keep subsequent reports as `not sent`.
+`TSDRAFT_FEEDBACK=on` or `TSDRAFT_FEEDBACK=off` overrides the file. Other values count as off.
+
+The server reads the mode at startup and rechecks the mode and opt-outs before posting. Switch it
+off during a session to keep subsequent reports as `not sent`.
 
 #### Opt-outs and limits
 
@@ -646,10 +713,12 @@ These conditions prevent sending. Reports still save locally.
 - `TSDRAFT_TELEMETRY=0`.
 - The process runs in CI, for example with `CI` set to a value other than empty, `false` or `0`.
 
-A command run or server session files at most three reports. A machine files about ten per hour.
-The timestamps stay in tsdraft's state folder under the user's home regardless of environment
-overrides. Concurrent runs can exceed the hourly count because the file is read and replaced
-without a lock.
+Each command run or server session can file up to three reports. The machine limit is about ten per
+hour.
+
+Timestamps stay in tsdraft's state folder under the user's home regardless of environment overrides.
+Concurrent runs can exceed the hourly limit because tsdraft reads and replaces the file without
+locking it.
 
 ### Sending
 
@@ -671,9 +740,11 @@ tsdraft feedback list
 
 ## A closer look
 
-A 3/32 in note on an ARCH D sheet is only 4 px high in a 1600 px preview. Use `--view` to draw a
-smaller rectangle at full width. For a diagnostic, start just outside its `bounds`. For a title
-block or notes, give the layout name too.
+Use `--view` to draw a smaller rectangle at full width. In a 1600 px preview of an ARCH D sheet, a
+3/32 in note is only 4 px high.
+
+For a diagnostic, start just outside its `bounds`. For a title block or notes, give the layout name
+too.
 
 ```sh
 tsdraft render plan.ts --view 20,30,80,70                  # model space, in drawing units
@@ -691,16 +762,20 @@ write `--view=-5,0,10,10`.
 
 ### Find the cropped output
 
-The run writes `<name>.view.svg` and `<name>.view.png` without a margin. Find the paths, `layout`
-and `box` in `outputs.view`. If a rectangle is too thin for a PNG within 16 million pixels, use
-the SVG. The report gives `png: null` and a reason in `pngError`.
+Find the paths, `layout` and `box` in `outputs.view`. The only pictures are `<name>.view.svg` and
+`<name>.view.png`, both without margins.
 
-No other picture is drawn. `outputs.svg` and `outputs.png` are `null` and `outputs.layouts` is
-empty. Earlier whole pictures remain in the default `out/` folder. A later run without `--view`
-removes the view files.
+| Field                        | With `--view`                                                                                                     |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `outputs.view.png`           | If the rectangle is too thin for a PNG within 16 million pixels, expect `null`. Check `pngError` and use the SVG. |
+| `outputs.svg`, `outputs.png` | `null`                                                                                                            |
+| `outputs.layouts`            | Empty                                                                                                             |
 
-Only the pictures change. The rest of the JSON, `--drawing-json` and `--dxf` still describe the
-whole drawing. In `tsdraft dev`, pan and zoom instead of passing `--view`.
+See [picture cleanup](#find-the-current-pictures) for earlier files. A later run without `--view`
+removes view files from the default `out/` folder.
+
+The rest of the JSON, `--drawing-json` and `--dxf` still describe the whole drawing. In
+`tsdraft dev`, pan and zoom instead of passing `--view`.
 
 ### Convert picture coordinates
 
@@ -714,22 +789,28 @@ layout's paper units.
 ### Fix a picture far from the origin
 
 If lines shift or text overlaps in a small drawing with large coordinates, use `--view`. Current
-versions draw each view from its own corner, so views and sheets work at any distance. If the view
-also gets `picture-far-from-origin`, update the copy the drawing imports. Older versions kept
-drawing coordinates even for a view.
+versions draw each view from its own corner, so views and sheets work at any distance.
+
+If the view also gets `picture-far-from-origin`, update the copy the drawing imports. Older versions
+kept drawing coordinates even for a view.
 
 The CLI and browser renderers use single precision. The gap between adjacent 32-bit numbers grows
-with distance. It reaches 1/16 at 1,000,000 and 4 near 37,000,000. A whole model picture uses the
-original coordinates, so a large site usually draws correctly even on state plane coordinates.
+with distance, reaching 1/16 at 1,000,000 and 4 near 37,000,000.
 
-The warning appears if the gap at the farthest coordinate exceeds half a PNG pixel. Divide the
-picture width including its margin by the actual pixel width. This is `--width` unless the
-renderer narrowed a tall picture to stay within 16 million pixels.
+Whole model pictures keep the original coordinates. Large sites usually draw correctly even on state
+plane coordinates.
 
-| Drawing                        | Gap  | Pixel  | Warning |
-| ------------------------------ | ---- | ------ | ------- |
-| 10 ft at 900,000               | 1/16 | 0.0065 | Yes     |
-| 600 × 450 ft site at 1,300,000 | 1/8  | 0.39   | No      |
+To check whether the gap matters, compare it with the size of a PNG pixel.
+
+1. Find the actual pixel width. This is `--width` unless the renderer narrowed a tall picture to
+   stay within 16 million pixels.
+2. Divide the picture width including its margin by the actual pixel width.
+3. Expect a warning if the gap at the farthest coordinate exceeds half that pixel size.
+
+| Drawing                        | Gap and pixel size in feet | Warning |
+| ------------------------------ | -------------------------- | ------- |
+| 10 ft at 900,000               | Gap 1/16, pixel 0.0065     | Yes     |
+| 600 × 450 ft site at 1,300,000 | Gap 1/8, pixel 0.39        | No      |
 
 ## Images
 
@@ -738,9 +819,10 @@ rebuilds when an image, PDF or page picture changes.
 
 ### Raster images
 
-Resolve each [image path](images.md#plotting) from the drawing file's folder. Both `\` and `/`
-work. For xrefs, resolve the xref path from the drawing, then its images from its own folder. The
+Resolve each [image path](images.md#plotting) from the drawing file's folder using `\` or `/`. The
 combined read limit is 1 GB per build.
+
+For xrefs, resolve the xref path from the drawing, then its images from the xref's own folder.
 
 | Symptom                                | What to check                            |
 | -------------------------------------- | ---------------------------------------- |
@@ -751,18 +833,18 @@ combined read limit is 1 GB per build.
 
 Put `<file>.page<N>.png` beside the PDF. See [Plotting underlays](underlays.md#plotting).
 
-- An `underlay` warning means the PDF or page picture is missing. For a missing picture the
-  warning gives the `pdftocairo` command to create it. The preview marks the missing file.
-- An `underlay` error means `pageSize` differs from the PDF page size or the picture has the wrong
-  aspect ratio.
+| `underlay` diagnostic | What to check                                                                                                                |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Warning               | The preview marks a missing PDF or page picture. For a missing picture, run the warning's `pdftocairo` command to create it. |
+| Error                 | `pageSize` differs from the PDF page size or the picture has the wrong aspect ratio.                                         |
 
 ## The JSON
 
 Read `ok` first. If it is false, check `error` before trusting a picture. The preview can still
 show an earlier build.
 
-The full report follows `BuildState` in [`cli/src/state.ts`](../cli/src/state.ts). Its `schema`
-is 3. That number increases when a field disappears or changes meaning. With `--brief`, use the
+The full report follows `BuildState` in [`cli/src/state.ts`](../cli/src/state.ts). Its `schema` is 3
+and increases when a field disappears or changes meaning. With `--brief`, use the
 [shorter field list](#fields-in-the-brief).
 
 ### Identify a failed build
@@ -836,23 +918,25 @@ overlay, `inserts`, `shown`, `units` and nested `xrefs`.
 | `MODEL` and its attachment `SURVEY` | `export const xrefs = { MODEL: { drawing: model, xrefs: { SURVEY: survey } } }` |
 
 The object maps names to a `Drawing` or to `{ drawing, xrefs }`. Each nested drawing loads its own
-attachments and skips overlays. `lint` warns about a supplied drawing skipped because it is a
-nested overlay, a circular reference or past `XREF_DEPTH` (16 drawings). The warning identifies
-the parent `xref`.
+attachments and skips overlays.
+
+`lint` warns when it skips a supplied nested overlay, circular reference or drawing beyond
+`XREF_DEPTH` (16 drawings). The warning identifies the parent `xref`.
 
 #### Why a reference is missing
 
 1. Check `shown`. An unshown reference contributes neither a picture nor bounds to
    `drawing.extents`. Its nested `xrefs` list is empty.
-2. Check `diagnostics`. The command runs `lint` on supplied drawings at every depth it draws.
-   Errors prevent drawing that reference, set `shown` to false and count in `counts.errors`. Each
-   diagnostic gives the parent `xref` and names the chain in its message.
+2. Check `diagnostics`. The command runs `lint` at every depth it draws. Errors hide the reference,
+   set `shown` to false and count in `counts.errors`.
 3. Check `units`. It is `null` when no drawing was shown. For different units, each insert needs a
    scale factor to convert between them.
 
-**Title block exception.** If a checked, error-free standard specifies a title block border and no
-drawing was supplied for its xref, the picture uses the title block's `preview`. That also sets
-`shown` to true.
+Each diagnostic gives the parent `xref` and names the chain in its message.
+
+**Title block exception.** If a checked, error-free standard specifies a title block border, you can
+omit the drawing for its xref. The picture then uses the title block's `preview` and sets `shown` to
+true.
 
 At the top level, `inserts` counts placements in model space, blocks and layouts. Inside a shown
 reference it counts only placements reachable from model space, directly or through blocks. A CAD
@@ -878,21 +962,24 @@ To read a title block, find its insert in the layout's `inserts` and look up eac
 #### Sheet pictures
 
 Look up a sheet by `name` in `outputs.layouts`. `render` writes `<name>.layout-<layout>.svg` and
-`.png` beside the other pictures. Characters forbidden in filenames become `_`. If a PNG is
-missing, `pngError` says why. Otherwise it is `null`.
+`.png` beside the other pictures, replacing forbidden filename characters with `_`.
 
-`tsdraft dev` opens the first layout, with tabs for each layout and model space. A sheet picture
-uses paper units and plotted lineweights. The PNG widens all lines proportionally only when the
-default pen would be narrower than one pixel.
+If a PNG is missing, `pngError` says why. Otherwise it is `null`. `tsdraft dev` opens the first
+layout, with tabs for each layout and model space.
+
+Sheet pictures use paper units and plotted lineweights. Only when the default pen would be narrower
+than one pixel does the PNG widen all lines proportionally.
 
 A layout with a lint error still draws if readable, just like model space. For exceptions, inspect
 `item` and `drawing.omitted`.
 
 ### Find open space on a sheet
 
-If the layout has a PNG, `outputs.layouts[].coverage` estimates how much paper contains ink. Use
-it to find areas worth inspecting. Fine lines and small gaps can change with PNG width. Missing
-references may leave space that the finished plot will fill.
+If the layout has a PNG, use `outputs.layouts[].coverage` to find areas worth inspecting. It
+estimates how much paper contains ink.
+
+Fine lines and small gaps can change with PNG width. Missing references may leave space that the
+finished plot will fill.
 
 | Field             | What it measures                                                  |
 | ----------------- | ----------------------------------------------------------------- |
@@ -931,10 +1018,12 @@ error exits 2. These additional warnings do not change the exit code.
 
 - `standard-unchecked` means the imported library predates `defineStandard`. The drawing was never
   checked against the exported standard. Look for `drawing.standard.checked` set to false.
-- `picture-far-from-origin` means a small model far from the origin can appear misplaced. Use
-  [`--view`](#a-closer-look) with its `bounds`. For a whole picture that box is the model extents.
-  A view gets the warning only with a library that writes views in drawing coordinates, using the
-  requested rectangle.
+- `picture-far-from-origin` warns that a small model can appear misplaced. Try
+  [`--view`](#a-closer-look) with the warning's `bounds`.
+
+For a whole picture, `bounds` gives the model extents. For a view, it gives the requested rectangle.
+Only [older libraries using drawing coordinates for views](#fix-a-picture-far-from-the-origin) warn
+on a view.
 
 #### Text and leader warnings
 
@@ -979,15 +1068,20 @@ from before `inspectText` supplies none.
 | `other`                   | The other text, the closed polyline the text leaves or the leader that crosses it, using the same fields                             |
 | `viewport`                | For a paper multileader over model text or linework, the warning names the leader and the viewport showing the model entity.         |
 
-For an edit, `inspectReadText` checks new or moved text against both the original and the edit.
-Objects are identified by `handle`. It also reports an added leader through existing text and
-crossing leaders when one belongs to the edit. Existing collisions within the original alone are
-left out.
+For edits, `inspectReadText` identifies objects by `handle`. It checks new or moved text against the
+original and the edit, ignoring collisions entirely within the original.
 
-An edit checks the [height of new text](text.md#text-as-it-plots) on paper, in each viewport that
-shows it and at the edit's `ratio` if given. A new text below 3/32 in gets `text-too-small`. A new
-note smaller than the usual notes already there gets `text-smaller-than-notes`. Moving an existing
-note does not give it a size warning.
+It also reports added leaders through existing text and crossing leaders when at least one belongs
+to the edit.
+
+The edit checks [new text height](text.md#text-as-it-plots) on paper, in every viewport showing it
+and at the edit's `ratio` if supplied.
+
+| Change                                           | Size warning              |
+| ------------------------------------------------ | ------------------------- |
+| Add text below 3/32 in                           | `text-too-small`          |
+| Add a note smaller than the usual existing notes | `text-smaller-than-notes` |
+| Move an existing note                            | None                      |
 
 #### Check clearance at plot scale
 
@@ -995,11 +1089,13 @@ In an edit, set `ratio` on the source. For example, 240 means 1 in = 20 ft. Usin
 units, `inspectReadText` applies [paper clearances](text.md#clear-on-paper-under-a-plot-scale) in
 model space.
 
-- Keep added or moved text and leaders 1/32 in clear on paper. Warnings give the shortfall on
-  paper. The check counts leaders crossing by more than 1/64 in.
-- With `ratio`, `text-over-linework` also checks the file's lines, polylines, arcs, circles,
-  splines, ellipses, dimension lines, inserted symbols and the edit's own linework. Masks hide
-  nothing from the check. Without `ratio`, an edit gets no such warning.
+Keep added or moved text and leaders 1/32 in clear on paper. Warnings give the shortfall on paper.
+The check counts leaders crossing by more than 1/64 in.
+
+Only edits with `ratio` get `text-over-linework`. The check includes the edit's own linework.
+
+In the original file, it checks lines, polylines, arcs, circles, splines, ellipses, dimension lines
+and inserted symbols. Masks hide nothing from the check.
 
 For a drawing script, supply the scale and background file as `render` flags. These affect the
 checks and leave the exit code unchanged.
@@ -1012,12 +1108,12 @@ tsdraft render plan.ts --ratio 480 --over inputs/survey.dxf --over-skip TOPO-1FT
 On a drawing or a reopened DXF, `--ratio` also reports `text-over-linework` for a model-space line
 or polyline through a dimension figure. Break the stroke around the figure to clear it.
 
-| Option            | What the check sees                                                                                                                                              |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--ratio`         | The `fromPaper` ratio in drawing units, such as 480 for 1 in = 40 ft. Model text needs 1/32 in of paper clearance.                                               |
-| `--over`          | A background DXF, such as a survey, that the drawing does not include. Check against its text and leaders. With `--ratio`, include its linework and symbols too. |
-| `--over-skip`     | Comma-separated background layers to ignore entirely, such as contours                                                                                           |
-| `--leader-layers` | Drawing layers whose lines and open, unbulged polylines of up to 64 points count as leaders                                                                      |
+| Option            | What the check sees                                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `--ratio`         | The `fromPaper` ratio in drawing units, such as 480 for 1 in = 40 ft. Model text needs 1/32 in of paper clearance. |
+| `--over`          | Text and leaders in a separate background DXF, such as a survey. With `--ratio`, also linework and symbols.        |
+| `--over-skip`     | Comma-separated background layers to ignore entirely, such as contours                                             |
+| `--leader-layers` | Drawing layers whose lines and open, unbulged polylines of up to 64 points count as leaders                        |
 
 A background never warns about collisions with itself. `overHandle` replaces `other` to identify a
 background entity. A warning for a drawing leader near background text identifies the line that
@@ -1031,8 +1127,7 @@ and crossings with another leader.
 refused by `inspectText` gives one warning with the reason and no text warnings. An older imported
 library gives a warning for each unsupported `--over` or `--leader-layers` option.
 
-The background and leader-layer flags have no effect for an edit, DXF or DWG. Edit files supply
-`ratio` in the source.
+The background and leader-layer flags have no effect for an edit, DXF or DWG.
 
 #### Dimension and intent warnings
 
@@ -1045,9 +1140,10 @@ exit code.
 - Find the dimension by `entity` in its space, with `kind`, `layer`, `id` and `call`.
 - Look at `point` for the field that missed its target and `at` for its location. `bounds`
   encloses the points with extra space in picture coordinates.
-- For edits, `inspectReadDimensions` checks only added or moved dimensions and names them by
-  `handle`. A raw DXF or DWG gets no dimension warnings. Neither does a drawing using a library
-  from before `inspectDimensions`.
+- For edits, `inspectReadDimensions` checks only added or moved dimensions and identifies them by
+  `handle`.
+- A raw DXF or DWG gets no dimension warnings. Neither does a drawing using a library from before
+  `inspectDimensions`.
 
 **Intent.** If the file exports `intent`, [`checkIntent`](intent.md) can report
 `footprint-in-setback`, `footprint-off-property` or `intent-unchecked`. A missing or throwing
@@ -1063,9 +1159,11 @@ exit code.
 
 ### Find missing geometry
 
-For an unknown entity kind or a field of the wrong type, `item` identifies the containing object.
-A list with an empty slot is identified as a whole. A layout with paper outside `PAPERS` and a
-viewport whose size or ratio gives it no view also get an `item` path.
+Use `item` to locate the object containing an unknown entity kind or a field of the wrong type. An
+empty slot points to the whole list.
+
+Look for `item` on layouts with paper outside `PAPERS` and viewports whose size or ratio leaves them
+without a view.
 
 | Path                                                              | Where to look                    |
 | ----------------------------------------------------------------- | -------------------------------- |
@@ -1074,15 +1172,17 @@ viewport whose size or ratio gives it no view also get an `item` path.
 | `layouts[0]`, `layouts[0].viewports[1]`, `layouts[0].entities[2]` | Layout, viewport or sheet entity |
 | `xrefs`                                                           | Entire reference list            |
 
-If the command cannot draw an item, it tries to draw the rest. `drawing.omitted` lists the paths
-missing from the pictures, `drawing.extents` and the lists of layers, blocks, inserts, dimensions,
-xrefs and layouts. **`drawing.counts` still counts the original drawing.** No `omitted` field
-means nothing was omitted.
+If the command cannot draw an item, it tries to draw the rest. Check `drawing.omitted` for missing
+paths. If `omitted` is absent, nothing was omitted.
 
-- An unreadable layout loses its picture in `outputs.layouts` too.
-- An unreadable viewport or entity drops out alone. Other entities keep their indexes.
-- A problem with an omitted entity, even one omitted with its block or list, lacks `kind`, `layer`
-  and `bounds`. Other entity problems have all three whether or not they have an `item`.
+Omissions affect pictures, `drawing.extents` and the lists of layers, blocks, inserts, dimensions,
+xrefs and layouts. **`drawing.counts` still counts the original drawing.**
+
+| Omission                                       | Effect                                                                                                                 |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Unreadable layout                              | Its picture disappears from `outputs.layouts`.                                                                         |
+| Unreadable viewport or entity                  | Only that item drops out. Other entities keep their indexes.                                                           |
+| Entity omitted alone or with its block or list | Its diagnostic lacks `kind`, `layer` and `bounds`. Other entity diagnostics include all three, with or without `item`. |
 
 If the rest cannot be drawn, `ok` is false, `drawing` is `null` and `diagnostics` contains the
 lint findings. The command exits 2.
@@ -1109,10 +1209,11 @@ line in `call`.
 When a builder call breaks a rule, the build fails, and `diagnostics` holds that one problem with
 its `rule` and the `call` that threw.
 
-`error.file` and `error.line` point at the innermost line of your project's code in the stack: the
-line of a helper when the helper threw, and your call when tsdraft threw. A diagnostic's `call`
-does not skip to your project's code. It is the line that called the builder method, which is
-inside a helper function or a package when one of those drew the entity.
+`error.file` and `error.line` point to the innermost line of project code in the stack. If a helper
+threw, open its line. If tsdraft threw, open your call.
+
+A diagnostic's `call` points directly to the builder method call, even inside a helper or package
+outside your project.
 
 ### Read an edit report
 
@@ -1126,18 +1227,22 @@ file's current digest (`read`) leaves the edit unapplied. Both counts are then z
 | `moved`            | Original entities moved, stretched or otherwise changed. Changing seven strings counts as 7 even if nothing moves.  |
 | `statements`       | Each operation's `kind`, originating `call`, affected `handles` and `box` in model space and on sheets in `layouts` |
 
-Use the box with `--view`. For a move it shows the old and new positions. For a change it
-describes the original entity. The change picture marks previous positions in amber only for
-entities visible before the edit. An entity on an off layer gets no mark.
+Use `box` with `--view`. For a move it covers the old and new positions. For a change it describes
+the original entity.
+
+The [change picture](#read-the-change-picture) marks previous positions only for entities visible
+before the edit. An entity on an off layer gets no mark.
 
 `lintEdit` rules start with `edit-`. Look for `statement`, `call`, `handle` and `bounds` where the
-entity draws. Changing an xref path produces no picture in `outputs.changes`. Other drawing files
-have no `edit` and `outputs.changes` is `null`.
+entity draws.
+
+Changing an xref path produces no picture in `outputs.changes`. Other drawing files have no `edit`
+and `outputs.changes` is `null`.
 
 ### Track a preview build
 
-In `tsdraft dev`, `session` changes each time the server starts, and `pending` is the number of
-the build that is queued or running, or `null` when the state is the latest.
+Each `tsdraft dev` restart changes `session`. Read `pending` for the queued or running build number.
+A value of `null` means the state is current.
 
 ## The loop without MCP
 
@@ -1171,15 +1276,17 @@ copy in the same run.
 
 ## Supplying a project's fonts
 
-When a drawing already has a text style whose font tsdraft lacks, put the regular `.ttf` file in
-the project's `fonts/` folder. For example, if the style names `notes.ttf`, keep that file name.
-The first usable regular file for a family wins. The command looks in the following order.
+If tsdraft lacks a text style's font, put its regular `.ttf` file in the project's `fonts/` folder.
+Keep the filename the style names, such as `notes.ttf`.
+
+The command uses the first usable regular file for a family, searching in this order.
 
 1. The project's `fonts/` folder.
-2. The [standard](standard.md#the-document)'s `fontFiles`, in order. A drawing script exports
-   `standard`. An edit passes it to `editDrawing` in the source options. When a job writes several
-   edits, the files named by their standards apply to the whole job in edit order.
+2. The [standard](standard.md#the-document)'s `fontFiles`, in order.
 3. `TSDRAFT_FONTS`, a file or folder, or a list of them separated as for `PATH`.
+
+A drawing script exports `standard`. An edit passes it to `editDrawing` in the source options. For
+multiple edits, their standards' files apply to the whole job in edit order.
 
 For example, keep the office's fonts under `assets/lettering/` and name the regular face in the
 standard.
@@ -1195,34 +1302,42 @@ export const standard = defineStandard({
 });
 ```
 
-`render`, `dev` and `write` use those measurements to place labels, wrap paragraphs and position
-multileader notes in the file's style. The PNG and the PDF of a changed sheet use the same files.
-The PDF embeds just the glyphs it needs. Use files licensed for this. The drawing keeps the style
-name. It carries no font file.
+`render`, `dev` and `write` use these font measurements to place labels, wrap paragraphs and
+position multileader notes in the file's style. The drawing retains only the style name.
 
-The folder search reads regular files only, down four folder levels, up to 4,096 entries and 64
-MiB of font data. It skips links, collections, variable fonts and files that forbid embedding or
-subsetting. A path inside a drawing never tells the command where to open a font. Check `pngFonts`
-and `pdfFonts` for the faces used. See [text measurements](text.md#using-a-truetype-file) for what
-still needs a substitute.
+A changed sheet's PNG and PDF use the same files. The PDF embeds only the glyphs it needs. Use files
+licensed for embedding and subsetting.
+
+| Folder search        | Limit                                                                                                                   |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Depth and size       | Four folder levels, 4,096 entries and 64 MiB of font data                                                               |
+| Files                | Regular files only. The command skips links, collections, variable fonts and files that forbid embedding or subsetting. |
+| Paths in the drawing | The command never uses them to open fonts.                                                                              |
+
+Check `pngFonts` and `pdfFonts` for the faces used. See
+[text measurements](text.md#using-a-truetype-file) for what still needs a substitute.
 
 ## Fonts in a PNG
 
-`toSVG` holds each text to the length it plots at, whatever typeface draws it, and sets it in a
-font family for its style's font. A browser that shows the SVG draws it in that font when the
-machine has it. The PNG renderer reads no font the system knows by name. It has one typeface of
-its own, JetBrains Mono, and it looks in the machine's font folders for a file to set each
-TrueType font in:
+`toSVG` sets the font family from the text style and preserves the plotted length with any typeface.
+A browser uses that font if available.
 
-- the font's own file, such as `arial.ttf`, or
-- a font made to its widths, whose letters each take the room of the font's own: Liberation Sans
-  for Arial, Liberation Serif for Times New Roman and Liberation Mono for Courier New.
+The PNG renderer never asks the system for a font by name. At startup it searches the machine's font
+folders once for each TrueType font's own file, such as `arial.ttf`.
 
-Beside each, it looks for the file of its bold, such as `arialbd.ttf`, the name `FONTS` gives it,
-or `LiberationSans-Bold.ttf`, for the bold runs of paragraphs, and a PDF embeds it too.
+It accepts a file only if the family name inside matches. It can also use a substitute with the same
+width for each letter.
 
-A file counts only when the family name inside it is the one expected. An SHX font, and a TrueType
-font the machine has neither file for, is set in JetBrains Mono.
+| Font            | Width-compatible substitute |
+| --------------- | --------------------------- |
+| Arial           | Liberation Sans             |
+| Times New Roman | Liberation Serif            |
+| Courier New     | Liberation Mono             |
+
+For bold paragraph runs, the renderer looks beside the regular file for the bold file named by
+`FONTS`, such as `arialbd.ttf`, or `LiberationSans-Bold.ttf`. The PDF embeds the bold file too.
+
+For SHX or a TrueType font with neither file available, the renderer uses its own JetBrains Mono.
 
 The PNG preserves the plotted start, end, spaces and capital height. The renderer reads the
 typeface's cap height from its file and scales each text accordingly. If a note runs past a line
@@ -1231,8 +1346,8 @@ in the PNG, it also runs past it on paper.
 A substitute can change individual letter shapes and shift a letter within the text by a fraction
 of a character.
 
-`outputs.pngFonts` says which typeface the PNG of model space sets each font of its text in, and
-each entry of `outputs.layouts`, and `outputs.view`, has a `pngFonts` of its own:
+Check `outputs.pngFonts` for model space. Each entry in `outputs.layouts` and the cropped picture in
+`outputs.view` have their own `pngFonts`.
 
 ```json
 "pngFonts": [
@@ -1241,92 +1356,93 @@ each entry of `outputs.layouts`, and `outputs.view`, has a `pngFonts` of its own
 ]
 ```
 
-`font` is a font of the drawing, as a text style names it, or of a drawing given for an xref.
-`face` is the family name of the typeface the PNG sets it in, taken from the font files the
-renderer is given for that picture. Two SHX fonts that `toSVG` sets in one font family are both
-listed when either is drawn. The command looks for the files once, when it starts.
+| Field  | Meaning                                                                                 |
+| ------ | --------------------------------------------------------------------------------------- |
+| `font` | Font named by a text style in the drawing or a supplied xref drawing                    |
+| `face` | Family name the PNG uses, from the font files supplied to the renderer for this picture |
+
+If `toSVG` assigns two SHX fonts to one family, `pngFonts` lists both when either appears.
 
 ## Without the PNG renderer
 
-The PNG is drawn by `@resvg/resvg-js`, an optional dependency of tsdraft that npm installs by
-default. It is the package's only dependency, and `tsdraft`, the library, never loads it: only the
-command and `toPNG` from `tsdraft/png` do. It is missing after an install with `--omit=optional`,
-and on a machine it has no build for. Then:
+Check `outputs.pngError` for the reason. It gives the install command if the renderer is missing, or
+explains that the installed package has no build that loads on this platform.
 
-- `tsdraft render` still writes the SVG and prints the JSON, with `"png": null` in `outputs` and
-  the reason in `outputs.pngError`. `ok` stays true and the exit code is the one the drawing
-  earns, 0 or 2, because the drawing built. It also prints the reason to stderr.
-- `toPNG` rejects with a `PngUnavailable` whose message is the reason.
-- `tsdraft dev` prints the reason to stderr when it starts, still serves the page, the state and
-  the SVG, gives the same `outputs`, and answers `/drawing.png` with 501 and the reason.
+Run `npm i -D @resvg/resvg-js` in the project to add the renderer. npm normally installs it unless
+you use `--omit=optional` or the platform lacks a build.
 
-The reason says which it is: the renderer is not installed, with the command that installs it, or
-it is installed and has no build that loads on this platform.
+The optional renderer `@resvg/resvg-js` is tsdraft's only dependency. Only the command and `toPNG`
+from `tsdraft/png` load it. The library itself never does.
 
-`npm i -D @resvg/resvg-js` in the project adds the renderer. When it is installed, `pngError` is
-`null`. A PNG that could not be written for another reason, such as a folder that cannot be
-written to, is a failure as before: `ok` is false, `error.name` is `Output`, and the exit code
-is 1.
+Without the renderer, `render` and `dev` report `"png": null` in `outputs` and print the reason to
+standard error.
+
+| Caller           | Result                                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `tsdraft render` | Writes SVG and prints JSON. If the drawing built, `ok` stays true and the drawing determines the exit code, 0 or 2. |
+| `tsdraft dev`    | Reports the problem at startup and serves the page, state and SVG. `/drawing.png` returns 501 with the reason.      |
+| `toPNG`          | Rejects with `PngUnavailable` and the reason as its message.                                                        |
+
+With a working renderer, `pngError` is `null`. A file write failure, such as an unwritable folder,
+sets `ok` to false and `error.name` to `Output`. The command exits 1.
 
 ## When the renderer stops on a picture
 
-The renderer draws in a process of its own, which the command starts and `tsdraft dev` keeps. Its
-heap is capped at 4096 MB, and on Linux the kernel ends it before the command when memory runs
-short. A picture it has not finished in two minutes ends the process, and counts as one it stopped
-on. A fault in the renderer ends that process and not the command:
+A renderer fault ends only the renderer process. The command starts that process and `tsdraft dev`
+keeps it between pictures.
 
-- `tsdraft render` keeps the SVG, the other pictures, diagnostics and exit code. The affected
-  picture has `png: null`. Look in `outputs.pngError` for model space or the layout's `pngError`
-  in `outputs.layouts`. The message reports the stoppage or the renderer's reason for refusing the
-  picture. It also goes to standard error.
-- `tsdraft dev` answers `/drawing.png` for that picture with 500 and the reason, and draws the
-  next picture in a new process.
-- `toPNG` from `tsdraft/png` draws in such a process too, and rejects with a `RendererCrashed` for
-  that picture. The next call draws in a new process.
+The renderer has a 4096 MB heap limit and two minutes per picture. A timeout ends the process. On
+Linux, low memory makes the kernel stop the renderer before the command.
 
-When the renderer's process cannot start at all, each picture has a `pngError` that says so, and
-the rest is the same.
+| Caller                     | Effect of a stopped renderer                                                                                             |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `tsdraft render`           | Sets `png: null` for that picture and keeps the SVG, other pictures, diagnostics and exit code.                          |
+| `tsdraft dev`              | Returns 500 with the reason for that picture's `/drawing.png`. A new process draws the next picture.                     |
+| `toPNG` from `tsdraft/png` | Also uses a separate process. Rejects with `RendererCrashed` for that picture and starts a new process on the next call. |
+
+For model space, read `outputs.pngError`. For a sheet, find `pngError` in `outputs.layouts`.
+`render` also prints the stoppage or refusal reason to standard error.
+
+If the renderer cannot start at all, each picture has a `pngError` explaining why. The same behavior
+applies.
 
 ## Which copy of the library builds a drawing
 
-A drawing is checked and drawn by the copy of tsdraft its own file imports. The command looks at
-what the drawing file itself imports, in two passes:
+The copy of tsdraft that your drawing imports checks and draws it. In a project install, that copy
+also supplies the command.
 
-1. An import that is the library by its package: the entry of a package named `tsdraft`, reached
-   by name, as source, or through an import alias. By name, that is the copy in the project's
-   `node_modules`.
-2. With none of those, an import that exports all of `createDrawing`, `lint`, `toSVG` and `toDXF`.
-   That is a copy kept under another name, such as an alias to `./source/index.js`, or a kit that
-   passes the library on.
+Even a global command uses the project's imported copy for `lint` and `toSVG`, so the project's
+version sets the rules. If Node cannot resolve an explicit `tsdraft` import, the build fails.
 
-A module of your own that exports a `lint` or a `toSVG` is never taken for the library, and
-neither is a package that carries a copy of its own and loads it first.
+The command checks the drawing file's direct imports in two passes.
 
-In a project that installed tsdraft, the copy its drawing imports is also the copy the command
-came from. Run from another install, such as a global one, the command still uses the project's
-copy for `lint` and `toSVG`, so the drawing is held to the rules of the version the project chose.
+1. Look for the entry of a package named `tsdraft`, imported by name, as source or through an alias.
+   By name, this resolves in the project's `node_modules`.
+2. Otherwise, look for an import exporting all four of `createDrawing`, `lint`, `toSVG` and `toDXF`.
 
-A drawing file that imports `tsdraft` in a project with no copy fails, because Node cannot find
-the import. When neither pass finds the library among the file's own imports, the command takes,
-in order:
+The second pass finds a renamed copy such as `./source/index.js` or a kit that re-exports the
+library. Exporting just `lint` or `toSVG` doesn't qualify.
 
-1. the one copy the build loaded, when a helper the file imports built the drawing;
-2. the project's copy, the one the file would get by importing `tsdraft` by name. This settles a
-   build that loaded several copies, and one that loaded none;
-3. the first copy the build loaded, when it loaded several and the project has none;
-4. the library the command was installed with.
+A package that loads its own copy first doesn't win on that basis. If neither pass finds a direct
+import, the command tries these copies in order.
+
+1. The only copy the build loaded, for example through a helper that built the drawing.
+2. The project's copy, as an import by name would resolve it, when the build loaded several copies
+   or none.
+3. The first copy loaded, if the build loaded several and the project has none.
+4. The library installed with the command.
 
 ## Writing an edited copy
 
 `tsdraft write <edit file>...` checks each planned change and writes the edited copies only when
 the job passes.
 
-**Use `--in-place` only when you intend to replace the originals.** It keeps the prior files as
-`<name>.bak` and writes every file of the job or none.
+**Use `--in-place` only to replace the originals.** It keeps the prior files as `<name>.bak` and
+writes every file of the job or none.
 
-The other options are `--out <dir>`, `--root <dir>`, `--reader <package>` and `--timeout <ms>`. A
-flag from another command exits 64. See [Writing an edit](editing.md#tsdraft-write) for
-destinations and limits.
+Other options are `--out <dir>`, `--root <dir>`, `--reader <package>` and `--timeout <ms>`. A flag
+from another command exits 64. See [Writing an edit](editing.md#tsdraft-write) for destinations and
+limits.
 
 - Check each file's `diagnostics` for `lintEdit` results, errors first. Errors block the write.
   Warnings leave the exit code unchanged.
@@ -1334,40 +1450,54 @@ destinations and limits.
   the copies.
 - Other formats use the editor named by the reader package selected below, if it provides one.
 
-When a sheet shows a workbook, see each edit's [`workbooks`](editing.md#workbook-review) in the
-JSON. Check for unanswered frames and use each stale frame's labelled PNG and note to update the
-sheet. A workbook may need a new paste even on a sheet whose picture stayed the same.
+If a sheet shows a workbook, inspect each edit's [`workbooks`](editing.md#workbook-review) in the
+JSON. A workbook may need a new paste even if the sheet picture stayed the same.
+
+Check for unanswered frames. Use each stale frame's labelled PNG and note to update the sheet.
 
 ## Reading drawing files
 
-The command always reads DXF with `readDXF`. For DWG it uses an installed reader when available
-and otherwise uses [`readDWG`](reading.md#dwg). You can query and preview a DWG offline with
-tsdraft alone. To save changes to a DWG, `tsdraft write` needs a package with an editor.
-[Reader packages](reading.md#readers-of-other-formats) can add other formats.
+| Format | Reader                                                                          |
+| ------ | ------------------------------------------------------------------------------- |
+| DXF    | Always the built-in `readDXF`                                                   |
+| DWG    | An installed reader when available, otherwise [`readDWG`](reading.md#dwg)       |
+| Other  | Install a [reader package](reading.md#readers-of-other-formats) for the format. |
+
+With tsdraft alone, you can query and preview a DWG offline. To save DWG changes, `tsdraft write`
+needs a package with an editor.
 
 ### Which reader
 
-Use `--reader <package>` to choose a package resolved from the project, or give its folder path.
-Without a project, as with a global install, use a path. The package must support the requested
-format, including DWG. DXF always uses the built-in reader.
+Use `--reader <package or folder>` to select a reader. Node resolves package names from the project.
+Without a project, as with a global install, use a folder path.
+
+The package must support the requested format, including DWG. For the DXF exception, see
+[Reading drawing files](#reading-drawing-files).
 
 #### Automatic selection
 
 The command never searches an input file's folder just because that file lives there. It checks
 two locations in order.
 
-**1. The project.** Starting in the working folder, walk upward to the nearest `package.json`
-listing `tsdraft` in `dependencies` or `devDependencies`. In a pnpm or npm workspace, this is the
-workspace package. Skip any folder within a path given to the command to read.
+##### Search the project
 
-Node must resolve `tsdraft` to the running copy by real path. A listing that resolves to a
-different copy or none ends the search with no project. Otherwise, check the project's
-dependencies and dev dependencies for readers that name this extension and provide a module inside
-the package.
+1. Walk up from the working folder to the nearest `package.json` listing `tsdraft` in `dependencies`
+   or `devDependencies`. Skip folders inside paths the command must read.
+2. Check where Node resolves `tsdraft`. If the real path differs from the running copy or resolution
+   fails, the project search ends with no project.
+3. Check dependencies and dev dependencies for readers that name the extension and provide a module
+   inside the package.
 
-**2. Beside the running library.** For an extension with no project reader, check packages listed
-by the folder that ended the first search and by the project where the running tsdraft is
-installed. Node resolves from the running package's own folder, following links.
+In a pnpm or npm workspace, the project is the workspace package.
+
+##### Search beside the running library
+
+If no project reader handles the extension, the command checks packages listed in two places.
+
+- The folder that ended the first search.
+- The project where the running tsdraft is installed.
+
+Node resolves from the running package's own folder, following links.
 
 For an unscoped name, the command can also try a same-named sibling folder, as in a workspace. It
 must meet all these conditions.
@@ -1401,10 +1531,13 @@ Each file read gives the reader's package name and version, or tsdraft's for a b
 
 ### The limits of a read
 
-Each file is read in a Node process of its own, which gets the file's bytes on its stdin and its
-name without folders, never its path, and ends when it has answered. At most two run at once. Of
-the command's environment it gets only `PATH`, `PATHEXT`, `SYSTEMROOT`, `WINDIR`, `TZ`, `LANG`,
-`LANGUAGE` and `LC_*`, so no token, key, proxy or `NODE_OPTIONS` reaches a reader.
+Each file gets a separate Node process that ends after answering. At most two run at once.
+
+| Input              | What the process receives                                                           |
+| ------------------ | ----------------------------------------------------------------------------------- |
+| File               | Bytes on standard input and the filename without its folder path                    |
+| Environment        | Only `PATH`, `PATHEXT`, `SYSTEMROOT`, `WINDIR`, `TZ`, `LANG`, `LANGUAGE` and `LC_*` |
+| Excluded variables | Tokens, keys, proxies and `NODE_OPTIONS`                                            |
 
 | Limit                                         | Default |
 | --------------------------------------------- | ------- |
@@ -1413,15 +1546,17 @@ the command's environment it gets only `PATH`, `PATHEXT`, `SYSTEMROOT`, `WINDIR`
 | The time until it answers                     | 120 s   |
 | The size of its answer, as JSON               | 128 MB  |
 
-Where available, `prlimit --core=1:1 --cpu=<seconds> --` prevents a core dump and stops a lost
-reader after its time limit plus 30 seconds of CPU. Without `prlimit`, as on macOS, a lost reader
-stuck in a loop may need to be stopped manually. On SIGINT or SIGTERM the command ends its readers
-first.
+Where available, `prlimit --core=1:1 --cpu=<seconds> --` prevents core dumps and stops a lost reader
+after its time limit plus 30 seconds of CPU.
 
-Returned objects have no prototype, like the maps from `readDXF`. The command checks plain data
-with `checkDrawingRead` and compares `bytes` and `sha256` to the file. A limit violation, thrown
-error, terminated process or malformed response skips the file with a reason. Reading continues
-with the next file.
+Without `prlimit`, as on macOS, you may need to stop a looping reader manually. On SIGINT or
+SIGTERM, the command ends its readers first.
+
+Returned objects lack a prototype, like the maps from `readDXF`. The command validates plain data
+with `checkDrawingRead` and compares `bytes` and `sha256` with the file.
+
+A limit violation, thrown error, terminated process or malformed response skips the file. The
+command gives a reason and continues with the next file.
 
 ### The read cache
 
@@ -1447,9 +1582,8 @@ removed and the file is read again.
 
 ### What the limits do not enforce
 
-The heap's limit holds what JavaScript holds, not what native code allocates. Where Node has its
-permission model, the process runs under it, with read access to tsdraft's package and the
-reader's alone:
+The heap limit covers JavaScript allocations only. Native allocations fall outside it. Where
+available, Node's permission model restricts reads to the tsdraft and reader packages.
 
 | Node   | The reading process may not                                                                  |
 | ------ | -------------------------------------------------------------------------------------------- |
@@ -1471,9 +1605,9 @@ fails to load, use the path in the error to check its installation.
 
 ## Speed
 
-In a checkout of the repository, `pnpm bench` measures the loop: from writing the file to the
-benchmark receiving the server's `build` event with the new SVG, not to the page painting it. It
-prints where the time of a build went, and the machine's load average.
+In a repository checkout, run `pnpm bench` to measure time from writing a file to receiving the
+server's `build` event with the new SVG. This excludes browser painting time. The benchmark also
+prints a breakdown of build time.
 
 ### Why a second build can be faster
 
@@ -1492,27 +1626,38 @@ The two waiting processes hold about 180 MB between them, as `ps` counts it, for
 
 ### Interpret the timings
 
-`pnpm bench` reports load average and core count for each drawing. On a machine with load at most
-half the core count, both pictures of `examples/site-plan.ts` should arrive well under 100 ms for
-spaced saves and under 150 ms for a save immediately after the last build.
+`pnpm bench` reports load average and core count for each drawing. When load is at most half the
+core count, expect both pictures of `examples/site-plan.ts` within these targets.
 
-On a busy 16-core machine the sheet took 85–90 ms with saves apart, short of the first goal. It
-stayed under 150 ms back to back. Each pair below compares a waiting process with the library
-loaded against a fresh process at the same load, as for the first build.
+| Save pattern                     | Target            |
+| -------------------------------- | ----------------- |
+| Spaced apart                     | Well under 100 ms |
+| Immediately after the last build | Under 150 ms      |
 
-| Load average | Sheet, saves apart | Sheet, back to back | `examples/lot.ts`, saves apart |
-| ------------ | ------------------ | ------------------- | ------------------------------ |
-| 13 to 15     | 90 and 181 ms      | 126 and 167 ms      | 38 and 87 ms                   |
-| about 9      | 85 and 181 ms      | 104 and 165 ms      | 36 and 83 ms                   |
+On a busy 16-core machine, spaced saves took 85–90 ms for the sheet, short of the first goal.
+Back-to-back saves stayed under 150 ms.
 
-For 3,000 entities, where drawing takes most of the time, the two are about 165 and 190 ms at a
-load of 9. The first build, the first after the library changed, and every build with another copy
-of tsdraft are the second number.
+Each row compares a waiting process with the library loaded against a fresh process at the same
+load.
+
+| Drawing and load average                  | Preloaded    | Fresh        |
+| ----------------------------------------- | ------------ | ------------ |
+| Sheet, spaced saves, 13 to 15             | 90 ms        | 181 ms       |
+| Sheet, back to back, 13 to 15             | 126 ms       | 167 ms       |
+| `examples/lot.ts`, spaced saves, 13 to 15 | 38 ms        | 87 ms        |
+| Sheet, spaced saves, about 9              | 85 ms        | 181 ms       |
+| Sheet, back to back, about 9              | 104 ms       | 165 ms       |
+| `examples/lot.ts`, spaced saves, about 9  | 36 ms        | 83 ms        |
+| 3,000 entities, load 9                    | About 165 ms | About 190 ms |
+
+For 3,000 entities, drawing takes most of the time. Use the fresh column for the first build, the
+first after a library change and every build with another copy of tsdraft.
 
 `render` builds once, in a new process, and takes about 330 ms from start to exit on
 `examples/lot.ts`, PNG included.
 
-The bench's generated drawing has 5,000 entities, a fifth of them texts, so it takes longer than
-the 3,000 above. `timings` in the JSON says where a build's time went: `inspect`, the look at the
-text as it plots, takes about as long as `lint` does, and `intent`, the check of the file's export
-`intent`, is there when the file has one.
+The benchmark's generated drawing takes longer than the 3,000-entity example. It has 5,000 entities,
+a fifth of them texts.
+
+Read `timings` in the JSON for the build breakdown. The `inspect` check of plotted text takes about
+as long as `lint`. With an `intent` export, `intent` gives the time spent checking it.

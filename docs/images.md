@@ -50,7 +50,7 @@ drawings cannot add an unused definition. [Reading](reading.md) returns those al
 ## Clipping
 
 Set `clip` in drawing coordinates. Two opposite corners make a rectangle aligned with the image,
-even if it is rotated. Three or more points make a polygon. The writer closes it for you.
+even if it is rotated. With three or more points, the writer closes the polygon for you.
 
 ```ts
 // The part of the aerial around the lot.
@@ -123,14 +123,15 @@ frame.
 
 ## What lint refuses
 
-- A path that is empty, absolute, longer than 32,000 characters, or that holds `* ? < > | : "`, a
-  multibyte escape or a character a text cannot hold.
-- `pixels` that are not two whole numbers from 1 to 2,147,483,647, and two images of one file with
-  other pixels.
-- A width or a height that is not greater than 0 as written.
-- A clip of fewer than 2 points or more than 10,000, a rectangle of no width or no height in the
-  image's axes, a polygon of fewer than 3 points that differ, and `invertClip` with no clip.
-- An image in an R12 drawing.
+`lint` rejects images in R12 drawings. For R2018, check these limits.
 
-Brightness, contrast and fade are always written as CAD programs set them for a new image: 50, 50
-and 0. A file that sets other values reads them, and its plot draws the image without them.
+| Setting          | Requirement                                                                                                       |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Path             | Relative, 1–32,000 characters. Omit `* ? < > \| : "`, multibyte escapes and characters invalid in text.           |
+| `pixels`         | Two whole numbers from 1 to 2,147,483,647. Use the same pixel dimensions for every image of one file.             |
+| Width and height | Both must stay positive when written.                                                                             |
+| `clip`           | 2–10,000 points. Rectangles need width and height along the image axes. Polygons need at least 3 distinct points. |
+| `invertClip`     | Requires a clip                                                                                                   |
+
+The writer uses CAD defaults of 50 for brightness, 50 for contrast and 0 for fade. The reader
+retains other values from existing files, but the plot ignores them.
