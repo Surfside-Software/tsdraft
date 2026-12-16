@@ -1,20 +1,14 @@
 # Underlays
 
-An underlay is a page of a PDF placed under a sheet: an architect's floor plan under an
-engineer's, or a survey under a site plan. The drawing holds the file's path, the page and its
-size, and nothing of what the page shows. CAD programs draw the page from the file each time they
-open the drawing. In the file it is a `PDFUNDERLAY`, with the page's definition, a
-`PDFDEFINITION`, which every underlay of that page shares.
-
-Underlays are R2018 only. The builder and `lint` refuse one in an R12 drawing.
+Use `d.underlay` to place a PDF page beneath a plan in R2018. A CAD program needs the original
+PDF. A tsdraft preview also needs a [PNG of that page](#plotting). For a standalone PNG or JPEG,
+use [an image](images.md).
 
 ## Drawing one
 
-`d.underlay(path, at, options)` places a page of the file at `path` with the lower-left corner of
-the page at `at`. At scale 1 the page is one drawing unit to an inch of the page, whatever the
-drawing's units, as CAD programs place it, so a 36 by 24 inch sheet under a plan drawn in feet at
-1/4" = 1'-0" takes `scale: 48`. `pageSize` is the page's own width and height in inches, which
-`pdfPageSize` reads from the file:
+`d.underlay(path, at, options)` places the lower-left corner of a PDF page at `at`. Here page 2
+of the architect's plan starts at the origin with a 50% fade.
+`pdfPageSize` reads the page width and height in inches.
 
 ```ts
 import { readFileSync } from "node:fs";
@@ -27,41 +21,58 @@ d.layer("X-ARCH", { color: 8 }, () => {
 });
 ```
 
-`path` starts from the folder of the drawing's file, with `\` or `/` between folders, as an
-image's does, and the writers write it with `\`. An absolute path is refused. `page` is the page's
-number from 1, as a string, and defaults to `"1"`.
+### Set the insertion and scale
 
-`rotation` turns the page about its lower-left corner, in degrees counterclockwise. In a block, an
-insert's scale and rotation place it as they place the rest of the block.
+| Argument   | Value                                                                                        |
+| ---------- | -------------------------------------------------------------------------------------------- |
+| `path`     | Relative to the drawing file. Use `/` or `\`. Writers store `\`. Absolute paths are refused. |
+| `at`       | Lower-left corner of the page                                                                |
+| `page`     | Page number as a string, starting at `"1"` (the default)                                     |
+| `pageSize` | Original page width and height in inches                                                     |
+| `scale`    | Drawing units per inch of the PDF. At 1, one inch covers one drawing unit.                   |
+| `rotation` | Degrees counterclockwise about the lower-left corner                                         |
 
-Each page is written once, as one definition that every underlay of it names, with `\` and `/`
-taken as one. The definition is named by the file's name without its extension, `-` and the
-page, such as `A-101 - 2`, with a number in brackets after the file's name where a file of another
-folder took the name first.
+An insert scales and rotates an underlay with the rest of the block. To check scale, compare a
+known length on the page with the same distance in drawing units.
+
+### Reuse the same page
+
+Each `PDFUNDERLAY` points to a shared `PDFDEFINITION` for its path and page. The file stores the
+reference and placement. The original PDF supplies the contents and page size when reopened.
+
+Both separators count alike. A definition name combines the file stem and page, such as
+`A-101 - 2`. Files from different folders with the same stem get a bracketed number after the
+stem.
 
 ## How it plots
 
-- `clip` hides what lies outside two corners of a rectangle along the page's sides, or a polygon,
-  in the drawing's coordinates. `invertClip: true` shows the page outside the clip instead.
-- `fade`, a whole number from 0 to 80, mixes each color toward white by that share.
-- `contrast`, a whole number from 20 to 100, draws each color's lightness toward a middle gray,
-  keeping its hue: 100, the default, leaves it as it is.
-- `monochrome: true` plots each color as the gray of its lightness.
-- `on: false` shows its frame alone.
+| Goal                                           | Option                                                                                 |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Show a rectangle or polygon                    | Set `clip` in drawing coordinates. Two corners define a rectangle aligned to the page. |
+| Hide the clipped part instead                  | `invertClip: true`                                                                     |
+| Fade toward white                              | `fade` from 0 to 80, whole numbers                                                     |
+| Move lightness toward middle gray, keeping hue | `contrast` from 20 to 100. The default 100 leaves colors unchanged.                    |
+| Convert colors to grays of equal lightness     | `monochrome: true`                                                                     |
+| Show only the frame                            | `on: false`                                                                            |
 
-The page plots in its own colors whatever the plot style table, and what the page leaves
-unpainted shows what is drawn before it. A page with a painted white ground hides it.
+The plot style table leaves page colors alone. Unpainted parts reveal earlier linework. A painted
+white background hides it.
 
-Each underlay has a frame: the page's outline, or its clip's, drawn in the underlay's layer,
-color and lineweight. `underlayFrame` on the drawing sets it for every underlay: `true`, the
-default, shows and plots it; `false` neither; `"screen"` shows it in a CAD program and does not
-plot it. `toSVG`, `toPDF` and the preview are plots, so they draw no frame for `"screen"`.
+### Hide the outline
+
+A frame follows the page or its clip in the underlay's layer, color and lineweight. Set
+`underlayFrame` once for the whole drawing.
+
+| Setting          | CAD screen | Plot, preview, SVG and PDF |
+| ---------------- | ---------- | -------------------------- |
+| `true` (default) | Visible    | Visible                    |
+| `"screen"`       | Visible    | Hidden                     |
+| `false`          | Hidden     | Hidden                     |
 
 ## Plotting
 
-tsdraft draws no PDF. `toSVG` and `toPDF` draw an underlay from a picture of its page the caller
-gives as `underlays`, by the underlay's path exactly as the drawing gives it and then by its page:
-a PNG of the page with a clear background, such as `pdftocairo` draws:
+Render the PDF page to a transparent PNG first. For example, use `pdftocairo`. Then pass the bytes
+to `toSVG` or `toPDF` in `underlays`, keyed by the exact path and page.
 
 ```sh
 pdftocairo -png -transp -cropbox -r 150 -f 2 -l 2 -singlefile arch/A-101.pdf arch/A-101.pdf.page2
@@ -72,29 +83,31 @@ const page2 = new Uint8Array(readFileSync("arch/A-101.pdf.page2.png"));
 toPDF(drawing, { underlays: { "arch/A-101.pdf": { "2": page2 } }, deflate: zlib.deflateSync });
 ```
 
-The picture must have the page's shape, to a pixel, or `toSVG` throws a `RangeError`. 150 to 300
-pixels an inch is plenty: CAD programs plot an underlay as a picture of 400 pixels an inch, and a
-picture of more than 100,000,000 pixels is drawn as a page not given. The picture is held in the
-SVG once for each page and set of colors, and in the PDF once. A page in a fade, contrast or
-monochrome is held in the SVG uncompressed, about 5⅓ characters a pixel, against the length
-`toSVG` writes: draw such pages at 150 pixels an inch where a sheet has several.
+### Choose the PNG resolution
 
-An underlay whose page is not given is drawn as CAD programs draw one whose file they cannot
-find: three lines at its insertion point, `Missing or invalid reference`, the file and the page,
-a fifth of an inch high at scale 1, and no frame.
+Start at 150–300 pixels per inch. CAD programs plot at 400. For several faded, monochrome or
+contrast-adjusted pages, use 150. The SVG stores those images uncompressed at about 5⅓ characters
+per pixel, which counts toward its length limit.
 
-`tsdraft render` and `tsdraft dev` read each page's picture from beside its PDF, named
-`<file>.page<N>.png`, and warn of one that is missing with the command that draws it. Where the
-PDF is there, a `pageSize` that is not the page's is an error, and a page the PDF does not have
-is drawn as missing.
+SVG stores a copy per page and set of colors. PDF stores the picture once.
 
-An xref's PDF and page picture belong beside the drawing that places the page.
-The host can have its own file of the same name. If an attachment lacks its PDF,
-the picture shows a missing reference even when the host has a PDF at that path.
+### Diagnose a missing page
 
-When calling `toSVG` or `toPDF`, give an attachment its own `underlays` map.
-`readPicture` also needs the page sizes in inches because a saved drawing holds
-the page number and scale, and the PDF supplies the size.
+| Symptom                        | Check                                                                                                                                                                     |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RangeError` from `toSVG`      | Match the PDF page proportions to within one pixel.                                                                                                                       |
+| `Missing or invalid reference` | Supply the page picture and keep it within 100,000,000 pixels. The plot shows the message, file and page at the insertion point, 1/5 in high at scale 1, without a frame. |
+| CLI warning                    | `tsdraft render` and `tsdraft dev` expect `<file>.page<N>.png` next to the PDF. The warning includes the command to create it.                                            |
+| CLI size error                 | When the PDF is present, verify `pageSize` against the requested page. A nonexistent page appears as missing.                                                             |
+
+### Plot a referenced sheet
+
+Keep the PDF and PNG beside the drawing that places the page. A same-named file in the host
+drawing's folder cannot replace a missing PDF in an attachment.
+
+Give the attachment its own `underlays` map for `toSVG` or `toPDF`. Supply page sizes in inches to
+`readPicture` as well. The saved drawing has the page number and scale, and the PDF supplies the
+size.
 
 ```ts
 readPicture(sheet, {
@@ -118,27 +131,31 @@ as `"2"`. Any other value, and a page past the file's last, gives undefined.
 - The CropBox, cut to the MediaBox. With no CropBox, or one that misses the MediaBox, the
   MediaBox.
 - A page that has no box of its own takes it from the page tree above it, the nearest first, as a
-  PDF reader does. So does `/Rotate`. An entry that is null counts as none. Pages are counted in the
-  tree's order, whatever a stale `/Count` says.
+  PDF reader does. So does `/Rotate`. An entry that is null counts as none. Pages are counted in
+  the tree's order, whatever a stale `/Count` says.
 - Points over 72, times the page's `/UserUnit` where it has one. A `/UserUnit` that is not a
   positive number counts as 1.
 - A `/Rotate` of 90 or 270, or -90, turns the page a quarter turn, so the width and the height
   change places. One that is not a multiple of 90 counts as 0.
 
-It reads cross-reference tables and streams, files that have both, the updates a program appends
-to a file it saves, the newest winning, and objects packed inside object streams, compressed with
-FlateDecode with or without a PNG predictor. Where the cross-reference is broken it finds the objects by scanning the
-file for their headers, as viewers do. An encrypted file reads when its pages are outside object
-streams. A file's bytes are untrusted: `pdfPageSize` never throws, and its work stays in
-proportion to the file.
+### Supported PDF structures
+
+`pdfPageSize` reads cross-reference tables, streams and hybrids, preferring newer appended
+updates. It handles packed objects in object streams and FlateDecode with or without a PNG
+predictor.
+
+If cross-references are broken, it scans for object headers. Encrypted files work when the pages
+are outside object streams. The function never throws on untrusted bytes. Its work stays
+proportional to file size.
 
 ## Reading
 
-`readDXF` and `readDWG` read each underlay as the file places it: its path and page, its corner,
-its scale across and up, its turn from 0 up to 360, its clip in the drawing's coordinates, and its
-fade, contrast, monochrome and whether it shows. `underlays` lists every definition of the file,
-those no underlay uses among them, which CAD programs keep through a save and a purge, and
-`underlayFrame` says when the frames do not plot. A read underlay holds no page size.
+`readDXF` and `readDWG` return the path, page, corner, scale on each axis, rotation from 0 up to
+360, clip in drawing coordinates, fade, contrast, monochrome and visibility. Read the PDF for the
+page size.
+
+`underlays` includes unused definitions that CAD programs preserve through a save and purge.
+`underlayFrame` tells you when frames do not plot.
 
 ## What lint refuses
 
@@ -148,6 +165,6 @@ those no underlay uses among them, which CAD programs keep through a save and a 
 - A `pageSize` that is not two numbers above 0 as written, and a scale that is not above 0 as
   written.
 - A fade that is not a whole number from 0 to 80, or a contrast from 20 to 100.
-- A clip of fewer than 2 points or more than 10,000, a rectangle of no width or no height along the
-  page, a polygon of fewer than 3 points that differ, and `invertClip` with no clip.
+- A clip of fewer than 2 points or more than 10,000, a rectangle of no width or no height along
+  the page, a polygon of fewer than 3 points that differ, and `invertClip` with no clip.
 - An underlay in an R12 drawing.

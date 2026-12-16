@@ -1,9 +1,9 @@
 # Blocks, inserts and attributes
 
-A block is a set of entities drawn once, under a name. An insert places a block at a point,
-scaled and turned, as many times as the drawing needs it. An attribute is a text of a block
-that each insert carries with a value of its own, which a drafter can edit in CAD. Blocks are
-written to R2018 drawings only.
+Use a **block** to draw a symbol once, an **insert** to place it and an **attribute** to give each
+copy its own editable label. Blocks require R2018.
+
+The first tree below gets tag `T-1`. The second rotates 30° and keeps the default tag `T-0`.
 
 ```ts
 const d = createDrawing({ units: "ft" });
@@ -21,64 +21,62 @@ d.layer("L-PLNT", {}, () => {
 });
 ```
 
-An insert also places an xref, a DWG file the drawing references: see [Xrefs](xrefs.md). A
-block is inserted in model space, in another block and on a [layout](layouts.md) alike, and a
-sheet's title block is a block with an attribute for each field: see
-[Title blocks](title-blocks.md).
+Place a block in model space, in another block or on a [layout](layouts.md). For a field per
+sheet, see [Title blocks](title-blocks.md). To insert an external drawing, see [Xrefs](xrefs.md).
 
 ## Defining a block
 
-`d.block(name, options, draw)` defines a block. What `draw` draws goes in the block and not in
-the drawing, in the block's own coordinates. `options.base` is the point of the block that an
-insert puts at its own point, `[0, 0]` unless given.
+`d.block(name, options, draw)` defines a block. What `draw` draws goes in the block and not in the
+drawing, in the block's own coordinates. `options.base` is the point of the block that an insert
+puts at its own point, `[0, 0]` unless given.
 
 - A block holds every kind of entity, and inserts of blocks defined before it.
 - A block is defined once. It cannot be defined inside another block.
-- When `draw` throws, the block is not defined, and its name, its ids and what it drew are
-  free again. A layer, a linetype, a text style or an xref that `draw` defined stays, as it
-  belongs to the drawing.
-- Inside `draw` the current layer starts as `0`, and `layer()` puts entities on a layer of
-  their own, as it does anywhere.
+- When `draw` throws, the block is not defined, and its name, its ids and what it drew are free
+  again. A layer, a linetype, a text style or an xref that `draw` defined stays, as it belongs to
+  the drawing.
+- Inside `draw` the current layer starts as `0`, and `layer()` puts entities on a layer of their
+  own, as it does anywhere.
 
 ## Layers in a block
 
-An entity of a block keeps its layer, with one exception: layer `0` stands for the layer of
-the insert. The leading CAD app draws an entity on layer `0` of a block in the color, linetype and
-lineweight of the layer its insert is on, and an entity on any other layer in that layer's
-own. The rule holds through inserts inside blocks: an insert on layer `0` of a block passes
-on the layer of the insert outside it.
+Layer `0` passes the insert's layer through to block entities. This applies to color, linetype and
+lineweight, and follows nested inserts on layer `0` to the outer layer. Other layers keep their
+own settings.
 
-- An insert on a layer that is off hides what its block holds on layer `0`. The entities on
-  other layers still draw.
-- An insert on a frozen layer hides everything its block holds, and an insert on a layer that
-  does not plot plots none of it.
-- An attribute is stored on its definition's layer. The leading CAD app's `INSERT` leaves an
-  attribute on layer `0` when its definition is there, and draws it as the insert's layer draws.
-- An entity whose linetype or lineweight is `"ByBlock"` takes its insert's, which is the
-  insert's layer's.
+| Insert layer    | What the block shows                                                       |
+| --------------- | -------------------------------------------------------------------------- |
+| Off             | Layer `0` content disappears. Entities on other visible layers still draw. |
+| Frozen          | Everything disappears.                                                     |
+| Set not to plot | Nothing from the insert plots.                                             |
+
+Attributes stay on the definition's layer. The leading CAD app's `INSERT` keeps a layer `0`
+attribute on `0` but draws it as the insert layer does. For `"ByBlock"` linetype or lineweight,
+the insert supplies its layer's value.
 
 ## Attributes
 
-`d.attribute(tag, at, options)` adds an attribute definition to the block being drawn. It is
-placed, sized and justified as `text()` places a text: `height`, `rotation`, `style`, `align`
-and `valign`. `value` is the default, and `prompt` is what CAD asks when someone inserts the
-block by hand.
+1. Inside `d.block`, call `d.attribute(tag, at, options)`. Set `height`, `rotation`, `style`,
+   `align` and `valign` as for `text()`.
+2. Set the default `value` and the `prompt` a drafter sees when inserting the block manually.
+3. Override values by tag in an insert's `attributes`. Each insert carries every definition,
+   including defaults for omitted tags.
 
-An insert sets values by tag in `attributes`. An attribute it does not set has its definition's
-default. Each insert carries one attribute for every definition of its block.
-
-An attribute stays a field in CAD, in model space and on a layout: the leading CAD app's `-ATTEDIT`
-command changes its value, and the drawing keeps the new value when it is saved.
+A drafter can edit the result with `-ATTEDIT` in the leading CAD app. Changes persist on save in
+both model space and layouts.
 
 ### Attributes of paragraph text
 
-With `kind: "paragraph"`, a definition holds paragraph text, as CAD programs' multiple-line
-attributes do: its value and each insert's hold a [paragraph's](paragraphs.md) codes, a line feed
-in either is written as `\P`, and the value wraps at `width` when it has one. It is placed as
-`paragraph()` places a paragraph: `align` is `"left"`, `"center"` or `"right"`, `valign` is
-`"top"`, the default, `"middle"` or `"bottom"`, and `lineSpacing` and `lineSpacingStyle` space its
-lines. It has no columns, so a `\N` breaks the line as `\P` does, and `lint` warns of it. R2018
-only.
+Use `kind: "paragraph"` in R2018 for a multiline attribute. Defaults and overrides both accept
+[paragraph codes](paragraphs.md). Writers turn line feeds into `\P`. There are no columns, so `\N`
+also breaks the line and produces a lint warning.
+
+| Option                            | Behavior                                    |
+| --------------------------------- | ------------------------------------------- |
+| `width`                           | Wrap text to this width                     |
+| `align`                           | `"left"`, `"center"` or `"right"`           |
+| `valign`                          | `"top"` (default), `"middle"` or `"bottom"` |
+| `lineSpacing`, `lineSpacingStyle` | Space lines as in `paragraph()`             |
 
 ```ts
 d.block("NOTE", {}, () =>
@@ -93,104 +91,115 @@ d.block("NOTE", {}, () =>
 d.insert("NOTE", [10, 5], { attributes: { NOTE: "VERIFY IN THE FIELD" } });
 ```
 
-An insert holds each such attribute as a paragraph of its own, in its own coordinates: at its
-point, turned with it, and as high and as wide as its scale makes the definition's. One that
-scales its block unevenly sets the paragraph at the height a text attribute would have and wraps
-it at the definition's width times the same share, and widens its characters by the code
-`\W` of the attribute's width factor, to four decimals, before its value, in place of the
-style's width factor. It keeps the style's oblique angle, and slants no letter by the insert.
-`placeAttribute` gives that paragraph in `paragraph`, and `attributeParagraph(placed)` the
-`Paragraph` drawn, which `toSVG`, `toPDF`, `inspectText` and the extents lay out as a paragraph
-where the insert holds it.
+#### How the paragraph scales
 
-Each attribute of paragraph text, and its definition, also holds the text it would be as one line,
-with no value. CAD programs keep that text where a text of no value starts: the height below the
-attribute's point at the top, half of it in the middle, and the font's descent above it at the
-bottom. `attributeTextStart(definition, style, placed)` gives that point as the DXF writes it,
-with 15 significant digits, for an insert's attribute or, without `placed`, for the definition.
+Each insert stores a separate paragraph at its transformed point, size and rotation. Under uneven
+scaling, the paragraph takes the height of a single-line attribute. Its wrap width changes by the
+same factor.
+
+A leading `\W` code sets the attribute width factor to four decimals in place of the style's
+factor. The paragraph keeps the style's oblique angle. An uneven insert adds no extra slant to its
+letters.
+
+#### Inspect the placement
+
+`placeAttribute` returns the placed paragraph in `paragraph`. `attributeParagraph(placed)` returns
+the `Paragraph` used for `toSVG`, `toPDF`, `inspectText` and extents.
+
+The file also stores an empty single-line text for each paragraph attribute and definition.
+`attributeTextStart(definition, style, placed)` returns its DXF start point to 15 significant
+digits. Omit `placed` for a definition.
+
+| Vertical alignment | Empty text starts                  |
+| ------------------ | ---------------------------------- |
+| Top                | One text height below the point    |
+| Middle             | Half a text height below           |
+| Bottom             | The font's descent above the point |
 
 ## Inserting a block
 
-`d.insert(block, at, options)` places a block with its base point at `at`, on the current
-layer.
+`d.insert(block, at, options)` places a block with its base point at `at`, on the current layer.
 
-- `scale` is one number for both axes, or `[x, y]`. A negative scale mirrors the block. To
-  mirror an insert a file already holds, a door's hand or swing among them, keeping its handle,
-  its attributes and a dynamic block's state, an edit's `e.mirror` gives it a negative X scale:
-  see [Editing](editing.md#mirror).
-- `rotation` is in degrees counterclockwise, about `at`.
-- `id` names the insert, as it names any entity.
-- `attributes` holds a value for each tag to set.
+| Option       | Meaning                                                                     |
+| ------------ | --------------------------------------------------------------------------- |
+| `scale`      | One factor for both axes, or `[x, y]`. A negative factor mirrors the block. |
+| `rotation`   | Degrees counterclockwise around `at`                                        |
+| `id`         | Name of this insert                                                         |
+| `attributes` | Tag and value overrides                                                     |
 
-The leading CAD app holds each attribute of an insert as a text of its own, with the height,
-rotation, width factor and oblique angle that the insert's scale and rotation give the definition's.
-`placeAttribute(definition, style, insert, base)` returns that text. An insert that scales its
-block unevenly widens or narrows each attribute and slants it, and is refused when the result
-is slanted by more than 85 degrees or has a width factor outside 0.01 to 100. The numbers
-are worked out from the insert, the block and the definition as the file holds them, with 6
-decimals.
+To reverse an existing door's hand or swing, [`e.mirror`](editing.md#mirror) gives it a negative X
+scale while keeping its handle, attributes and dynamic block state.
+
+### Check a stretched label
+
+`placeAttribute(definition, style, insert, base)` returns the separate text CAD stores for each
+attribute. The insert, block and definition values used in the calculation have six decimals, as
+saved in the file.
+
+Scale and rotation affect height, rotation, width factor and oblique angle. Uneven scaling can
+stretch and slant a label. Reduce the distortion if the slant exceeds 85° or the width factor
+falls outside 0.01 to 100. The builder refuses either result.
 
 ## Names
 
-A block name follows the rules of layer names, and is at most 255 characters.
+Use the exact spelling of the definition. Block names follow [layer name rules](layer-names.md)
+and allow up to 255 characters.
 
-The leading CAD app takes two block names for one more readily than it does two layer names. `TREE`
-and `tree` are one block, and so are `straße` and `strasse`, and a composed `é` and a decomposed
-one: every pair of names that [`AUDIT` reports as duplicates](layer-names.md) among layers.
-Given two such blocks, that app keeps one, puts the entities of both in it, and reports
-nothing. So the second is an error.
-
-An insert finds its block as an entity finds its layer: `tree` finds `TREE`.
-`findBlock(drawing, name)` returns the block an insert of a name places. It does not find
-`straße` by `strasse`, though the leading CAD app would. Name a block as the drawing spells it.
-
-`lint` follows the kinds of pair [Layer names](layer-names.md) lists, which are not all that
-the leading CAD app takes for one. Two block names that differ only in a letter added to Unicode
-after about 2008, such as `Ԥ`, U+0524, are one block to that app and two to `lint`.
+| Operation                                            | Which names match                                                                                                                                                                        |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Defining a block                                     | `TREE` and `tree`, `straße` and `strasse`, and composed and decomposed `é` each collide. The leading CAD app silently combines both sets of entities. The second definition is an error. |
+| Looking up an insert with `findBlock(drawing, name)` | `tree` finds `TREE`. `strasse` misses `straße` even though the leading CAD app would find it.                                                                                            |
+| Checking with `lint`                                 | Catches the [duplicate pairs reported by `AUDIT`](layer-names.md). Some newer Unicode letters such as `Ԥ` (U+0524) can still distinguish names that the CAD app combines.                |
 
 ## Handles
 
-In an R2018 drawing the objects of a block take their handles from names, as an entity takes
-its handle from its id, so they keep them when the drawing around them changes:
+Named objects keep their handles as the surrounding drawing changes. Without an ID, entities,
+inserts and their attributes use sequential handles. IDs must be unique across the whole drawing,
+including blocks.
 
-- A block's record, from the block's name: `blockHandle(name)`. The two objects that open
-  and close its definition in a DXF take theirs from the name too.
-- An attribute definition, from its block's name and its tag:
-  `attributeDefinitionHandle(block, tag)`.
-- An entity in a block that has an id, and an insert that has an id, from the id:
-  `idHandle(id)`.
-- The attributes of an insert that has an id, from the id and each tag:
-  `attributeHandle(id, tag)`. `attributesEndHandle(id)` is the handle of the object that
-  closes an insert's attributes.
+| Object                   | Function                                | Key                                  |
+| ------------------------ | --------------------------------------- | ------------------------------------ |
+| Block record             | `blockHandle(name)`                     | `block:NAME`                         |
+| Definition boundaries    | Derived from the name                   | `block-begin:NAME`, `block-end:NAME` |
+| Attribute definition     | `attributeDefinitionHandle(block, tag)` | `attdef:NAME/TAG`                    |
+| Named entity or insert   | `idHandle(id)`                          | Entity ID                            |
+| Insert attribute         | `attributeHandle(id, tag)`              | `attrib:ID/TAG`                      |
+| End of insert attributes | `attributesEndHandle(id)`               | `attrib-end:ID`                      |
 
-An entity in a block, an insert and an insert's attributes without an id are counted, as any
-entity without an id is. Ids are unique across the whole drawing, in blocks and out of them.
+The block keys use prefixes that cannot be IDs. The hash uses UTF-8 bytes.
 
-Each handle is worked out as an id's is, from a key that no id can be:
-`block:NAME`, `block-begin:NAME`, `block-end:NAME`, `attdef:NAME/TAG`, `attrib:ID/TAG` and
-`attrib-end:ID`. `NAME` is the block's name with A to Z in lower case and nothing else
-changed, so `TREE` and `tree` give one handle. Changing the case of any other letter of a
-name gives the block other handles, as renaming it does. `TAG` is the tag as written, and
-`ID` is the id in lower case. The key is hashed as its UTF-8 bytes. Two names that give one
-handle are refused under the rule `id-handle`, as two ids are. Each function throws a
-`RangeError` for a name, a tag or an id the rules refuse.
+- `NAME` lowercases only A–Z. `TREE` and `tree` share a handle. Changing the case of another
+  letter can change the handle.
+- `TAG` keeps its spelling. `ID` is lowercase.
+- A collision triggers `id-handle`. Invalid names, tags and IDs cause these functions to throw a
+  `RangeError`.
 
 A drawing that has a block has a `$HANDSEED` of `20000000000000`, as one that has an id does.
 
 ## The preview
 
-`toSVG` draws an insert as a group, `<g data-entity data-layer data-block>`, with an element
-for each entity its block draws, where the insert puts it, and a text for each attribute with
-the insert's value. Each element has the layer it draws on in `data-layer`. A circle under an
-uneven scale is an ellipse, a dash is as long as it is outside a block whatever the insert's
-scale, and the extents take in the box of what each block's own entities draw, where the inserts
-on the way put its corners: an insert that is not turned counts for what it draws, and a turned
-one may count for a little more. The dashes of a circle under an uneven scale are cut along the
-circle and then stretched with it, where a plot spaces them evenly along the ellipse, and an arc
-under a mirroring insert is fitted from both its ends alike, where a plot fits it from the
-block's start: draw such a symbol solid, or as its own entities, until the picture follows these
-too. Blocks may nest to any depth, and what a block draws is read once for the drawing, so the
-extents cost what the drawing holds. A picture that would be longer than
-500 million characters, or whose inserts reach more than 2,000,000 blocks and entities that draw
-nothing, such as those on a layer that is off, is refused with a `RangeError` that names the
-insert or the viewport it stopped at: draw a part of it with `view`.
+`toSVG` emits a `<g data-entity data-layer data-block>` group per insert. Each entity gets its own
+element at the inserted position with its effective `data-layer`. Each attribute displays its
+insert value. Uneven scaling turns circles into ellipses.
+
+### Dashes that differ on paper
+
+Dash length normally stays the same inside and outside a scaled block. Two cases can differ from a
+CAD plot.
+
+| Insert                 | Preview                                            | Plot                                |
+| ---------------------- | -------------------------------------------------- | ----------------------------------- |
+| Unevenly scaled circle | Cuts the dashes on the circle, then stretches them | Spaces dashes evenly on the ellipse |
+| Mirrored arc           | Fits dashes from both ends                         | Fits from the start in the block    |
+
+For exact dash placement in these cases, use a solid symbol or draw the entities individually.
+
+### Extents and large inserts
+
+Extents transform the corners of each block's own bounding box through nested inserts. An
+unrotated insert counts for what it draws. Rotation can add a little space. Nesting has no depth
+limit. Each block's contribution is read once for extents.
+
+If a picture would exceed 500 million characters or visit more than 2,000,000 invisible blocks and
+entities, `RangeError` names the insert or viewport where rendering stopped. Use `view` to draw a
+smaller area.

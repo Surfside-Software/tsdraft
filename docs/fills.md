@@ -1,21 +1,26 @@
 # Fills, wipeouts and masks
 
-A solid fill is a hatch: an area filled in its pen's color, which CAD programs hold as one entity a
-drafter selects, edits and measures as one. Wall poché, filled arrowheads, bar dots and the filled
-parts of symbols are hatches. A hatch with a pattern draws the pattern's lines inside its loops
-instead, as for concrete, earth or brick, and a hatch with a gradient runs from one color to
-another, as for a sky or a shaded roof. A wipeout is a polygon filled with the paper's color, which hides
-what is drawn before it. A mask hides what is drawn before a text, behind the text's box: a
-paragraph, a leader's note and a dimension's text each take one.
+Choose the object by what should remain visible. Each needs R2018. The builder and `lint` reject
+them in R12.
 
-Hatches, wipeouts and masks are R2018 only. The builder and `lint` refuse one in an R12 drawing.
+| Goal                                          | Use                          |
+| --------------------------------------------- | ---------------------------- |
+| Fill a wall, arrowhead or symbol in one color | [Solid hatch](#hatches)      |
+| Show concrete, earth or brick                 | [Patterned hatch](#patterns) |
+| Shade a roof or sky between colors            | [Gradient](#gradients)       |
+| Hide an area behind a polygon                 | [Wipeout](#wipeouts)         |
+| Clear space behind a note or dimension        | [Text mask](#masks)          |
+
+A hatch stays one editable, measurable CAD entity. For overlapping objects, check
+[draw order](#draw-order).
 
 ## Hatches
 
-`d.hatch(boundary)` fills the area inside one outline, or inside a list of loops. A loop is
-`{ points, bulges? }`: its points in order, closed back to the first, and a bulge for each side,
-as a closed polyline's are, so a side can be an arc. The area inside an odd number of loops is
-filled. A loop inside another is a hole, and a loop inside a hole fills again:
+Pass `d.hatch(boundary)` one outline or a list of loops. Each loop takes `{ points, bulges? }` and
+closes back to its first point. Give one bulge per side to include [arcs](polylines.md#arcs).
+
+Count the loops around a point. One fills, two leave a hole and three fill again. In the wall
+below, the second loop cuts out the window.
 
 ```ts
 const d = createDrawing({ units: "in" });
@@ -52,26 +57,24 @@ d.layer("A-WALL-PATT", { color: 8 }, () => {
 });
 ```
 
-The loops may come in any order and run either way round, and they may cross: CAD programs fill
-by the parity of the loops around each point, and tsdraft writes every hatch so that they do.
-Two loops that overlap leave their overlap empty, and the same loop twice fills nothing.
+- Loops can cross and run in either direction or order. Overlapping pairs leave their shared area
+  empty. Repeating the same loop twice clears it.
+- Supply at least one loop. Each needs three points or two joined by an arc. `lint` also checks
+  the number of bulges.
+- A solid hatch defaults to the layer color and has no outline, even with a lineweight. Draw a
+  separate polyline for a visible boundary.
+- In a block, inserts scale and rotate the hatch. Negative scale mirrors it.
 
-A loop needs at least 3 points, or 2 joined by an arc. `lint` refuses a hatch with no loop, a
-loop of fewer points, and a list of bulges that does not have one for each side.
-
-A hatch is filled in its layer's color, with no outline whatever its lineweight. Draw its boundary
-as a polyline of its own where the sheet shows one. In a block, an insert's scale and rotation place a hatch as they place the rest of the
-block, and a negative scale mirrors it.
-
-A hatch can also be filled with a gradient: see [Gradients](#gradients).
+To blend two colors, see [Gradients](#gradients).
 
 ## Patterns
 
-A hatch with a `pattern` draws a pattern's lines in its pen in place of the solid fill. tsdraft has
-no patterns of its own: a firm's patterns are its pattern file, the `.pat` file CAD programs read.
-`parsePatterns(text)` reads one into `HatchPattern`s, and `d.patterns()` adds them to the drawing,
-from the file's text or a list of definitions. A hatch then names one, whatever the case of its
-letters, as a layer names a linetype:
+For a named `pattern`, supply your firm's `.pat` file. tsdraft has no built-in pattern library.
+
+1. Load the text with `d.patterns()` or parse it into `HatchPattern` definitions with
+   `parsePatterns(text)` and add the list.
+2. Set the hatch's `pattern` by name. Case is ignored.
+3. Check that the lines appear in the hatch's pen and stop at the loops.
 
 ```ts
 import { readFileSync } from "node:fs";
@@ -91,52 +94,75 @@ d.layer("A-WALL-PATT", { color: 8 }, () =>
 );
 ```
 
-`scale` multiplies every length of the pattern, `angle` turns it, in degrees counterclockwise, and
-`origin` is the point its lines start from; they are 1, 0 and `[0, 0]` unless given. A pattern of
-a name the drawing has replaces it and keeps the first spelling, as `linetype()` does, and of two
-of one name in one call the first is added, as CAD programs read a pattern file. A drawing written
-by hand holds its patterns in `Drawing.patterns`, and a hatch takes the first of a name.
+### Place the pattern
 
-A pattern is families of parallel lines. In a pattern file a pattern starts at a line
-`*NAME, description`, and each line after it is `angle, x, y, dx, dy` and its dashes: the family's
-line runs through the base point `x, y` at `angle`, the next line of the family lies `dx` along it
-and `dy` across it, and its dashes repeat along it from the base point, a positive length drawn, a
-negative one left out and 0 a dot. A `;` starts a comment. A `HatchPattern` holds the same,
-`{ name, description?, lines }`, with each line `{ angle, base, offset, dashes? }` and no dashes for
-a solid line.
+| Field    | Default  | Effect                             |
+| -------- | -------- | ---------------------------------- |
+| `scale`  | `1`      | Multiply every length              |
+| `angle`  | `0`      | Rotate counterclockwise in degrees |
+| `origin` | `[0, 0]` | Start point of the pattern lines   |
 
-Lines of the hatch's own need no pattern: `{ spacing, angle?, crossed?, origin? }` draws lines
-`spacing` apart at `angle`, and with `crossed: true` as many more square to them:
+As with `linetype()`, redefining a pattern keeps the first spelling. Within
+one call the first occurrence wins. A hand-built drawing stores definitions in `Drawing.patterns`
+and uses the first match.
+
+### Read a pattern definition
+
+A `.pat` entry starts with `*NAME, description`. Each following row defines one family of parallel
+lines. Write `angle, x, y, dx, dy` followed by any dashes. A semicolon starts a comment.
+
+| Part of the row | Meaning                                                                                            |
+| --------------- | -------------------------------------------------------------------------------------------------- |
+| `angle`         | Direction of the lines                                                                             |
+| `x, y`          | Base point                                                                                         |
+| `dx, dy`        | Offset to the next line, along and across the current one                                          |
+| Dashes          | Repeated from the base point. Positive draws, negative skips, 0 marks a dot. Omit for solid lines. |
+
+A `HatchPattern` stores `{ name, description?, lines }`. Each line stores
+`{ angle, base, offset, dashes? }`.
+
+### Draw simple or crossed lines
+
+For evenly spaced lines, skip the pattern file. Use `{ spacing, angle?, crossed?, origin? }` and
+set `crossed: true` for a second family perpendicular to the first.
 
 ```ts
 d.hatch(slab, { pattern: { spacing: 0.25, angle: 45, crossed: true } });
 ```
 
-`lint` and the builder refuse a hatch that names a pattern the drawing does not have, a `scale` or
-`spacing` not greater than 0 or written as 0, a `name` and a `spacing` together, and `crossed` with
-a name. They refuse a pattern whose name breaks the rules of a linetype's name, with no line or more
-than 32,767, a line whose offset across it rounds to 0 at 6 decimals, more than 32,767 dashes on a
-line or dashes all 0, and two patterns of one name. A hatch whose pattern would draw more than
-1,000,000 lines across the box of its loops is refused, as is one whose lines, scaled, turned and
-moved to its origin, hold a number of 1e100 or more: give it a larger scale or spacing.
+### If the pattern fails
 
-`toSVG` and `toPDF` draw the lines cut to the loops, inside an odd number of them as a solid hatch
-is filled, as the leading CAD app plots them. Each line's dashes count from its base point, a dot
-is a round end of no length, and where a line runs along a side of a loop the side is drawn alone.
+| Check         | Accepted values                                                                                           |
+| ------------- | --------------------------------------------------------------------------------------------------------- |
+| Choice        | An existing `name` or a positive `spacing`. Use `crossed` only with spacing.                              |
+| Size          | Positive `scale` or `spacing` that stays positive when written                                            |
+| Definition    | Unique name following linetype name rules. Between 1 and 32,767 lines.                                    |
+| Line          | Across-line offset stays nonzero at six decimals. At most 32,767 dashes. A dash list cannot be all zeros. |
+| Coverage      | Up to 1,000,000 lines across the bounding box. Increase scale or spacing if there are too many.           |
+| Placed values | Below the 1e100 limit after scaling, rotation and translation                                             |
 
-`readDXF` and `readDWG` read a hatch's pattern back: `pattern` is its name, `_U` for lines of its
-own, `patternType` is 0 for lines of its own, 1 for a pattern CAD programs ship and 2 for one of a
-file, and `patternAngle`, `patternScale`, the spacing of lines of its own, and `crossed` are as the
-file holds them. `patternLines` holds each line as the file holds it, placed in the drawing: its
-angle with the pattern's added, its base point scaled, turned and moved to the origin, its offset
-scaled and turned to the line, and its dashes scaled.
+`toSVG` and `toPDF` clip lines to odd loop counts. Dashes start at the base point. Dots are
+zero-length round ends. Where a line coincides with a loop side, the side draws once.
 
-Use `hatchPatternOf(hatch)` to draw a read hatch's pattern again. Pass the returned `pattern`, if
-present, to `d.patterns([pattern])` and the returned `choice` as the `pattern` option of `d.hatch`.
-For a named pattern the definition keeps the saved placement with the choice's origin at `[0, 0]`.
-For lines of its own the choice gives their spacing, angle, origin and whether they cross.
-A solid hatch or one whose pattern data is missing or cannot be drawn, including a zero or
-negative scale, gives `undefined`. With `const found = hatchPatternOf(hatch)`:
+### Recover a saved pattern
+
+`readDXF` and `readDWG` expose the following hatch fields.
+
+| Field                                     | Meaning                                                                                                                 |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `pattern`                                 | Name or `_U` for user-spaced lines                                                                                      |
+| `patternType`                             | 0 for user-spaced lines, 1 for a shipped CAD pattern, 2 for one from a file                                             |
+| `patternAngle`, `patternScale`, `crossed` | Saved angle, scale or line spacing, and crossing flag                                                                   |
+| `patternLines`                            | Placed lines with the pattern angle added, base scaled, rotated and moved, offset scaled and rotated, and dashes scaled |
+
+Call `hatchPatternOf(hatch)`. A solid hatch, missing pattern data or unrenderable pattern such as
+a nonpositive scale gives `undefined`.
+
+For a match, register any returned `pattern` with `d.patterns([pattern])`. Pass `choice` as the
+`pattern` option of `d.hatch`. Named definitions retain their placement with origin `[0, 0]`. For
+spaced lines the choice gives spacing, angle, origin and crossing.
+
+With `const found = hatchPatternOf(hatch)`, use the result as follows.
 
 ```ts
 if (found?.pattern) d.patterns([found.pattern]);
@@ -145,11 +171,8 @@ if (found) d.hatch(hatch.loops, { pattern: found.choice });
 
 ## Gradients
 
-A hatch with a `gradient` is filled from one color to another in place of its pen's color: a
-sky behind an elevation, a shaded roof or a lawn on a site plan. Each color is a true color,
-`[red, green, blue]`, each a whole number from 0 to 255. Give two colors, or one color and its
-`tint`, from 0 for black to 1 for white, which gives the second as the color with its lightness set
-to the tint, as CAD programs do:
+Supply two true colors or one color and a `tint`. Each `[red, green, blue]` channel is an integer
+from 0 to 255. The tint sets the second color's lightness, from 0 for black to 1 for white.
 
 ```ts
 const d = createDrawing({ units: "ft" });
@@ -182,40 +205,47 @@ d.hatch(
 );
 ```
 
-`name` is one of nine. `linear` runs from the first color to the second across the box of the
-loops. `cylinder` runs from the first color at both sides to the second along the middle.
-`spherical` runs from a spot of the second color out to the first, `hemispherical` from a spot half
-the box's larger side below its middle, and `curved` from an oval along the bottom. Each `inverted-` name,
-`inverted-cylinder`, `inverted-spherical`, `inverted-hemispherical` and `inverted-curved`, swaps its
-pair's colors. `angle` turns the gradient about the middle of the box, in degrees counterclockwise,
-and `centered: false` moves it off the middle, in the gradient's own directions before `angle` turns
-it: a linear gradient or a cylinder then reaches half way at 0.3 of the way across, a spherical spot
-moves left and up by a quarter of the box's larger side, a hemispherical one left by half of it, and
-a curved oval left by a quarter of the box's width. They are 0 and `true` unless given.
+### Choose a gradient
 
-A gradient is worked out on the box of the loops, its arcs at their full extent, as CAD programs
-work it out. At an angle that is not a quarter turn, a linear, cylinder or curved gradient spans the
-box turned back by the angle; a spot keeps the size of the box's larger side, and the turned box's
-at an odd multiple of 45 degrees. A box with no width or height draws nothing.
+`angle` turns the gradient counterclockwise around the loop box center, in degrees. The defaults
+are `angle: 0` and `centered: true`. An off-center shift happens before rotation.
 
-A gradient plots in its own colors whatever the plot style table, `monochrome.ctb` included: `toSVG`
-and `toPDF` draw it so. `toSVG` fills the loops with a `linearGradient` or a `radialGradient` and
-`toPDF` with a shading, each with enough colors along a curve that it strays less than a level from
-the gradient. The leading CAD app plots a gradient as a picture made of triangles between points it
-chooses, so its colors stray from the gradient's between them, a few levels for most gradients and
-more where a spot meets the corner of a box turned at an angle that is not a quarter turn.
+| `name`          | Centered result                                    | With `centered: false`                                 |
+| --------------- | -------------------------------------------------- | ------------------------------------------------------ |
+| `linear`        | First color to second across the box               | Midpoint at 30% across                                 |
+| `cylinder`      | First color on both sides, second along the middle | Middle at 30% across                                   |
+| `spherical`     | Second color in a spot fading to the first         | Spot moves left and up by a quarter of the longer side |
+| `hemispherical` | Spot half the longer side below center             | Spot shifts left by half that side                     |
+| `curved`        | Oval along the bottom                              | Oval shifts left by a quarter of the width             |
 
-A file cannot hold pure black as a gradient's color: the leading CAD app reads it as no color and
-takes another in its place. tsdraft writes black as `[0, 0, 1]`, and draws it so.
+Use `inverted-cylinder`, `inverted-spherical`, `inverted-hemispherical` or `inverted-curved` to
+exchange the two colors.
 
-`lint` and the builder refuse a gradient with a pattern, a name not of the nine, a field it does not
-know, a color that is not three whole numbers from 0 to 255, a tint outside 0 to 1, two colors with
-a tint, and an angle that is not a finite number under 1e100. A literal one of these is a compile
-error, but for an angle of `NaN` or `Infinity`, which TypeScript types as any number.
+### Check the extent and color
 
-`readDXF` and `readDWG` read a hatch's gradient back as `gradient`: its `name` as the file holds
-it, such as `LINEAR` or `INVSPHERICAL`, its `angle` in degrees, `centered`, the first two `colors`,
-each `0xRRGGBB`, and for one color its `tint`, as single precision holds it.
+The box includes the full extent of arcs. Zero width or height gives no fill. At angles other than
+quarter turns, linear, cylinder and curved gradients span the box rotated back by the angle. Spots
+use the longer side, taking it from the rotated box at odd multiples of 45°.
+
+Gradients keep their colors even under `monochrome.ctb`. SVG uses `linearGradient` or
+`radialGradient`. PDF uses shading. Both interpolate within one color level. The leading CAD app
+triangulates the picture, so colors can differ by a few levels, especially near corners of a
+rotated box.
+
+**Black.** The leading CAD app treats pure black as a missing gradient color. tsdraft writes and
+draws `[0, 0, 1]` instead.
+
+### Validate and read a gradient
+
+- Choose a gradient or a pattern, never both. Use a supported name and fields.
+- Check RGB channels, a tint from 0 through 1 only with a single color, and a finite angle below
+  the 1e100 limit.
+- The builder and `lint` enforce these rules. TypeScript also catches invalid literals except
+  `NaN` and `Infinity` angles, which have type `number`.
+
+`readDXF` and `readDWG` return the stored `gradient` name (for example `LINEAR` or
+`INVSPHERICAL`), `angle` in degrees, `centered`, the first two `colors` as `0xRRGGBB` and, for a
+single color, the single-precision `tint`.
 
 ## Wipeouts
 
@@ -243,11 +273,9 @@ those. The points may end with the first again.
 
 ## Masks
 
-A paragraph's `mask` and a leader's `mask` are a `TextMask`: `true` for the drawing's background,
-or `{ color?, offsetFactor? }` for a color index of its own, 1 to 256, where 256 is the layer's,
-and the factor of the text height the box grows by. A mask is the text's box grown by the factor
-less one times the text's height on each side, 1.5 unless given, from 1 to 5. A paragraph in
-columns takes no mask yet. Here a note hides the lines behind it:
+Give a paragraph or leader a `mask` to hide the linework behind its text. Use `true` for the
+background color or a `TextMask` object, `{ color?, offsetFactor? }`. Paragraphs with columns
+cannot take a mask.
 
 ```ts
 d.paragraph("VERIFY ALL DIMENSIONS IN THE FIELD", {
@@ -258,38 +286,54 @@ d.paragraph("VERIFY ALL DIMENSIONS IN THE FIELD", {
 });
 ```
 
-A paragraph's box is as wide as its width, or its widest line where a word reaches past the
-width, and as high as its lines. A leader's mask covers its note's box.
+| Setting                    | Effect                                                                                                       |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `color`                    | Color index from 1 through 256. Use 256 for the layer color.                                                 |
+| `offsetFactor`             | From 1 to 5, default 1.5. Padding per side is `(offsetFactor - 1) × text height`.                            |
+| Dimension style `textMask` | Use `true` or `{ color }` for all dimensions of the style. Padding is a quarter of the text height per side. |
 
-A dimension style's `textMask` masks the text of every dimension in the style: `true` for the
-drawing's background, or `{ color }`. Its box grows by a quarter of the text's height each side,
-as CAD programs grow a dimension's.
-
-A mask hides what is drawn before its text and nothing drawn after it. The preview draws a mask
-in the background's color in white and marks it `data-mask="background"`.
+A paragraph mask covers the full width or any wider overflowing line, and the height of all lines.
+A leader mask covers the note box. The preview draws a background mask in white and marks it
+`data-mask="background"`.
 
 ## Draw order
 
-What a drawing draws later is drawn over what it draws earlier: entities draw in the order of
-their list, model space's, a layout's or a block's. So draw a fill before the lines over it, and
-a wipeout after what it hides and before the note on it. A file a CAD program saved may hold a
-sort table that draws its entities in another order: [reading](reading.md) has the order it
-gives, `drawOrder`.
+Within model space, a layout or a block, later entities cover earlier ones. Draw a fill first,
+then the linework, then a wipeout and finally its note. A text mask hides only earlier content.
+
+For a saved file, see [`drawOrder`](reading.md). A CAD sort table can change the order.
 
 ## In the file
 
-A hatch is a `HATCH` of the pattern `SOLID`, with island detection normal and each loop a
-polyline path. A hatch with a pattern holds its lines instead: group 2 its pattern's name, or `_U`
-for lines of its own, 70 0, 76 its type, 2 for a pattern of the drawing's and 0 for lines of its
-own, 52 its angle, 41 its scale or its spacing, 77 1 where its lines are crossed, and 78 the
-number of its lines. Each line follows, placed in the drawing: 53 its angle, 43 and 44 its base
-point, 45 and 46 its offset, 79 the number of its dashes and a 49 for each dash, with 15
-significant digits. A gradient is groups 450 to 470 after the seed point: 450 1, 451 0, 460 its angle in radians
-with 15 significant digits, 461 0 when centered and 1 when not, 452 1 for one color, 462 its tint,
-or 1 for two colors, 453 2, then for each color 463 0 or 1, 63 the index nearest it and 421 the
-color, and 470 its name in capitals with no hyphen, such as `INVSPHERICAL`. For one color the second
-is the color its tint gives. A wipeout is a `WIPEOUT`, a square picture of one pixel clipped by its
-polygon, and
-the drawing holds `WIPEOUTVARIABLES` and the dictionary variable `WIPEOUTFRAME`, which is what CAD
-programs read of whether frames show. A mask is the background of an `MTEXT`, and a dimension
-style's is its `DIMTFILL` and `DIMTFILLCLR` and the background of the `MTEXT` of its picture.
+### HATCH
+
+A solid `HATCH` uses `SOLID`, normal island detection and a polyline path per loop. A patterned
+hatch supplies lines instead.
+
+| DXF group        | Pattern data                                                     |
+| ---------------- | ---------------------------------------------------------------- |
+| 2, 70            | Name or `_U`, then 0                                             |
+| 76               | 2 for a drawing pattern, 0 for user-spaced lines                 |
+| 52, 41, 77, 78   | Angle, scale or spacing, crossed flag (1 if crossed), line count |
+| 53, 43/44, 45/46 | Placed line angle, base point and offset                         |
+| 79, 49           | Dash count, then one 49 per dash with 15 significant digits      |
+
+### Gradient fields after the seed point
+
+| DXF group    | Gradient data                                                 |
+| ------------ | ------------------------------------------------------------- |
+| 450, 451     | 1 and 0                                                       |
+| 460          | Angle in radians, 15 significant digits                       |
+| 461          | 0 centered, 1 off center                                      |
+| 452, 462     | 1 for one color and its tint. For two colors, group 462 is 1. |
+| 453          | 2 colors. A single input gets its second color from the tint. |
+| 463, 63, 421 | For each color, position 0 or 1, nearest index and true color |
+| 470          | Uppercase name without a hyphen, such as `INVSPHERICAL`       |
+
+### Wipeout and mask records
+
+A `WIPEOUT` is a square one-pixel picture clipped by its polygon. The drawing stores
+`WIPEOUTVARIABLES` and the dictionary variable `WIPEOUTFRAME` for frame visibility.
+
+A mask is the background of an `MTEXT`. Dimension styles also store `DIMTFILL` and `DIMTFILLCLR`
+alongside the background of the picture's `MTEXT`.

@@ -1,30 +1,37 @@
 # Ellipses and splines
 
-An ellipse is one entity, whole or an arc of it. A spline is a smooth curve: through fit points,
-as a drafter draws the top of a bank, a tree line or a contour through located shots, or by its
-control points, as a curve is given in another program. In the file each is the `ELLIPSE` or
-`SPLINE` CAD programs hold, which a CAD user selects and edits as one.
+Choose the call by the data you have. Each curve stays editable as one `ELLIPSE` or `SPLINE` in
+the CAD file. Use R2018. Both the builder and `lint` reject these curves in R12.
 
-Both are R2018 only. The builder and `lint` refuse them in an R12 drawing.
+| Starting data                                   | Call                                                                       |
+| ----------------------------------------------- | -------------------------------------------------------------------------- |
+| Center, long axis and radius ratio              | [`ellipse`](#ellipses) for the whole ellipse or one arc                    |
+| Survey shots along a bank, tree line or contour | [`spline`](#splines-through-fit-points) to pass through the points         |
+| Control points from another program             | [`controlSpline`](#splines-by-their-control-points) to reproduce the curve |
 
 ## Ellipses
 
-`ellipse(center, majorAxis, ratio)` takes the vector from the center to one end of the major
-axis, which gives the major radius and the direction, and the ratio of the minor radius to the
-major, above 0 and at most 1:
+In `ellipse(center, majorAxis, ratio)`, `majorAxis` is the vector from the center to one end of
+the long axis. It sets direction and major radius. Divide the minor radius by the major radius to
+get `ratio`, greater than 0 and at most 1.
 
 ```ts
 d.ellipse([10, 5], [4, 0], 0.5); // 8 across, 4 high
 d.ellipse([10, 5], [0, 3], 0.6, { startParameter: 0, endParameter: 180 }); // the left half
 ```
 
-`startParameter` and `endParameter` make an arc of it, counterclockwise from one to the other,
-in degrees, given together or not at all. A parameter is not the angle a point is at from the
-center: the point at parameter `t` is `center + cos(t) * majorAxis + sin(t) * ratio * minor`,
-where `minor` is `majorAxis` turned a quarter turn counterclockwise. They agree at multiples of 90
-degrees; on an ellipse of ratio 0.5, parameter 45 is the point at about 26.6 degrees.
-`ellipsePoint` gives a point at a parameter in radians. Parameters are stored from 0 up to 360,
-so -90 becomes 270.
+### Draw only part of an ellipse
+
+Pass both `startParameter` and `endParameter` in degrees. The arc runs counterclockwise. Omit both
+for a full ellipse. The builder normalizes parameters into the range from 0 up to 360, so −90
+becomes 270.
+
+**Check the angle.** On an ellipse with `ratio: 0.5`, parameter 45 gives a point about 26.6° from
+the center. Parameter and angle agree at multiples of 90°.
+
+At parameter `t` the position is `center + cos(t) * majorAxis + sin(t) * ratio * minor`. Here
+`minor` is `majorAxis` turned 90° counterclockwise. To compute a position with `ellipsePoint`,
+pass the parameter in **radians**.
 
 ## Splines through fit points
 
@@ -57,15 +64,15 @@ d.spline(
 );
 ```
 
-`startTangent` and `endTangent` are the directions it leaves its first point and reaches its
-last in; where one is left out it is worked out from the points. `closed` runs it from the last
-point back to the first, smooth through it, and takes no tangents. Two points with no tangent
-give the straight line between them.
+| Goal                                      | Setting                                                                                     |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Choose the departure or arrival direction | Set `startTangent` or `endTangent`. The curve infers any missing direction from the points. |
+| Connect two points with a straight line   | Omit both tangents.                                                                         |
+| Close the curve smoothly                  | Set `closed` and omit both tangents. The curve returns through the first point.             |
 
-The file holds the fit points and the cubic through them: its knots and control points, which
-`fitSpline` works out, and which the writers, the pictures and the extents all take from it. A
-closed one holds its first point again at its end, with the direction it runs through it as both
-tangents.
+`fitSpline` computes the cubic's knots and control points for the writers, pictures and extents.
+The file keeps those values alongside the fit points. A closed spline repeats the first point at
+the end and uses its direction for both tangents.
 
 ## Splines by their control points
 
@@ -98,60 +105,80 @@ d.controlSpline(
 );
 ```
 
-Its `knots` are as many as its control points and its degree together, and one more, none less
-than the one before. Left out, they are clamped and uniform: the degree and one more of 0, then
-1, 2 and on, and the degree and one more of the last, so the curve starts on its first control
-point and ends on its last. `weights`, one for each control point and each above 0, make it
-rational, which draws a circle or an ellipse exactly. `closed` makes it periodic, smooth where it
-joins: without `knots`, its first `degree` control points come again at its end, with uniform
-knots, so it closes on them.
+### Choose knots and weights
 
-CAD programs save every spline clamped at the ends of what it draws, so the writer writes one whose
-knots are not clamped there, a closed one among them, as the same curve with clamped knots:
-`clamped` gives that form.
+- **`knots`** must be nondecreasing. Supply `controlPoints.length + degree + 1` values.
+- **`weights`** make the spline rational, allowing exact circles and ellipses. Give each control
+  point one positive weight.
+- **`closed`** makes the join smooth and periodic. Without custom knots, the first `degree`
+  control points repeat at the end and the knots are uniform.
+
+For an open spline, omitting `knots` gives a uniform clamped sequence. It starts with `degree + 1`
+zeros, counts up from 1, then repeats the final value for `degree + 1` entries. The curve hits the
+first and last control points.
+
+CAD files clamp the knots at the ends of the drawn interval. For an unclamped curve, including a
+closed one, the writer uses the equivalent clamped curve. `clamped` returns that form.
 
 ## How it plots
 
-`toSVG` and `toPDF` draw an ellipse as an ellipse and an arc of one as an elliptical arc, through
-an insert's scale, turn and mirror too. A spline of degree 1 to 3 that is not rational is drawn
-exactly, as lines or cubic pieces; a rational one, or one of a higher degree, as 32 straight steps
-to each span of its knots.
+| Curve                               | How `toSVG` and `toPDF` draw it                          |
+| ----------------------------------- | -------------------------------------------------------- |
+| Ellipse or elliptical arc           | Exact, even through a scaled, rotated or mirrored insert |
+| Nonrational spline of degree 1 to 3 | Exact lines or cubic pieces                              |
+| Rational or higher-degree spline    | 32 straight steps for each knot span                     |
 
-A dash pattern runs along the whole curve as one stretch. An arc of an ellipse and an open spline
-are fitted as a line is: as many whole patterns as fit, and the first and last dash each half of
-the first dash and of what is left over. A whole ellipse and a closed spline hold the whole number
-of patterns nearest their length, stretched alike to go round, from a dash at parameter 0, or at
-the spline's start. A curve shorter than its pattern is solid.
+Extents follow the curve itself. They are exact for an ellipse and within a ten-millionth of a
+unit for a spline, always enclosing it.
 
-The extents hold the curve itself, not its control points: an ellipse's are exact, and a spline's
-within a ten-millionth of a unit of the curve, and never inside it.
+### Dashes
+
+The pattern runs along the entire curve. A curve shorter than one pattern is solid.
+
+- **Open curve.** Fit complete patterns as for a line. Each end dash gets half of the first dash
+  plus half the unused length.
+- **Closed curve.** Stretch the nearest whole number of patterns evenly around it. Start with a
+  dash at ellipse parameter 0 or the spline's start.
 
 ## Checks
 
-The builder refuses, and `lint` reports, under the rule `geometry`:
+For a `geometry` error from the builder or `lint`, check the values **after rounding for the
+file**.
 
-- an ellipse whose ratio is not above 0 and at most 1 as written, whose major axis is `[0, 0]` as
-  written, with one parameter and not the other, or with parameters outside 0 up to 360 or equal as
-  written;
-- a spline through fewer than 2 fit points, or 3 when it is closed, or with two side by side, or
-  the last and the first of a closed one, that are one as written; a tangent of `[0, 0]`, or any
-  tangent on a closed one; or a fit whose control points come to 1e100 or more;
-- a spline by its control points of a degree that is not a whole number from 1 to
-  `SPLINE_DEGREE_MOST`, with fewer control points than its degree and one more, with knots that
-  are not as many as its control points and its degree and one, that decrease, or that are all
-  one over what it draws, as written, or with weights that are not one for each control point and
-  each above 0 as written;
-- more than `SPLINE_ITEMS`, 32,767, knots, which a file counts in 16 bits: a spline through fit
-  points takes 6 more than its points, 7 when it is closed.
+### Ellipse
 
-A literal the compiler can read is refused there too: a ratio of 0, of less or of more than 1, a
-degree outside the range, fewer than 2 fit points or two the same side by side, a tangent of
-`[0, 0]`, a tangent on a closed spline, and too few control points, the wrong count of knots or
-of weights, or a weight of 0 or less, for a spline given as literals.
+- Keep the ratio above 0 and at most 1. The major axis must remain different from `[0, 0]`.
+- Give both arc parameters or neither. They must be distinct and in the range from 0 up to 360.
+
+### Fit points
+
+- Use at least two points, or three when closed. Consecutive points must differ, including the
+  last and first of a closed curve.
+- Remove `[0, 0]` tangents. On a closed curve, remove all tangents.
+- Keep computed control points below the 1e100 limit.
+
+### Control points
+
+- Use a whole degree from 1 through `SPLINE_DEGREE_MOST` (11) and at least `degree + 1` control
+  points.
+- Check the [count and order of knots](#choose-knots-and-weights). The drawn interval must retain
+  positive length.
+- Supply exactly one positive weight per control point when using weights.
+
+### File and compiler limits
+
+A 16-bit count limits a spline to `SPLINE_ITEMS` (32,767) knots. A fit spline needs six more knots
+than fit points, or seven more when closed.
+
+TypeScript also rejects invalid literals for ratios and degrees, fewer than two fit points,
+adjacent identical points, zero tangents and tangents on closed splines. It checks for too few
+control points, wrong counts of knots or weights and nonpositive weights.
 
 ## Reading
 
-`readDXF` with `geometry` reads an `ellipse` with its `center`, `majorAxis`, `ratio` and, for an
-arc, its `startParameter` and `endParameter` in degrees, and a `spline` with its `degree`, `knots`,
-`controlPoints` and `weights` as the file holds them, `closed`, `periodic`, and its `fitPoints`,
-tangents and `fitTolerance` where it has them. [Reading a DXF](reading.md) has the rest.
+Use `readDXF` with `geometry`. See [Reading a DXF](reading.md) for the full result.
+
+| Entity    | Returned fields                                                                                                                     |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `ellipse` | `center`, `majorAxis`, `ratio` and, for arcs, `startParameter` and `endParameter` in degrees                                        |
+| `spline`  | `degree`, `knots`, `controlPoints`, `weights`, `closed` and `periodic` as stored, plus any `fitPoints`, tangents and `fitTolerance` |

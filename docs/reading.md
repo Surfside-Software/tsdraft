@@ -1,16 +1,25 @@
 # Reading drawing files
 
-Use `readDWG` for DWG and `readDXF` for ASCII DXF. Both work locally in Node and in a
-browser. By default you get an inventory of the file, including its layers, blocks and
-layouts. Pass `{ geometry: true }` to query a sheet or draw a picture.
+Read a drawing locally in Node or a browser with [`readDWG`](#dwg) or [`readDXF`](#dxf). Choose
+how much to load based on the question you need to answer.
+
+| Task                                               | What to request                                                      |
+| -------------------------------------------------- | -------------------------------------------------------------------- |
+| List layers, block definitions, layouts and counts | Use the default [file inventory](#the-read-model).                   |
+| Find labels, coordinates or handles                | Pass `{ geometry: true }` and inspect [entities](#entities).         |
+| See which objects appear on a sheet                | Read geometry, then call [`sheetShows`](#what-a-sheet-shows).        |
+| Make an SVG or check a plot                        | Read geometry and [render the picture](#the-picture-of-a-read-file). |
+
+These readers leave the original file unchanged. To make changes, see
+[Editing a firm's drawing](editing.md).
 
 ## DWG
 
-`readDWG(input, options)` accepts a `Uint8Array` or an async iterable of byte chunks.
-It collects the bytes of a stream, up to 1 GB, so it can follow offsets in the file.
-It reads the 2000, 2004, 2007, 2010, 2013 and 2018 formats (`AC1015`, `AC1018`, `AC1021`,
-`AC1024`, `AC1027` and `AC1032`). The file's format is what matters, even when a newer
-program saved it.
+`readDWG(input, options)` accepts a `Uint8Array` or an async iterable of byte chunks. It collects
+up to 1 GB of streamed bytes to follow offsets in the file.
+
+The example prints the entities on the first layout and writes `sheet.svg`. If there is no layout,
+it writes nothing.
 
 ```ts
 import { readFileSync, writeFileSync } from "node:fs";
@@ -24,27 +33,39 @@ if (layout !== undefined) {
 }
 ```
 
-The command and local MCP server include the reader. To inspect a file from the command
-line, substitute a layout name from your drawing for `A-101`.
+The CLI and local MCP server include the reader. Substitute a layout name from your file for
+`A-101`.
 
 ```sh
 npx tsdraft shows plan.dwg --sheet A-101
 npx tsdraft render plan.dwg
 ```
 
-A file the reader cannot open rejects with `ReadError`. Check `read.unread` for unsupported
-or malformed records in a file it could open. Before the 2007 format, text is decoded
-as Windows-1252. The reader counts text outside ASCII in another code page under
-`unread.malformed`. The built-in reader leaves the source unchanged. Saving DWG edits
-requires a [separate editor](editing.md).
+### Check DWG compatibility
+
+Use the format stored in the file, even if a newer program saved it.
+
+| Release | Format   |
+| ------- | -------- |
+| 2000    | `AC1015` |
+| 2004    | `AC1018` |
+| 2007    | `AC1021` |
+| 2010    | `AC1024` |
+| 2013    | `AC1027` |
+| 2018    | `AC1032` |
+
+- **File fails to open.** The promise rejects with `ReadError`.
+- **Record missing.** Check `read.unread` for unsupported and malformed records. Before 2007, the
+  reader uses Windows-1252 and counts non-ASCII text in other code pages under `unread.malformed`.
+- **Need a saved DWG edit.** Use a [separate editor](editing.md).
 
 ## DXF
 
-`readDXF(input, options)` reads an ASCII DXF of any version and gives a `DrawingRead`, the read
-model. It takes the file as a string, as its bytes in a `Uint8Array`, such as a `Buffer` from
-`fs.readFileSync`, or as its bytes in an `AsyncIterable<Uint8Array>`, such as a stream from
-`fs.createReadStream`. A stream it reads as the bytes arrive: it never holds the whole file, so a
-DXF of several hundred megabytes reads in seconds.
+`readDXF(input, options)` accepts any version of ASCII DXF and returns a `DrawingRead`. Pass a
+string, `Uint8Array` (including a Node `Buffer` from `fs.readFileSync`) or `AsyncIterable<Uint8Array>`.
+
+For a large file, `fs.createReadStream` lets the reader process bytes as they arrive. The first call
+below gets layout names and viewport ratios. The second also keeps model text and positions.
 
 ```ts
 import { createReadStream } from "node:fs";
@@ -60,593 +81,674 @@ drawn.model.entities?.filter((e) => e.kind === "text").map((t) => [t.at, t.value
 
 ## Text
 
-From the R2007 format, `AC1021`, on, a DXF's text is UTF-8. Before it, the text is in the
-code page `$DWGCODEPAGE` names, such as `ANSI_1252`, and the reader decodes it in that code
-page. `encoding` says which it used. A string given to `readDXF` is text already, so it is read
-as it is, whatever its header says, and its `sha256` is that of its UTF-8 bytes. `fileFormat` is
-`dxf` for `readDXF` and `dwg` for `readDWG`.
+Check `fileFormat` (`dxf` or `dwg`) and `encoding` before diagnosing text problems.
 
-Each string then holds what the leading CAD app holds after reading the same file. A caret and a
-space is a caret, and a caret before a letter is a control character, so `^J` is a line feed. Beyond
-the carets, that app decodes two escapes: `\U+XXXX`, a character by its code, but for `\U+0000`, and
-`\M+NXXXX`, a character of one of the five code pages of East Asia by its two bytes, where the
-platform's `TextDecoder` has that code page. It decodes them in passes, left to right, and a pass
-does not read again what it made:
+| Input to `readDXF`               | Decoding                                                                       |
+| -------------------------------- | ------------------------------------------------------------------------------ |
+| R2007 (`AC1021`) and later bytes | UTF-8                                                                          |
+| Earlier bytes                    | Code page in `$DWGCODEPAGE`, for example `ANSI_1252`                           |
+| String                           | Already decoded. The header cannot change it. `sha256` covers its UTF-8 bytes. |
 
-- The value of a `TEXT`, an attribute and an attribute definition, with its tag and its prompt,
-  goes through two passes: `\U+XXXX` in the first, and `\U+XXXX` and `\M+NXXXX` in the second.
-  So `\U+005CU+00B0` is held as `°`, and `\U+005CU+005CU+00B0` as `\U+00B0`.
-- The value of an `MTEXT`, a dimension's text, and a multileader's note and its block's labels go
-  through one pass of both. An `MTEXT` of more than 1,048,576 characters is counted under
-  `malformed` instead, and so is an attribute or attribute definition whose paragraph text passes
-  the same cap.
-- A name, such as a layer's, and an xref's path go through one pass of `\U+XXXX`.
+### Escape sequences
 
-tsdraft's own DXF escapes what the leading CAD app would decode, so a read of it gives every text as
-the drawing has it.
+A caret and a space give one caret. A caret before a letter gives a control character, so `^J`
+becomes a line feed.
+
+- `\U+XXXX` gives a Unicode character except for `\U+0000`.
+- `\M+NXXXX` gives a two-byte character from one of five East Asian code pages when the platform's
+  `TextDecoder` supports it.
+
+Decoding proceeds left to right. Each pass skips what it just produced.
+
+| Value                                                               | Passes                         |
+| ------------------------------------------------------------------- | ------------------------------ |
+| `TEXT`, attributes and their definitions including tags and prompts | Unicode first, then both forms |
+| `MTEXT`, dimension text, multileader notes and block labels         | One pass of both forms         |
+| Names and xref paths                                                | One Unicode pass               |
+
+For example, a `TEXT` value of `\U+005CU+00B0` becomes `°`. With one more escape,
+`\U+005CU+005CU+00B0` becomes `\U+00B0`. tsdraft escapes its own DXF so each label reads back as
+drawn.
+
+`MTEXT` and paragraph text in an attribute or definition over 1,048,576 characters count under
+`malformed`.
 
 ## The read model
 
-The model is format 1, `READ_FORMAT`, and is not settled. Until it is, a release may change its
-fields and what a reader of another format gives, below.
+`DrawingRead` records what the file states, including original handles and unsupported records. It
+has no direct writer. Its `READ_FORMAT` is 1 and fields can change across releases.
 
-A `DrawingRead` is not a `Drawing`, and nothing writes it back to a file. It holds what a file
-states and keeps each object's handle, and it keeps going past what it does not understand. A
-handle that points to another object finds it whatever case its letters are in and however many
-leading zeros it has, so `A`, `0a` and `00A` all name one object. Where two records' handles are
-one in this way, the reader goes by the first of them, and counts a later layer, block record,
-style, dictionary, dictionary variable, image or PDF definition, field, leader style, table
-style, edit record or spatial filter under `malformed`.
+### File identity and handles
 
-- `sha256` and `bytes` of the file, its `version`, and `header`: `$INSUNITS`, `$MEASUREMENT`,
-  `$LTSCALE`, `$PSLTSCALE`, `$MSLTSCALE`, `$DIMSCALE`, `$PDMODE`, `$PDSIZE` and the current
-  styles. `pointStyleOf` gives the point style the last two plot as.
-- The tables: `layers` with their state, `linetypes`, each with the `marks` it draws as a
-  `Linetype` holds them, a text's `style` by name and its `height` times its style's fixed height,
-  a shape by its `glyph` number and its `file`, `textStyles` and `dimensionStyles`, each
-  style with whether it is annotative, and a dimension style with the units it writes lengths
-  in, where its text goes, how it writes a fraction, its lineweights and its arrowheads' block. A
-  dimension style also has `fitOrder` (`DIMATFIT`), `textJustification` (`DIMJUST`),
-  `suppressOutsideLines` (`DIMSOXD`), `rounding` (`DIMRND`), `alternateUnits` (`DIMALT`),
-  `tolerances` (`DIMTOL`), `limits` (`DIMLIM`), `tickSize` (`DIMTSZ`), `separateArrows` (`DIMSAH`) with
-  `firstArrowheadBlock` and `secondArrowheadBlock` (`DIMBLK1` and `DIMBLK2`), and its dimension
-  line's `lineColor` (`DIMCLRD`, an index as group 62 holds one, 0 ByBlock and 256 ByLayer) and
-  `lineLinetype` (`DIMLTYPE`), each where the record holds it, and a block or linetype by its name
-  where its handle names one. A `lineColor` set to a true color is not settled: `readDXF` reads
-  the index group 176 holds, and a reader of another format may leave it out. A file of R12 names the arrowheads' blocks by name, and an empty name
-  is closed filled, which is left out. Two entries of one name are both kept, in the order of the file.
-- `tableStyles`: each table style the file's dictionary of them, `ACAD_TABLESTYLE`, names, in the
-  dictionary's order, by its name there: its `horizontalMargin` and `verticalMargin`, and a cell
-  style for its `title`, its `header` and its `data` rows. A cell style has its `textStyle`, its
-  `textHeight`, its `alignment`, 1 to 3 along the top from the left, 4 to 6 the middle and 7 to 9
-  the bottom, its text's `color`, 0 for ByBlock, its `fill` where its cells are filled, and its
-  borders' `lineweight`, -2 for ByBlock. A field a style leaves out is the leading CAD app's own.
-- `blocks`: each with its base point, its attribute definitions and its entities, below. What
-  else a block draws is counted under `other` by kind, such as `HATCH` or `LWPOLYLINE in 3D`,
-  and so is what stands in another plane than the block's. An entity the file marks invisible,
-  group 60, draws nothing and is counted under `invisible`: a dynamic block's states each keep
-  the entities of every state, with those of the others marked so, and an insert reads as the
-  block it names: the definition, for the state the definition shows, or a `*U` block for
-  another, which draws the state it shows. An attribute or attribute definition hidden that way
-  is `invisible`, as one whose own flag hides it is, and a space counts such a definition under
-  `other`. The blocks keep `BLOCK_ITEMS`, 400,000 items in all, counted as below, and count what
-  comes past that under `past the limit`.
-  The pictures the leading CAD app makes for dimensions and tables, the blocks named `*D` or `*T`
-  and a number, are kept by a read with `geometry` alone.
-- `xrefs`: each with its name, its path as the file holds it, and whether it is an overlay. A
-  DXF's `BLOCK` that states more than one path gives the first, and `paths`, how many it states.
-- `images`: each image definition of the file's dictionary of them, with its name, its path as
-  the file holds it, the pixels it states, whether it is loaded, and how many images name it. One
-  no image uses is kept, as CAD programs keep it through a save and a purge.
-- `underlays`: each PDF definition of the file's dictionary of them, with its name, its path as the
-  file holds it, its page, and how many underlays name it, one no underlay uses among them.
-  `underlayFrame` is `false` where the file says underlays' frames neither show nor plot, and
-  `"screen"` where they show and do not plot.
-- `layouts`: each with its paper, its plotter, its plot style table, its plot's rotation, its
-  viewports and its inserts. A viewport has its rectangle on the paper, the center and height
-  of the model space it shows, `ratio`, which is paper units per model unit, its twist, and
-  the layers frozen in it alone. The viewport each layout keeps for its whole paper is left
-  out. Where layouts name one paper space, the first in the file shows it, and each other shows
-  nothing and is counted under `unread.malformed`. An insert has its point, scale, rotation and
-  layer, and whether it sets each attribute.
-- `fields`: the field codes of `MTEXT` that the file's name, the layout's name and the date
-  come from, `\AcVar Filename`, `\AcVar ctab` or a DIESEL expression that reads `CTAB`, and
-  `\AcVar Date`, with the `MTEXT`'s point, height and width. `otherFields` counts the other
-  codes by kind, and under `field text past the limit` each `MTEXT` whose `fieldText` the read's
-  budget for the text of fields left `"not kept"`.
-- For model space and each layout, a `census`: entities by layer and kind, how many set their
-  own color, linetype or lineweight, and the lineweights they set; each text's kind, layer,
-  style, point and height, with the heights an `MTEXT` sets inside its text with `\H`; each
-  dimension's layer, style, point and whether it overrides its style; and each insert's block,
-  layer, point and scale. Each of the three lists stops at `CENSUS_LIMIT`, 200,000, and
-  `capped` says so. The counts are whole.
-- With `geometry`, `entities` for model space and each layout: what it draws, in the order of
-  the file, and `other` beside it for what it leaves out, counted as a block's is.
-- `opensAt`: the tab the file opens on, `layout` or none for the model tab, and the center,
-  height and width of the view it shows there: model space's view, or the view of its paper a
-  layout keeps.
-- `unread`: entities and objects of a kind the reader has no reading of, such as a proxy or an
-  object of a vertical product, counted by kind, and records it could not place. With
-  `geometry`, model space and each layout also list their unread entities under `unread`, each
-  by its handle, kind and layer, so an edit can name one.
+- `sha256`, `bytes` and `version` identify the file.
+- `header` includes `$INSUNITS`, `$MEASUREMENT`, `$LTSCALE`, `$PSLTSCALE`, `$MSLTSCALE`,
+  `$DIMSCALE` and current styles. Use `pointStyleOf` for `$PDMODE` and `$PDSIZE`.
+- `opensAt` gives the initial `layout` (absent for the model tab), view center, height and width.
 
-A read without `geometry` keeps no text of model space or of a layout and no attribute's value.
-The texts of a block's definition are kept, since a title block's labels belong to it.
+**Handle matching.** `A`, `0a` and `00A` name one object. The first record wins. Later duplicates
+count as `malformed` for layers, block records, styles, dictionaries and variables, image and PDF
+definitions, fields, leader and table styles, edit records and spatial filters.
+
+### Layer and style tables
+
+Entries with the same name stay in file order. `layers` includes layer state. `textStyles` and
+`dimensionStyles` include annotative flags.
+
+`linetypes` includes `marks` as in `Linetype`. Text uses its `style` name and `height` multiplied
+by the style's fixed height. A shape uses its `glyph` number and `file`.
+
+#### Dimension style fields
+
+Look for length units, text placement, fraction format, lineweights and arrowhead blocks. These
+additional fields appear when present in the record.
+
+| Read field                                              | CAD variable                           |
+| ------------------------------------------------------- | -------------------------------------- |
+| `fitOrder`, `textJustification`, `suppressOutsideLines` | `DIMATFIT`, `DIMJUST`, `DIMSOXD`       |
+| `rounding`, `alternateUnits`, `tolerances`, `limits`    | `DIMRND`, `DIMALT`, `DIMTOL`, `DIMLIM` |
+| `tickSize`, `separateArrows`                            | `DIMTSZ`, `DIMSAH`                     |
+| `firstArrowheadBlock`, `secondArrowheadBlock`           | `DIMBLK1`, `DIMBLK2`                   |
+| `lineColor`, `lineLinetype`                             | `DIMCLRD`, `DIMLTYPE`                  |
+
+Resolve block and linetype handles to names when possible. R12 gives block names directly. An
+empty name means closed filled and is omitted.
+
+`lineColor` uses group 62 index semantics (0 ByBlock, 256 ByLayer). For true colors, `readDXF`
+takes the group 176 index. Other readers may omit it.
+
+#### Table styles
+
+`tableStyles` follows the names and order in `ACAD_TABLESTYLE`. Check `horizontalMargin`,
+`verticalMargin` and the cell styles for `title`, `header` and `data` rows. Unspecified values use
+CAD defaults.
+
+| Cell property             | Meaning                                                          |
+| ------------------------- | ---------------------------------------------------------------- |
+| `textStyle`, `textHeight` | Label style and size                                             |
+| `alignment`               | Left to right across the top (1–3), middle (4–6) or bottom (7–9) |
+| `color`, `fill`           | Text color (0 ByBlock) and any cell fill                         |
+| `lineweight`              | Border weight (−2 ByBlock)                                       |
+
+### Blocks and external files
+
+`blocks` includes the base point, attribute definitions and entities. `other` counts omitted
+content by kind, such as `HATCH` or `LWPOLYLINE in 3D`, including geometry out of the block plane.
+
+- **Visibility.** Group 60 hides entities and increments `invisible`. Hidden attributes and
+  definitions also count as invisible when hidden by their own flag. A definition in a space
+  counts under `other`.
+- **Dynamic states.** The insert names the definition for its default state or a `*U` block for
+  another state. Entities for other states remain hidden.
+- **Limits.** `BLOCK_ITEMS` allows 400,000 items across blocks. Later items count under
+  `past the limit`. Dimension and table pictures (`*D` or `*T` plus a number) require `geometry`.
+
+#### Referenced files
+
+| Field           | What to inspect                                                                                                           |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `xrefs`         | Name, original path and overlay flag. For multiple paths in a DXF `BLOCK`, read the first path and `paths` for the count. |
+| `images`        | Dictionary name, path, declared pixels, loaded state and number of uses. Unused definitions stay in the inventory.        |
+| `underlays`     | PDF name, path, page and number of uses, including unused definitions.                                                    |
+| `underlayFrame` | `false` hides frames on screen and paper. `"screen"` shows them only on screen.                                           |
+
+### Layouts and fields
+
+`layouts` gives paper, plotter, plot style table, plot rotation, viewports and inserts. When
+several layouts name the same paper space, only the first displays it. Others appear empty and
+count under `unread.malformed`.
+
+- **Viewport.** Paper rectangle, model center and height, `ratio` in paper units per model unit,
+  twist and per-viewport frozen layers. The whole-paper viewport is omitted.
+- **Insert.** Point, scale, rotation, layer and whether each attribute is set.
+- **Fields.** `fields` includes the point, height and width of `MTEXT` for `\AcVar Filename`,
+  `\AcVar ctab`, DIESEL reading `CTAB` and `\AcVar Date`. Look in `otherFields` for other kinds
+  and `field text past the limit` when `fieldText` is `"not kept"`.
+
+### Counts and omissions
+
+Check `census` in model space or a layout. Counts by layer and kind, override counts for color,
+linetype and lineweight, and the lineweights used remain complete. Each detail list stops at
+`CENSUS_LIMIT` (200,000) and sets `capped`.
+
+| List       | Details                                                               |
+| ---------- | --------------------------------------------------------------------- |
+| Text       | Kind, layer, style, point, height and inline `\H` heights for `MTEXT` |
+| Dimensions | Layer, style, point and whether the style is overridden               |
+| Inserts    | Block, layer, point and scale                                         |
+
+With `geometry`, `entities` follows file order and `other` counts the excluded content. `unread`
+counts unknown kinds such as proxies and records the reader cannot place. Geometry reads also list
+unread entities by handle, kind and layer in each space.
+
+Without `geometry` the inventory omits space text and attribute values. Block definitions keep
+their own text, including title block labels.
 
 ### Entities
 
-A space and a block hold one type, `ReadEntity`, of the kinds tsdraft's writers write, and the old
-leader:
+Both spaces and blocks store `ReadEntity` records. Use `kind` to narrow the record before reading
+its fields.
 
-- `line`, `circle` and `arc`, and `polyline` for a lightweight polyline, a 2D one or a level 3D
-  one, open or closed, with `bulges`, one for each side, when a side is an arc, and `width`, one width for
-  every side, or `widths`, each side's width at its start and its end, when a side is wide, as
-  a `Polyline` holds them, and `linetypeGeneration` when its pattern runs on past its vertices.
-  A 2D polyline's vertex with no width of its own has the polyline's, and `heavy` says the
-  file holds it as a heavy polyline with its vertices. A level 3D polyline reads as its footprint
-  in the same way, with no widths or bulges; one whose vertices move up or down is counted under
-  `other` as `POLYLINE in 3D`.
-- `ray`: a ray, from its point `at` on through its `direction`, or with `both` a construction
-  line, an `XLINE`, through it both ways. Its picture draws nothing for it, as the leading CAD app
-  leaves one out of the extents, and counts it in the notes.
-- `mline`: a multiline, as its `elements`, each the line through its vertices at that element's
-  offset, which the file stores beside each vertex; its picture draws each as a polyline.
-- `text`: a text of one line, with its `value`.
-- `insert`: its block, by name and by the handle of its record in `blockHandle`, its point,
-  scale and rotation, `tags`, and with `geometry` its `attributes`: each a text with its `tag`
-  and its `value` where the file places it, and `invisible` for one that does not show. An
-  attribute of paragraph text has its `paragraph` too, below, and its `value` is the paragraph's.
-  An insert with columns and rows, a `MINSERT`, has `array`: its `columns` and `rows` and how far
-  apart they are along the insert's own axes, and its picture draws each copy, up to 4,096.
-- `mtext`: a paragraph text with its point, height, width, attachment, rotation, from its
-  direction or else from group 50 in degrees, style,
-  value, its formatting codes kept, `lineSpacing`, its line spacing factor, 1 where the file
-  states none, `lineSpacingStyle`, `"at-least"` or `"exactly"`, and its `columns`, as a
-  paragraph's, with `width` then each column's. Heights one by one are those of the columns the
-  text reaches. `layoutMtext` and
-  `measureMtext` lay it out as tsdraft lays out a paragraph: [Paragraphs](paragraphs.md#reading).
-- `dimension`: a linear or aligned dimension, with its two points, the point where its dimension
-  line meets its second extension line, its direction and the stored text point, `textAt`.
-  With `placed: true` the drafter set the point. A leader can put the middle of the text
-  beyond that point. The read also gives what the dimension measures,
-  its text and the words below its line, which the file holds after `\X`, its style and the
-  block of its picture. A `\X` after a backslash that escapes it is part of the text, and a text
-  of `<>` alone is the measurement, which the read leaves out.
-- Each kind of dimension, and an old `leader`, has `overrides` where it sets fields of its
-  dimension style for itself: the pairs its extended data of `ACAD` holds after `DSTYLE`, each a
-  group code and its value, read as the style's field of that code (`DIMENSION_STYLE_CODES`) and
-  typed as the style's. A field it does not set is the style's. A block, text style or linetype is
-  read by the name of the record its handle names, and left out where it names none; an
-  arrowhead's block by the null handle is `""`, closed filled, in place of the style's block. A
-  code no field of the style names, and a code for a field an earlier code set or tried to set,
-  such as 342 after 5, are not kept. The list ends at its closing brace, even where a code before
-  it has no value, and at a value of another type than its field's, after which each pair may be
-  shifted by a stray group. The names its handles give are charged to the read's limits after the
-  whole file is read, so an entity whose names do not fit is left out then, and counted as past
-  the limit.
-- `radial-dimension`: a radius, a diameter or a jogged radius dimension, its `type`, with its
-  center, the point of the circle or arc its line meets, a jogged one's start and jog, the
-  middle of its text, `placed` where the file holds the text where it was placed, what it
-  measures, its text, its style and the block of its picture. A file holds a diameter's far
-  point, and the center is halfway to the point.
-- `arc-length-dimension`: an arc length dimension, with the `center`, `radius`, `startAngle` and
-  `endAngle` of the arc it measures, a point its own arc passes through, `at`, the middle of its
-  text, `placed`, `partial` where it measures part of the arc, what it measures, its text, its style
-  and the block of its picture.
-- `ordinate-dimension`: an ordinate dimension, with its `axis`, `"x"` or `"y"`, the `origin` it
-  measures from, its `feature`, its `leaderEnd`, the middle of its text, `textAt`, `placed`, what it
-  measures, its text, its style and the block of its picture. One drawn in a turned coordinate
-  system is counted under `other`.
-- `angular-dimension`: an angular dimension, its `type`, `"three-point"` with its `vertex` and
-  a point of each line, `from` and `to`, or `"two-line"` with its `first` and `second` lines, each
-  two points; a point its arc passes through, `at`, the middle of its text, `placed`, the angle it
-  measures in degrees, its text, its style and the block of its picture.
-- `multileader`: a note or a block, with its `style`, `textHeight` and `arrowSize`. `roots` holds
-  each root in the file's order, one with no shafts among them: the point `at` where its shafts
-  meet, its landing's `direction` and length, and its `shafts`, each from its tip. `shafts`, `at`,
-  `direction` and `landing` repeat the first root's, and one with no root has no shafts, its
-  note's point and no landing. `landingGap`, when present, gives the gap around a framed note
-  in drawing units. `shaft` says how its shafts are drawn: `straight`, `curved` through
-  their points, or `none`. Its note is `text`, with `\P` between lines, held at `textAt` by the
-  point `textAttachment` names, as an `MTEXT`'s attachment, wrapping at `width`, or 0 where it
-  does not, in `textStyle`. `attachments` says where a landing meets each side of the note,
-  `vertical` that its landings meet the note's top or bottom, `frame` that a frame goes around the
-  note, and `mask` that a mask is behind it: the drawing's background, or the color index `color`,
-  over the note's box grown by `offsetFactor` times its height less one. `boxHeight` is the height
-  of the note's box as the file stores it, when above 0: the leading CAD app sizes the mask by it,
-  and a box stored taller than the note hides what lies below. A block as its content
-  has `text` `""`, `textAt` at the block, and `block`: its `name`, `at`, `scale`, `rotation` in
-  degrees, and `attributes`, the value each of its labels gives, by the tag of the attribute
-  definition it fills. A label whose definition the read does not hold is left out, and at most
-  1,000 are read. One whose note or block leaves the plane is counted under `other`. A file may
-  spell it `MLEADER`. Its content's `overallScale`, 1 where the file states none, and its note's
-  `textDirection`, `lineSpacing` and `lineSpacingStyle`, as an `MTEXT`'s, and `textColor`; a
-  block's `color` or `trueColor`. A color is read from the 32 bits the file holds by their top
-  byte, as `readColor` gives it: ByLayer holds neither field, ByBlock `color: 0`, and any top byte
-  but these four leaves the color out. Each root has `shaftColors`, a color for each shaft where its
-  line holds one of its own and `null` where it holds none, `hasDirection` where it states its
-  landing's direction, `vertical` where its landing meets the note at its top or bottom, and
-  `directionZ`, its direction's z, where not 0. `stated` holds what the multileader states after
-  its content, each where the file holds it, whether or not it applies over its style's: `shaft`,
-  `dogleg`, `shaftColor`, `shaftLinetype` by name, `shaftLineweight`, `textColor` and
-  `blockColor`. A leader style in `leaderStyles` has its `shaft` and `dogleg` where it holds them.
-- `leader`: the old leader, with its dimension `style`, its `points` from its tip as the file
-  holds them, `shaft`, `straight` or `curved`, whether it draws an `arrowhead`, and `note`, the
-  handle of the entity that is its note, where it has one. The leading CAD app leaves group 71 out
-  where it draws an arrowhead, and group 73 where it has no note. Where the file holds them, its
-  `annotationType`, group 73: 0 a paragraph, 1 a tolerance, 2 an insert, 3 none; `hook`, group
-  75, a hook line toward its note; `hookWithHorizontal`, group 74, whether that hook runs along
-  `horizontal` or against it; and `horizontal`, groups 211 and 221, the direction its note runs,
-  1 for a 211 and 0 for a 221 the file leaves out of the pair. One in another plane is counted
-  under `other`.
-- `solid`: three or four corners, filled, as a dimension draws an arrowhead, and `trace` for an
-  old thick line, a `TRACE`, which CAD programs hold and draw the same way.
-- `ole-frame`: an OLE frame, an object of another program such as a spreadsheet, kept whole in
-  the file and shown in an upright rectangle: its `corners`, upper left and lower right. A DXF
-  holds them in groups 10 and 11 and again in the frame's data, by which CAD programs place it,
-  and the readers read them from the data alone. A frame whose data does not start with its mark,
-  0x5580, and four corners whose coordinates are within 1e15, or whose stated length is not exactly
-  the bytes it holds, is listed under `unread`, as is a DXF frame whose data is not all
-  hexadecimal digits.
+#### Lines, polylines and solids
 
-  With `{ geometry: true, oleObjects: true }`, the frame's `object` identifies its contents
-  when the data supplies a class. Its `kind` is `workbook`, `picture` or `other`, its
-  `classId` is the class of the creating application, and `linked` says whether it points
-  elsewhere. For a link to a file, `source` gives the stored path when understood. It may
-  name a file on a different machine. The reader never opens it. A path alone does not
-  identify a workbook. An unreadable object leaves the frame without `object`.
+| Kind                    | Where to look                                                                                                                             |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `line`, `circle`, `arc` | Basic 2D geometry                                                                                                                         |
+| `polyline`              | Lightweight, 2D or level 3D polyline. Inspect sides and widths below.                                                                     |
+| `ray`                   | From `at` along `direction`. With `both` it is an `XLINE` in both directions. The picture notes it and omits it from drawing and extents. |
+| `mline`                 | Each of its `elements` follows the stored vertex offsets. The picture draws each as a polyline.                                           |
+| `solid`, `trace`        | Three or four filled corners, such as an arrowhead or an old thick `TRACE` line                                                           |
+| `text`                  | One line in `value`                                                                                                                       |
 
-  `sheetShows`, `spaceShows` and `nearPoint` keep this information on the entity that
-  represents the frame. Its box gives the frame's place. The command's
-  [`shows`](command.md) asks for the information automatically.
+**Polyline sides.** As on a `Polyline`, `bulges` gives one value per side when any side curves.
+Read `width` for constant width or `widths` for start and end widths per side. Vertices without
+their own widths inherit the 2D polyline width.
 
-  With `{ geometry: true, olePictures: true }`, a supported static picture also has
-  `bitmap: { width, height, rgb }`. The width and height count pixels. Decode `rgb` from base 64
-  to get rows of red, green and blue bytes from the top left, with no padding. The command
-  requests these pictures for rendering. You can ask for both options together. An ordinary
-  geometry read keeps just the placement.
+**Polyline storage.** `heavy` indicates separate vertex records. `linetypeGeneration` carries a
+pattern past vertices. Level 3D polylines give their open or closed footprint without widths or
+bulges. Changing Z counts as `POLYLINE in 3D` under `other`.
 
-  The readers take a static DIB's `CONTENTS` stream of at least 4 KiB in a compound file. They
-  draw uncompressed 24- and 32-bit bitmaps with a 40-byte header, including 32-bit bitmaps with
-  standard red, green and blue masks. They never start another program or follow a link.
-  File links can point to a file or a range within it. The reader takes a Unicode or
-  ASCII path from the absolute file reference. It omits the path for other reference
-  types, unknown byte encodings and damaged references. The link stream is limited to
-  1 MiB. One read considers at most 96 MiB of frame objects and keeps at most 16,777,216 pixels.
-  One picture shares that pixel limit across the drawing and its xrefs.
+#### Inserts and paragraphs
 
-- `image`: a raster image, with its definition's `path` and the handle of the `definition`, the
-  `pixels` it states, its lower-left corner `at`, and `u` and `v`, the vectors of one of its pixels
-  along its bottom and up its side, which a mirrored or slanted image has too. `clip` is its clip
-  boundary, unless the file holds the whole image's with its clip off and not inverted, in the
-  world's coordinates: two opposite corners of a rectangle along its sides, as the file holds them,
-  or a polygon without its first point again. `invertClip`, `transparent`, `hidden` for one the
-  file says not to show and `unclipped` for one it says not to clip say so, and `brightness`,
-  `contrast` and `fade` are left out at 50, 50 and 0. An image out of the plane is counted under
+An `insert` gives its block name, record handle (`blockHandle`), point, scale, rotation and
+`tags`. Geometry reads also include `attributes` with each `tag`, `value`, actual placement and
+`invisible` flag. A multiline attribute takes its value from `paragraph`.
+
+A `MINSERT` has `array` with `columns`, `rows` and spacings along the insert's own axes. The
+picture draws up to 4,096 copies.
+
+For `mtext`, check the point, height, width, attachment, style and value with formatting codes
+intact.
+
+- **Rotation.** Use the direction or group 50 in degrees.
+- **Spacing.** `lineSpacing` defaults to 1. `lineSpacingStyle` is `"at-least"` or `"exactly"`.
+- **Columns.** `width` applies to each column. Individual heights cover only columns reached by
+  the text. See [`layoutMtext` and `measureMtext`](paragraphs.md#reading).
+
+#### Dimensions
+
+Look for the measurement, label, style, picture block and stored label position. `placed: true`
+indicates a manually set point. A leader can carry the visible middle beyond `textAt`.
+
+| Kind                   | Defining geometry                                                                                                                                               |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dimension`            | Linear or aligned. Two points, direction and where the line meets its second extension.                                                                         |
+| `radial-dimension`     | Radius, diameter or jogged radius by `type`. Center and rim point, plus start and jog if used. For diameter, derive the center halfway to the stored far point. |
+| `arc-length-dimension` | `center`, `radius`, `startAngle`, `endAngle` and a point `at` on the dimension arc. `partial` marks a subarc.                                                   |
+| `ordinate-dimension`   | `axis` (`"x"` or `"y"`), `origin`, `feature` and `leaderEnd`. Rotated systems count under `other`.                                                              |
+| `angular-dimension`    | Arc point `at` and angle in degrees. `"three-point"` gives `vertex`, `from` and `to`. `"two-line"` gives `first` and `second` as point pairs.                   |
+
+Text after an unescaped `\X` goes below the line. Escaped `\X` stays in the text. A lone `<>`
+represents the measurement and is omitted.
+
+#### Dimension style overrides
+
+All dimension kinds and legacy leaders can set `overrides`. Unset fields inherit from the style.
+
+1. Read the group-code and value pairs after `DSTYLE` in `ACAD` extended data.
+   `DIMENSION_STYLE_CODES` maps each code to a typed style field.
+2. Resolve blocks, text styles and linetypes by handle. Omit unresolved names. A null arrowhead
+   block yields `""` for closed filled, overriding the style.
+3. Skip unknown codes and repeated attempts to set a field, such as 342 after 5. Stop on a closing
+   brace even with a missing value, or on a mistyped value that could shift the remaining pairs.
+
+Handle-derived names count toward limits after the whole file is read. Entities that no longer fit
+count as past the limit.
+
+#### Multileader paths
+
+A `multileader` (also spelled `MLEADER` in a file) has `style`, `textHeight`, `arrowSize` and a
+note or block. `overallScale` defaults to 1. A note or block outside the plane counts under
+`other`.
+
+| Field                                         | Meaning                                                                                                                                            |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `roots`                                       | File order, including roots with no shafts. Each holds the meeting point `at`, landing `direction` and length, and `shafts` ordered from each tip. |
+| `shafts`, `at`, `direction`, `landing`        | Copies from the first root. With no root, expect empty shafts, the note point and no landing.                                                      |
+| `shaft`                                       | `straight`, `curved` through points or `none`                                                                                                      |
+| `landingGap`                                  | Gap around a framed note, in drawing units                                                                                                         |
+| Root `hasDirection`, `vertical`, `directionZ` | Explicit direction, top or bottom attachment and nonzero Z component                                                                               |
+| Root `shaftColors`                            | One entry per shaft, `null` where the shaft sets no color                                                                                          |
+
+#### Multileader content
+
+**Note.** `text` uses `\P` between lines. `textAt` anchors the `textAttachment` point as for
+`MTEXT`. `width` of 0 disables wrapping. Read `textStyle`, `textDirection`, `lineSpacing`,
+`lineSpacingStyle` and `textColor` for layout.
+
+**Frame and mask.** `attachments` locates landings on each side. `vertical` indicates top or
+bottom. Check `frame` and `mask`. A mask uses the background or indexed `color`, with margin
+`(offsetFactor − 1) × height`. A positive stored `boxHeight` can hide geometry below the visible
+note.
+
+**Block.** Expect `text` of `""` and `textAt` at the block. Inspect `block` for `name`, `at`,
+`scale`, `rotation` in degrees and `attributes` keyed by definition tag. The reader skips unknown
+definitions and takes at most 1,000 labels.
+
+#### Multileader colors and style
+
+`readColor` uses the high byte of the 32-bit color. Look for `color` or `trueColor` on a block.
+ByLayer omits both, ByBlock gives `color: 0` and unknown color types are omitted.
+
+`stated` records fields that follow the content even if they do not override the style. Check
+`shaft`, `dogleg`, `shaftColor`, `shaftLinetype` by name, `shaftLineweight`, `textColor` and
+`blockColor`. Entries in `leaderStyles` can also have `shaft` and `dogleg`.
+
+#### Legacy leaders
+
+A `leader` has dimension `style`, `points` starting at the tip, a `straight` or `curved` shaft, an
+`arrowhead` flag and, if present, the note's handle in `note`. Off-plane leaders count under
+`other`.
+
+| Group    | Meaning                                                                                   |
+| -------- | ----------------------------------------------------------------------------------------- |
+| 71       | Omitted by the leading CAD app for a visible arrowhead                                    |
+| 73       | `annotationType`. 0 paragraph, 1 tolerance, 2 insert, 3 none. Can be omitted for no note. |
+| 75       | `hook` toward the note                                                                    |
+| 74       | `hookWithHorizontal` indicates whether the hook follows `horizontal` or opposes it.       |
+| 211, 221 | `horizontal` direction of the note. Missing components default to 1 and 0.                |
+
+#### Embedded or linked objects
+
+For an `ole-frame`, `corners` gives the upper left and lower right of the upright rectangle. The
+reader uses the frame data even when DXF groups 10 and 11 repeat the corners.
+
+Look in `unread` if the data lacks marker `0x5580` and four corners within 1e15, the stated and
+actual lengths differ or DXF data contains nonhexadecimal characters.
+
+| Options with `geometry: true` | What you get                                                                                                                                         |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Neither option                | Placement only                                                                                                                                       |
+| `oleObjects: true`            | `object` when readable. `kind` is `workbook`, `picture` or `other`. `classId` identifies the creating class and `linked` indicates a reference.      |
+| `olePictures: true`           | Supported static pictures as `bitmap: { width, height, rgb }`. Decode `rgb` from base64 into unpadded RGB rows from top left. Dimensions are pixels. |
+| Both                          | Object information and available bitmaps                                                                                                             |
+
+`sheetShows`, `spaceShows` and `nearPoint` keep the frame information and box. The CLI
+[`shows`](command.md) requests object information. Rendering requests the pictures.
+
+**File links.** `source` can name a file on another machine or a file containing a linked range. A
+path alone cannot identify a workbook. The reader accepts absolute Unicode or ASCII file
+references and omits damaged, unsupported or undecodable paths. It never follows the link or
+starts another program.
+
+**Supported pictures.** A compound file needs a static DIB `CONTENTS` stream of at least 4 KiB.
+The reader supports uncompressed 24- and 32-bit bitmaps with a 40-byte header, including standard
+RGB masks at 32 bits.
+
+**Limits.** Allow 1 MiB per link stream, 96 MiB of frame objects considered per read and
+16,777,216 pixels kept. A rendered picture shares that pixel limit across the drawing and its
+xrefs.
+
+#### Images and PDF pages
+
+Both `image` and `underlay` include `path`, `definition` handle and lower-left `at`. `hidden`
+suppresses display, `unclipped` disables clipping and `invertClip` reverses the boundary.
+Off-plane items count under `other`.
+
+| Property     | Raster image                                                                                                                   | PDF underlay                                                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| Size         | Declared `pixels` and one-pixel vectors `u` and `v` along the bottom and side, including mirror and slant                      | `page` and `scale` across and up in drawing units per inch. `rotation` within one turn. Only the PDF gives page size.    |
+| World `clip` | Opposite corners aligned to the image or a polygon without repeated first point. A full, disabled, uninverted clip is omitted. | Top-left and bottom-right corners along the page or a polygon                                                            |
+| Appearance   | `transparent` flag. `brightness`, `contrast` and `fade` omitted at 50, 50 and 0.                                               | `monochrome` flag. `fade` and `contrast` omitted from the read at 0 and 100. Missing in the source file means 25 and 75. |
+
+#### Hatch boundaries and islands
+
+A `hatch` has `pattern` (for example `SOLID` or `ANSI31`), `solid`, island `style` and `loops`. An
+`associative` loop also gives entity handles in `boundaries`.
+
+| Island style | Loops used for parity |
+| ------------ | --------------------- |
+| `normal`     | All                   |
+| `outer`      | External or outermost |
+| `ignore`     | External only         |
+
+Read `flags` as bits. The values are 1 external, 2 polyline, 4 derived, 8 text box and 16
+outermost.
+
+- `points` and `bulges` encode lines and arcs. A full circle uses two halves. Ellipse and spline
+  edges have straight segments in `points`.
+- Non-polyline loops also retain `edges` in world coordinates, file order and direction. Look for
+  lines, ellipses (including circular arcs) and splines. A complete circular or elliptical edge
+  ends one turn after its starting parameter.
+- Both representations count toward the block and geometry limits. Off-plane hatches count under
   `other`.
-- `underlay`: a page of a PDF, with its definition's `path` and `page` and the handle of the
-  `definition`, its lower-left corner `at`, its `scale` across and up, which takes an inch of the
-  page to drawing units, and its `rotation` from 0 up to 360. `clip` is its clip boundary where the
-  file holds one, in the world's coordinates: a rectangle's top-left and bottom-right corners along
-  the page, as CAD programs save them, or a polygon. `invertClip`, `monochrome`, `hidden` for one
-  the file says not to show and `unclipped` for one whose clip it says not to use say so, and
-  `fade` and `contrast` are left out at 0 and 100. A file without them means 25 and 75. It holds
-  no page size, which only the PDF gives. An underlay out of the plane is counted under `other`.
-- `hatch`: its `pattern`, such as `SOLID` or `ANSI31`, whether it is `solid`, its island `style`,
-  `normal`, `outer` or `ignore`, `associative` where the file ties it to what it bounds, and its
-  `loops`, each its `points`, its `bulges` where a side is an arc, and its `flags` as the file
-  holds them: 1 external, 2 a polyline, 4 derived, 8 a text's box, 16 outermost, and an
-  associative hatch's loop its `boundaries`, the handles of the entities it is made from. A loop of lines
-  and arcs is read as points and bulges, a whole circle as two half circles. CAD programs fill a
-  hatch of style `normal` by the parity of all its loops, one of style `outer` by the parity of
-  those marked external or outermost, and one of style `ignore` by the external ones. An ellipse
-  or spline edge also reads as straight sides in `points`. A non-polyline loop holds `edges`
-  separately, in file order and direction, as lines, ellipses (including circular arcs) and
-  splines in world coordinates. A whole circular or elliptical edge keeps its start parameter
-  and an end a turn past it. These edges count against the block and geometry budgets in addition
-  to the points and bulges. A hatch out of the plane is counted under `other`. One that
-  is not solid holds its `patternType`, 0 for user-defined lines, named `_U`, 1 for a pattern CAD
-  programs ship and 2 for one of a file, its `patternAngle`, its `patternScale`, which is the
-  spacing of user-defined lines, `crossed` for user-defined lines crossed by as many more, and
-  `patternLines`, each `{ angle, base, offset, dashes? }` as the file holds it: placed in the
-  drawing, with the pattern's angle added, the base point scaled, turned and moved to the origin,
-  and the offset and dashes scaled, the offset turned to the line. [Patterns](fills.md#patterns)
-  says how a firm's patterns are read back this way. A hatch with a gradient holds `gradient`, left
-  out where group 450 is 0: its `name` as the file holds it, such as `LINEAR`, a name tsdraft does
-  not know included, its `angle` in degrees, `centered` where group 461 is 0, the first two
-  `colors`, each group 421 as `0xRRGGBB`, and, where it has one color, its `tint` as single
-  precision holds it. To build a `Hatch.gradient` from one, find the name whose `GRADIENT_NAMES`
-  entry is the file's `name`, and take each color apart as `[c >> 16, (c >> 8) & 255, c & 255]`; a
-  name with no entry is one tsdraft does not write. A hatch seen from below reads its gradient's
-  angle as 180 less the file's, as a pattern line's is; where that gradient is not centered, the
-  angle and `centered: false` do not give its mirror image, because its shift does not mirror with
-  the angle.
-- `wipeout`: its `points` in the world's coordinates, without the first again at the end.
-- `point`: its `at`, and its `rotation`, the turn of its figure counterclockwise from 0 up to 360,
-  which the file holds the other way round in group 50, in the point's own coordinates: one seen
-  from below holds it as it is.
-- `ellipse`: its `center` and `majorAxis`, which the file holds in the world's coordinates, its
-  `ratio`, and for an arc its `startParameter` and `endParameter` in degrees, as `Ellipse` holds
-  them. One the file holds seen from below runs its parameters the other way round, and is read as
-  the ellipse it draws seen from above: its arc from s to e is the arc from 360 less e to 360 less
-  s. One whose ratio is outside 0 to 1, or whose axis has no length, is counted under
-  `unread.malformed`, and one out of the plane under `other`.
-- `spline`: its `degree`, `knots`, `controlPoints` and, for a rational one, `weights`, as the file
-  holds them; `closed` and `periodic` from its flags; and where the file holds them its
-  `fitPoints`, `startTangent`, `endTangent`, `fitTolerance` and the `knotSpacing` its flags give.
-  One closed by its first fit point again at its end is `closed`, with that point once in
-  `fitPoints`. One whose counts disagree with its groups, whose degree is not a whole number from
-  1 to 11, or whose knots do not fit its control points is counted under `unread.malformed`, and
-  one with a point off the plane under `other`.
-- `table`: its `style`, where the dictionary of table styles names it, its upper left corner
-  `at`, the `direction` its rows run, one unit long, the height of each of its `rows` from the top
-  and the width of each of its `columns` from the left, and whether its first row is a `title`
-  and its next a `header`, as its style and its own groups say. `cells` holds each cell that
-  starts a span or stands alone, in reading order: its `row` and `column` from 0 at the top left,
-  its `rowSpan` and `columnSpan`, its `text` with a paragraph's codes or its `block` by name, with
-  `blockScale` where the block is not scaled to fit the cell, and what it changes of its row's
-  cell style where its flags say so: `alignment`, `textHeight`, its text's `color` and its
-  `fill`. `block` and `blockHandle` name the block of its picture, which CAD programs show and
-  plot, and which a read with `geometry` keeps among `blocks`. A table is read from its own
-  groups, which every file holds; the objects of its dictionary, which hold the same content
-  again, are not read. A table of more than 1,000 columns or 100,000 cells, the core's
-  limits, or of more rows or items than the read may still keep, is counted under `other`, and
-  one whose rows, columns or cells are not as many as it says under `unread.malformed`. Its items
-  are counted as its groups are read: one, one for each row, column and cell, merged cells
-  included, and one for each 32 characters of its cells' text together, as the read holds it,
-  its escapes worked out however its groups split them. So a table whose cost,
-  which leaves merged cells out, fits the room left can still be counted past the limit. One out
-  of the plane is counted under `other`.
-- An `mtext` whose text is made of fields holds `fieldText`: its `template`, the text with
-  `%<\_FldIdx n>%` where the n-th field shows, and its `parts`, each field's `code`, the `value` it
-  showed when the file was saved and its `evaluation` options, a DXF's FIELD group 91. The template
-  with each saved value in its place is the text's `value`, which keeps meaning what the file
-  holds: a read is never evaluated. A text of 1 to 64 fields, none with fields of its own, each
-  string at most 4,096 characters, is kept so. One that may show fields the read did not keep is
-  `"not kept"`, and draws its `value`. A read holds at most 4,000,000 characters of fields' saved
-  values, and of the texts it gives them to; a field's code is held for the census, apart from
-  that, up to 4,096 characters, past which it counts as `other`. `readDXF` gives `fieldText` unless
-  `ReadOptions.fieldText` is `false`; a reader of another format gives it only when the option is
-  `true`, so a core that does not know the field is given none. An edit that gives the text a new
-  value drops `fieldText`, a move keeps it, and an edit refuses to copy a text that has it.
-- An `mtext` with a background holds `mask`: its `offsetFactor`, and its `color` or `trueColor`
-  where it is not in the drawing's background.
-- `3dsolid`, `region` and `body`, which CAD programs keep as modeler data: their `edges`, in the
-  order the data holds them, in the world's coordinates and in 3D, each a `line` from one point to
-  another, an `ellipse` with its `center`, `normal`, `majorAxis`, `ratio` and, for an arc of one,
-  its `startParameter` and `endParameter` in degrees, or a `spline` cut to the edge, with its
-  `degree`, `knots`, `controlPoints` and `weights`. An edge on no curve, such as a cone's apex,
-  and a seam, where a face meets itself, are left out, as CAD programs show neither. A solid with
-  no body has no edges. `edgesUnread` counts the edges on a curve the reader does not follow, and
-  `dataUnread` says the reader does not read the data at all, which a file of 2013 or later keeps
-  apart from the entity. Modeler text of more than 1,048,576 characters is counted under
-  `malformed` instead. `satEdges` and `sabEdges` read the data's text and binary forms, and
-  `decipherSat` the cipher a file before 2013 keeps the text in.
-  `edgesInPlan` turns one into the lines, circles, arcs, ellipses and splines it shows from above,
-  with its pen, for a drawing that `toSVG` and `toPDF` draw: a circle seen at an angle is an
-  ellipse, one seen edge on a line, and an edge that shows as one point, such as a vertical line,
-  is left out. CAD programs also draw lines along a solid's curved faces, which tsdraft does not
-  draw yet. Adding the result to a drawing you write gives plain linework: neither writer writes
-  a solid.
 
-`header.wipeoutFrame` is the file's dictionary variable `WIPEOUTFRAME`, which CAD programs read of
-whether wipeouts' frames show: 0 neither shown nor plotted, 1 both, 2 shown and not plotted. A
-file without it shows and plots them.
+#### Hatch patterns and gradients
 
-With `geometry`, a space, a layout or a block whose file holds a sort table has `drawOrder`: the
-handles of its entities in the order CAD programs draw them, by each one's sort handle, or its own
-handle where the table gives none. Without a sort table they draw in the order of the file, the
-order of `entities`.
+For nonsolid fills, `patternType` is 0 for user lines (`_U`), 1 for a built-in pattern and 2 for a
+pattern from a file. Read `patternAngle` and `patternScale`. For user lines the scale gives
+spacing and `crossed` doubles the lines in the other direction.
 
-Each keeps the pen it sets for itself, each part left out when it is ByLayer: `color`, an index
-with 0 for ByBlock, and with a true color the index CAD programs match it to; `trueColor` as
-`0xRRGGBB`; `colorBook`, the `book` and the `name` of a color of a color book, whose true color
-`trueColor` holds; `alpha`, how opaque it is from 0 to 255 with 255 opaque, or `"ByBlock"`, whose
-percent of transparency is `Math.round(100 - alpha / 2.55)`; `linetype`, `lineweight` in hundredths
-of a millimeter with -2 for ByBlock and -3 for the default, and `linetypeScale`. A file may hold an
-alpha no percent gives, which is read as it is, and below 25 gives a percent over 90.
+[Pattern lines](fills.md#patterns) in `patternLines` use `{ angle, base, offset, dashes? }`
+already placed in the drawing. The pattern angle is added, the base scaled, rotated and shifted to
+origin, the offset and dashes scaled, and the offset rotated to the line.
 
-A text, an attribute and an attribute definition say where they are and how they are justified:
-`align` and `valign` as a `Text` has them, or `aligned`, `fit` or `middle`; `alignAt`, the point
-a justified text is justified to; and `at`, where the text starts to draw, the left end of its
-baseline. `stored` is the first point as the file stores it, and `startFrom` says where `at` came
-from:
+For a `gradient`, check these fields. Group 450 of 0 omits the gradient.
 
-- `file`: the point the file stores. A DXF that the leading CAD app writes stores where a justified
-  text starts apart from its alignment point.
-- `widths`: worked out from `alignAt`, for a justified text whose file stores
-  its alignment point as its start too, as tsdraft's DXF does. That is done where the layout is
-  exact: the style's font is one of `FONTS`, every character is in its widths, the text holds no
-  `%%`, and a centered or right-justified text neither starts nor ends with a space. A text
-  justified `middle` also needs the ink heights described below.
-- `alignment`: `alignAt` itself, for such a text whose layout is not exact. Its start is not
-  known. With a [supplied TrueType file](text.md#using-a-truetype-file) the picture can
-  calculate the start of a single line without changing the points in the read.
+| Field               | How to interpret it                                                                                                                                      |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`              | Original name, including unknown values. Match a `GRADIENT_NAMES` entry such as `LINEAR` to build `Hatch.gradient`. An unmatched name cannot be written. |
+| `angle`, `centered` | Degrees. Group 461 of 0 means centered.                                                                                                                  |
+| `colors`            | First two group 421 values as `0xRRGGBB`. Split each into `[c >> 16, (c >> 8) & 255, c & 255]`.                                                          |
+| `tint`              | Single-precision value for one-color gradients                                                                                                           |
 
-Middle (`align: "middle"`) centers the ink of the actual letters on the point. Middle Center
-(`align: "center", valign: "middle"`) puts the baseline half a capital height below the point.
-For example, changing `Dog` to `go` in Arial raises the baseline of a Middle text. For a
-TrueType text with `∅`, a substitute glyph can change its size. Some SHX strokes can move
-the following letters. In these cases the start stays unresolved unless the file supplies it.
+Seen from below, the angle becomes 180° minus the stored angle, as for a pattern line. With
+`centered: false` the shift does not mirror with the angle, so the result may differ from a
+reflection.
 
-`backward` and `upsideDown` say a text is drawn mirrored along its baseline or across it. A text
-seen from below reads backward.
+#### Wipeouts, points and curves
 
-An attribute and an attribute definition of paragraph text, which the leading CAD app holds as a
-text of one line with no value and a paragraph text after it, have `paragraph`, the paragraph
-that app draws in the text's place, as an `mtext` holds one: its `at`, in the world's coordinates,
-`height`, `width`, `attachment`, `rotation`, the direction of its lines, `style`, `lineSpacing`
-and `lineSpacingStyle`, and `mirrored` for one seen from below, as an insert that mirrors its
-block holds it, whose lines run along `rotation` with their tops to its right. The value of the
-attribute, and the `default` of the definition, are the paragraph's, with its codes. Its text
-keeps its place, justified by the attachment. One whose paragraph lies in another plane is
-counted under `other`.
+A `wipeout` gives world-coordinate `points` without a repeated closing point. A `point` has `at`
+and counterclockwise `rotation` within one turn. Group 50 stores the reverse turn in local
+coordinates, so a point seen from below uses the stored value directly.
+
+**Ellipse.** Inspect `center` and `majorAxis` in world coordinates, `ratio` and, for arcs,
+`startParameter` and `endParameter` in degrees as in `Ellipse`. An arc from s to e seen from below
+becomes 360° − e to 360° − s.
+
+**Spline.** Look for `degree`, `knots`, `controlPoints` and rational `weights`. Flags indicate
+`closed`, `periodic` and `knotSpacing`. Optional fit data includes `fitPoints`, `startTangent`,
+`endTangent` and `fitTolerance`. A repeated starting point closes the curve and appears once in
+the fit list.
+
+Off-plane curves count under `other`. Check `unread.malformed` for an invalid ratio, zero-length
+axis, mismatched spline counts, degree outside the integers 1–11 or knots inconsistent with
+control points.
+
+#### Tables and cells
+
+The reader uses a `table` entity's own groups. It skips duplicate content in dictionary objects.
+
+| Field                      | What it gives                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------------ |
+| `style`, `title`, `header` | Named dictionary style if available and whether the first rows are a title or header |
+| `at`, `direction`          | Upper left and unit vector along the rows                                            |
+| `rows`, `columns`          | Heights from the top and widths from the left                                        |
+| `cells`                    | Reading order, one record per standalone cell or start of a span                     |
+| `block`, `blockHandle`     | Picture used for display and plotting, kept in `blocks` with `geometry`              |
+
+Start at `row` 0, `column` 0. Read `rowSpan` and `columnSpan`, then `text` with paragraph codes or
+the named `block`. `blockScale` appears for blocks without automatic fitting. Flags can override
+`alignment`, `textHeight`, `color` and `fill`.
+
+**Missing table.** Check `other` for an off-plane table, over 1,000 columns or 100,000 cells, or
+more rows or items than the read has room for. Check `unread.malformed` for declared counts that
+disagree with the rows, columns or cells.
+
+Count the table itself, each row, column and cell including merged cells, and one item per 32
+decoded characters across all cells. Escapes are resolved across group boundaries. An estimate
+based on retained cells alone can miss merged cells and understate the cost.
+
+#### Saved field values in paragraph text
+
+For `mtext` look in `fieldText`. A read shows the last saved values without evaluating fields.
+
+- `template` uses `%<\_FldIdx n>%` for field n. Each entry in `parts` has `code`, saved `value`
+  and `evaluation` options (DXF FIELD group 91). Substitution gives the displayed `value`.
+- `readDXF` includes this unless `ReadOptions.fieldText` is `false`. Other format readers require
+  `true`. If `fieldText` is `"not kept"`, the saved text still draws.
+- Moving the text preserves `fieldText`. Replacing its value drops the field information. Copying
+  text with field information is refused.
+
+Retain 1–64 top-level fields without nested fields, up to 4,096 characters per string. Saved
+values and the texts using them share a 4,000,000-character limit. Census codes are counted
+separately up to 4,096 characters, then under `other`.
+
+A background `mask` gives `offsetFactor` plus `color` or `trueColor` for a color other than the
+drawing background.
+
+#### Edges of solids, regions and bodies
+
+For `3dsolid`, `region` and `body`, `edges` follows file order in 3D world coordinates.
+
+| Edge      | Data                                                                                                        |
+| --------- | ----------------------------------------------------------------------------------------------------------- |
+| `line`    | Two endpoints                                                                                               |
+| `ellipse` | `center`, `normal`, `majorAxis` and `ratio`. Arcs also have `startParameter` and `endParameter` in degrees. |
+| `spline`  | Trimmed to the edge with `degree`, `knots`, `controlPoints` and `weights`                                   |
+
+A bodyless solid has no edges. Seams and points without curves (such as a cone apex) are skipped.
+`edgesUnread` counts unsupported curves. `dataUnread` flags unread modeler data, stored separately
+since 2013. Modeler text over 1,048,576 characters counts as `malformed`.
+
+Use `satEdges` for text, `sabEdges` for binary and `decipherSat` for the pre-2013 text cipher.
+`edgesInPlan` projects edges with their pens to lines, circles, arcs, ellipses and splines for
+`toSVG` and `toPDF`.
+
+An inclined circle projects to an ellipse and an edge-on circle to a line. A vertical line
+collapses to a point and is skipped. The result omits curved-face isolines. Exported projections
+remain ordinary linework.
+
+### Draw order and pens
+
+`header.wipeoutFrame` reflects `WIPEOUTFRAME`. A value of 0 hides frames, 1 shows and plots them,
+and 2 shows them only on screen. Missing values show and plot frames.
+
+With `geometry`, look for `drawOrder` on a space, layout or block. A sort table orders entity
+handles by their sort handles, falling back to the entity's own handle. Without a sort table use
+`entities` in file order.
+
+ByLayer properties are omitted. For an explicit pen, inspect these values.
+
+| Field                       | Value                                                                                                |
+| --------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `color`                     | Index, 0 for ByBlock. For a true color this is the CAD index match.                                  |
+| `trueColor`, `colorBook`    | `0xRRGGBB` and any `book` and `name`                                                                 |
+| `alpha`                     | `"ByBlock"` or opacity 0–255 (255 opaque). Transparency is `Math.round(100 - alpha / 2.55)` percent. |
+| `linetype`, `linetypeScale` | Pattern and scale                                                                                    |
+| `lineweight`                | Hundredths of a millimeter. −2 ByBlock, −3 default.                                                  |
+
+The raw alpha survives even if no whole percentage produces it. Below 25, transparency exceeds
+90%.
+
+### Find the start of a text or attribute
+
+`at` is the left end of the baseline when known. `stored` is the original first point. `alignAt`
+is the justification point. Check `align` and `valign` as on `Text`, with additional modes
+`aligned`, `fit` and `middle`.
+
+| `startFrom` | Reliability of `at`                                                                                                                                        |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `file`      | Explicit start. CAD can store this separately from the alignment point.                                                                                    |
+| `widths`    | Computed from `alignAt` because the file stored the alignment point twice, as tsdraft does.                                                                |
+| `alignment` | The start is unknown. `at` repeats `alignAt`. A [supplied TrueType file](text.md#using-a-truetype-file) can improve the picture without changing the read. |
+
+Calculating from widths requires a `FONTS` face, known characters, no `%%` codes and no outer
+spaces for centered or right-justified text. Middle also needs exact ink heights. A substitute `∅`
+glyph or SHX strokes that move later letters can prevent calculation.
+
+- **Middle** (`align: "middle"`) centers actual ink. Changing `Dog` to `go` in Arial raises the
+  baseline.
+- **Middle Center** (`align: "center", valign: "middle"`) keeps the baseline half a capital below
+  the point.
+- **Mirroring.** `backward` mirrors along the baseline and `upsideDown` across it. Text seen from
+  below reads backward.
+
+#### Paragraph attributes
+
+CAD stores an empty single-line value followed by a paragraph. Use `paragraph` for the world point
+`at`, `height`, `width`, `attachment`, `rotation`, `style`, `lineSpacing` and `lineSpacingStyle`.
+Attribute `value` and definition `default` include the paragraph's codes. The attachment sets
+justification.
+
+For a `mirrored` paragraph seen from below, lines run along `rotation` with their tops to the
+right. A paragraph in another plane counts under `other`.
 
 ### What a read keeps
 
-What the spaces draw counts against one budget, `GEOMETRY_ITEMS`, 400,000 items, and the blocks
-against `BLOCK_ITEMS`. An entity is one item, and each of its points, each bulge and pair of
-widths of a polyline's sides, each attribute and tag, and each 32 characters of its names and its
-text one more. What comes past a budget is counted under `past the limit` in its space's or
-block's `other`. The names a file gives by handle are charged once the whole file is read, in
-this order: a table's style, then a multileader's style, note style, block, shaft linetype and
-labels, then the names an entity's overrides give. A file of more than `CENSUS_LIMIT` layers, linetypes, text styles, dimension
-styles, block records, blocks, xrefs, spaces or layouts is a `ReadError`. A read of a DXF of more
-than 500 MB that reaches `GEOMETRY_ITEMS` and every census list answers in about 110 MB of JSON,
-within the 128 MB the command takes. The reader tells a repeated dictionary from a new one for
-twice `CENSUS_LIMIT` dictionaries. Past that bound it reads no further dictionary, so a repeated
-one is never read again, and counts it under `objects` as `DICTIONARY past the limit`.
+| Limit                                    | When reached                                                                                                                |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `GEOMETRY_ITEMS` (400,000 across spaces) | Look for `past the limit` in the space's `other`.                                                                           |
+| `BLOCK_ITEMS` (400,000 across blocks)    | Look for the same count in the block.                                                                                       |
+| `CENSUS_LIMIT` (200,000 per category)    | Excess layers, linetypes, text styles, dimension styles, block records, blocks, xrefs, spaces or layouts cause `ReadError`. |
+| Twice `CENSUS_LIMIT` dictionaries        | Remaining dictionaries count under `objects` as `DICTIONARY past the limit`. Repeated dictionaries are never reread.        |
 
-Points and angles are in the world's coordinates: an entity drawn seen from below, as a
-mirrored block's arcs and inserts are, is turned into them. An entity in another plane is counted
-under `other` by kind, and one with a number that is not finite under `unread.malformed`. A file
-older than the R2000 format (AC1015) has one paper space and no layouts, and its paper space reads as
-the layout `Layout1`, as the leading CAD app opens it. Every object keyed by names from the file,
-such as a census's `layers`, has no prototype, so a layer named `constructor` is a key like any
-other.
+**Count items, not just entities.** Each entity costs one item. Add one for each point, polyline
+bulge or width pair, attribute, tag and 32 characters of names and text.
+
+Charge names resolved from handles after the file is read. The order is table style, multileader
+style, note style, block, shaft linetype and labels, then entity override names.
+
+A DXF over 500 MB reaching the geometry limit and every census list can produce about 110 MB of
+JSON. The command accepts 128 MB.
+
+#### Coordinate and naming conventions
+
+- Points and angles use world coordinates, including mirrored arcs and inserts seen from below.
+  Check `other` for entities in another plane and `unread.malformed` for nonfinite numbers.
+- Files before R2000 (`AC1015`) have one paper space. The reader exposes it as `Layout1`.
+- Maps keyed by file names have no prototype. A layer named `constructor` is an ordinary key.
 
 ### Reading what a layout shows
 
-A detail file can hold far more than `GEOMETRY_ITEMS` in model space, where each sheet shows one
-detail. `only` reads it as the sheets show it:
+If model space exceeds `GEOMETRY_ITEMS`, load just the sheets or regions you need. Pass
+`geometry: true` or `only` has no effect.
 
 ```ts
 const read = await readDXF(file, { geometry: true, only: { layouts: ["S-7"] } });
 read.model.other["outside what was read"]; // what model space holds that S-7 does not show
 ```
 
-`only.layouts` names layouts of the file, compared as the leading CAD app compares a layout's name,
-without regard to case. Each keeps its paper
-whole, and model space keeps each entity whose box meets the window of one of its viewports: the
-viewport's rectangle taken to model space at its ratio about its view's center and turned by its
-twist, which `viewportWindow` gives. `only.areas` gives parts of model space as two corners each,
-such as what a sheet of another file shows of this one through an xref, and model space keeps what
-they meet as well. A layout's own view of its paper is no window. The boxes are never smaller than
-what the entity draws, with a text's slant and width from its style and an arrowhead's size, and
-each window is widened by a fiftieth of its size, so a read by layout
-keeps all a layout shows, and some it does not: a viewport's clip and its frozen layers are not
-applied, and a viewport that is off counts. An entity whose box the read cannot tell, such as an
-insert of an xref, is kept.
+Check `read.model.other["outside what was read"]` (`OUTSIDE_THE_READ`) for the omitted count.
+`read.only` gives the layout names as stored and each area with the lower corner first.
 
-A layout `only` does not name keeps its census, its viewports and its inserts, and no
-`entities`. Model space counts what it left out under `outside what was read`, the constant
-`OUTSIDE_THE_READ`, and `read.only` gives the layouts as the file spells them and each area with
-its lower corner first. The census and the blocks stay whole. A DXF lists its layouts after its
-entities, so a read with `only` reads the file twice: a stream once as it arrives, holding a copy
-of its bytes for the second pass. A name the file has no layout of, `Model`, an `only` that names nothing, an area that is not
-two finite corners, or more than `MOST_WINDOWS`, 1,024, windows and areas in all is a `ReadError`.
-Without `geometry`, `only` changes nothing.
+| Option         | Geometry retained                                                                                                                               |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `only.layouts` | All paper on the named layouts and model entities whose boxes meet any of their viewport windows. Names follow case-insensitive CAD comparison. |
+| `only.areas`   | Additional model areas defined by two corners each. Useful for xrefs.                                                                           |
+
+Unnamed layouts keep their census, viewports and inserts without `entities`. The census and block
+definitions are unaffected.
+
+#### Why extra objects can appear
+
+`viewportWindow` takes the viewport rectangle into model coordinates using its center, ratio and
+twist. Each window grows by 1/50 of its size. The paper's own view adds no window.
+
+The boxes allow for text width and slant and for arrowhead size. Unknown boxes such as xref
+inserts are retained. Inactive viewports count and the filter ignores clips and frozen layers. Use
+[sheet queries](#what-a-sheet-shows) for actual visibility.
+
+**DXF memory.** Layouts follow the entity section. With `only`, DXF needs two passes, so streamed
+bytes are held for the second pass.
+
+**If `ReadError` occurs**, check for an unknown layout, `Model`, an empty selection, invalid or
+nonfinite corners or more than `MOST_WINDOWS` (1,024 windows and areas combined).
 
 ### Blocks read apart
 
-The blocks of a file spend one running total of `BLOCK_ITEMS` in file order, so in a large detail
-file a block late in the file, such as a dimension's picture, may be past the limit. `blocks` names
-blocks by handle, as `ReadBlock.handle` gives it, that are kept in a room of their own, a second
-`BLOCK_ITEMS` the blocks named share:
+For a block late in a large file, such as a missing dimension picture, pass its `ReadBlock.handle`
+in `blocks`. Selected blocks share a second `BLOCK_ITEMS` allowance.
 
 ```ts
 const read = await readDXF(file, { geometry: true, blocks: ["11A033C", "11A0346"] });
 read.blocksAsked; // ["11A033C", "11A0346"]
 ```
 
-A block named still spends the running total as it would without the option, so every other block
-is kept as it would be. A handle that names no block is passed over. It works with or without
-`geometry` and `only`, and the read gives the handles in capitals as `blocksAsked`. A value that is
-not a list of at most `MOST_OWN_BLOCKS`, 6,000, handles is a `ReadError`. The checks of an edit
-read a copy with the blocks the edit adds named, and the changed sheets read a file again with the
-blocks its kept entities draw that came past the limit.
+- The original allowance is still charged in file order, preserving what other blocks keep.
+  Unmatched handles are skipped.
+- `blocksAsked` returns uppercase handles. The option works with or without `geometry` and `only`.
+- Edit checks request added blocks. Changed sheets can reread the blocks their retained entities
+  need after the limit.
 
-`readDXF` throws a `ReadError` for a file it cannot read at all: a binary DXF, a group code
-that is not an integer, or a file that ends between a code and its value. A record whose kind,
-layer, block name or tag is longer than the 2,049 characters a DXF value holds is counted under
-`unread.malformed`.
+#### Diagnose a rejected DXF
+
+`ReadError` can mean an invalid list of handles or more than `MOST_OWN_BLOCKS` (6,000). Also check
+for binary DXF, non-integer group codes or a file ending between a code and its value.
+
+Records with a kind, layer, block name or tag exceeding the 2,049-character DXF value limit count
+under `unread.malformed`.
 
 ## The picture of a read file
 
-`toSVG(read, options)` draws a `DrawingRead` read with `geometry` as the leading CAD app shows the
-file: model space, or with `layout` the sheet as it plots, with its viewports, their scale, twist
-and frozen layers, at the layout's plot style table where tsdraft has it, and at `acad.ctb`, each
-pen in its own color, where the layout names none or one tsdraft does not have. It takes the options a drawing's picture takes, and two more: `xrefs`, the
-read each xref stands for, by its name in any case, drawn with the states of its layers the host
-holds as `XREF|LAYER`; and `pageSizes`, the size in inches of each page the underlays show, by
-path and page, as `pdfPageSize` reads it. A read given for an xref that is not a `DrawingRead`,
-as `checkDrawingRead` says, draws nothing and is counted in the notes.
+Call `toSVG(read, options)` on a `DrawingRead` loaded with `geometry`. It renders model space by
+default. Supply `layout` for a plotted sheet with viewport scale, twist and frozen layers. If a
+plot style table is unavailable or unnamed, `acad.ctb` uses each pen's own color.
 
-`file`, the name of the file the read is of without folders, such as `A-101.dwg`, is what the
-fields of a title block show on a sheet. A layout drawn works out the fields of each `MTEXT`'s
-`fieldText` in the xrefs it draws, at any depth, on its paper and in model space seen through a
-viewport, as CAD programs plot them: `\AcVar Filename \f "%fn2"` shows `file` without its part
-from the last dot, `%tc1%fn2` the same with its ASCII letters in capitals, and `\AcVar ctab`,
-`\AcDiesel $(getvar,ctab)` and `\AcDiesel $(substr,$(getvar,ctab),1)` the layout's name as the
-read spells it, each of evaluation options 63. `\AcVar Date` of options 32 plots its saved value.
-Every other field draws its saved value, and so does every field in a picture of model space, a
-field of the read's own rather than an xref's, a file's name under `%tc1` with a letter outside
-ASCII, and the file's name where `file` is not given or is longer than 255 characters or holds
-`/`, `\` or a control character. A field is worked out only where it stands in the text's literal
-text, outside any code, and its value goes in as literal text. `notes.approximate` counts each text
-drawn as saved for a reason that holds on every layout under `a field drawn as saved`, and each
-past the 4,000,000 characters of work one picture does on fields, which every picture of the read
-draws alike, under `a field drawn as saved past the picture's limit`.
+| Option      | What to pass                                                                                                                                                     |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `xrefs`     | References by case-insensitive name. Host layer states such as `XREF\|LAYER` apply. Invalid reads fail `checkDrawingRead`, draw nothing and appear in the notes. |
+| `pageSizes` | PDF page sizes in inches keyed by path and page, as returned by `pdfPageSize`                                                                                    |
+| `file`      | Filename without folders, such as `A-101.dwg`, for title block fields                                                                                            |
 
-Each kind the readers keep is drawn by the code that draws a drawing's:
+### Title block fields on a sheet
 
-- A dimension and a table are drawn from the block of their picture, which is what the leading CAD
-  app shows and plots. One with no such block draws nothing.
-- A multileader is drawn from its own points, its landing and sizes, with the arrowheads of
-  `leaderPicture`. With no root, the picture places the note and its frame, or the block
-  with its attribute values, at the point and angle in the file. If the reader gave no
-  `landingGap`, the frame follows the note's box and the picture reports an approximation.
-  An old leader uses its points and its dimension style's arrow size. The leading CAD app suppresses an old
-  leader's arrowhead when the first segment is shorter than twice that size.
-- A text starts where that app starts it, `at`. A text justified to `fit` or `aligned` is fitted
-  between its two points. A text in a font tsdraft does not have is measured and drawn in the
-  nearest font of `FONTS`, as `nearestFont` picks it, and so is the part of paragraph text that a
-  `\f` code sets in one. The part a `\F` code sets in an SHX font tsdraft does not have is drawn
-  in an SHX font: the one around it when that is an SHX font, else `simplex.shx`. That font only
-  stands in for the drawing and the measure; an edit may keep such a code only as a text of the
-  file writes it, never because a text style names the font, as
-  [Editing a firm's drawing](editing.md) says. A bare line feed paragraph text holds as itself,
-  as a file may in place of `\P`, ends its line as `\P` does, and so does one in the paragraph text
-  of a dimension's or a table's picture block, which is what draws their text. It draws nothing in
-  a stack's parts. The other control characters from U+0000
-  to U+001F but a tab, and U+007F, draw nothing in paragraph text and take no room, so a carriage
-  return before a line feed leaves one line's end. A single-line text keeps them in the place the file gives them.
-- An insert draws its block and each attribute that shows, where the file places it. A constant
-  attribute draws in every insert of its block.
-- A solid draws as a filled outline, a hatch with the lines of its pattern as the file holds
-  them, and a 3D solid, region or body as `edgesInPlan` gives its edges. An OLE frame draws its
-  static bitmap when available. Workbooks and unsupported, damaged or oversized pictures draw
-  as outlines, which `notes` counts as approximations.
-- An entity's own linetype scale, a layer's true color and a paper tsdraft does not list are
-  drawn as the file holds them.
+Layout pictures can substitute literal fields in `MTEXT` from nested xrefs on paper or visible
+through a viewport. They leave fields inside formatting codes alone and insert values as literal
+text.
 
-`readPicture(read, options)` draws the same picture and gives, beside `svg`:
+| Field                                                                               | Display                                                      |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `\AcVar Filename \f "%fn2"`                                                         | `file` without its last extension, for evaluation options 63 |
+| `%tc1%fn2`                                                                          | Same, with ASCII letters uppercased                          |
+| `\AcVar ctab`, `\AcDiesel $(getvar,ctab)` or `\AcDiesel $(substr,$(getvar,ctab),1)` | Layout name as stored, for options 63                        |
+| `\AcVar Date` with options 32                                                       | Saved value                                                  |
 
-- `notes`: each text style whose font tsdraft does not have, with the font drawn in its place;
-  what draws nothing, counted by kind, which holds what the read counts under a space's or a
-  block's `other` and under `unread.entities`; and what draws only nearly, counted by what, such
-  as a mirrored text or an image a file slants.
-- `pieces` and `defs`: the picture in pieces, which `joinPicture(pieces, defs)` joins into `svg`.
-  Each space it draws, a layout's paper and model space through each of its viewports or alone,
-  is a `PictureRun` of fragments, one for each entity at the top of the space that shows, in the
-  order the leading CAD app draws them: the `drawOrder` the file holds, then the rest in the
-  file's order. A fragment has its entity's `index` among the space's `entities`, its `handle`,
-  its `svg` and the ids of the definitions it uses, such as an image's picture or a gradient.
-  Each id a fragment makes starts from its viewport and its entity's handle, and an image's
-  comes from its file, so a fragment kept from one picture joins with fragments of another.
-  When fragments are joined again after an edit, a handle in any spelling names the same fragment.
+All other fields keep saved values. This includes the host's own fields and every field in a
+model-space picture. Filenames also fall back if missing, longer than 255 characters, containing a
+slash, backslash or control character, or non-ASCII under `%tc1`.
 
-`pictureDrawing(read, options)` takes `file` and `layout`, the layout's name as the read spells
-it, and works out the fields as `readPicture` does; without `layout`, every field draws as saved.
-It gives the `Drawing` the picture draws, where each of its entities came
-from, the handle of each and the notes. It holds what a `Drawing` cannot, such as a paper tsdraft
-does not list, where `toSVG` alone reads it, and it is for pictures and for the checks of text:
-`toDXF` of it is not the file.
+Check `notes.approximate` for `a field drawn as saved` when the reason applies across layouts.
+Look for `a field drawn as saved past the picture's limit` beyond 4,000,000 characters of field
+work. Pictures of the same read apply the limit consistently.
+
+### Why the picture differs from the file
+
+| Entity                   | How the picture is built                                                                                                                                                                                         |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Dimension or table       | Draw the picture block. An absent block leaves no picture.                                                                                                                                                       |
+| Multileader              | Use stored points, landing and sizes with `leaderPicture` arrows. Without roots, place the note and frame or block and labels at the stored point and angle. A missing `landingGap` makes the frame approximate. |
+| Legacy leader            | Use its points and dimension-style arrow size. CAD suppresses an arrow on a first segment shorter than twice that size.                                                                                          |
+| Insert                   | Draw the block and visible attributes in their stored places, including constants for every insert.                                                                                                              |
+| Solid or hatch           | Filled outline or stored pattern lines                                                                                                                                                                           |
+| 3D solid, region or body | Plan edges from `edgesInPlan`                                                                                                                                                                                    |
+| OLE frame                | Static bitmap if available. Workbooks and damaged, unsupported or oversized pictures get outlines and approximation notes.                                                                                       |
+
+The picture uses stored entity linetype scales, layer true colors and custom papers.
+
+#### Fonts and control characters
+
+Start labels at `at`. Fit `fit` and `aligned` text between its two points. For unknown fonts,
+`nearestFont` selects a member of `FONTS`. This also applies to `\f`. An unknown `\F` instead uses
+the surrounding SHX face or `simplex.shx`.
+
+Substitutions are for drawing and measurement. An edit can retain a font code exactly as used in
+file text. A style naming that font alone is insufficient. See
+[Editing a firm's drawing](editing.md).
+
+- In paragraphs and labels from dimension and table pictures, a bare line feed breaks like `\P`.
+  Inside a stack part it draws nothing.
+- Other controls U+0000–U+001F except tab and U+007F take no space. A carriage return before a
+  line feed still gives one break.
+- Single-line text keeps controls where the file places them.
+
+### Inspect missing or approximate output
+
+Call `readPicture(read, options)` for the same `svg` plus `notes`, `pieces` and `defs`.
+
+1. Check `notes` for substitute fonts, omitted kinds from `other` or `unread.entities` and
+   estimates such as mirrored text or a slanted image.
+2. Look in `pieces` for a `PictureRun` per space, including each viewport's model view. A fragment
+   represents a visible top-level entity. `drawOrder` comes first, then remaining file order.
+3. Use each fragment's `index` in `entities`, `handle`, `svg` and definition IDs. Reassemble with
+   `joinPicture(pieces, defs)`.
+
+IDs use viewport and entity handles, or the image file. You can combine unchanged fragments across
+pictures. Equivalent handle spellings still identify the same fragment after an edit.
+
+### Inspect the drawing behind the picture
+
+`pictureDrawing(read, options)` gives the `Drawing`, entity origins and handles, and notes. Supply
+`file` and the exact stored `layout` spelling for the same field substitutions. Without `layout`
+every field uses its saved value.
+
+Use this representation for pictures and text checks. It can carry information such as custom
+paper only `toSVG` understands. **`toDXF` cannot reconstruct the original file from this
+drawing.**
 
 ## What a sheet shows
 
-Three questions are answered from a read with `geometry`, so code can find what to change in a
-firm's sheet without a CAD program:
+With `geometry` loaded, find labels on a sheet, identify the nearest object to a paper point or
+locate the portion of an external file to load.
 
 ```ts
 import { nearPoint, sheetShows, xrefAreas } from "tsdraft";
@@ -663,63 +765,79 @@ nearPoint(sheet, [12.5, 8], { sheet: "A-102", within: 0.25, xrefs })?.entities[0
 xrefAreas(sheet, "A-102", "FLOOR PLAN");
 ```
 
-`sheetShows(read, layout, { xrefs })` gives the entities of the layout's paper, then for each
-viewport that is on the entities of model space it shows. Inserts are followed through their
-blocks, and through each xref whose read `xrefs` gives by the xref's name, or as
-`{ read, xrefs }` with the reads of its own attachments. What lies on a layer that is off, frozen,
-frozen in that viewport or set not to plot is left out, and an xref's layer is in the state the
-host holds for it as `XREF|LAYER`, as CAD programs show it. So is what lies outside the
-viewport's rectangle, or outside the outline that clips it, `clipBy`, and what lies outside an
-insert's clip, `clip`. Each entity comes with its handle in the file that holds it, the handles of
-the inserts it was reached through, the xrefs, its kind, its layer as the sheet names it, its
-color after ByLayer and ByBlock, the viewport, its box on the paper, and for a text its value.
-`spaceShows(read, { layout?, xrefs })` gives what model space or a layout's paper draws, each box
-in the space's own coordinates.
+### Choose the coordinate system
 
-`nearPoint(read, at, { sheet | layout, within, xrefs })` gives the entities whose box comes
-within `within` of a point, nearest first, and of two at one distance the smaller box first. What
-the sheet or space shows is worked out and filed in a grid once for each read, so each question
-after the first costs about what it finds.
+| Query                                                     | Result                                                                                                              |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `sheetShows(read, layout, { xrefs })`                     | Paper first, then visible model entities per active viewport. Boxes in paper coordinates.                           |
+| `spaceShows(read, { layout?, xrefs })`                    | Model space or layout paper alone, in its own coordinates                                                           |
+| `nearPoint(read, at, { sheet \| layout, within, xrefs })` | Boxes within the given distance, nearest first. Smaller boxes win ties. The grid index is reused for later queries. |
 
-`xrefAreas(read, layout, xref)` gives the boxes a read of the xref needs for that layout,
-in the xref's own coordinates. It takes each viewport back through each top-level model
-insert of the xref, including any array, and cuts the box to a non-inverted insert clip.
-An off viewport counts too, since an edit may turn it on. To follow an attachment inside
-that xref, pass the boxes in place of a layout name. The host sheet decides which parts of
-the nested model to read, even when the parent file has no layouts.
+The first query above finds labels beginning with `NOTE`. The next returns the nearest handle
+within 0.25 paper units of `[12.5, 8]` if one exists.
+
+### Follow inserts and references
+
+Pass each reference by name in `xrefs`, or as `{ read, xrefs }` for nested attachments. The walk
+follows inserts and respects the host's `XREF|LAYER` state.
+
+- Skip off, frozen, viewport-frozen and nonplotting layers.
+- Apply viewport rectangles, `clipBy` outlines and insert `clip` boundaries.
+- Use each result's original handle, insert handles, xref chain, kind, sheet layer, resolved
+  color, viewport, box and text value to locate what you see.
+
+### Read just the relevant xref areas
+
+`xrefAreas(read, layout, xref)` returns boxes in the reference's own coordinates. It maps each
+viewport back through top-level model inserts and arrays, then trims to non-inverted insert clips.
+Inactive viewports count because an edit can turn them on.
+
+For a nested attachment, pass those boxes instead of a layout name. The host sheet determines the
+areas even if the intermediate file has no layouts.
 
 ```ts
 const plans = xrefAreas(host, "Sheet 1", "PLANS");
 const details = xrefAreas(plansRead, plans, "DETAILS");
 ```
 
-These boxes cover model inserts only. Read the whole reference if a block or the paper
-also inserts it. Past 1,024 boxes the function gives one enclosing box.
+These boxes cover model inserts only. Read the whole reference if a block or paper also inserts
+it. More than 1,024 boxes collapse to one enclosure.
 
-Each walk stops at `QUESTION_LIMITS`, 100,000 entities and 4,000,000 steps through inserts, and
-then says `capped`. A box is the box the core's extents give, from `measureText` for a text, so
-it is the box the picture draws.
+**Check `capped` before treating a result as complete.** Each walk stops at `QUESTION_LIMITS`
+(100,000 entities and 4,000,000 insert steps). Bounds use the same extents as the picture,
+including `measureText` for labels.
 
 ## Readers of other formats
 
-An installed package can supply a reader for another format or override the built-in DWG
-reader. It names the module in its `package.json`.
+An installed package can supply a reader for another format or override the built-in DWG reader.
+It names the module in its `package.json`.
 
 ```json
 { "tsdraft": { "readers": { ".dwg": "./dist/read.js" } } }
 ```
 
-The module exports `readDrawingFile(chunks, name, options)`, of the type `ReadDrawingFile`. It
-takes the file's bytes as an `AsyncIterable<Uint8Array>`, its name without folders and the
-`ReadOptions` `readDXF` takes, and gives a promise of a `DrawingRead` with the same fields
-`readDXF` fills. A reader of another format reads `only` as `readDXF` does with `partFilter`,
-which takes a read of the file without geometry, the `only` it was given and, as a third
-argument, the `MTEXT`s whose fields a picture may work out, by handle in capitals, each with how
-many: such a text is kept where a name of 255 characters in each of those fields would reach the
-area. It says which layouts to keep and which entities of model space. `checkDrawingRead(value)` lists what is wrong with an answer as plain data, with
-the path of each field, and is empty for a sound one. A reader gives the `format` it was built
-for. The command still takes format 0, which a reader built for an older tsdraft gives, and
-renames a mark's `shape` to `glyph` and a text style's `shapes` to `glyphFile` before it checks
-the answer; it skips an answer in any other format. The library imports no external reader. The
-`tsdraft` command finds readers and runs each read within limits, as
-[the command's page](command.md#reading-drawing-files) says.
+### Implement the reader
+
+Export `readDrawingFile(chunks, name, options)` of type `ReadDrawingFile`. Accept an
+`AsyncIterable<Uint8Array>`, filename without folders and the `ReadOptions` accepted by `readDXF`.
+Return a promise of a `DrawingRead` with the same fields.
+
+To support `only`, call `partFilter` with three inputs.
+
+1. The inventory without geometry.
+2. The requested `only` selection.
+3. Counts of fields the picture can substitute per `MTEXT`, keyed by uppercase handle.
+
+The filter chooses layouts and model entities and allows 255 characters per substituted field when
+deciding whether text can reach an area.
+
+### Verify the result
+
+`checkDrawingRead(value)` returns field paths for problems and an empty list for valid plain data.
+Set `format` to the version your reader implements.
+
+The CLI also accepts legacy format 0. Before validation it renames a mark's `shape` to `glyph` and
+a text style's `shapes` to `glyphFile`. It skips other unsupported formats.
+
+The library imports no external readers. The [CLI](command.md#reading-drawing-files) discovers
+readers and limits the resources available to each read.

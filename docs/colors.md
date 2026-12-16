@@ -1,12 +1,7 @@
 # Colors
 
-An entity draws in its layer's color unless it has a color of its own. `color` takes four kinds of
-value:
-
-- An index from 1 to 255 of the color index CAD programs share. 7 is black on paper.
-- `"ByLayer"`, the layer's color, which is the default and is left out of the drawing.
-- `"ByBlock"`, the color of the insert that places the entity's block.
-- A true color, `[red, green, blue]`, each a whole number from 0 to 255.
+Leave `color` unset to follow the layer. To keep a sidewalk gray on a monochrome sheet, give it a
+true color such as `[128, 128, 128]`. An indexed gray would plot black.
 
 ```ts
 const d = createDrawing({ units: "ft" });
@@ -17,28 +12,40 @@ d.layer("C-PAVE", { color: 7 }, () => {
 });
 ```
 
-Every entity but a table takes a color: lines, polylines, circles, arcs, ellipses, splines, texts,
-paragraphs, hatches, wipeouts, images, inserts, dimensions and leaders. A table's style and its cells
-give its colors, and the builder and `lint` refuse a color of its own. A dimension draws every part in its color, its text and
-arrowheads included, and so does a leader. A wipeout's color is its frame's; it still hides what is
-behind it in the paper's color.
+## Choose a color
 
-Colors are R2018 only. The builder and `lint` refuse a color but `"ByLayer"` in an R12 drawing.
-An entity's transparency is on a page of its own, [Transparency](transparency.md).
+| Value                | Result                                                        |
+| -------------------- | ------------------------------------------------------------- |
+| `"ByLayer"`          | Follows the layer. This default is omitted from the drawing.  |
+| `1` to `255`         | CAD color index. Index 7 is black on paper.                   |
+| `"ByBlock"`          | Follows the insert that places the block.                     |
+| `[red, green, blue]` | True color. Use whole numbers from 0 to 255 for each channel. |
+
+Use R2018 for overrides. The builder and `lint` allow only `"ByLayer"` in R12. For opacity, see
+[Transparency](transparency.md).
+
+### Which parts change
+
+- A dimension or leader uses the color for all parts, including text and arrowheads.
+- A wipeout applies it to the frame. The mask stays paper-colored.
+- For a table, set colors in the style or cells. The builder and `lint` reject a color on the
+  table itself. All other entities accept `color`.
 
 ## How a color plots
 
-A plot style table decides how an index plots: `monochrome.ctb` plots every index black,
-`Grayscale.ctb` each in a gray of its own, `acad.ctb` each in its color. A true color plots as it
-is under each of those tables, `monochrome.ctb` included, in the leading CAD app's plot. So an entity that must plot gray on a sheet that
-plots black takes a true gray, such as `[128, 128, 128]`; an index 8 plots black there.
+The plot style controls indexed colors. A true color keeps its RGB value under all three styles in
+the leading CAD app.
+
+| Plot style       | Indexed colors           | `[128, 128, 128]` |
+| ---------------- | ------------------------ | ----------------- |
+| `monochrome.ctb` | Black, including index 8 | Gray              |
+| `Grayscale.ctb`  | A gray for each index    | Gray              |
+| `acad.ctb`       | Each index's own color   | Gray              |
 
 ## ByBlock
 
-An entity of a block set `"ByBlock"` takes the color of the insert that places the block: its own
-color, its layer's when the insert is ByLayer, and the color of the insert around it when the
-insert is ByBlock too. An entity on layer `"0"` of a block that is ByLayer draws in the insert's
-layer's color, not in the insert's own color. An entity ByBlock outside any block draws as index 7.
+Give the circle in `VALVE` a `"ByBlock"` color. The first insert below takes its layer's blue. The
+second sets its own red.
 
 ```ts
 d.block("VALVE", {}, () => {
@@ -50,11 +57,23 @@ d.layer("C-WATR", { color: 5 }, () => {
 });
 ```
 
+When inserts nest, `"ByBlock"` follows the enclosing insert until it reaches a color or a layer.
+Outside a block it resolves to index 7.
+
+A `"ByLayer"` entity on layer `"0"` inside a block takes the insert layer's color even when the
+insert has its own override.
+
 ## In a paragraph
 
-A paragraph's `\C` code colors the characters after it by an index: `\C1;` red, `\C0;` ByBlock and
-`\C256;` ByLayer, the layer's color, not the paragraph's own. `\c` gives a true color as one number,
-with its blue first: `\c255;` is red, `\c16711680;` blue, and `\c65280;` green.
+Use uppercase `\C` for an index and lowercase `\c` for a true color encoded as a number, blue byte
+first. Each code colors the characters that follow.
+
+| Inline code                         | Result                                           |
+| ----------------------------------- | ------------------------------------------------ |
+| `\C1;`                              | Indexed red                                      |
+| `\C0;`                              | ByBlock                                          |
+| `\C256;`                            | ByLayer, even if the paragraph has its own color |
+| `\c255;`, `\c65280;`, `\c16711680;` | True red, green and blue, respectively           |
 
 ```ts
 d.paragraph("EXISTING {\\C1;TO BE REMOVED}", { at: [0, 0], height: 0.125 });
@@ -62,6 +81,6 @@ d.paragraph("EXISTING {\\C1;TO BE REMOVED}", { at: [0, 0], height: 0.125 });
 
 ## In the file
 
-The DXF holds an index in group 62, with 0 for ByBlock, and a true color in group 420 as
-`0xRRGGBB` with an index beside it in group 62: the one the leading CAD app matches the true color to,
-which tsdraft writes as they do. A drawing read back gives both, as [Reading](reading.md) says.
+DXF stores an index in group 62 (0 for ByBlock). A true color adds `0xRRGGBB` in group 420. Group
+62 then carries the matching index used by the leading CAD app. [Reading](reading.md) returns
+both.
