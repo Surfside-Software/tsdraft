@@ -91,11 +91,12 @@ export function startRenderer(): Error | undefined {
   started.unref();
   started.channel?.unref();
   let running = false;
+  let stopping = false;
   started.once("spawn", () => (running = true));
   started.on("message", (answer: PngAnswer) => {
     const waiting = queue[0];
 
-    if (child !== started || !waiting || waiting.request.id !== answer.id) return;
+    if (child !== started || stopping || !waiting || waiting.request.id !== answer.id) return;
     queue.shift();
 
     if ("png" in answer) waiting.done(answer);
@@ -105,11 +106,9 @@ export function startRenderer(): Error | undefined {
 
   // Once only for a process, however many of its events say that it is gone.
   const ended = (how: string | RendererCrashed): void => {
-    if (child !== started) return;
-    child = undefined;
-    // A process that is still there after a failed send or its deadline would keep the command
-    // from ending. One that is stuck may not heed SIGTERM.
-    started.kill("SIGKILL");
+    if (child !== started || stopping) return;
+    stopping = true;
+    clearTimeout(deadline);
 
     // The picture it was drawing is the one it died on, or ran out of time on. The rest go to a
     // new process.
@@ -118,8 +117,23 @@ export function startRenderer(): Error | undefined {
         ? how
         : new RendererCrashed(how, running ? "drawing" : "starting");
 
-    queue.shift()?.failed(failure);
-    next();
+    const finish = () => {
+      started.unref();
+      started.channel?.unref();
+      child = undefined;
+      queue.shift()?.failed(failure);
+      next();
+    };
+
+    // Keep the request at the front until its renderer has exited. A failed fork has no exit.
+    if (started.pid === undefined || started.exitCode !== null || started.signalCode !== null) {
+      finish();
+
+      return;
+    }
+
+    started.once("exit", finish);
+    started.kill("SIGKILL");
   };
 
   ends.set(started, ended);
@@ -187,12 +201,14 @@ function next(): void {
  *
  * @param known - The faces to choose from. The machine's unless given.
  * @param measure - Include an estimate of sheet coverage, for whole layouts only.
+ * @param signal - Cancel just this request, even when other pictures are waiting.
  */
 export async function toPNG(
   svg: string,
   width: number,
   known: ReadonlyMap<string, Face> = faces(),
   measure = false,
+  signal?: AbortSignal,
 ): Promise<{ png: Buffer; width: number; coverage?: SheetCoverage }> {
   const reason = pngUnavailable();
 
@@ -216,11 +232,22 @@ export async function toPNG(
     measure,
   };
 
+  // A queued picture can simply be dropped. Only the first one owns the renderer.
+  const cancel = () => {
+    const at = queue.findIndex((waiting) => waiting.request === request);
+
+    if (at === 0 && child) ends.get(child)?.("cancelled");
+    else if (at > 0) queue.splice(at, 1)[0]?.failed(new Error("cancelled"));
+  };
+
+  signal?.throwIfAborted();
+  signal?.addEventListener("abort", cancel, { once: true });
+
   const { png, coverage } = await new Promise<Rendered>((done, failed) => {
     queue.push({ request, done, failed });
 
     if (queue.length === 1) next();
-  });
+  }).finally(() => signal?.removeEventListener("abort", cancel));
 
   return {
     png: Buffer.from(png.buffer, png.byteOffset, png.byteLength),

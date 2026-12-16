@@ -21,6 +21,10 @@ the breaking changes below before upgrading.
 - Run `tsdraft docs d.leader` to look up a builder call. Run `tsdraft --help` to pick
   a command, then add `--help` to that command for its options.
 
+- Build, render and check TypeScript drawing files from Node with
+  [`createSession` from `tsdraft/node`](README.md#drawing-files-from-node).
+  Calls return reports and tagged failures and accept an AbortSignal.
+
 - Read a DWG locally with `readDWG`, `tsdraft shows`, `render`, `dev` or the MCP server.
   The built-in reader supports the 2000, 2004, 2007, 2010, 2013 and 2018 file formats.
   Existing reader packages still take precedence. Writing a DWG requires a separate editor.

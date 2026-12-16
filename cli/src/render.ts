@@ -1,10 +1,11 @@
 // `tsdraft render`, as a function: builds a drawing file once, writes its pictures and gives the
-// BuildState and the exit code. The command prints it, and `tsdraft mcp` serves it.
+// BuildState and a tagged result. The command prints it, and `tsdraft mcp` serves it.
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import { type Builder, projectRoot, round, toState } from "./build.ts";
+import { type Builder, type Outcome, projectRoot, round, toState } from "./build.ts";
+import type { BuildResult, RenderResult, RunError } from "./node-types.ts";
 import { CHECK_TIMEOUT, check } from "./check.ts";
 import { faces, projectFaces, pdfFonts, pngFonts } from "./fonts.ts";
 import { editHash } from "./edit-hash.ts";
@@ -23,6 +24,12 @@ import type { EditPlan } from "./worker/protocol.ts";
 import { writeWhole } from "./write-whole.ts";
 
 export interface RenderOptions {
+  /** Working folder for paths supplied by the caller. */
+  readonly cwd: string;
+  /** A library render with no PNGs does not probe the optional renderer. */
+  readonly skipRenderer?: boolean;
+  /** The command prints PNG failures as they happen. */
+  readonly warn?: (message: string) => void;
   /** Builds the file. It must have been made with `view` when `view` is given. */
   readonly builder: Builder;
   /** Ends the builder once the drawing is built, before the pictures are written. */
@@ -45,6 +52,8 @@ export interface RenderOptions {
   readonly check?: boolean;
   /** Stops the check, when it runs, as a cancelled build stops the builder. */
   readonly signal?: AbortSignal;
+  /** A library call can interrupt the picture in flight. The command finishes that picture. */
+  readonly interrupt?: AbortSignal;
   /** The one rectangle to draw, as x0, y0, x1, y1. */
   readonly view?: readonly [number, number, number, number];
   /**
@@ -64,13 +73,37 @@ export const PNG_CANCELLED = "Not drawn: the render was cancelled";
 /** The `pdfError` of a sheet, or of the set, a cancel left unplotted. */
 const PDF_CANCELLED = "The render was cancelled, so it is not plotted";
 
-export interface Rendered {
-  readonly state: BuildState;
-  /**
-   * 0 when it built with no lint errors, 2 when lint or, with `check`, tsc reported errors, 1 when
-   * it failed.
-   */
-  readonly code: 0 | 1 | 2;
+type Rendered = Exclude<RenderResult, RunError>;
+
+/** A build with no pictures on disk, or the starting point for a render. */
+export function emptyOutputs(): BuildState["outputs"] {
+  return {
+    svg: null,
+    png: null,
+    pngError: null,
+    pngFonts: [],
+    layouts: [],
+    view: null,
+    pdf: null,
+    pdfError: null,
+    changes: null,
+  };
+}
+
+/** Preserve a failed build's diagnostics, including a failure to draw after lint errors. */
+export function buildResult(state: BuildState, outcome: Outcome): Exclude<BuildResult, RunError> {
+  if (state.ok) return { kind: "ok", state };
+
+  const kind = outcome.linted
+    ? "undrawable"
+    : outcome.timedOut
+      ? "build-timeout"
+      : (state.error?.code === "ERR_MODULE_NOT_FOUND" || /\.(dxf|dwg)$/i.test(state.file)) &&
+          !existsSync(state.file)
+        ? "file-not-found"
+        : "build-failed";
+
+  return { kind, state, message: state.error?.message ?? "The build failed" };
 }
 
 /**
@@ -126,12 +159,21 @@ async function rendered(
   stopCheck: AbortSignal,
 ): Promise<Rendered> {
   const { builder, width, view } = options;
+  let pngFailure: { kind: "png-unavailable" | "png-failed"; message: string } | undefined;
+
+  const warn = (kind: "png-unavailable" | "png-failed", message: string) => {
+    pngFailure ??= { kind, message };
+    options.warn?.(message);
+  };
+
   // The plotter loads only for --pdf, and before anything is built or written, as a static
   // import would: a plotter that fails to load stops the command first.
   const pdf = options.pdf ? await import("./pdf.ts") : undefined;
 
   // The renderer's process starts while the drawing is built, unless no PNG is wanted. Its
   // modules load before the build starts, so their load time never counts against --timeout.
+  options.signal?.throwIfAborted();
+
   if (options.pngs !== 0) startRenderer();
 
   // The compiler runs while the drawing is built.
@@ -146,8 +188,14 @@ async function rendered(
 
   if (options.closeBuilder) builder.close();
 
-  if (!outcome) throw new Error("The build was stopped before it answered");
-  const known = projectFaces(root, outcome.fontFiles);
+  options.interrupt?.throwIfAborted();
+
+  if (!outcome) {
+    options.signal?.throwIfAborted();
+    throw new Error("The build was stopped before it answered");
+  }
+
+  const known = projectFaces(root, outcome.fontFiles, options.cwd);
 
   type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
@@ -177,6 +225,12 @@ async function rendered(
 
   const layouts: Mutable<LayoutOutput>[] = [];
 
+  // A picture may have answered just before cancellation, while its write was still pending.
+  const writePicture = (path: string, data: string | Uint8Array) => {
+    options.interrupt?.throwIfAborted();
+    writeWhole(path, data);
+  };
+
   /**
    * Draws a picture's PNG and writes it. When the renderer dies on the picture, or no PNG can
    * hold it, gives the reason, and the rest of the run goes on: the SVG is written, and so is
@@ -193,13 +247,22 @@ async function rendered(
     const t = performance.now();
 
     try {
-      const { png, coverage } = await toPNG(svg, width, known, sheet !== undefined);
-      writeWhole(to, png);
+      const { png, coverage } = await toPNG(
+        svg,
+        width,
+        known,
+        sheet !== undefined,
+        options.interrupt,
+      );
+
+      writePicture(to, png);
 
       if (sheet && coverage) sheet.coverage = coverage;
 
       return null;
     } catch (error) {
+      options.interrupt?.throwIfAborted();
+
       const why =
         error instanceof RendererCrashed
           ? error.message
@@ -208,7 +271,7 @@ async function rendered(
             : undefined;
 
       if (why === undefined) throw error;
-      process.stderr.write(`tsdraft: ${why}.\n`);
+      warn("png-failed", why);
 
       return why;
     } finally {
@@ -216,17 +279,7 @@ async function rendered(
     }
   };
 
-  const outputs: Mutable<BuildState["outputs"]> = {
-    svg: null,
-    png: null,
-    pngError: null,
-    pngFonts: [],
-    layouts,
-    view: null,
-    pdf: null,
-    pdfError: null,
-    changes: null,
-  };
+  const outputs: Mutable<BuildState["outputs"]> = { ...emptyOutputs(), layouts };
 
   let failed: BuildError | null = null;
   const dir = resolve(options.out ?? join(file, "..", "out"));
@@ -271,8 +324,8 @@ async function rendered(
       // A view is the one picture of its run.
       mkdirSync(dir, { recursive: true });
       path = join(dir, `${name}.view.svg`);
-      writeWhole(path, outcome.view.svg);
-      const unavailable = pngUnavailable();
+      writePicture(path, outcome.view.svg);
+      const unavailable = options.skipRenderer ? null : pngUnavailable();
 
       const made: ViewOutput = {
         layout: outcome.view.layout,
@@ -292,16 +345,16 @@ async function rendered(
         const pngError = await drawPng(outcome.view.svg, path);
         outputs.view = { ...made, pngError, png: pngError === null ? path : null };
       } else {
-        process.stderr.write(`tsdraft: ${unavailable}.\n`);
+        warn("png-unavailable", unavailable);
       }
     } else if (outcome.ok && outcome.svg) {
       mkdirSync(dir, { recursive: true });
       path = join(dir, `${name}.svg`);
-      writeWhole(path, outcome.svg);
+      writePicture(path, outcome.svg);
       outputs.svg = path;
       outputs.pngFonts = pngFonts(outcome.fonts, outcome.svg, known);
       // Without the optional renderer the drawing still built: the JSON says why no PNG.
-      const unavailable = pngUnavailable();
+      const unavailable = options.skipRenderer ? null : pngUnavailable();
       outputs.pngError = unavailable;
 
       if (outputs.pngError === null && !drawn.has("model")) {
@@ -312,7 +365,7 @@ async function rendered(
 
         if (outputs.pngError === null) outputs.png = path;
       } else {
-        process.stderr.write(`tsdraft: ${outputs.pngError}.\n`);
+        warn("png-unavailable", outputs.pngError);
       }
 
       // Each layout's sheet, beside the picture of model space.
@@ -322,7 +375,7 @@ async function rendered(
       for (const [i, sheet] of outcome.layouts.entries()) {
         const stem = layoutFile(name, sheet.name, taken);
         path = join(dir, `${stem}.svg`);
-        writeWhole(path, sheet.svg);
+        writePicture(path, sheet.svg);
 
         const made: Mutable<LayoutOutput> = {
           name: sheet.name,
@@ -355,7 +408,7 @@ async function rendered(
       if (outcome.changes) {
         const write = async (svg: string, stem: string, key: string) => {
           path = join(dir, `${stem}.svg`);
-          writeWhole(path, svg);
+          writePicture(path, svg);
           const svgPath = path;
           let pngError = unavailable === null && !drawn.has(key) ? PNG_SKIPPED : unavailable;
           let png: string | null = null;
@@ -395,6 +448,7 @@ async function rendered(
 
       // Each sheet, then the set: a page for each sheet, in the order of the layouts.
       if (pdf && sheets.length > 0) {
+        options.interrupt?.throwIfAborted();
         const { plot } = pdf;
         const omitted = outcome.drawing?.omitted?.length ?? 0;
 
@@ -408,6 +462,7 @@ async function rendered(
         } else {
           // A cancel plots nothing after the plot in flight.
           for (const [i, sheet] of sheets.entries()) {
+            options.interrupt?.throwIfAborted();
             const made = layouts[i]!;
 
             if (cancelled()) {
@@ -415,17 +470,18 @@ async function rendered(
               continue;
             }
 
-            const plotted = await plot([sheet.svg], known);
+            const plotted = await plot([sheet.svg], known, options.interrupt);
             made.pdfError = plotted.error;
 
             if (plotted.pdf) {
               path = join(dir, `${sheet.stem}.pdf`);
-              writeWhole(path, plotted.pdf);
+              writePicture(path, plotted.pdf);
               made.pdf = path;
               made.pdfMissing = plotted.missing[0] ?? "";
             }
           }
 
+          options.interrupt?.throwIfAborted();
           const unplotted = layouts.find((made) => made.pdf === null);
 
           if (cancelled()) {
@@ -436,13 +492,14 @@ async function rendered(
             const plotted = await plot(
               sheets.map((sheet) => sheet.svg),
               known,
+              options.interrupt,
             );
 
             outputs.pdfError = plotted.error;
 
             if (plotted.pdf) {
               path = join(dir, `${name}.pdf`);
-              writeWhole(path, plotted.pdf);
+              writePicture(path, plotted.pdf);
               outputs.pdf = path;
             }
           }
@@ -450,6 +507,7 @@ async function rendered(
       }
     }
   } catch (error) {
+    options.interrupt?.throwIfAborted();
     failed = outputError(`Could not write ${path}`, error);
   }
 
@@ -529,6 +587,8 @@ async function rendered(
 
   // Only the default folder belongs to the command. A file in --out may be the user's.
   if (options.out === undefined) {
+    options.interrupt?.throwIfAborted();
+
     const removeOld = (old: string): void => {
       try {
         rmSync(old, { force: true });
@@ -586,19 +646,17 @@ async function rendered(
     ? { ...state, ok: false, error: failed, timings }
     : { ...state, timings };
 
-  const errors = state.drawing?.counts.errors ?? 0;
-  const code = outcome.linted || (result.ok && errors > 0) ? 2 : result.ok ? 0 : 1;
+  if (outcome.linted) return buildResult(result, outcome);
 
-  // An option name the types lack is dropped when the file runs, so only tsc sees it.
-  const typeErrors =
-    typescript !== undefined &&
-    "diagnostics" in typescript &&
-    typescript.diagnostics.some((d) => d.severity === "error");
+  if (failed) return { kind: "output-failed", state: result, message: failed.message };
 
-  // A DXF asked for and not written, from a build with no error, is a failure to write it.
-  const missed = options.dxf !== undefined && outputs.dxf === null;
+  if (!result.ok) return buildResult(result, outcome);
 
-  return { state: result, code: code === 0 && typeErrors ? 2 : code === 0 && missed ? 1 : code };
+  if (pngFailure) return { ...pngFailure, state: result };
+
+  if (outputs.pdfError) return { kind: "pdf-failed", state: result, message: outputs.pdfError };
+
+  return { kind: "ok", state: result };
 }
 
 /**
@@ -614,7 +672,7 @@ async function writeCopy(
   to: string,
   options: RenderOptions,
 ): Promise<{ dxf: string | null; error: string | null }> {
-  const { reader, signal } = options;
+  const { reader, signal, cwd } = options;
 
   if (!/\.dxf$/i.test(plan.source)) {
     const { copyOnSource } = await import("./write.ts");
@@ -641,7 +699,7 @@ async function writeCopy(
     let readers;
 
     try {
-      readers = findReaders({ cwd: process.cwd(), inputs: [file], reader });
+      readers = findReaders({ cwd, inputs: [file], reader });
     } catch (error) {
       if (!(error instanceof ReaderRefusal)) throw error;
 
@@ -657,7 +715,7 @@ async function writeCopy(
     const job = await writeEdits([file], {
       readers,
       reader,
-      cwd: process.cwd(),
+      cwd,
       out,
       to,
       expect: {
@@ -715,19 +773,17 @@ async function typescriptOf(file: string, signal: AbortSignal): Promise<Typescri
     };
   }
 
-  try {
-    const checked = await check(root, { signal, timeout: CHECK_TIMEOUT });
+  const result = await check(root, { signal, timeout: CHECK_TIMEOUT });
 
-    return {
-      ok: checked.ok,
-      diagnostics: checked.diagnostics.map((d) => ({
-        ...d,
-        ...(d.file !== undefined && { file: resolve(root, d.file) }),
-      })),
-    };
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
-  }
+  if (result.kind !== "ok") return { ok: false, error: result.message };
+
+  return {
+    ok: result.check.ok,
+    diagnostics: result.check.diagnostics.map((d) => ({
+      ...d,
+      ...(d.file !== undefined && { file: resolve(root, d.file) }),
+    })),
+  };
 }
 
 /**

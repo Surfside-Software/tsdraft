@@ -5,5 +5,5 @@
     "emitDeclarationOnly": true
   },
   "include": [],
-  "files": ["src/png-api.ts"]
+  "files": ["src/png-api.ts", "src/node-api.ts"]
 }

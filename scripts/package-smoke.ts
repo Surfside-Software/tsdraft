@@ -17,6 +17,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -109,6 +110,10 @@ try {
     "cli/dist/cli.js",
     "cli/dist/worker.js",
     "cli/dist/worker/imports.js",
+    "cli/dist/node-api.js",
+    "cli/dist/node-api.d.ts",
+    "cli/dist/node-types.d.ts",
+    "cli/dist/state.d.ts",
     "cli/dist/png-api.js",
     "cli/dist/png-api.d.ts",
     "cli/dist/png-errors.d.ts",
@@ -124,7 +129,7 @@ try {
   const stray = files.filter(
     (f) =>
       f !== "dist/builder.md" &&
-      !/^(LICENSE|README\.md|GUIDE\.md|docs\/[\w-]+\.md|CHANGELOG\.md|package\.json|standard(\.schema)?\.json|dist\/((standard|read|read\/dwg|edit)\/)?[\w-]+\.(js|d\.ts)|cli\/dist\/((worker\/)?[\w-]+\.js|png-(api|errors)\.d\.ts)|cli\/assets\/.+)$/.test(
+      !/^(LICENSE|README\.md|GUIDE\.md|docs\/[\w-]+\.md|CHANGELOG\.md|package\.json|standard(\.schema)?\.json|dist\/((standard|read|read\/dwg|edit)\/)?[\w-]+\.(js|d\.ts)|cli\/dist\/((worker\/)?[\w-]+\.js|(node-(api|types)|state|png-(api|errors))\.d\.ts)|cli\/assets\/.+)$/.test(
         f,
       ),
   );
@@ -164,6 +169,13 @@ try {
     [
       `import { BUILT_IN_STANDARD, createDrawing, defineStandard, lint, readDWG, toDXF, toSVG, type Drawing, type DrawingRead } from "tsdraft";`,
       `import builtIn from "tsdraft/standard.json" with { type: "json" };`,
+      `import { createSession, type BuildState, type Session } from "tsdraft/node";`,
+      `const session: Session = createSession("/project");`,
+      `const report = async (signal: AbortSignal): Promise<BuildState | undefined> => {`,
+      `  const result = await session.render("plan.ts", { signal, pdf: true });`,
+      `  return "state" in result ? result.state : undefined;`,
+      `};`,
+      `await session.close();`,
       `import { PngUnavailable, svgToPNG, toPNG } from "tsdraft/png";`,
       `const open: (bytes: Uint8Array) => Promise<DrawingRead> = readDWG;`,
       `const d: Drawing = createDrawing({ units: "ft" }).layer("A", { color: 1 }, () => {}).rect([0, 0], 10, 5).build();`,
@@ -348,8 +360,38 @@ try {
     assert.ok(stopped, "tsdraft dev stopped within 5 s of being asked to");
   };
 
+  // Exercise both installations from a host whose working directory is outside the project.
+  const nodeSession = ({ dir }: Project, renderer: boolean) => {
+    symlinkSync(
+      join(root, "node_modules", "typescript"),
+      join(dir, "node_modules", "typescript"),
+      "junction",
+    );
+    writeFileSync(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { module: "nodenext", target: "es2023", types: [], strict: true },
+        files: ["plan.ts"],
+      }),
+    );
+    const script = join(dir, "session.mjs");
+    copyFileSync(join(root, "scripts", "node-consumer.mjs"), script);
+
+    const done = spawnSync(process.execPath, [script, String(renderer)], {
+      cwd: tmp,
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+
+    assert.equal(done.signal, null, "a closed session lets the host end");
+    assert.equal(done.status, 0, done.stderr);
+    assert.equal(done.stdout, "");
+    assert.equal(done.stderr, "");
+  };
+
   // As npm installs it by default, with the optional PNG renderer.
   const full = project("project");
+  nodeSession(full, true);
   const drawn = render(full).state;
   assert.equal(drawn.outputs.pngError, null);
   const png = readFileSync(drawn.outputs.png!);
@@ -440,6 +482,7 @@ try {
 
   // Without it, the drawing still builds, the SVG is written, and the JSON says why no PNG.
   const lean = project("project-no-png", "--omit=optional");
+  nodeSession(lean, false);
   assert.match(run(lean.bin, ["docs", "linearDimension"], lean.dir), /\| `textPlacement` \|/);
   assert.match(run(lean.bin, ["docs", "setup"], lean.dir), /^## Setup/);
   assert.ok(

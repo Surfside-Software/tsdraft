@@ -46,6 +46,10 @@
       "types": "./dist/read/dwg/*.d.ts",
       "default": "./dist/read/dwg/*.js"
     },
+    "./node": {
+      "types": "./cli/dist/node-api.d.ts",
+      "default": "./cli/dist/node-api.js"
+    },
     "./png": {
       "types": "./cli/dist/png-api.d.ts",
       "default": "./cli/dist/png-api.js"
@@ -57,8 +61,8 @@
   "scripts": {
     "clean": "node -e \"for (const dir of ['dist', 'cli/dist']) require('node:fs').rmSync(dir, { recursive: true, force: true })\"",
     "build:lib": "tsc -p tsconfig.build.json && node scripts/builder-docs.ts",
-    "build": "pnpm clean && pnpm build:lib && tsc -p cli/tsconfig.build.json && pnpm build:png-types",
-    "build:png-types": "tsc -p cli/tsconfig.png.json && node -e \"for (const f of ['font-files', 'fonts', 'framed', 'guards', 'png', 'png-child', 'sheet-coverage', 'state']) require('node:fs').rmSync('cli/dist/' + f + '.d.ts')\"",
+    "build": "pnpm clean && pnpm build:lib && tsc -p cli/tsconfig.build.json && pnpm build:api-types",
+    "build:api-types": "tsc -p cli/tsconfig.api.json && node -e \"const fs = require('node:fs'); for (const f of fs.readdirSync('cli/dist', { recursive: true })) if (f.endsWith('.d.ts') && !['node-api.d.ts', 'node-types.d.ts', 'state.d.ts', 'png-api.d.ts', 'png-errors.d.ts'].includes(f)) fs.rmSync('cli/dist/' + f)\"",
     "prepack": "pnpm build",
     "check": "pnpm build:lib && tsc --noEmit",
     "check:tsrs": "tsrs --noEmit",

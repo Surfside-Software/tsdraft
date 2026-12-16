@@ -438,8 +438,8 @@ Node 22.18 or later, and the project's `package.json` must say `"type": "module"
 [the guide for agents](docs/guide.md) describes the loop to work in.
 
 The PNG is drawn by `@resvg/resvg-js`, the package's one dependency. npm installs it, with a
-native build for the platform, unless optional packages are left out. Only the command and
-`tsdraft/png` load it. Installed with `--omit=optional`, the command still writes the SVG and
+native build for the platform, unless optional packages are left out. Only the command,
+`tsdraft/node` and `tsdraft/png` load it. Installed with `--omit=optional`, the command still writes the SVG and
 the JSON, and the JSON says why there is no PNG.
 
 A script on Node draws the same PNG without the command:
@@ -460,6 +460,52 @@ the script goes on. Without the renderer it rejects with a `PngUnavailable` that
 For an SVG you already drew with `toSVG` or `readPicture`, import `svgToPNG` from
 `tsdraft/png`. Pass the trusted SVG text to `await svgToPNG(svg, { width: 800 })`.
 This keeps its frame and margins. It uses the same renderer and pixel limit as `toPNG`.
+
+### Drawing files from Node
+
+Use `tsdraft/node` on Node 22.18 or later to run a **trusted** TypeScript drawing file.
+It runs with your permissions. Give the session an absolute working directory. Relative
+paths and the drawing's own file operations start there.
+
+```ts
+import { createSession } from "tsdraft/node";
+
+const session = createSession(import.meta.dirname);
+try {
+  const built = await session.build("plan.ts");
+  if (built.kind === "ok") {
+    const result = await session.render("plan.ts", {
+      out: "plots",
+      pdf: true,
+      signal: AbortSignal.timeout(30_000),
+    });
+    if ("state" in result) console.log(result.state.outputs.svg);
+    if (result.kind !== "ok") console.warn(result.message);
+  } else {
+    console.warn(built.message);
+  }
+  const types = await session.check();
+  console.log(types.kind === "ok" ? types.check.diagnostics : types.message);
+} finally {
+  await session.close();
+}
+```
+
+`build` returns the [render report](docs/command.md) without writing pictures.
+`render` runs the file again and writes SVG and PNG, plus the sheets and set with
+`pdf: true`. Use `pngs: 0` to skip PNGs. Without the optional renderer you get
+`kind: "png-unavailable"` with the SVG paths in `state.outputs`. The default
+`out` folder beside the drawing belongs to the renderer, which clears old pictures.
+
+`check` runs the project's TypeScript on the session folder's `tsconfig.json`.
+A completed call can report errors. Read `state.diagnostics` for lint and
+`check.ok` and `check.diagnostics` for TypeScript.
+
+Calls may overlap. Each build and check has its own process. PNGs run one at a time,
+as do PDF plots. Give concurrent renders separate output folders to avoid overwrites.
+Pass `signal` to cancel a call or `timeout` in milliseconds to limit the build or compiler.
+`close()` cancels and waits for outstanding calls. Files already written can remain.
+Closing twice is safe. Further calls return `kind: "closed"`.
 
 ## DXF versions
 

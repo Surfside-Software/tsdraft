@@ -2380,6 +2380,7 @@ test("a render cancelled while a PNG is drawn plots nothing more, and leaves the
   }
 
   const { state } = await renderFile(realpathSync(join(root, "../examples/site-plan.ts")), {
+    cwd: process.cwd(),
     builder: new CancelAfterBuild({ timeout: 30_000, warm: false, dxf: true }),
     closeBuilder: true,
     width: 200,

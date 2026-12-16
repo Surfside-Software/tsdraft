@@ -36,21 +36,38 @@ let running: Promise<unknown> = Promise.resolve();
 export function plot(
   pictures: readonly string[],
   known?: ReadonlyMap<string, Face>,
+  signal?: AbortSignal,
 ): Promise<Plotted> {
-  const next = running.then(() => plotNow(pictures, known));
-  running = next.catch(() => {});
+  if (signal?.aborted) return Promise.reject(signal.reason);
 
-  return next;
+  return new Promise((resolve, reject) => {
+    // Only a waiting plot can be cancelled immediately. Once it starts, the child must exit first.
+    const cancel = () => reject(signal?.reason);
+    signal?.addEventListener("abort", cancel, { once: true });
+
+    const next = running.then(() => {
+      signal?.removeEventListener("abort", cancel);
+      signal?.throwIfAborted();
+
+      return plotNow(pictures, known, signal);
+    });
+
+    running = next.then(resolve, reject);
+  });
 }
 
-function plotNow(pictures: readonly string[], known?: ReadonlyMap<string, Face>): Promise<Plotted> {
+function plotNow(
+  pictures: readonly string[],
+  known?: ReadonlyMap<string, Face>,
+  signal?: AbortSignal,
+): Promise<Plotted> {
   const failed = (why: string): Plotted => ({
     pdf: null,
     missing: null,
     error: `The sheets could not be plotted: ${why}`,
   });
 
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let child: ReturnType<typeof fork>;
 
     try {
@@ -69,14 +86,37 @@ function plotNow(pictures: readonly string[], known?: ReadonlyMap<string, Face>)
     let settled = false;
 
     // The process waits once it has answered, so its end before an answer is always a failure.
-    const settle = (plotted: Plotted): void => {
+    const settle = (plotted: Plotted | undefined): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
+
+      const finish = () => {
+        if (plotted) resolve(plotted);
+        else reject(signal?.reason);
+      };
+
+      // A session can close even between the reply and its write. Wait for the plotter to
+      // leave before releasing its place in the queue. A failed fork has no exit to wait for.
+      if (
+        signal &&
+        child.pid !== undefined &&
+        child.exitCode === null &&
+        child.signalCode === null
+      ) {
+        child.once("exit", finish);
+        child.kill("SIGKILL");
+
+        return;
+      }
 
       if (child.exitCode === null) child.kill();
-      resolve(plotted);
+      finish();
     };
+
+    const cancel = () => settle(undefined);
+    signal?.addEventListener("abort", cancel, { once: true });
 
     const timer = setTimeout(
       () => settle(failed(`it took longer than ${DEADLINE_MS / 1000} seconds`)),

@@ -94,6 +94,7 @@ test(
 
       const sheet = async (file: string, pngs: number) => {
         const { state } = await render(file, {
+          cwd: dir,
           builder: new Builder({ timeout: 30_000, warm: false }),
           closeBuilder: true,
           width: 900,
