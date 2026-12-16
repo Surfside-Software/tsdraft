@@ -108,10 +108,15 @@ export function startRenderer(): Error | undefined {
   const ended = (how: string | RendererCrashed): void => {
     if (child !== started || stopping) return;
     stopping = true;
+    // The picture it was drawing, one with a deadline, is the one it died on, or ran out of time
+    // on. The rest, and any asked for while it ends, go to a new process. An idle process takes
+    // none with it.
+    const drawn = deadline === undefined ? undefined : queue[0];
     clearTimeout(deadline);
+    deadline = undefined;
+    // Gone from `ends`, so that nothing is sent to it while it ends.
+    ends.delete(started);
 
-    // The picture it was drawing is the one it died on, or ran out of time on. The rest go to a
-    // new process.
     const failure =
       how instanceof RendererCrashed
         ? how
@@ -121,7 +126,9 @@ export function startRenderer(): Error | undefined {
       started.unref();
       started.channel?.unref();
       child = undefined;
-      queue.shift()?.failed(failure);
+
+      // Unless it was cancelled, and so dropped, while the process ended.
+      if (drawn && queue[0] === drawn) queue.shift()?.failed(failure);
       next();
     };
 
@@ -133,6 +140,8 @@ export function startRenderer(): Error | undefined {
     }
 
     started.once("exit", finish);
+    // Held until it exits, so that the command waits for the pictures queued behind its end.
+    started.ref();
     started.kill("SIGKILL");
   };
 
@@ -171,7 +180,8 @@ function next(): void {
 
   const to = child;
 
-  if (!to) return;
+  // A process that is ending sends nothing more: its end moves the queue on.
+  if (!to || !ends.has(to)) return;
   const gone = (error: Error): void => ends.get(to)?.(error.message);
   // While a picture is being drawn the command waits for the answer, or for the process to end.
   to.ref();
@@ -232,12 +242,14 @@ export async function toPNG(
     measure,
   };
 
-  // A queued picture can simply be dropped. Only the first one owns the renderer.
+  // A queued picture can simply be dropped. Only the first one owns the renderer, and only while
+  // the process is not ending already.
   const cancel = () => {
     const at = queue.findIndex((waiting) => waiting.request === request);
+    const end = at === 0 && child ? ends.get(child) : undefined;
 
-    if (at === 0 && child) ends.get(child)?.("cancelled");
-    else if (at > 0) queue.splice(at, 1)[0]?.failed(new Error("cancelled"));
+    if (end) end("cancelled");
+    else if (at >= 0) queue.splice(at, 1)[0]?.failed(new Error("cancelled"));
   };
 
   signal?.throwIfAborted();
