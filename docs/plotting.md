@@ -16,9 +16,8 @@ writeFileSync("set.pdf", toPDF(drawing, { xrefs, deflate })); // every layout, i
 writeFileSync("A-101.pdf", toPDF(drawing, { layouts: ["A-101"], xrefs, deflate }));
 ```
 
-**Check the files.** `set.pdf` contains every layout in tab order. `A-101.pdf` contains one page.
-`toPDF(drawing, options)` returns the PDF bytes. It plots the preview contents without running
-`lint`.
+`set.pdf` contains every layout in tab order. `A-101.pdf` contains just the A-101 sheet.
+`toPDF(drawing, options)` returns PDF bytes for the preview contents without running `lint`.
 
 ### Select pages and assets
 
@@ -34,11 +33,12 @@ writeFileSync("A-101.pdf", toPDF(drawing, { layouts: ["A-101"], xrefs, deflate }
 ### Compress a PDF
 
 Pass a synchronous `deflate` function that returns zlib bytes, such as Node's `zlib.deflateSync`.
-The writer calls it as it writes each page. An asynchronous `CompressionStream` cannot be used.
-Omitting compression can make the file several times larger.
+The writer calls it for each page. An asynchronous `CompressionStream` won't work.
 
-The same drawing, options and compressor give identical bytes. The file contains no date. Its ID
-comes from a hash of the contents.
+Without compression, the file can be several times larger.
+
+The same drawing, options and compressor give identical bytes. The file contains no date and takes
+its ID from a content hash.
 
 ### If the plot throws RangeError
 
@@ -54,28 +54,31 @@ hide them individually in a viewer.
 
 ### Paper and viewports
 
-- **Size.** ARCH D measures 36 × 24 in. ARCH E is a 36 × 48 in page with `/Rotate 270`, displayed
-  48 in wide.
-- **View.** Each viewport clips scaled model space to its rectangle and the paper. Its border uses
-  the printer's thinnest line when its layer is on, thawed and set to plot.
-- **Visibility.** Off, frozen and nonplotting layers drop out, including content placed by inserts
-  and xrefs on those layers. Each viewport also respects its
-  [frozen layers and twist](layouts.md#frozen-layers-and-a-twist).
-- **References.** A referenced drawing plots its supplied attachments. Its own overlays stay with
-  that drawing. See [Nested xrefs](xrefs.md#nested-xrefs).
+ARCH D measures 36 × 24 in. ARCH E uses a 36 × 48 in page with `/Rotate 270`, so it displays 48 in
+wide.
+
+| Feature                               | What plots                                                                                                                                              |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Viewport                              | Scaled model space clipped to the viewport rectangle and the paper, with the viewport's [frozen layers and twist](layouts.md#frozen-layers-and-a-twist) |
+| Border                                | The printer's thinnest line when the border layer is on, thawed and set to plot                                                                         |
+| Layers                                | Off, frozen and nonplotting layers drop out, including content placed by inserts and xrefs on those layers.                                             |
+| [Nested xrefs](xrefs.md#nested-xrefs) | A referenced drawing plots its supplied attachments. Its own overlays stay with that drawing.                                                           |
 
 ### Pens and geometry
 
-Lines use their paper lineweight with round ends and joins. Index colors plot black under
-`monochrome.ctb`. `DWF Virtual Pens.ctb` sets every line to 0.254 mm. A zero lineweight uses the
-thinnest printable line.
+Lines use their paper lineweight with round ends and joins. A zero lineweight uses the thinnest
+printable line.
 
-| Feature                                     | What to expect                                                                                                                                                  |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Dashes](layouts.md#linetypes-on-a-sheet)   | Sized on paper. Fitted per line, polyline side, arc or circle, and along the whole ellipse or spline.                                                           |
-| [Curves](curves.md#how-it-plots)            | Arcs stay within 1/1000 in on paper. Ellipses, elliptical arcs and nonrational splines through degree 3 draw exactly. Other splines use 32 steps per knot span. |
-| [Points](points.md#how-it-plots)            | Solid point-style figure with the thinnest pen                                                                                                                  |
-| [Wide polylines](polylines.md#how-it-plots) | Filled to their specified width, independent of the pen, with joins and dashes                                                                                  |
+- `monochrome.ctb` plots indexed colors in black.
+- `DWF Virtual Pens.ctb` sets every line to 0.254 mm.
+
+| Feature                                     | What to expect                                                                                        |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| [Dashes](layouts.md#linetypes-on-a-sheet)   | Sized on paper. Fitted per line, polyline side, arc or circle, and along the whole ellipse or spline. |
+| [Curves](curves.md#how-it-plots)            | Arcs stay within 1/1000 in on paper. Ellipses and elliptical arcs draw exactly.                       |
+| Splines                                     | Nonrational splines through degree 3 draw exactly. Other splines use 32 steps per knot span.          |
+| [Points](points.md#how-it-plots)            | Solid point-style figure with the thinnest pen                                                        |
+| [Wide polylines](polylines.md#how-it-plots) | Filled to their specified width, independent of the pen, with joins and dashes                        |
 
 ### Backgrounds and fills
 
@@ -83,25 +86,24 @@ thinnest printable line.
   applies the clip and draws the frame in its pen.
 - [Underlays](underlays.md#plotting) take page pictures from `underlays`. They keep their own
   colors under any plot style, with fade, contrast, monochrome, clip and `underlayFrame` settings.
-- [Fills, wipeouts and masks](fills.md) cover earlier content. Hatches use loop parity or clip
-  pattern lines and dashes to the loops. Wipeouts and masks use paper white or the mask's own
-  color.
+- [Fills, wipeouts and masks](fills.md) cover earlier content. Wipeouts and masks use paper white or
+  the mask's own color.
+- Hatches use loop parity or clip pattern lines and dashes to the loops.
 
 ## Text
 
-A text plots where `measureText` puts it, with its capitals as tall as its height and its length
-the length it plots.
+Text plots at the position and length given by `measureText`. Capital letters reach the specified
+text height.
 
-`fonts` gives the TrueType file of each font the texts are set in, by the font's name in `FONTS`:
+In `fonts`, supply each TrueType file under its name in `FONTS`.
 
 ```ts
 const fonts = { Arial: readFileSync("arial.ttf"), "Times New Roman": readFileSync("times.ttf") };
 writeFileSync("set.pdf", toPDF(drawing, { xrefs, deflate, fonts }));
 ```
 
-A bold run of a paragraph is set in the file given under its font's name and ` Bold`, which
-`boldFontKey` gives: `{ "Arial Bold": readFileSync("arialbd.ttf") }`. `FONTS` names each bold
-file.
+For bold paragraph runs, use `boldFontKey` to append ` Bold` to the font name. For example, supply
+`{ "Arial Bold": readFileSync("arialbd.ttf") }`. `FONTS` names each bold file.
 
 ### Embed a font
 
@@ -112,10 +114,15 @@ The set embeds each font once, limited to the glyphs on its pages. This keeps sy
   subsetting.
 - PostScript outlines, collections, truncated files and cyclic glyph definitions fall back to a
   standard face.
-- The original font uses the height of its capital `A`. A width-compatible substitute such as
-  Liberation Sans for Arial uses its stated cap height, like the command's PNG. Both are stretched
-  to the plotted length.
 - Missing glyphs and control characters print as `?` and go to `missing`.
+
+The plotter stretches both original and substitute fonts to the plotted length. The font determines
+how the plotter measures capital height.
+
+| Font                                                           | Height used                                |
+| -------------------------------------------------------------- | ------------------------------------------ |
+| Original                                                       | Height of its capital `A`                  |
+| Width-compatible substitute, such as Liberation Sans for Arial | Stated cap height, as in the command's PNG |
 
 ### If the font is missing
 
@@ -138,14 +145,12 @@ The built-in faces replace characters outside Windows-1252, such as `≥`, with 
 to `missing`. Windows-1252 characters in 0x80–0x9F, such as `–` and `“`, retain their shapes. Both
 cases use the width `measureText` assigns to `?`.
 
-`pdfFace(font, file)` names the face a font is set in: with the file `fonts` gives for it, the
-PostScript name of the file's font, such as `ArialMT`, when the PDF embeds it, and `Helvetica`,
-`Times-Roman` or `Courier` otherwise.
+Call `pdfFace(font, file)` with the file from `fonts`. For an embedded font it returns the
+PostScript name, such as `ArialMT`. Otherwise it returns `Helvetica`, `Times-Roman` or `Courier`.
 
 ## A set of files
 
-A firm that keeps each sheet in a file of its own plots the set from a list of its sheets, in the
-order of the set:
+If each sheet has its own file, pass `toPDF` a list of sheets in the order you want them to appear.
 
 ```ts
 const sheets = [

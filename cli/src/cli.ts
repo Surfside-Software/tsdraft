@@ -8,7 +8,7 @@ import { brief } from "./brief.ts";
 import { Builder } from "./build.ts";
 import { readerGone, TIMER_MAX } from "./guards.ts";
 import { dxfPathProblem, render } from "./render.ts";
-import type { TextCheck } from "./worker.ts";
+import type { TextCheck } from "./worker/protocol.ts";
 import type { WriteOptions } from "./write.ts";
 
 // A drawing file is TypeScript, which Node runs by stripping its types: from 22.18, or 23.6.

@@ -14,7 +14,7 @@
         "cli/src/feedback.ts",
         "cli/src/mcp.ts",
         "cli/src/program.ts",
-        "cli/src/worker.ts",
+        "cli/src/worker/exports.ts",
         "src/colors.ts",
         "src/drawing.ts",
         "src/edit/change-shape.ts",

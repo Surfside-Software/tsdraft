@@ -30,7 +30,7 @@ import { faces } from "../src/fonts.ts";
 import { PNG_CANCELLED, render as renderFile } from "../src/render.ts";
 import type { Brief } from "../src/brief.ts";
 import type { BuildState } from "../src/state.ts";
-import type { CallTable } from "../src/worker.ts";
+import type { CallTable } from "../src/worker/protocol.ts";
 import { grayPng, pdfPage } from "./pixels.ts";
 import { timeLimit } from "../../test/time-limit.ts";
 import { frameData, frameFile } from "../../test/ole-drawing.ts";

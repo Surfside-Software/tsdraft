@@ -74,9 +74,9 @@ toSVG(drawing, { layout: "C-101" }); // the sheet, with its fields filled
   Longer text then grows leftward.
 - **Linework.** Layer `0` follows the insert layer's color and lineweight. An explicit entity
   lineweight survives.
-- **Identity.** Give the insert an `id` to preserve [attribute handles](blocks.md#handles). Reuse
-  a tag for the same purpose across the drawing. If two blocks both use `TITLE`, only the block
-  name distinguishes the fields.
+- **Identity.** Give the insert an `id` to preserve [attribute handles](blocks.md#handles).
+- **Tags.** Reuse a tag for the same purpose across the drawing. If two blocks both use `TITLE`,
+  only the block name distinguishes the fields.
 
 For a border, seven fields, a revision table and seal space, see the built-in `plain` title block
 in [`examples/site-plan.ts`](../examples/site-plan.ts). It uses
@@ -90,9 +90,8 @@ on every side.
 
 ## A firm's border under a sheet
 
-A firm that has its title block as a drawing keeps it. The border is a DWG file, the sheet
-references it on its layout, and the fields of the sheet are a block of attributes whose
-definitions sit where the border's boxes are.
+Keep the firm's existing title block as a DWG border. Reference it on the sheet's layout. Put the
+sheet's attribute definitions in a separate block, aligning each field with its box on the border.
 
 ```ts
 import { createDrawing, toDXF, toSVG } from "tsdraft";
@@ -150,15 +149,16 @@ places is placed: that app does not purge it.
 Keep `border.dwg` at a relative path from the sheet. See [Xrefs](xrefs.md) for path rules and
 missing files.
 
-| Check    | How to prepare the border                                                                                                                                  |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Geometry | Put the border in model space. If it lives on a template layout, export it once to a separate DWG. Only model space comes through.                         |
-| Origin   | Put the lower-left corner at `0, 0` for an insert at `[0, 0]`.                                                                                             |
-| Size     | Use paper inches for inch sheets and insert at scale 1, even under a model in feet. If border and paper units differ, supply the conversion on the insert. |
-| Layers   | Layer `0` follows the insert. Other layers keep their file properties and appear with names like `BORDER\|TB-HEAVY`.                                       |
-| Text     | Keep shared text and attributes in the border. Put everything that changes between sheets in the sheet's own fields.                                       |
-| Logo     | Include it in the border itself. A nested overlay stays behind when the sheet loads the border.                                                            |
-| Fonts    | Install the named fonts on the plotting machine to avoid substitution.                                                                                     |
+| Check           | How to prepare the border                                                                                                          |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Geometry        | Put the border in model space. If it lives on a template layout, export it once to a separate DWG. Only model space comes through. |
+| Origin          | Put the lower-left corner at `0, 0` for an insert at `[0, 0]`.                                                                     |
+| Size            | For inch sheets, use paper inches and insert at scale 1, even for models in feet.                                                  |
+| Unit conversion | If border and paper units differ, apply the conversion on the insert.                                                              |
+| Layers          | Layer `0` follows the insert. Other layers keep their file properties and appear with names like `BORDER\|TB-HEAVY`.               |
+| Text            | Keep shared text and attributes in the border. Put everything that changes between sheets in the sheet's own fields.               |
+| Logo            | Include it in the border itself. A nested overlay stays behind when the sheet loads the border.                                    |
+| Fonts           | Install the named fonts on the plotting machine to avoid substitution.                                                             |
 
 ### What a drafter meets in CAD
 
@@ -207,9 +207,10 @@ d.layout("C-101", { sheetFormat: "arch-d" }, (sheet) => {
 | `sheet.zone(name)`                    | A named part such as `views`. Both boxes give `{ left, bottom, right, top, width, height }` in paper units. |
 | `sheet.titleBlock(fields)`            | Place the title block once on its specified layer.                                                          |
 
-A generated block goes at `[0, 0]`. An xref uses its insertion point, with any field block over
-it. The inserts get `<layout name>.title-block` and `<layout name>.border` when valid as IDs.
-Otherwise the insert has no ID.
+A generated block goes at `[0, 0]`. An xref uses its insertion point, with any field block over it.
+
+The builder assigns `<layout name>.title-block` and `<layout name>.border` when valid as IDs. An
+insert whose name would produce an invalid ID gets none.
 
 ### Resolve a field value
 
@@ -282,13 +283,13 @@ its standard, the CLI uses this preview if `xrefs` supplies no replacement. See
 
 ## The preview
 
-`toSVG(drawing, { layout })` draws an insert on a sheet with its attributes, each with the
-insert's value. It draws a border that is an xref when it is given a drawing for it, as the
-example above does, and leaves it out otherwise.
+`toSVG(drawing, { layout })` draws each sheet insert with its attribute values. For an xref border,
+supply the referenced drawing as in the example above. Otherwise the preview omits the border.
 
-The [`tsdraft` command](command.md) lists each layout's inserts in `drawing.layouts`, with the
-value of every attribute, so the fields of a title block can be read without the picture. For the
-pictures it draws the border from the drawing file's `xrefs` export:
+To read title block fields without a picture, check `drawing.layouts` in the [`tsdraft`
+command](command.md) output. It lists each layout's inserts and every attribute value.
+
+For pictures, the command gets the border from the drawing file's `xrefs` export.
 
 ```ts
 export const xrefs = { BORDER: border };

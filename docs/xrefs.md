@@ -88,27 +88,29 @@ d.insert("BASE", [0, 0], { scale: 12 });
 
 ### If the builder or lint refuses a path
 
-- **Empty path or DXF.** Give an explicit DWG path. The CAD app would guess the xref name for an
-  empty path and cannot load a DXF.
-- **Absolute location.** Remove a leading `/`, `\` or drive such as `C:`. tsdraft requires a
-  portable path even when the CAD app accepts an absolute one. See
-  [A missing file](#a-missing-file).
-- **Punctuation.** Omit `* ? < > | :` and `"`, including a pair of surrounding quotes. Although
-  CAD strips paired quotes, tsdraft requires the inner path. `base.` would resolve to `base..dwg`.
-- **Multibyte escape.** Use `/` before `M+` followed by a digit from 1 to 5 and four hex digits.
-  After a save, the CAD app can read `sub\M+10041` as a different path with a single escaped
-  character.
-- **Characters.** Omit controls, private-use U+E800–U+E8FF and characters above U+FFFF. Tabs break
-  lookup, private-use characters change on save and higher characters cannot be read from DXF.
-- **Length.** Keep the full resolved path within 32,767 characters including the drawing folder,
-  and the supplied path within 32,000.
+| Problem           | What to change                                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Empty path or DXF | Give an explicit DWG path. The CAD app guesses the xref name for an empty path and cannot load a DXF.                     |
+| Absolute location | Remove a leading `/`, `\` or drive such as `C:`. The builder requires portable paths even when CAD accepts absolute ones. |
+| Punctuation       | Omit `* ? < > \| :` and `"`. Supply the inner path even though CAD strips paired quotes.                                  |
+| Trailing dot      | Check the extension. For example, `base.` would resolve to `base..dwg`.                                                   |
+| Multibyte escape  | Use `/` before `M+` followed by a digit from 1 to 5 and four hex digits.                                                  |
+| Characters        | Omit controls, private-use U+E800–U+E8FF and characters above U+FFFF.                                                     |
+| Length            | Keep the supplied path within 32,000 characters and the resolved path within 32,767, including the drawing folder.        |
+
+Tabs break lookup, private-use characters change on save and CAD cannot read higher characters from
+DXF.
+
+After a save, CAD can read `sub\M+10041` as a different path with a single escaped character. If a
+valid path fails to load, see [A missing file](#a-missing-file).
 
 ### The path of an xref in a firm's file
 
-The rules above are for a drawing tsdraft writes. A firm's own file may hold any path the leading
-CAD app took, an absolute one on another drive among them. An edit gives such an xref a new path
-with `e.xref(name, { path })`, written as given: see
-[A new path for an xref](editing.md#a-new-path-for-an-xref).
+These rules apply when tsdraft writes a new drawing. An existing file can contain any path the
+leading CAD app accepted, including an absolute path on another drive.
+
+To change it, use `e.xref(name, { path })`. The editor writes the path as given. See [A new path for
+an xref](editing.md#a-new-path-for-an-xref).
 
 ## A missing file
 
@@ -119,8 +121,9 @@ load from there without showing where it looked.
 1. Check the folder named in the path.
 2. Look for a stray file beside the drawing. For example, a missing `gone\base.dwg` can silently
    load a neighboring `base.dwg`.
-3. If both are missing, look for `Xref` and the saved path at each insertion point. The app
-   reports only the missing filename and still opens the host. `AUDIT` finds no error.
+3. If both are missing, look for `Xref` and the saved path at each insertion point.
+
+The app reports only the missing filename and still opens the host. `AUDIT` finds no error.
 
 ### Reference a drawing produced by a script
 
@@ -138,31 +141,36 @@ and save it.
 
 ## Names
 
-Xrefs share the [block namespace](blocks.md#names). A block `TREE` conflicts with an xref `tree`.
-Xrefs `BASE` and `base` conflict too. Case-only collisions can invalidate the drawing.
+Xrefs share the [block namespace](blocks.md#names). Case-only collisions can invalidate the drawing.
 
-The leading CAD app can also silently merge names such as `straße` and `strasse`.
+- A block `TREE` conflicts with an xref `tree`.
+- Xrefs `BASE` and `base` conflict too.
+- The leading CAD app can silently merge names such as `straße` and `strasse`.
 
-The leading CAD app names each layer of a loaded xref with the xref's name, a bar and the layer's
-name, such as `BASE|C-BLDG`. A block name cannot hold a bar, so an xref's name cannot either.
+The app joins the xref and layer names with a bar, as in `BASE|C-BLDG`. Neither block names nor xref
+names can contain a bar.
 
 ## Layers
 
-The leading CAD app draws an insert of an xref as it draws an insert of a block.
+The leading CAD app applies the same layer rules to xref inserts and block inserts.
 
-- An entity on layer `0` of the file draws as the layer of the insert does, in its color, linetype
-  and lineweight.
-- An entity on any other layer draws as that layer of the file does. A layer that is off or frozen
-  in the file, or set not to plot, is the same in your drawing.
-- An insert on a layer that is off hides what the file holds on layer `0`. An insert on a frozen
-  layer hides all of it, and an insert on a layer that does not plot plots none of it.
-- Dashes are scaled by your drawing's linetype scale, not the file's.
+- Entities on layer `0` inherit the insert layer's color, linetype and lineweight.
+- Other layers keep their properties from the referenced file, including off, frozen and nonplotting
+  states.
+- The host drawing's linetype scale controls dashes, regardless of the referenced file's scale.
+
+| Insert layer | Effect on the xref                  |
+| ------------ | ----------------------------------- |
+| Off          | Hides entities on layer `0`         |
+| Frozen       | Hides the entire xref               |
+| Nonplotting  | Omits the entire xref from the plot |
 
 ## Handles
 
-An xref's block record takes its handle from its name, as a block's does: `blockHandle(name)`. An
-insert with an id has the handle `idHandle(id)`. A drawing that has an xref has a `$HANDSEED` of
-`20000000000000`. See [Handles](blocks.md#handles).
+Use `blockHandle(name)` for the xref's block record and `idHandle(id)` for an insert with an id. See
+[Handles](blocks.md#handles).
+
+With an xref, the drawing's `$HANDSEED` is `20000000000000`.
 
 ## Cycles
 
@@ -174,19 +182,19 @@ establish a cycle across files.
 
 ## The preview
 
-`toSVG` opens no file. It draws an xref when you give it the drawing the xref stands for:
+Supply the referenced drawing to `toSVG`. The function opens no files.
 
 ```ts
 toSVG(sheet, { xrefs: { BASE: base } });
 ```
 
-- Each insert of the xref is a group, `<g data-entity data-layer data-block data-xref>`, with the
-  path in `data-xref`. It holds the model space of the drawing you gave, where the insert puts it,
-  by the layer rules above. An element on a layer of the referenced drawing has
-  `data-layer="BASE|C-BLDG"`, as the leading CAD app names that layer.
-- The extents take in the box of what each insert draws, as they do for a block.
-- An xref with no drawing given draws nothing: its group is empty, and the extents leave it out.
-- The xrefs of a drawing you gave alone are not drawn.
+Each insert produces a `<g data-entity data-layer data-block data-xref>` group with the path in
+`data-xref`. The group places the supplied model space at the insert using the layer rules above.
+
+- Elements use the leading CAD app's layer names, for example `data-layer="BASE|C-BLDG"`.
+- Extents include the box of each insert's contents, as for a block.
+- Without a supplied drawing, the group stays empty and contributes nothing to extents.
+- Supplying only the direct reference leaves out its nested xrefs.
 
 ### Nested xrefs
 

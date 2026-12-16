@@ -21,7 +21,7 @@ import type {
   WarmRequest,
   WorkerMessage,
   WorkerResult,
-} from "./worker.ts";
+} from "./worker/protocol.ts";
 
 // The worker beside this file: TypeScript in a checkout, JavaScript in the published package.
 const workerPath = new URL(

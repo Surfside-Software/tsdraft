@@ -26,17 +26,16 @@ sheet, see [Title blocks](title-blocks.md). To insert an external drawing, see [
 
 ## Defining a block
 
-`d.block(name, options, draw)` defines a block. What `draw` draws goes in the block and not in the
-drawing, in the block's own coordinates. `options.base` is the point of the block that an insert
-puts at its own point, `[0, 0]` unless given.
+Use `d.block(name, options, draw)` to define a block once, outside other blocks. The `draw` callback
+adds entities to the block in its own coordinates.
 
-- A block holds every kind of entity, and inserts of blocks defined before it.
-- A block is defined once. It cannot be defined inside another block.
-- When `draw` throws, the block is not defined, and its name, its ids and what it drew are free
-  again. A layer, a linetype, a text style or an xref that `draw` defined stays, as it belongs to
-  the drawing.
-- Inside `draw` the current layer starts as `0`, and `layer()` puts entities on a layer of their
-  own, as it does anywhere.
+- Set `options.base` to the point that should land at the insertion point. It defaults to `[0, 0]`.
+- Draw entities and insert previously defined blocks inside `draw`. Keep dimensions, leaders and
+  tables in model space or on a layout.
+- The current layer starts at `0`. Use `layer()` to assign other layers as usual.
+
+If `draw` throws, the builder discards the block and releases its name, ids and contents. Layers,
+linetypes, text styles and xrefs defined in `draw` stay in the drawing.
 
 ## Layers in a block
 
@@ -68,8 +67,10 @@ both model space and layouts.
 ### Attributes of paragraph text
 
 Use `kind: "paragraph"` in R2018 for a multiline attribute. Defaults and overrides both accept
-[paragraph codes](paragraphs.md). Writers turn line feeds into `\P`. There are no columns, so `\N`
-also breaks the line and produces a lint warning.
+[paragraph codes](paragraphs.md).
+
+Writers turn line feeds into `\P`. Since attributes have no columns, `\N` also breaks the line and
+triggers a lint warning.
 
 | Option                            | Behavior                                    |
 | --------------------------------- | ------------------------------------------- |
@@ -137,19 +138,23 @@ attribute. The insert, block and definition values used in the calculation have 
 saved in the file.
 
 Scale and rotation affect height, rotation, width factor and oblique angle. Uneven scaling can
-stretch and slant a label. Reduce the distortion if the slant exceeds 85° or the width factor
-falls outside 0.01 to 100. The builder refuses either result.
+stretch and slant a label.
+
+Reduce the distortion if the slant exceeds 85° or the width factor falls outside 0.01 to 100. The
+builder refuses either result.
 
 ## Names
 
 Use the exact spelling of the definition. Block names follow [layer name rules](layer-names.md)
 and allow up to 255 characters.
 
-| Operation                                            | Which names match                                                                                                                                                                        |
-| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Defining a block                                     | `TREE` and `tree`, `straße` and `strasse`, and composed and decomposed `é` each collide. The leading CAD app silently combines both sets of entities. The second definition is an error. |
-| Looking up an insert with `findBlock(drawing, name)` | `tree` finds `TREE`. `strasse` misses `straße` even though the leading CAD app would find it.                                                                                            |
-| Checking with `lint`                                 | Catches the [duplicate pairs reported by `AUDIT`](layer-names.md). Some newer Unicode letters such as `Ԥ` (U+0524) can still distinguish names that the CAD app combines.                |
+| Operation                                            | Which names match                                                                                                                                                         |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Defining a block                                     | `TREE` and `tree`, `straße` and `strasse`, and composed and decomposed `é` each collide. The builder rejects the second definition.                                       |
+| Looking up an insert with `findBlock(drawing, name)` | `tree` finds `TREE`. `strasse` misses `straße` even though the leading CAD app would find it.                                                                             |
+| Checking with `lint`                                 | Catches the [duplicate pairs reported by `AUDIT`](layer-names.md). Some newer Unicode letters such as `Ԥ` (U+0524) can still distinguish names that the CAD app combines. |
+
+The leading CAD app silently combines the entities of blocks with colliding names.
 
 ## Handles
 
@@ -179,8 +184,9 @@ A drawing that has a block has a `$HANDSEED` of `20000000000000`, as one that ha
 ## The preview
 
 `toSVG` emits a `<g data-entity data-layer data-block>` group per insert. Each entity gets its own
-element at the inserted position with its effective `data-layer`. Each attribute displays its
-insert value. Uneven scaling turns circles into ellipses.
+element at the inserted position with its effective `data-layer`.
+
+Each attribute displays its insert value. Uneven scaling turns circles into ellipses.
 
 ### Dashes that differ on paper
 
@@ -196,10 +202,11 @@ For exact dash placement in these cases, use a solid symbol or draw the entities
 
 ### Extents and large inserts
 
-Extents transform the corners of each block's own bounding box through nested inserts. An
-unrotated insert counts for what it draws. Rotation can add a little space. Nesting has no depth
-limit. Each block's contribution is read once for extents.
+To calculate extents, tsdraft transforms each block's bounding box corners through nested inserts.
+It reads each block's contribution once, with no nesting depth limit.
 
-If a picture would exceed 500 million characters or visit more than 2,000,000 invisible blocks and
-entities, `RangeError` names the insert or viewport where rendering stopped. Use `view` to draw a
+An unrotated insert contributes exactly what it draws. Rotation can add a little space.
+
+Rendering stops if the picture would exceed 500 million characters or visit more than 2,000,000
+invisible blocks and entities. The `RangeError` names the insert or viewport. Use `view` to draw a
 smaller area.

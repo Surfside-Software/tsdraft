@@ -99,8 +99,9 @@ bulges out. It stays alongside its own stretch of the side so the cloud clears t
 content at corners.
 
 **If a cloud fails in a narrow notch**, shorten `arc`. No arc may reach the opposite wall. Arcs on
-opposite walls can overlap as long as neither crosses the outline. A cloud can contain at most
-10,000 arcs.
+opposite walls can overlap as long as neither crosses the outline.
+
+A cloud can contain at most 10,000 arcs.
 
 ## Widths
 
@@ -136,9 +137,12 @@ are diameters. Omit `inside` for a solid dot, such as a bar cut in section.
 
 ## How it plots
 
-`toSVG`, `toPDF` and `tsdraft render` match the leading CAD app. A side with zero width at both
-ends uses its pen. If either end has width, the side fills to that width, independent of the pen.
-Width changes along straight and curved sides. Inserts and viewports scale it with the drawing.
+`toSVG`, `toPDF` and `tsdraft render` follow the leading CAD app's rules for each side.
+
+- With zero width at both ends, the side uses its pen.
+- With width at either end, the side fills to the specified width regardless of the pen.
+
+Width varies along straight and curved sides. Inserts and viewports scale it with the drawing.
 
 ### Joins and dashes
 

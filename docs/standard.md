@@ -4,8 +4,8 @@ Use a standard to share a firm's layer settings, pens, linetypes, text roles, sc
 styles, title blocks and sheet formats. Each drawing selects entries by name and inherits their
 properties.
 
-**Export the standard with the drawing.** The [command](#the-command) checks that export. The
-builder checks calls while you draw. For existing data use
+**Export the standard with the drawing** so the [command](#the-command) can check it. The builder
+checks calls while you draw. For existing data, use
 [`lint` with the standard](#lint-and-the-standard).
 
 CAD file rules always apply. A firm's extra rules can fail even when `toDXF` writes the file and
@@ -13,7 +13,7 @@ the leading CAD app opens it.
 
 ## A standard of your own
 
-Start from the built-in standard, and add what a drawing needs that it lacks:
+Extend the built-in standard with the entries your drawing needs.
 
 ```ts
 import { BUILT_IN_STANDARD, createDrawing, defineStandard } from "tsdraft";
@@ -36,8 +36,8 @@ d.layer("A-WALL", () => d.rect([24, 30], 52, 44));
 export default d.build();
 ```
 
-Child entries add to the parent. Reusing a name replaces the **entire** parent entry. Use `null`
-to remove one. Export the result for [the command](#the-command) to check.
+A child can add entries, replace an **entire** entry by reusing its name or remove it with `null`.
+Export the result for [the command](#the-command) to check.
 
 For a complete sheet, [`examples/site-plan.ts`](../examples/site-plan.ts) adds `V-TREE` and
 `C-ANNO-REVS` to the built-in standard.
@@ -56,12 +56,15 @@ first.
 Look for `DrawingError` diagnostics with rule `standard`. Each `item` identifies a path such as
 `layers["A-WALL"].pen`. The message lists the first ten problems.
 
-TypeScript also checks literals for invalid layer names, colors outside 1–255, unsupported
-lineweights, fonts outside `FONTS`, paper outside `PAPERS` and missing references to disciplines,
-pens, linetypes, roles, dimension styles, title blocks or sheet formats.
+For literals, TypeScript also checks for these errors.
 
-Use exact spelling. For a declared `C-PROP`, TypeScript rejects `"c-prop"`. Runtime lookup follows
-the leading CAD app and accepts it. The resolved standard keeps the declared spelling.
+- Invalid layer names, colors outside 1–255 and unsupported lineweights
+- Fonts outside `FONTS` and paper outside `PAPERS`
+- Missing references to disciplines, pens, linetypes, roles, dimension styles, title blocks or sheet
+  formats
+
+Use the exact spelling in TypeScript. If you declare `C-PROP`, TypeScript rejects `"c-prop"`.
+Runtime lookup accepts it like the leading CAD app and preserves the declared spelling.
 
 ### Supply referenced files
 
@@ -77,12 +80,15 @@ use `options.files` keyed by the **exact string** in the document.
 ### Compare standards by hash
 
 `hash` is the SHA-256 of the values used in checks. It excludes `id`, `version`, `title`,
-discipline titles and descriptions on pens, layers, text roles and dimension styles. A linetype's
-`description` counts because the CAD `LINETYPE` command displays it.
+discipline titles and descriptions on pens, layers, text roles and dimension styles.
 
-To store a TypeScript standard as standalone JSON, omit `hash` and `chain`. It resolves to the
-same hash without a parent. When another copy of tsdraft supplies a `Standard`, `defineStandard`
-(for `extends`), `createDrawing` and `lint` validate the content and reject a mismatched hash.
+A linetype's `description` counts because the CAD `LINETYPE` command displays it.
+
+To save a TypeScript standard as standalone JSON, omit `hash` and `chain`. It resolves to the same
+hash without a parent.
+
+For a `Standard` from another copy of tsdraft, `defineStandard` (for `extends`), `createDrawing` and
+`lint` validate its contents and reject hash mismatches.
 
 ### Get completions in a JSON editor
 
@@ -95,9 +101,11 @@ box fits inside another.
 
 ## The document
 
-A standard is one JSON object. Every length on paper is in its `paperUnits`. A lineweight is one
-of the leading CAD app's millimetre values, in a standard in inches too. A ratio is a plain
-number, such as `120` for 1" = 10'.
+Write a standard as one JSON object. Use `paperUnits` for paper lengths and a plain number for each
+ratio, such as `120` for 1" = 10'.
+
+Always choose a lineweight from the leading CAD app's millimetre values, even when the standard uses
+inches.
 
 | Field                   | What it holds                                                                  | Default                    |
 | ----------------------- | ------------------------------------------------------------------------------ | -------------------------- |
@@ -122,14 +130,16 @@ number, such as `120` for 1" = 10'.
 List up to 64 `fontFiles` paths relative to the project root. Use `/` between folders and at most
 512 characters per path, for example `"type/Notes.ttf"`.
 
-The [command](command.md#supplying-a-projects-fonts) tries these after the project's `fonts/`
-folder. Definitions store no font bytes, and roles still select from `FONTS`. A child inherits or
-replaces the entire list. Use `[]` to clear it.
+The [command](command.md#supplying-a-projects-fonts) tries these paths after the project's `fonts/`
+folder. Definitions store no font bytes. Roles still select from `FONTS`.
+
+A child inherits or replaces the entire list. Use `[]` to clear it.
 
 ### Validate names and comments
 
-- Unknown fields are errors at every level. `$comment` is an optional string removed during
-  resolution. In a map such as `layers`, a key is an entry name, so omit `$comment` there.
+Unknown fields cause errors at every level. Resolution removes the optional `$comment` string. Omit
+it from maps such as `layers`, where every key names an entry.
+
 - Keep control characters and characters above U+FFFF out of `id` and `version`.
 - Discipline, pen, role, scale, dimension style, title block, format and zone IDs take 1–64
   letters, digits, `.`, `-` or `_`. Case-only differences within a section conflict.
@@ -164,15 +174,17 @@ font from `FONTS` and optionally set `widthFactor` and `obliqueAngle`.
 A capital prints at `height`, at least `minTextHeight`. The role ID becomes an uppercase style
 name such as `NOTE`. Avoid `standard` because every drawing already has `Standard`.
 
-For a smaller revision entry, give just that role a `minTextHeight`. For example,
-`"revision": { "font": "Arial", "height": 0.0625, "minTextHeight": 0.0625 }` permits 1/16 in
-entries when the main minimum is 3/32 in. The rest of the sheet, including the fixed captions in
-the title block, keeps the main minimum. Each discipline's height must meet the minimum it
-inherits or sets.
+To allow smaller revision entries, set `minTextHeight` on that role alone. For example,
+`"revision": { "font": "Arial", "height": 0.0625, "minTextHeight": 0.0625 }` permits 1/16 in entries
+under a 3/32 in minimum.
 
-All heights refer to the full-size sheet. Use `issueSize: "half"` to record a half-size issue. A
-3/32 in note will print at 3/64 in on that set. `tsdraft docs text-sizes report.json` shows both
-heights. The drawing, the exported PDF and the heights checked by `lint` stay full size.
+The main minimum still applies elsewhere, including fixed title block captions. Each discipline's
+height must meet the minimum it inherits or sets.
+
+Record a half-size issue with `issueSize: "half"`. A 3/32 in note prints at 3/64 in on that set. Run
+`tsdraft docs text-sizes report.json` to see both heights.
+
+Specify all heights at full size. The drawing, exported PDF and `lint` checks stay at full size.
 
 #### Scales and dimension styles
 
@@ -188,9 +200,10 @@ For `dimensionStyles`, select the text role and settings below.
 | Pens                                                    | `dimensionLineweight`, `extensionLineweight`                                                                                  |
 | `writing` per drawing unit                              | `precision`, `prefix`, `suffix`, `suppressZeros`, `measurementScale` and, for feet and inches, `fraction` and `fractionScale` |
 
-A unit missing from `writing` cannot use that style. An uppercase style ID such as `DIMS` is the
-layout name for the style. Model-space names add the scale, for example `DIMS-1in-10ft`. Reserve
-`standard` and avoid collisions across styles and scales.
+A style only works with drawing units listed in `writing`.
+
+On layouts, the style name is its uppercase ID, such as `DIMS`. Model-space names add the scale, as
+in `DIMS-1in-10ft`. Reserve `standard` and avoid collisions across styles and scales.
 
 #### Title blocks and sheet formats
 
@@ -198,7 +211,9 @@ Each entry in `titleBlocks` describes a generated block or a referenced drawing,
 fill, `drawingArea` and `box`. See [Title blocks](title-blocks.md#the-title-block-of-a-standard).
 
 An entry in `sheetFormats` selects paper, a title block, optional `plotStyle` and named zones. Use
-`[left, bottom, right, top]` boxes inside the drawing area. Every paper in `PAPERS` uses inches,
+`[left, bottom, right, top]` boxes inside the drawing area.
+
+Every paper in `PAPERS` uses inches,
 so millimetre standards cannot supply a sheet format.
 
 For example,
@@ -215,16 +230,22 @@ that mode.
 
 ### `extends` and `null`
 
-- A standard extends at most one parent: a `Standard` in TypeScript, and in JSON a path from the
-  document's own file or a package specifier.
-- A child's entry replaces the parent's entry of that name whole, under the parent's spelling: a
-  child's `c-prop` replaces `C-PROP` and keeps `C-PROP`. The fields that are not sections replace
-  the parent's, apart from `paperUnits`, which a child keeps.
-- `null` removes the parent's entry of that name. A `null` that removes nothing is an error, and
-  so is an entry that names one removed, such as a layer whose pen a child removed.
-- A child that removes the entry its parent's `defaultSheetFormat` or `defaultDimensionStyle`
-  names sets its own.
-- A cycle of `extends` is an error.
+Use `extends` for a single parent. In TypeScript, pass a `Standard`. In JSON, use a path relative to
+the document or a package specifier.
+
+Cycles in `extends` cause an error.
+
+| Child definition             | Result                                                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Entry with an inherited name | Replaces the whole entry and keeps the parent's spelling. A child's `c-prop` replaces `C-PROP` and keeps `C-PROP`. |
+| Field outside a section      | Replaces the parent's value, except that the child keeps the parent's `paperUnits`.                                |
+| `null` entry                 | Removes the inherited entry. Removing a nonexistent entry causes an error.                                         |
+
+After removing an entry, update any references to it. For example, a layer that names a removed pen
+causes an error.
+
+If you remove the parent's default sheet format or dimension style, set your own
+`defaultSheetFormat` or `defaultDimensionStyle`.
 
 ## The built-in standard
 
@@ -298,26 +319,40 @@ For ARCH D, see the
 
 ## Drawing to a standard
 
-`createDrawing({ standard })` draws to a standard. The drawing is R2018, its linetype scale is the
-standard's, and `fields` holds the values of title block fields the drawing's sheets share.
-`discipline` names the drawing's discipline, under `"sheet-per-file"`, which an entry with
-`byDiscipline` needs. A drawing without a standard is built as it was before standards.
+Use `createDrawing({ standard })` for an R2018 drawing with the standard's linetype scale. Without a
+standard, the builder works as before.
 
-- **Layers.** `d.layer(name, draw)` names a layer of the standard, and the layer takes the
-  standard's color, linetype, pen and plot flag. `d.layer(name, { off, frozen, locked }, draw)`
-  sets the states, which are the drawing's. A layer enters the drawing when it is first named.
-- **Pens.** An entity's `pen` names a pen of the standard. Its `lineweight` may be `"ByLayer"` or
-  `"ByBlock"` and nothing else.
-- **Text.** `text()` and `attribute()` take `role` in place of `height` and `style`, and every
-  text names one. On a layout and in a block a text plots at its role's height. In model space it
-  names a `view` too, and is drawn at the height that plots at the role's height at the view's
-  scale. `measureText({ value, ...standard.textRoles.label }).length` is how long it plots.
+- Set `fields` for title block values shared across sheets.
+- Under `"sheet-per-file"`, set `discipline` to the drawing's discipline for entries with
+  `byDiscipline`.
+
+### Layers and pens
+
+Call `d.layer(name, draw)` to use a standard layer. The builder adds it on first use with the
+standard's color, linetype, pen and plot flag.
+
+Set drawing-specific states with `d.layer(name, { off, frozen, locked }, draw)`.
+
+On an entity, use `pen` to name a standard pen. The only allowed `lineweight` values are `"ByLayer"`
+and `"ByBlock"`.
+
+### Text
+
+Every text needs a `role`. Pass it to `text()` and `attribute()` in place of `height` and `style`.
+
+| Location        | How the builder sizes text                                                      |
+| --------------- | ------------------------------------------------------------------------------- |
+| Layout or block | Uses the role's height directly.                                                |
+| Model space     | Also requires a `view`. Scales text to print at the role's height in that view. |
+
+For the plotted length of a label, use `measureText({ value, ...standard.textRoles.label }).length`.
 
 ### Views and annotation
 
-Use `const plan = d.view("plan", { scale: "1in-10ft" })` to name a view at a standard scale.
-`plan.paper(length)` converts paper lengths to model units. Like `fromPaper`, it returns zero for
-zero or a result rounded to zero at six decimals. Text heights still require positive lengths.
+Name a view at a standard scale with `const plan = d.view("plan", { scale: "1in-10ft" })`.
+
+Use `plan.paper(length)` to convert paper lengths to model units. Like `fromPaper`, it returns zero
+for zero or a result rounded to zero at six decimals. Text heights must stay positive.
 
 | Situation                           | What to do                                                                                                                               |
 | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
@@ -330,25 +365,44 @@ Viewports and annotation store the view ID in `view`. Writers omit it. `lint` wa
 
 ### Linework and symbols
 
-- **Linework for one view.** `d.line(from, to, { view: south })` records intent while keeping the
-  model coordinates. A different view showing that wall triggers `viewport-shows-other-view` even
-  at another scale. Omit `view` for shared geometry. Freeze its layer to hide it in a viewport.
-- **Inserts.** An insert in model space of a block drawn in paper units, such as a symbol whose
-  texts have roles, names the view, `d.insert(name, at, { view: plan })`, and is scaled to plot at
-  its size. An insert of any other block takes `scale`.
-- **Dimensions.** A dimension names a dimension style of the standard by its id, or is in
-  `defaultDimensionStyle`, and in model space names its view. The builder defines the drawing's
-  own dimension style for it on first use, with the standard's sizes, its role's text style and
-  height, the `writing` of the drawing's units, and the view's scale.
-- **Layouts.** `d.layout(name, { sheetFormat }, draw)` is on a sheet format of the standard, and
-  `d.layout(name, draw)` on `defaultSheetFormat`. `sheet.zone(name)` gives a zone and
-  `sheet.titleBlock(fields)` places the title block and fills its fields: see
-  [Title blocks](title-blocks.md#the-title-block-of-a-standard).
+To reserve linework for one view, use `d.line(from, to, { view: south })`. This records intent
+without changing model coordinates.
+
+If another view shows that wall, `lint` reports `viewport-shows-other-view` even at a different
+scale. Omit `view` for shared geometry. Freeze its layer to hide it in a viewport.
+
+### Inserts
+
+For a block in paper units, such as a symbol with text roles, name the view when inserting it in
+model space.
+
+Use `d.insert(name, at, { view: plan })` to preserve its plotted size. For other blocks, use
+`scale`.
+
+### Dimensions
+
+Name a standard dimension style by ID or use `defaultDimensionStyle`. In model space, name the view
+too.
+
+On first use, the builder creates the drawing's dimension style from these settings.
+
+- The standard's sizes and the role's text style and height
+- The `writing` settings for the drawing's units
+- The view's scale in model space
+
+### Layouts
+
+Use `d.layout(name, { sheetFormat }, draw)` for a named sheet format or `d.layout(name, draw)` for
+`defaultSheetFormat`.
+
+Get a zone with `sheet.zone(name)`. Place and fill the
+[title block](title-blocks.md#the-title-block-of-a-standard) with `sheet.titleBlock(fields)`.
 
 ### What the builder refuses
 
-Each is a compile error for a literal, and a `DrawingError` with the call at run time. A message
-about a name the standard lacks says how to add it:
+TypeScript rejects these calls for literals. At runtime the builder throws a `DrawingError`
+identifying the call. For a missing name, the message explains how to add it.
+
 `Layer "A-WALL" is not a layer of the standard "acme" version 2026.1. Add it to the standard, as layers: { "A-WALL": { color: 7 } } in defineStandard, or use one of its layers`.
 
 | Call                                                                                       | Rule                               |
@@ -370,14 +424,16 @@ about a name the standard lacks says how to add it:
 | `createDrawing` with `linetypeScale` or for R12, or a discipline under `"one-drawing"`     | `standard`                         |
 | A second layout, or a sheet without a number, under `"sheet-per-file"`                     | `sheet-per-file`                   |
 
-An entity drawn outside any `layer()` is on layer `0`. The builder takes it, since in a block that
-is where it belongs, and `lint` reports one of model space or of a layout.
+Outside `layer()`, entities go on layer `0`. The builder allows that because blocks use layer `0`.
+In model space or on a layout, `lint` reports it.
 
 ## `lint` and the standard
 
-Pass `lint(drawing, { standard })` to check data from any source, including JSON. The check runs
-after CAD file rules. It validates a plain standard from any copy of tsdraft and recomputes the
-hash. An invalid standard gives one `standard` error.
+Use `lint(drawing, { standard })` for data from any source, including JSON. It checks the standard
+after the CAD file rules.
+
+For a plain standard from any copy of tsdraft, `lint` validates it and recomputes the hash. An
+invalid standard produces one `standard` error.
 
 - Without `standard`, the extra checks do not run. `toDXF` omits it, so a drawing can export
   despite violating the standard.
@@ -388,27 +444,35 @@ See [Rules](rules.md#a-drawings-standard) for the full diagnostic list.
 
 ## The command
 
-A drawing file exports its standard beside its drawing:
+Export the standard alongside the drawing to enable command checks.
 
 ```ts
 export { standard };
 export default d.build();
 ```
 
-`tsdraft render` and `tsdraft dev` pass the export to `lint` with the drawing, in the copy of
-tsdraft the drawing imports. A rule of the standard that the drawing breaks is a diagnostic as any
-other: its errors give exit code 2, and its warnings change nothing. A file that exports no
-standard is held to none, even when its drawing was built to one.
+`tsdraft render` and `tsdraft dev` pass both exports to `lint` in the copy of tsdraft the drawing
+imports. Standard errors give exit code 2. Warnings leave it unchanged.
 
-- `drawing.standard` in the JSON gives the export's `id`, `version` and `hash`, and `checked`,
-  which is true when `lint` held the drawing to it. It is `null` when the file exports no
-  standard, or exports a value that is not one, which `lint`'s `standard` error describes.
-- `standard-unchecked` is a warning of the command's own: the copy of tsdraft the drawing imports
-  is from before standards, so the drawing was not held to the export. `checked` is then false.
-  Update tsdraft.
-- The page of `tsdraft dev` shows the standard's id and version beside the file's name, and "not
-  checked" when `checked` is false.
-- A title block of the xref form stands for a firm's drawing the command does not open. When the
-  command checked the standard and found no error, and the file's `xrefs` export gives no drawing
-  for its xref, the pictures draw the title block's `preview` in its place, and the xref's `shown`
-  is true. A drawing the `xrefs` export gives, by any case of the xref's name, is drawn instead.
+Without the export, the command skips standard checks even if you built the drawing with a standard.
+
+### Read the check result
+
+In the JSON, `drawing.standard` gives the export's `id`, `version`, `hash` and `checked` flag.
+
+| Result                   | Meaning                                                                                                                               |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `checked: true`          | `lint` checked the drawing against the export.                                                                                        |
+| `checked: false`         | The command warns `standard-unchecked`. Update the copy of tsdraft the drawing imports. It predates standards.                        |
+| `drawing.standard: null` | The export is absent or lacks a readable string `id`, `version` or `hash`. For invalid exports, see the `standard` error from `lint`. |
+
+The `tsdraft dev` page shows the ID and version beside the filename. It shows “not checked” when
+`checked` is false.
+
+### Preview a title block
+
+For an xref title block, the command leaves the firm's file unopened. If the `xrefs` export supplies
+a drawing under any capitalization of the xref name, pictures use that drawing.
+
+Otherwise, if the standard passed its check and the title block supplies a `preview`, pictures use
+that preview. The xref's `shown` is then true.

@@ -4,7 +4,7 @@
 // is drawn as a PNG and plotted to a PDF here.
 import { fork } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import type { DrawnSheet, SheetsRequest, WorkerMessage } from "./worker.ts";
+import type { DrawnSheet, SheetsRequest, WorkerMessage } from "./worker/protocol.ts";
 
 const workerPath = fileURLToPath(
   new URL(import.meta.url.endsWith(".ts") ? "./worker.ts" : "./worker.js", import.meta.url),

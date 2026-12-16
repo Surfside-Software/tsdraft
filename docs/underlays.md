@@ -1,8 +1,9 @@
 # Underlays
 
-Use `d.underlay` to place a PDF page beneath a plan in R2018. A CAD program needs the original
-PDF. A tsdraft preview also needs a [PNG of that page](#plotting). For a standalone PNG or JPEG,
-use [an image](images.md).
+Use `d.underlay` to place a PDF page beneath a plan in R2018. A CAD program needs the original PDF.
+A tsdraft preview also needs a [PNG of that page](#plotting).
+
+For a standalone PNG or JPEG, use [an image](images.md).
 
 ## Drawing one
 
@@ -85,20 +86,24 @@ toPDF(drawing, { underlays: { "arch/A-101.pdf": { "2": page2 } }, deflate: zlib.
 
 ### Choose the PNG resolution
 
-Start at 150–300 pixels per inch. CAD programs plot at 400. For several faded, monochrome or
-contrast-adjusted pages, use 150. The SVG stores those images uncompressed at about 5⅓ characters
-per pixel, which counts toward its length limit.
+Start at 150–300 pixels per inch. CAD programs plot at 400.
+
+For several faded, monochrome or contrast-adjusted pages, use 150. SVG stores those images
+uncompressed at about 5⅓ characters per pixel, which counts toward its length limit.
 
 SVG stores a copy per page and set of colors. PDF stores the picture once.
 
 ### Diagnose a missing page
 
-| Symptom                        | Check                                                                                                                                                                     |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RangeError` from `toSVG`      | Match the PDF page proportions to within one pixel.                                                                                                                       |
-| `Missing or invalid reference` | Supply the page picture and keep it within 100,000,000 pixels. The plot shows the message, file and page at the insertion point, 1/5 in high at scale 1, without a frame. |
-| CLI warning                    | `tsdraft render` and `tsdraft dev` expect `<file>.page<N>.png` next to the PDF. The warning includes the command to create it.                                            |
-| CLI size error                 | When the PDF is present, verify `pageSize` against the requested page. A nonexistent page appears as missing.                                                             |
+| Symptom                        | Check                                                                                                                          |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `RangeError` from `toSVG`      | Match the PDF page proportions to within one pixel.                                                                            |
+| `Missing or invalid reference` | Supply the page picture and keep it within 100,000,000 pixels.                                                                 |
+| CLI warning                    | `tsdraft render` and `tsdraft dev` expect `<file>.page<N>.png` next to the PDF. The warning includes the command to create it. |
+| CLI size error                 | When the PDF is present, verify `pageSize` against the requested page. A nonexistent page appears as missing.                  |
+
+For a missing or invalid reference, the plot shows the message, file and page at the insertion
+point. The text has no frame and measures 1/5 in high at scale 1.
 
 ### Plot a referenced sheet
 
@@ -124,19 +129,18 @@ readPicture(sheet, {
 
 ## A page's size
 
-`pdfPageSize(bytes, page)` gives a page's width and height in inches, across and down as a viewer
-shows the page, or undefined. `page` is the page's number from 1, as a number or as a string such
-as `"2"`. Any other value, and a page past the file's last, gives undefined.
+`pdfPageSize(bytes, page)` returns the width and height in inches as a viewer displays the page.
+Pass a page number starting at 1, either as a number or a string such as `"2"`.
 
-- The CropBox, cut to the MediaBox. With no CropBox, or one that misses the MediaBox, the
-  MediaBox.
-- A page that has no box of its own takes it from the page tree above it, the nearest first, as a
-  PDF reader does. So does `/Rotate`. An entry that is null counts as none. Pages are counted in
-  the tree's order, whatever a stale `/Count` says.
-- Points over 72, times the page's `/UserUnit` where it has one. A `/UserUnit` that is not a
-  positive number counts as 1.
-- A `/Rotate` of 90 or 270, or -90, turns the page a quarter turn, so the width and the height
-  change places. One that is not a multiple of 90 counts as 0.
+An invalid page value or a page beyond the end of the file returns `undefined`.
+
+| PDF setting | How the reader calculates size                                                                         |
+| ----------- | ------------------------------------------------------------------------------------------------------ |
+| Page order  | Count pages in tree order, ignoring stale `/Count` values.                                             |
+| Inheritance | For a missing box or `/Rotate`, use the nearest ancestor's entry. Treat null as missing.               |
+| Page box    | Clip the CropBox to the MediaBox. Use the MediaBox if the CropBox is missing or misses the MediaBox.   |
+| Units       | Divide points by 72 and multiply by `/UserUnit`. Use 1 for a missing, nonnumeric or nonpositive value. |
+| Rotation    | Swap width and height for quarter turns such as 90°, 270° or −90°. Treat nonmultiples of 90° as 0°.    |
 
 ### Supported PDF structures
 
@@ -144,27 +148,31 @@ as `"2"`. Any other value, and a page past the file's last, gives undefined.
 updates. It handles packed objects in object streams and FlateDecode with or without a PNG
 predictor.
 
-If cross-references are broken, it scans for object headers. Encrypted files work when the pages
-are outside object streams. The function never throws on untrusted bytes. Its work stays
-proportional to file size.
+If cross-references are broken, the function scans for object headers. Encrypted files work when the
+pages are outside object streams.
+
+`pdfPageSize` never throws on untrusted bytes. Its work stays proportional to file size.
 
 ## Reading
 
-`readDXF` and `readDWG` return the path, page, corner, scale on each axis, rotation from 0 up to
-360, clip in drawing coordinates, fade, contrast, monochrome and visibility. Read the PDF for the
-page size.
+`readDXF` and `readDWG` return the path and page. Read the PDF itself for the page size.
+
+- **Placement** includes the corner, scale on each axis, rotation from 0° up to 360° and clip in
+  drawing coordinates.
+- **Appearance** includes fade, contrast, monochrome and visibility.
 
 `underlays` includes unused definitions that CAD programs preserve through a save and purge.
 `underlayFrame` tells you when frames do not plot.
 
 ## What lint refuses
 
-- A path that is empty, absolute, longer than 32,000 characters, or that holds `* ? < > | : "`, a
-  multibyte escape or a character a text cannot hold.
-- A page that is not a string of digits from `"1"`.
-- A `pageSize` that is not two numbers above 0 as written, and a scale that is not above 0 as
-  written.
-- A fade that is not a whole number from 0 to 80, or a contrast from 20 to 100.
-- A clip of fewer than 2 points or more than 10,000, a rectangle of no width or no height along
-  the page, a polygon of fewer than 3 points that differ, and `invertClip` with no clip.
-- An underlay in an R12 drawing.
+`lint` rejects underlays in R12 drawings. For R2018, check these limits.
+
+| Setting             | Requirement                                                                                                      |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Path                | Relative, 1–32,000 characters. Omit `* ? < > \| : "`, multibyte escapes and characters invalid in text.          |
+| `page`              | A string of digits from `"1"` to `"2147483647"`, without leading zeros.                                          |
+| `pageSize`, `scale` | Both dimensions and the scale must stay positive when written. Keep them and the scaled dimensions below 1e100.  |
+| `fade`, `contrast`  | Whole numbers from 0 to 80 for fade and 20 to 100 for contrast                                                   |
+| `clip`              | 2–10,000 points. Rectangles need width and height along the page axes. Polygons need at least 3 distinct points. |
+| `invertClip`        | Requires a clip                                                                                                  |

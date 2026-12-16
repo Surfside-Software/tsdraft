@@ -106,8 +106,9 @@ Each row holds a cell for each column. A cell is its text, as a string, or an ob
 | `fill`            | The color index it is filled with, as a swatch.                                    |
 
 Keep one entry per column, even across a span. Put `null` in each covered position so `rows[r][c]`
-always refers to column `c`. A span stays within the header or the data rows. It cannot cross
-between them.
+always refers to column `c`.
+
+Keep each span entirely within the header or entirely within the data rows.
 
 ## How a table is laid out
 
@@ -136,9 +137,16 @@ height of each row, as `d.table` lays it out, for placing what goes below it.
 
 ## What lint reports
 
-| Rule                    | What it reports                                                                                                                                                                                                              |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `table-style`           | A table style that cannot be written, or one in an R12 drawing.                                                                                                                                                              |
-| `duplicate-table-style` | A second table style of a name the drawing has, compared as the leading CAD app does.                                                                                                                                        |
-| `undefined-table-style` | A table whose style the drawing does not have, or that names `"Standard"`.                                                                                                                                                   |
-| `table`                 | A table with a row of the wrong length, a span past the table or over another, a `null` no span covers, a cell of a block the drawing lacks, a block its fit would scale to 0, a table in a block, or one in an R12 drawing. |
+| Rule                    | What it reports                                                                       |
+| ----------------------- | ------------------------------------------------------------------------------------- |
+| `table-style`           | A table style that cannot be written, or one in an R12 drawing.                       |
+| `duplicate-table-style` | A second table style of a name the drawing has, compared as the leading CAD app does. |
+| `undefined-table-style` | A table whose style the drawing does not have, or that names `"Standard"`.            |
+| `table`                 | Invalid rows, spans or block cells, or a table inside a block or an R12 drawing.      |
+
+For a `table` error, check the rows and cells.
+
+- Give each row one entry per column.
+- Keep spans inside the table and clear of other spans.
+- Use `null` only where a span covers the cell.
+- Check that each block cell names a defined block and that fitting it leaves a nonzero scale.

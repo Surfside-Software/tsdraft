@@ -1,7 +1,9 @@
 # Ellipses and splines
 
-Choose the call by the data you have. Each curve stays editable as one `ELLIPSE` or `SPLINE` in
-the CAD file. Use R2018. Both the builder and `lint` reject these curves in R12.
+Use R2018 to keep each curve editable as one `ELLIPSE` or `SPLINE` in CAD. The builder and `lint`
+reject these curves in R12.
+
+Choose the call that matches your data.
 
 | Starting data                                   | Call                                                                       |
 | ----------------------------------------------- | -------------------------------------------------------------------------- |
@@ -22,9 +24,10 @@ d.ellipse([10, 5], [0, 3], 0.6, { startParameter: 0, endParameter: 180 }); // th
 
 ### Draw only part of an ellipse
 
-Pass both `startParameter` and `endParameter` in degrees. The arc runs counterclockwise. Omit both
-for a full ellipse. The builder normalizes parameters into the range from 0 up to 360, so −90
-becomes 270.
+For a counterclockwise arc, pass both `startParameter` and `endParameter` in degrees. Omit both for
+a full ellipse.
+
+The builder normalizes parameters to at least 0° and less than 360°. For example, −90° becomes 270°.
 
 **Check the angle.** On an ellipse with `ratio: 0.5`, parameter 45 gives a point about 26.6° from
 the center. Parameter and angle agree at multiples of 90°.

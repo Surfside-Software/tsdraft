@@ -117,8 +117,10 @@ the line for just that measurement.
 | `"above"`    | Text box one gap above the line. Required for a jogged radius. | 1                                |
 | `"centered"` | Box centered in the line with a gap on each side               | 0                                |
 
-Without an override the style applies. The same limits hold either way. Read the label from the
-bottom or right of the sheet. Its box runs from the tallest letter or stack to the lowest letter.
+Without an override, the style applies. The same limits hold either way.
+
+Read the label from the bottom or right of the sheet. Its box runs from the tallest letter or stack
+to the lowest letter.
 
 #### Lines and arrowheads
 
@@ -169,52 +171,62 @@ text the limit is the text plus two arrow sizes. The dimension line then breaks 
 
 ### A text that does not fit
 
-Set `textFit: "outside"` on a linear or aligned dimension's style to let the measurement move when
-the text and two gaps do not fit between the extension lines. Long dimensions keep their text
-between the ends. Choose how a tight one moves with `textMove`.
+Set `textFit: "outside"` on a linear or aligned dimension style to let tight labels move. If the
+text and two gaps fit between the extension lines, the label stays inside.
 
-- `"line"` extends the line past the **second** point, even when the dimension runs right to left.
-  Text above the line has a stroke under it. Centered text follows the stroke.
-- `"leader"` moves the text away from the measured points and draws a leader from the middle of
-  the line if its elbow clears the marks and extension lines. Text above the line stands a gap
-  above the landing. Centered text follows a landing two gaps long.
-- `"free"` lifts the text away from the measured points over the middle of the line, without a
-  leader.
+Use `textMove` to choose where the label goes when it needs more room.
+
+| `textMove` | Where the text goes                                | How the line changes                                                               |
+| ---------- | -------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `"line"`   | Past the **second** point, even from right to left | A stroke extends under above-line text. Centered text follows the stroke.          |
+| `"leader"` | Away from the measured points                      | A leader runs from the midpoint if its elbow clears the marks and extension lines. |
+| `"free"`   | Away from the measured points, above the midpoint  | The line stays put without a leader.                                               |
+
+With a leader, above-line text sits one gap above the landing. Centered text follows a landing two
+gaps long.
 
 `textFit: "leader"` is shorthand for `textFit: "outside", textMove: "leader"`. An explicit
 `textMove` takes precedence. With the default `textFit: "inside"`, setting `textMove` alone leaves
 automatic text inside.
 
-With a small gap the text can move out without a leader. At zero gap, `lint` warns if the elbow
-has exactly the clearance a leader needs. Rounding can change whether a CAD program draws the
-leader. Give the style a positive `textGap`, or give this dimension a `textAt` point and use
-`textMove: "free"`.
+With a small gap, the text can move out without a leader. At zero gap, `lint` warns if the elbow has
+exactly the required clearance.
+
+Rounding can change whether CAD draws the leader. Give the style a positive `textGap`, or set
+`textAt` and `textMove: "free"` on this dimension.
 
 #### When marks turn outward
 
 For outside fit with `"line"` or `"free"`, closed arrows can turn outward. If centered text and
-arrows each fit separately, the wider stays inside. With text outside, ticks turn out only on a
-line shorter than two gaps at six decimals.
+arrows each fit separately, the wider stays inside.
 
-`lint` rejects words below text that moves out, arrowheads at least twice the text height in an
-outside-fit style, and a leader with centered text and closed filled arrows.
+With text outside, ticks turn out only on a line shorter than two gaps at six decimals.
+
+`lint` rejects these combinations.
+
+- Words below text that moves out
+- Arrowheads at least twice the text height in an outside-fit style
+- A leader with centered text and closed filled arrows
 
 ### Placing the text yourself
 
-Give a linear or aligned dimension `textAt` to put its measurement at a point you choose. For
-example, on a crowded plan, pass `{ style: "DIMS", textAt: [3, 2], textMove: "free" }` to put the
-middle of the measurement at `[3, 2]`. The two points it measures stay put.
+Set `textAt` on a linear or aligned dimension to move its label without changing the two measured
+points.
 
-A dimension's own `textMove` overrides its style for this dimension alone, even when you omit
-`textAt`. With a point, the movement decides what follows it.
+For example, `{ style: "DIMS", textAt: [3, 2], textMove: "free" }` centers the measurement at
+`[3, 2]`.
 
-- `"free"` keeps the dimension line in place and centers the text at the point. The line can break
-  around text that lies on it.
-- `"leader"` also keeps the line in place. Put the point well clear of the line for a leader from
-  its middle. The point marks the near end of the text at the landing. Closer to the line the
-  leader can disappear.
-- `"line"` moves the dimension line through the point. Past either end, the text leaves room for
-  the mark and a gap. An above-line style still puts the text above the line.
+A dimension's own `textMove` overrides its style for that dimension alone, even without `textAt`.
+With `textAt`, the mode determines what follows the point.
+
+| `textMove` | Dimension line                                 | Text                                                                                     |
+| ---------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `"free"`   | Stays in place and can break around text on it | Centers on the point                                                                     |
+| `"leader"` | Stays in place                                 | The near end sits at the point on the landing.                                           |
+| `"line"`   | Passes through the point                       | Above-line text stays above. Beyond either end, text leaves room for the mark and a gap. |
+
+For a leader from the midpoint, place the point well clear of the line. Closer to the line, the
+leader can disappear.
 
 Omit `textAt` to let the style fit the text. A placed linear or aligned measurement cannot also
 have `textBelow`. An [ordinate](#ordinate) can have both.
@@ -231,42 +243,58 @@ have `textBelow`. An [ordinate](#ordinate) can have both.
 Give angles from −360° to 360°. Equivalent directions normalize to one turn, so −90° and 270° give
 the same result.
 
-Both methods require a named `style`. These options control the label.
+Both methods require a named `style`. Use `textAt` and `textMove` for
+[placing the text](#placing-the-text-yourself). Supply an optional [`id`](format.md#ids) as for any
+entity.
 
-- `text`, a text to draw in place of the measurement. `<>` in it stands for the measurement as the
-  style writes it, so `"<> TYP"` adds to it and `"VARIES"` replaces it. Only the first `<>` is the
-  measurement. Never write feet and inches here: a style's `units: "architectural"` writes them,
-  and a written length stays as it is when a drafter stretches the dimension.
-- `textAt` and `textMove` for [placing the text](#placing-the-text-yourself).
-- `textBelow`, words under the dimension line, opposite the text:
-  `{ textBelow: "WINDOW HEAD HT." }` writes the measurement over the line and the words under it.
-  The first `<>` of `text` and `textBelow` together is the measurement. With words below, a
-  centered text stands a gap above the line too, and the line breaks for the wider of the two.
-- `id`, as any entity takes one: see [Ids](format.md#ids).
+#### Customize the label
 
-Dimensions use the current layer's color and lineweight. You can override [`color`](colors.md).
-Individual linetypes and lineweights are unavailable. Place dimensions in model space or on a
-[layout](layouts.md). Blocks cannot contain them.
+Use `text` to replace or annotate the measurement. Only the first `<>` across `text` and `textBelow`
+expands to the measurement as the style formats it.
+
+| Options                            | Result                                                            |
+| ---------------------------------- | ----------------------------------------------------------------- |
+| `{ text: "<> TYP" }`               | Appends TYP to the measurement                                    |
+| `{ text: "VARIES" }`               | Replaces the measurement with VARIES                              |
+| `{ textBelow: "WINDOW HEAD HT." }` | Shows the measurement above the line and WINDOW HEAD HT. below it |
+
+With words below, even centered text sits a gap above the line. The line breaks for the wider of the
+two labels.
+
+Never type feet and inches into the label. Use `units: "architectural"` in the style. A typed length
+stays fixed when a drafter stretches the dimension.
+
+#### Choose a layer and space
+
+Dimensions inherit the current layer's color and lineweight. You can override [`color`](colors.md).
+Individual linetypes and lineweights are unavailable.
+
+Place dimensions in model space or on a [layout](layouts.md). Blocks cannot contain them.
 
 ### Radius, diameter and jogged radius
 
-| Method                                                        | Result                                                                                                                                                                     |
-| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `d.radiusDimension(center, point, options)`                   | Distance from center to point. `"<> TYP."` includes the R, as in `R2.50 TYP.`. The line always reaches the center.                                                         |
-| `d.diameterDimension(center, point, options)`                 | Twice the radius, as in `∅5.00`. Arrows at both ends of a line through the center. Text at the `point` end.                                                                |
-| `d.joggedRadiusDimension(center, point, start, jog, options)` | Radius when the real center is too far away to show. Draw from `start` through a bend centered on `jog`. Text sits inside on the last segment with the arrow pointing out. |
+| Method                                                        | Result                                                                                                                  |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `d.radiusDimension(center, point, options)`                   | Distance from center to point. `"<> TYP."` includes the R, as in `R2.50 TYP.`. The line always reaches the center.      |
+| `d.diameterDimension(center, point, options)`                 | Twice the radius, as in `∅5.00`. Arrows at both ends of a line through the center. Text at the `point` end.             |
+| `d.joggedRadiusDimension(center, point, start, jog, options)` | Measures a radius when the center is too far away to show. The line runs from `start` through a bend centered on `jog`. |
+
+On a jogged radius, the text sits inside on the last segment and the arrow points out.
 
 #### Place a radial label
 
-Normally a radius or diameter label sits beyond the circle with the arrow pointing inward. Set
-`options.textFromCenter` to place its middle along the line. A negative value takes it past the
-center. Inside the circle, the arrow points out and the line runs from beyond the text to the
-circle.
+By default, a radius or diameter label sits beyond the circle with the arrow pointing inward.
+
+Set `options.textFromCenter` to place the label's middle along the line. A negative value takes it
+past the center.
+
+Inside the circle, the arrow points out and the line runs from beyond the text to the circle.
 
 CAD reserves two arrow sizes plus a gap from the circle. The following settings affect only radial
 dimensions.
 
-- `radialText: "aligned"` follows the line by default. `radialText: "horizontal"` uses a short level landing
+- `radialText: "aligned"` follows the line by default. `radialText: "horizontal"` uses a short level
+  landing
   outside the circle or breaks a jogged line around the label.
 - `jogAngle` takes 5°–90° and defaults to 45°.
 
@@ -287,14 +315,19 @@ With the same two rays, `[6, 6]` picks 90° and `[-6, -6]` picks the remaining 2
 
 #### Read the arc
 
-- Extension lines start at the style's offset and end the set distance past the arc. They point
-  inward when the arc lies nearer the vertex than the defining point.
-- The arc spans ticks or arrowheads whose chords equal the arrow size. The upright label follows
-  the midpoint, above a gap or centered in a break. Words below form a second line, for example
-  `90°` over `MIN.`.
-- When centered text and gaps crowd the marks, the marks turn out with tails one arrow size long.
-  The arc runs whole beneath the label. Closed arrows also turn out for `"leader"` fit. Above-line
-  text and marks stay put on short arcs.
+Extension lines start at the style's offset and continue the specified distance past the arc. They
+point inward when the arc lies nearer the vertex than the defining point.
+
+The arc spans ticks or arrowheads with chords equal to the arrow size. The upright label sits at the
+midpoint, above a gap or centered in a break.
+
+Words below form a second line, such as `90°` over `MIN.`.
+
+| Condition                              | What happens                                                                         |
+| -------------------------------------- | ------------------------------------------------------------------------------------ |
+| Centered text and gaps crowd the marks | Marks turn out with tails one arrow size long. The arc runs whole beneath the label. |
+| `"leader"` fit                         | Closed arrows turn out too.                                                          |
+| Short arc with above-line text         | Text and marks stay put.                                                             |
 
 #### Set angle units and precision
 
@@ -314,17 +347,18 @@ With the same two rays, `[6, 6]` picks 90° and `[-6, -6]` picks the remaining 2
 For decimal angles, `suppressAngleZeros` works like `suppressZeros`. Starting with 0.50°,
 `"leading"` gives `.50°`, `"trailing"` gives `0.5°` and `"both"` gives `.5°`.
 
-Rounding is half up with carry. At precision 5, 45.99999° becomes `46°0'0.0"`. Prefix and suffix
-apply. `measurementScale` has no effect.
+Angles round half up with carry. At precision 5, 45.99999° becomes `46°0'0.0"`. Prefix and suffix
+apply, but `measurementScale` has no effect.
 
 #### Fix a rejected angle
 
-1. Move points away from the vertex. Keep the rays distinct. Choose an arc point off both lines
-   and an arc that misses both defining points so rounding cannot reverse a choice.
-2. Leave space on either side of centered text. Outside fit still needs room for the text on the
-   arc. Shorten closed arrows that span the diameter.
-3. Avoid nearly complete turns whose endpoints coincide at six decimals. Remove words below
-   centered text.
+1. Move points away from the vertex and keep the rays distinct.
+2. Choose an arc point off both lines and an arc that misses both defining points so rounding cannot
+   reverse the choice.
+3. Leave room on both sides of centered text. Even with outside fit, the text needs room on the arc.
+4. Shorten closed arrows that span the diameter.
+5. Avoid nearly complete turns whose endpoints coincide at six decimals. Remove words below centered
+   text.
 
 ### Arc length
 
@@ -345,19 +379,27 @@ on the sweep.
 | 90° or more | Along radii              | Through `at` about the same center                                             |
 | Below 90°   | Parallel to the bisector | Put `at` outside the measured arc. Inside, CAD may stop short of an extension. |
 
-Use the angular rules for marks and breaks, with text on the bisector. `arcSymbol` defaults to
-`"before"` (a semicircle one text height tall). Choose `"above"` or `"none"` to change it. For
-centered text, allow the leading symbol's width on both sides. The break extends past the symbol.
+Use the angular rules for marks and breaks, with text on the bisector. The default
+`arcSymbol: "before"` adds a semicircle one text height tall.
 
-**If refused**, check for a positive radius and nonzero sweep, `at` away from the center and
-measured arc, room on both sides of centered text and the length digit limit. Remove the arc
-symbol to use words below.
+Choose `"above"` or `"none"` to change it. For centered text, allow the leading symbol's width on
+both sides. The break extends past the symbol.
+
+#### Fix a rejected arc length
+
+- Use a positive radius and nonzero sweep.
+- Keep `at` away from the center and measured arc.
+- Leave room on both sides of centered text.
+- Check the digit limit for lengths.
+- Remove the arc symbol to use words below.
 
 ### Ordinate
 
-Use `d.ordinateDimension(feature, leaderEnd, options)` to label the unsigned distance along
-`options.axis` (`"x"` or `"y"`). Measure from `options.origin` or `[0, 0]` by default. Either side
-gives the same distance. A feature at the origin reads 0.
+Use `d.ordinateDimension(feature, leaderEnd, options)` for the unsigned distance along
+`options.axis` (`"x"` or `"y"`).
+
+Measure from `options.origin`, which defaults to `[0, 0]`. Either side gives the same distance. A
+feature at the origin reads 0.
 
 ```ts
 const datum = { style: "DIMS", origin: [4, 16] } as const;
@@ -377,23 +419,25 @@ leader stops at `leaderEnd`.
 - `"line"` and `"leader"` carry the leader with the label, even across the feature. The new end is
   saved in the file.
 - With `textBelow`, `textAt` falls between the two lines.
-- An ordinary label sits a gap beyond the end and a gap above the line, with any second line
-  below. A centered label sits on the line and the leader stops at its end.
+- An ordinary label sits one gap beyond the end and one gap above the line, with any second line
+  below.
+- A centered label sits on the line and the leader stops at its end.
 
 #### Read a jog
 
 The leader uses `extensionLineweight` without an arrowhead. It starts one extension offset from
 the feature. Unless centered or moved free, it continues under the label.
 
-An offset end creates a jog. Start the jog two arrow sizes along or four sizes short of the end,
-whichever is farther along. Finish two sizes from the end. An end level with the feature sends the
-line back, down or left.
+An offset end creates a jog. An end level with the feature sends the line back, down or left.
+
+1. Start the jog two arrow sizes along or four sizes short of the end, whichever is farther along.
+2. Finish two arrow sizes from the end.
 
 #### When a small jog disappears
 
-CAD draws a single straight segment if the sideways offset is at most `1e-10` times the magnitude
-of the feature's X or Y coordinate for that axis. Use the stored coordinate before subtracting
-`origin`.
+Use the feature's stored coordinate on the measurement axis before subtracting `origin`. Multiply
+its absolute value by `1e-10`. If the sideways offset is at most that threshold, CAD draws one
+straight segment.
 
 Near the threshold, the difference between the two numbers read by CAD matters. Rounding the
 decimals can put apparently equal cases on opposite sides.
@@ -406,9 +450,11 @@ decimals can put apparently equal cases on opposite sides.
 | 1,000,000          | 0.00001 or 0.0001 | Straight |
 | 30,000             | 0.000003          | Straight |
 
-CAD can also read 1,000,000,000,000 and 1,000,000,000,000.0001 as one value. If the end is that
-close along the leader it runs back. If it is also that close across it, no leader remains.
-tsdraft uses those same coordinates.
+CAD can also read 1,000,000,000,000 and 1,000,000,000,000.0001 as one value. tsdraft uses those same
+coordinates.
+
+If the end is that close along the leader, the leader runs back. If it's also that close across it,
+no leader remains.
 
 **Check the axis.** `lint` rejects an invalid axis, a leader ending on its feature or too many
 digits. A leader that runs farther across than along warns that you may have chosen the other
@@ -428,9 +474,15 @@ round half up to `precision`. Apply `suppressZeros` and add the `prefix` and `su
 
 ### Why a half can round up
 
-Binary arithmetic can put a number just below halfway. Below 1, tsdraft accepts a difference of a
-ten-billionth of the value. From 1 up, it allows one ten-billionth plus 1.5 units in the 16th
-significant digit. CAD arithmetic can still differ by a few last-place units near the threshold.
+Binary arithmetic can put a number just below halfway. To round such values up, tsdraft allows a
+small difference.
+
+| Value     | Allowed difference                                             |
+| --------- | -------------------------------------------------------------- |
+| Below 1   | One ten-billionth of the value                                 |
+| 1 or more | One ten-billionth plus 1.5 units in the 16th significant digit |
+
+Near the threshold, CAD arithmetic can still differ by a few units in the last place.
 
 ### Feet and inches
 
@@ -441,7 +493,9 @@ Round half up to `1 / 2^precision` inches and reduce the fraction. At precision 
 reads `4'-1 7/16"`. At precision 0 it reads `4'-1"`.
 
 Use `fraction: "stacked"` for a horizontal bar or `"diagonal"` for a slash immediately after the
-inches. `fractionScale` sets the fraction's height relative to the label. Placement follows ink
+inches.
+
+`fractionScale` sets the fraction's height relative to the label. Placement follows ink
 bounds, so 7 over 16 sits slightly lower than 1 over 16.
 
 Choose which zeros to keep with `feetInchZeros`.
@@ -484,17 +538,20 @@ measured number and displayed string in [the JSON](command.md#the-json).
 
 ## A dimension that measures blank paper
 
-A wall dimension can look convincing even when a typo puts its endpoint in empty space. Run
-`inspectDimensions(drawing)` to find each miss.
+Run `inspectDimensions(drawing)` to find endpoints in empty space. Even a convincing wall dimension
+can miss its target because of a typo.
 
-| Warning                  | Next step                                                                                                                                                                                        |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `dimension-off-geometry` | Look up the missed field in `point` (such as `"from"` or `"to"`) and coordinates in `at`. Zoom to `bounds`. Use the exact coordinates that drew the corner instead of repeating the calculation. |
-| `dimension-not-judged`   | Read the reason. Check for a missing xref, unlocated file object or a partial read too close to an edge.                                                                                         |
-| `dimension-check-capped` | The check stopped early. The affected space and later spaces remain unverified.                                                                                                                  |
+| Warning                  | Next step                                                                                                    |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `dimension-off-geometry` | Find the missed field in `point` (such as `"from"` or `"to"`) and its coordinates in `at`. Zoom to `bounds`. |
+| `dimension-not-judged`   | Read the reason. Check for a missing xref, unlocated file object or a partial read too close to an edge.     |
+| `dimension-check-capped` | The check stopped early. The affected space and later spaces remain unverified.                              |
 
-These checks are separate from `lint`. The command lists the warnings after those from
-`inspectText`. Both inspectors take `drawNoPlot` and `xrefs`.
+To fix a miss, reuse the exact coordinates that drew the corner. Repeating the calculation can
+introduce a discrepancy.
+
+The command lists these warnings after those from `inspectText`. Both inspectors take `drawNoPlot`
+and `xrefs` and run separately from `lint`.
 
 ### Which points must land
 
@@ -506,8 +563,11 @@ These checks are separate from `lint`. The command lists the warnings after thos
 | Arc length                 | Both arc endpoints   |
 | Ordinate                   | `feature`            |
 
-**Default tolerance.** A point may land within half the label height of a line, polyline, arc,
-circle, ellipse, spline, hatch or wipeout edge, point, circle or arc center, or insert base point.
+By default, a point counts if it lands within half the label height of any of these targets.
+
+- A line, polyline, arc, circle, ellipse or spline
+- A hatch or wipeout edge
+- A point, circle center, arc center or insert base point
 
 **Visibility.** The check normally skips dimensions on off, frozen or nonplotting layers. A
 nonplotting construction line can still be measured. Only off or frozen layers hide the measured
@@ -529,9 +589,11 @@ heights.
 
 ### Inspect an existing file
 
-Read with `geometry` and pass `handles` to `inspectReadDimensions(read, options)`. Warnings
-identify the dimension by `handle`. The picture block's plotted text height sets tolerance. A ray,
-construction line, insert array or multiline can be a target.
+Read with `geometry` and pass `handles` to `inspectReadDimensions(read, options)`. Warnings identify
+the dimension by `handle`.
+
+The picture block's plotted text height sets tolerance. A ray, construction line, insert array or
+multiline can be a target.
 
 The command skips a file's own dimensions because templates can hold unattached sample dimensions.
 An edit render checks dimensions added or moved by the edit.
@@ -577,21 +639,24 @@ report other duplicate spellings in `AUDIT`.
 ### Label and geometry errors
 
 - Keep prefix, suffix and text on one line without `\`, `{` or `}`. Remove `<>` from a prefix.
-  Avoid blank text and `[]` alongside `<>`, which repeats the number in alternate units. A `%%`
-  control sequence warns.
-- Recheck at six decimals. A nonzero span must survive rounding. Keep scaled text and nonzero
-  arrow sizes above zero. Keep every scaled size and picture coordinate under 1e100.
-- Use linear angles from −360° to 360°. Allow room for inside arrows and centered text plus two
-  gaps unless the text can move. See [A text that does not fit](#a-text-that-does-not-fit).
+- Avoid blank text and `[]` alongside `<>`, which repeats the number in alternate units. A `%%`
+  control sequence triggers a warning.
+- Recheck at six decimals. A nonzero span must survive rounding. Keep scaled text and nonzero arrow
+  sizes above zero.
+- Keep every scaled size and picture coordinate under 1e100.
+- Use linear angles from −360° to 360°.
+- Allow room for inside arrows and centered text plus two gaps unless the text can move. See
+  [A text that does not fit](#a-text-that-does-not-fit).
 - Use R2018 and keep dimensions out of blocks, where CAD can hide them. Reserve `_ArchTick` and
   `_Oblique` in every case for tick geometry.
 
 #### After rounding, count the digits
 
 Stay under 100,000,000 and at most 15 digits **after** rounding. At precision 8,
-9,999,999.9999999982 becomes `10000000.00000000`, which has 16 digits. CAD may drop decimals at
-larger magnitudes or calculate the final digit differently. For example, 99,999,999.5 can appear
-as `99999999.50000002`.
+9,999,999.9999999982 becomes `10000000.00000000`, which has 16 digits.
+
+CAD may drop decimals at larger magnitudes or calculate the final digit differently. For example,
+99,999,999.5 can appear as `99999999.50000002`.
 
 ## Handles
 
@@ -608,24 +673,29 @@ IDs are rejected. The helper results are stable across tsdraft versions.
 ## What a file holds
 
 Every R2018 drawing includes the `Standard` dimension style linked to the `Standard` text style.
-Without the text style, a dimension added in CAD can appear without a label. A drawing with no
-custom style needs no other dimension records.
+Without the text style, a dimension added in CAD can appear without a label.
 
-For a dimension, the file stores its points, style, text, measured result and a block containing
-its picture. tsdraft writes the styles to the dimension style table and includes the tick blocks
-when needed.
+A drawing with no custom style needs no other dimension records.
+
+Each dimension stores its points, style, text, measured result and a block containing its picture.
+
+The writer adds styles to the dimension style table and includes tick blocks when needed.
 
 ### Why the picture travels with the file
 
-The picture contains extension lines, one or more dimension line segments, any leader, filled
-triangles or `_ArchTick` or `_Oblique` inserts, and paragraph text on the dimension layer in its
-color. A label with words below uses a single value such as `<>\XWINDOW HEAD HT.`.
+CAD displays the stored picture when you open the file or attach it as an xref or block insert.
+Readers that only draw picture blocks see the dimension too.
 
-- **Open or attach.** CAD displays the stored picture, including when the file is an xref or block
-  insert. Readers that only draw the picture block see it too.
-- **Change points or style.** CAD rebuilds the picture.
-- **Without a picture.** CAD may defer drawing until the first view or plot of a layout. Inserted
-  drawings, xrefs and readers that rely entirely on blocks can show no dimension.
+The picture uses the dimension's layer and color. It contains these parts.
+
+- Extension lines, one or more dimension line segments and any leader
+- Filled triangles or `_ArchTick` or `_Oblique` inserts
+- Paragraph text, with a single value such as `<>\XWINDOW HEAD HT.` for a label with words below
+
+When you change points or the style, CAD rebuilds the picture.
+
+Without a picture, CAD may delay drawing until the first layout view or plot. Inserted drawings,
+xrefs and readers that rely entirely on blocks can show no dimension.
 
 ## What is not drawn yet
 

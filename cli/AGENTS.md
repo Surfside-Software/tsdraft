@@ -98,6 +98,10 @@
 - `src/worker.ts` runs in the child process, one per build. It must not write to stdout, which
   is the drawing file's own log. The drawing file's own import decides which copy of tsdraft
   checks and draws it, by the rule in `findLibrary`, whatever a waiting process holds.
+- `src/worker.ts` imports every module under `src/worker/` statically, before `trackImports`
+  installs the import hooks. A module of the worker first loaded later, as by `import()`, would
+  be counted as a file the drawing read, and `test/warm.test.ts` catches that only on the paths
+  it runs.
 - A waiting process may load ahead, and run, only the library of the command's own package.
   That is the folder two above `src/worker.ts` or `dist/worker.js`, by its real path: its
   `dist/index.js`, or `src/index.ts` in a checkout, and files in that one folder. No name in

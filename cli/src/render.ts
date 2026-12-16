@@ -19,7 +19,7 @@ import type {
   TypescriptCheck,
   ViewOutput,
 } from "./state.ts";
-import type { EditPlan } from "./worker.ts";
+import type { EditPlan } from "./worker/protocol.ts";
 import { writeWhole } from "./write-whole.ts";
 
 export interface RenderOptions {

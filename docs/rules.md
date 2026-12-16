@@ -25,37 +25,40 @@ silently interpret `1e+100` as `1e+10`.
 
 ### Layer names and colors
 
-- Layer names cannot be empty, start or end with a space, or contain a line break or any of
-  ``< > / \ " : ; ? * | = ` ^ ,``. R12 names have the tighter limits in the
-  [DXF versions](../README.md#dxf-versions) table.
-- Layer names cannot contain the other characters the leading CAD app refuses in a name. It
-  discards the drawing over any of them, and they are listed under
-  [Layer name characters](layer-names.md#layer-name-characters).
-- `wall` and `WALL` are the same layer, as in CAD. The first spelling is kept. tsdraft compares
-  names the way the leading CAD app does, which is not the way JavaScript does: see
-  [Layer names and case](layer-names.md#layer-names-and-case).
-- Layer colors are whole numbers from 1 to 255.
+Use a nonempty layer name without leading or trailing spaces. The leading CAD app discards the
+drawing if it encounters a forbidden character.
+
+- **Characters.** Exclude line breaks and ``< > / \ " : ; ? * | = ` ^ ,``. See the full list of
+  [forbidden characters](layer-names.md#layer-name-characters).
+- **Case.** `wall` and `WALL` name one layer. tsdraft keeps the first spelling and follows
+  [CAD case rules](layer-names.md#layer-names-and-case), which differ from JavaScript's.
+- **R12.** Use up to 31 characters from A–Z, a–z, digits, `$`, `_` or `-`. See
+  [DXF versions](../README.md#dxf-versions).
+- **Color.** Choose a whole number from 1 to 255.
 
 ### Sizes and single-line text
 
-- Radii, text heights and rectangle sizes are greater than 0, and large enough not to be written
-  as 0. Anything from 0.000001 up is safe. The leading CAD app gives text of height 0 its default
-  height.
-- Text is a single line. It cannot contain emoji or other characters above U+FFFF, because the
-  leading CAD app cannot read them from DXF, or the private-use characters U+E800 to U+E8FF, which
-  that app replaces.
-- Coordinates, sizes and text rotations are under 1e100 in size, because the leading CAD app reads
-  only two exponent digits from DXF.
+Keep radii, text heights and rectangle sizes positive after rounding. Values of 0.000001 or more
+survive rounding. The leading CAD app substitutes its default height for zero-height text.
+
+Keep coordinates, sizes and text rotations below 1e100 in magnitude. Write text on a single line.
+
+| Exclude                                                | What the leading CAD app does |
+| ------------------------------------------------------ | ----------------------------- |
+| Characters above U+FFFF, including emoji in that range | Cannot read them from DXF     |
+| Private-use characters U+E800–U+E8FF                   | Replaces them                 |
 
 ### Polylines and arcs
 
-- A closed polyline has one side per point. An open one has one fewer. Give one bulge or one width
-  pair per side when setting those lists.
-- Use a single width or per-side widths. Keep all widths nonnegative. CAD treats a negative
-  constant width as zero but can keep a negative per-side width without an `AUDIT` error. See
-  [Polylines](polylines.md#checks).
-- Arc angles normalize from 0 up to 360, so −90 becomes 270. Within 0.000001° of a full turn, use
-  a circle. Equal written angles produce a zero-length arc.
+Count one side per point for a closed polyline and one fewer for an open polyline. If you supply
+bulges or width pairs, give one per side.
+
+Use a nonnegative constant width or nonnegative per-side widths. CAD treats a negative constant
+width as zero but can keep negative per-side widths without an `AUDIT` error. See
+[Polylines](polylines.md#checks).
+
+Arc angles normalize from 0 up to 360°, so −90° becomes 270°. Within 0.000001° of a full turn, use a
+circle. Equal written angles produce a zero-length arc.
 
 ### Paragraph text
 
@@ -76,13 +79,15 @@ For a `paragraph` error, use R2018 and check the
 Both require R2018. Supply a nonempty path relative to the drawing folder without `* ? < > | : "`.
 Absolute paths can break on another machine.
 
-- [Image](images.md#what-lint-refuses). All uses of a file must give the same actual `pixels`, two
-  integers from 1 to 2,147,483,647. Written width and height must stay positive.
-- [Underlay](underlays.md#what-lint-refuses). Use a page number string starting at `"1"`. Both
-  `pageSize` values must stay positive. Use integer fade from 0 to 80 and contrast from 20 to 100.
-- **Clipping.** Provide opposite corners of a nonempty rectangle aligned to the image or page, or
-  a polygon with at least three distinct points. Limit the clip to 10,000 points. `invertClip`
-  requires a clip.
+| Check                                      | Requirement                                                                                           |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| [Image](images.md#what-lint-refuses)       | Give the same actual `pixels` for every use of a file. Both must be integers from 1 to 2,147,483,647. |
+| Image size                                 | Keep width and height positive after rounding.                                                        |
+| [Underlay](underlays.md#what-lint-refuses) | Use a page number string starting at `"1"` and two positive `pageSize` values.                        |
+| Underlay appearance                        | Use integers from 0 to 80 for fade and 20 to 100 for contrast.                                        |
+| Rectangular clip                           | Supply opposite corners of a nonempty rectangle aligned to the image or page.                         |
+| Polygon clip                               | Supply at least three distinct points and at most 10,000 points.                                      |
+| `invertClip`                               | Provide a clip.                                                                                       |
 
 ### Hatches, wipeouts and masks
 
@@ -100,15 +105,15 @@ See [Fills, wipeouts and masks](fills.md) for R2018 examples.
 For `hatch-pattern`, check both the definition in `patterns` and the placed
 [pattern](fills.md#patterns).
 
-1. Use a linetype-compatible name, a single-line description and 1–32,767 lines. Case-insensitive
-   duplicates trigger `duplicate-hatch-pattern`. The hatch uses the first match.
-2. Each line needs finite angle, base point and offset below 1e100. The across-line offset must
-   stay nonzero at six decimals. Supply at most 32,767 dash values below 1e100. They cannot all be
-   zero.
-3. Choose a name other than `SOLID` or supply `spacing`. Omit `pattern` for a solid fill. Use
-   `crossed` only with spacing.
-4. Keep `scale` and `spacing` positive after rounding, `angle` and `origin` finite, and every
-   placed number below 1e100. The loop box can span at most 1,000,000 pattern lines.
+| Check      | Requirement                                                                                                                      |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Definition | Use a linetype-compatible name, a single-line description and 1–32,767 lines.                                                    |
+| Name       | Case-insensitive duplicates trigger `duplicate-hatch-pattern`. The hatch uses the first match.                                   |
+| Line       | Keep angle, base point and offset finite and below 1e100 in magnitude. The across-line offset must stay nonzero at six decimals. |
+| Dashes     | Supply at most 32,767 values below 1e100 in magnitude. They cannot all be zero.                                                  |
+| Fill       | Omit `pattern` for a solid fill. Otherwise choose a name other than `SOLID` or supply `spacing`.                                 |
+| Spacing    | Use `crossed` only with `spacing`. Keep `scale` and `spacing` positive after rounding.                                           |
+| Placement  | Keep `angle` and `origin` finite and all magnitudes below 1e100. The loop box can span at most 1,000,000 pattern lines.          |
 
 #### Hatch gradients
 
@@ -123,174 +128,199 @@ from 0 through 255. See [Gradients](fills.md#gradients).
 Use R2018. Check values after rounding. See [Ellipses and splines](curves.md#checks) and
 [Points](points.md#checks).
 
-- **Ellipse.** Ratio above 0 and at most 1. Major axis different from `[0, 0]`. Supply both arc
-  parameters or neither. Parameters must be distinct from 0 up to 360.
-- **Fit spline.** At least two points, or three when closed. Adjacent points must differ. Tangents
-  cannot be `[0, 0]`. Omit tangents for closed splines.
-- **Control spline.** Whole degree from 1 to `SPLINE_DEGREE_MOST`. Supply at least degree plus one
-  control points. If weighted, give one positive weight per control point. A closed curve must
-  return to the same point and direction.
-- **Knots.** Count control points plus degree plus one. Use a nondecreasing sequence with a
-  positive drawn interval. Maximum `SPLINE_ITEMS` (32,767) knots.
-- **Point.** Finite coordinates, rotation from 0 up to 360. Use `"dot"`, `"none"`, `"plus"`,
-  `"cross"` or `"tick"` with a size or percent above zero as written and below 1e100.
+| Check          | Requirement                                                                                                       |
+| -------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Ellipse        | Ratio above 0 and at most 1. Major axis different from `[0, 0]`.                                                  |
+| Elliptical arc | Supply both parameters or neither. Use distinct angles from 0 up to 360°.                                         |
+| Fit points     | At least two, or three when closed. Adjacent points must differ.                                                  |
+| Fit tangents   | Exclude `[0, 0]`. Omit tangents for closed splines.                                                               |
+| Control spline | Integer degree from 1 to `SPLINE_DEGREE_MOST`. A closed curve must return to the same point and direction.        |
+| Control points | Use at least one more point than the degree. If weighted, give one positive weight per point.                     |
+| Knot count     | Control point count plus degree plus one, up to `SPLINE_ITEMS` (32,767).                                          |
+| Knot values    | Use a nondecreasing sequence with a positive drawn interval.                                                      |
+| Point          | Finite coordinates and rotation from 0 up to 360°.                                                                |
+| Point display  | Use `"dot"`, `"none"`, `"plus"`, `"cross"` or `"tick"`. Keep size or percent positive as written and below 1e100. |
 
 ### Linetypes
 
-[Linetype names](layer-names.md#linetype-names) follow layer naming and comparison rules. Use a
-defined linetype, `Continuous`, `ByLayer` or `ByBlock`. An unknown linetype can invalidate the
-drawing. A layer itself cannot use `ByLayer` or `ByBlock`.
+Use a defined linetype or `Continuous`. Entities can also use `ByLayer` or `ByBlock`, but layers
+cannot. An unknown linetype can invalidate the drawing.
 
 #### Define the name
 
-- A first reference to `DASHED`, `HIDDEN`, `CENTER`, `PHANTOM`, `DASHDOT` or `DOT` defines it if
-  missing.
-- For a custom literal, set `linetypes` in `createDrawing` or keep the builder returned by
-  `d.linetype(definition)`. A later call cannot update the type of an earlier variable. Dynamic
-  names are checked at runtime.
-- Use `linetype: FENCE` to define a pattern on first use. Subsequent inline definitions must match
-  its pattern and description. Call `linetype()` to change it.
-- Under a standard, choose one of its linetypes. Reserve `Continuous`, `ByLayer`, `ByBlock` and
-  spellings `AUDIT` considers identical, including `Conti` plus a soft hyphen plus `nuous`.
+[Linetype names](layer-names.md#linetype-names) follow layer naming and comparison rules. Under a
+standard, choose one of its linetypes.
+
+- **Built-ins.** Reserve `Continuous`, `ByLayer`, `ByBlock` and spellings `AUDIT` considers
+  identical, including `Conti` plus a soft hyphen plus `nuous`.
+- **First use.** Referencing `DASHED`, `HIDDEN`, `CENTER`, `PHANTOM`, `DASHDOT` or `DOT` defines it
+  if missing.
+- **Custom literals.** Set `linetypes` in `createDrawing` or keep the builder returned by
+  `d.linetype(definition)`. Later calls cannot update an earlier variable's type.
+- **Dynamic names.** tsdraft checks these at runtime.
+- **Inline definitions.** Use `linetype: FENCE` to define a pattern on first use. Later definitions
+  must match its pattern and description. Call `linetype()` to change it.
 
 #### Check the pattern and marks
 
-| Part        | Requirement                                                                                                                                                                                     |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pattern     | No lengths for solid, otherwise 2–12. `AUDIT` flags a single length. More than 12 can invalidate the drawing.                                                                                   |
-| Length      | Use 0 for dots. A dash or gap must survive rounding. A magnitude of 0.000001 or more is safe. Keep the sum of absolute lengths below 1e100.                                                     |
-| Description | One line of permitted text, at most 249 characters before CAD truncation                                                                                                                        |
-| `marks`     | Order by `after`, at most one per pattern length end. Marks and polyline `linetypeGeneration` require R2018.                                                                                    |
-| Text        | At least one character in a defined text style, default `Standard`, and a positive written height. Allow 256 characters total including one extra per text (512 bytes in DWG).                  |
-| Shape       | `glyph` must be an integer from 1 to 65535 in a named shape file. `parseLinetypes` resolves names to numbers when given the file. Scale must stay nonzero. Negative scale turns the shape 180°. |
-| `orient`    | `relative`, `absolute` or `upright`                                                                                                                                                             |
+| Part        | Requirement                                                                                                        |
+| ----------- | ------------------------------------------------------------------------------------------------------------------ |
+| Pattern     | No lengths for solid, otherwise 2–12. `AUDIT` flags a single length. More than 12 can invalidate the drawing.      |
+| Length      | Use 0 for dots. Dashes and gaps must survive rounding. Magnitudes of 0.000001 or more are safe.                    |
+| Total       | Keep the sum of absolute lengths below 1e100.                                                                      |
+| Description | One line of permitted text, at most 249 characters before CAD truncation                                           |
+| `marks`     | Order by `after`, at most one per pattern length end. Marks and polyline `linetypeGeneration` require R2018.       |
+| Text        | At least one character, positive written height and a defined text style (default `Standard`).                     |
+| Text limit  | 256 characters total, counting one extra per text (512 bytes in DWG).                                              |
+| Shape       | Integer `glyph` from 1 to 65535 in a named shape file. Given the file, `parseLinetypes` resolves names to numbers. |
+| Shape scale | Must stay nonzero. A negative scale turns the shape 180°.                                                          |
+| `orient`    | `relative`, `absolute` or `upright`                                                                                |
 
 ### Text styles and alignment
 
-- A text style has one of the fonts in `FONTS`: an SHX font by its file name, such as `txt.shx`,
-  or a TrueType font by its typeface, such as `Arial`. They are fonts the 2025 release of the
-  leading CAD app or Windows installs. That app draws text in a font it does not have in another
-  font, and its `AUDIT` reports nothing.
-- Text style names follow the rules of layer names, and are compared the same way: `notes` and
-  `NOTES` are one style. The leading CAD app discards a drawing over a style name it refuses, and
-  its `AUDIT` reports the pairs of style names it reports for layers.
-- A text can only name a style the drawing defines, or `Standard`. The leading CAD app puts a text
-  that names a style it does not have in `Standard`, and reports nothing.
-- `Standard` is in every drawing and cannot be defined. The leading CAD app keeps the first style
-  of a name and skips a second.
-- A text given a style definition, not a name, must give the font, width factor and oblique angle
-  the drawing already has for that name, if it has it. `textStyle()` changes a definition.
-- A style's width factor is from 0.01 to 100, the range the leading CAD app's `STYLE` command
-  takes. That app's `AUDIT` reports a style with a width factor of 0 or less, of 0.0001 or
-  of 1000000.
-- A style's oblique angle is from -85 to 85 degrees. The leading CAD app's `AUDIT` reports a style
-  or a text slanted further.
-- A text's `align` is `"left"`, `"center"` or `"right"`, and its `valign` is `"baseline"`,
-  `"bottom"`, `"middle"` or `"top"`.
+Use `Standard` or a style the drawing defines. To change an existing definition, call `textStyle()`.
+
+| Check         | Requirement                                               | What the leading CAD app does                                      |
+| ------------- | --------------------------------------------------------- | ------------------------------------------------------------------ |
+| Name          | Follow layer naming rules.                                | Discards the drawing for a forbidden name.                         |
+| Duplicate     | Define each name once. `notes` and `NOTES` are one style. | Keeps the first style. `AUDIT` flags the same pairs as for layers. |
+| `Standard`    | Every drawing includes it. Never redefine it.             | Silently uses it for text with an unknown style.                   |
+| Width factor  | 0.01–100, the `STYLE` range                               | `AUDIT` flags nonpositive values, 0.0001 and 1000000.              |
+| Oblique angle | −85° to 85°                                               | `AUDIT` flags styles and text outside this range.                  |
+
+If you supply a definition inline, match the existing font, width factor and oblique angle for that
+name.
+
+Choose a font from `FONTS`. These fonts come with Windows or the 2025 release of the leading CAD
+app. The app substitutes missing fonts without an `AUDIT` warning.
+
+| Setting       | Values                                          |
+| ------------- | ----------------------------------------------- |
+| SHX font      | Filename, such as `txt.shx`                     |
+| TrueType font | Typeface, such as `Arial`                       |
+| `align`       | `"left"`, `"center"` or `"right"`               |
+| `valign`      | `"baseline"`, `"bottom"`, `"middle"` or `"top"` |
 
 ### Pens, colors and layers
 
-- A lineweight is one of the leading CAD app's: 0, 0.05, 0.09, 0.13, 0.15, 0.18, 0.2, 0.25, 0.3,
-  0.35, 0.4, 0.5, 0.53, 0.6, 0.7, 0.8, 0.9, 1, 1.06, 1.2, 1.4, 1.58, 2 or 2.11 millimetres. That
-  app discards a drawing with an entity of any other.
-- An entity's color is an index from 1 to 255, `"ByLayer"`, `"ByBlock"` or a true color of three
-  whole numbers from 0 to 255. CAD programs store 0 for ByBlock and 256 for ByLayer, which tsdraft
-  takes only by those names.
-- Layer `0` cannot be frozen. It is the current layer, and the leading CAD app does not freeze the
-  current layer.
-- The linetype scale is a size, like a radius. The leading CAD app reads 0 or less as 1.
-- An R12 drawing has no linetypes but `Continuous`, no linetype scale, no lineweights and no layer
-  states. Its entities take no color, linetype or lineweight of their own, and draw ByLayer. Its
-  texts are in `Standard`, left on the baseline, and it defines no text style.
+Choose a lineweight in millimetres from the table. The leading CAD app discards a drawing if an
+entity uses any other lineweight.
+
+| Range (mm)       | Allowed lineweights (mm)         |
+| ---------------- | -------------------------------- |
+| Below 0.2        | 0, 0.05, 0.09, 0.13, 0.15, 0.18  |
+| 0.2 to below 0.5 | 0.2, 0.25, 0.3, 0.35, 0.4        |
+| 0.5 to below 1   | 0.5, 0.53, 0.6, 0.7, 0.8, 0.9    |
+| 1 and above      | 1, 1.06, 1.2, 1.4, 1.58, 2, 2.11 |
+
+- **Entity color.** Use an index from 1 to 255 or a true color with three integers from 0 to 255.
+- **Inherited color.** Use `"ByBlock"` or `"ByLayer"` by name. CAD stores them as 0 and 256
+  respectively.
+- **Layer `0`.** Keep it thawed. It's the current layer, which the leading CAD app cannot freeze.
+- **Linetype scale.** Apply the same size rules as for a radius. The leading CAD app reads
+  nonpositive scales as 1.
+
+**R12** supports only `Continuous`, with no linetype scale, lineweights or layer states. Entities
+draw ByLayer without individual color, linetype or lineweight. R12 uses `Standard` text, left on the
+baseline, with no custom text styles.
 
 ### Block names and inserts
 
-- Block names follow the rules of layer names. The leading CAD app discards a drawing over a block
-  name it refuses. It keeps names that start with `*` for the blocks it makes itself, and its
-  `AUDIT` reports any other block of such a name. A name is at most 255 characters: that app's
-  `BLOCK` command refuses a longer one.
-- A block is defined once, and no two blocks have names the leading CAD app takes for one: `TREE`
-  and `tree`, `straße` and `strasse`. That app keeps one block of the two, puts the entities of
-  both in it, and reports nothing. See [Names](blocks.md#names).
-- An insert names a block the drawing defines. The leading CAD app's `AUDIT` reports an insert of
-  a block the drawing does not have, and that app cannot save the drawing as DXF.
-- A block holds no insert of itself, directly or through the blocks it inserts. The leading CAD
-  app's `AUDIT` reports such blocks as self referencing.
-- Neither scale of an insert is 0, or small enough to be written as 0. The leading CAD app reads a
-  scale of 0 as 1.
+Use R2018 for blocks and inserts. Define each block once. See [Names](blocks.md#names) for how CAD
+compares names.
+
+| Check         | Requirement                                                    | What the leading CAD app does                                         |
+| ------------- | -------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Name          | Follow layer naming rules.                                     | Discards the drawing for a forbidden name.                            |
+| Length        | At most 255 characters                                         | `BLOCK` refuses longer names.                                         |
+| Initial `*`   | Reserved for CAD-generated blocks                              | `AUDIT` flags other blocks with this prefix.                          |
+| Duplicate     | Avoid pairs like `TREE` and `tree`, or `straße` and `strasse`. | Silently merges both sets of entities into one block.                 |
+| Insert target | Name a defined block.                                          | `AUDIT` flags missing blocks. The app cannot save the drawing as DXF. |
+| Recursion     | Never insert a block into itself, even indirectly.             | `AUDIT` reports self-referencing blocks.                              |
+| Insert scales | Both must stay nonzero after rounding.                         | Reads zero as 1.                                                      |
 
 ### Attributes
 
-- An attribute's tag is not empty, which the leading CAD app's `AUDIT` reports, and holds no
-  lower-case letter a to z. That app's `ATTDEF` command holds a tag in capitals, and its
-  `-ATTEDIT` command finds no attribute whose tag has a lower-case letter. A tag, a prompt and a
-  value are single lines of what text can hold.
-- No two attribute definitions of a block have one tag. An insert sets an attribute by its tag,
-  and the tag gives the definition its handle, so two of one tag would have one handle: the
-  leading CAD app discards a drawing in which two objects have one handle.
-- An insert sets only attributes its block defines. An attribute's place, height and style come
-  from its definition, so a value for any other tag would not be written. The leading CAD app
-  itself keeps an attribute whose tag its block does not define.
-- An insert's scale leaves each attribute of its block slanted by no more than 85 degrees, and
-  with a width factor from 0.01 to 100. The leading CAD app's `AUDIT` reports an attribute slanted
-  further, and one with a width factor of 750000. The point the insert puts each attribute at is
-  under 1e100 in size, as any coordinate is. An attribute definition is held to the rules of a
-  text: its height, its style and its justification.
-- An R12 drawing has no blocks, inserts or attributes.
+Use R2018 for attributes. Each insert sets values by tag. The block's definitions supply each
+attribute's position, height and style.
+
+| Check         | Requirement                                                                 | What the leading CAD app does                                    |
+| ------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Tag           | Supply a nonempty tag.                                                      | `AUDIT` flags empty tags.                                        |
+| Case          | Exclude lowercase `a` through `z`.                                          | `ATTDEF` stores capitals. `-ATTEDIT` cannot find lowercase tags. |
+| Duplicate     | Use each tag once per block. The tag determines the definition's handle.    | Discards the drawing if two objects share a handle.              |
+| Insert values | Set only defined tags. tsdraft cannot write a value without its definition. | Keeps attributes even if the block lacks their tags.             |
+
+Apply single-line text rules to tags, prompts and values. Check the definition's height, style and
+justification as you would for text.
+
+After applying the insert scale, check each attribute again.
+
+- **Slant.** Stay within ±85°. `AUDIT` flags steeper angles.
+- **Width factor.** Keep it between 0.01 and 100 inclusive. `AUDIT` flags a factor of 750000.
+- **Position.** Keep each coordinate below 1e100 in magnitude.
 
 ### Xref names and paths
 
-- An xref's name follows the rules of block names, and no block and no other xref has a name the
-  leading CAD app takes for the same. An xref is a block to that app: it discards a drawing with
-  two such names that differ only in case, and makes one xref of any other two, such as `straße`
-  and `strasse`, and reports nothing.
-- An xref's path is not empty, since the leading CAD app then looks for a DWG file named as the
-  xref is. It does not end in `.dxf`: that app loads only a DWG file as an xref, reports that it
-  is unable to load a DXF, and draws nothing for it.
-- An xref's path starts from the folder of the drawing's file: it does not start with `/` or `\`,
-  or with a drive such as `C:`. The leading CAD app takes an absolute path. Where that folder is
-  missing, as on another machine, it loads a file of the same name from the drawing's folder when
-  there is one, and reports the xref as loaded.
-- An xref's path holds none of `* ? < > | :` or `"`. The leading CAD app finds no file whose name
-  holds one of them. It does read a path wrapped in a pair of quotes as the path inside, and
-  tsdraft wants that path written without them.
-- An xref's path does not end in a dot, unless the dot follows `.dwg`. The leading CAD app adds
-  `.dwg` after the dot, so for `base.` it looks for `base..dwg` and finds no file.
-- An xref's path holds no backslash before `M+`, a digit from 1 to 5 and four hex digits. Once the
-  leading CAD app has saved the drawing it reads those as one character, and looks for another
-  file. A `/` there does the same work.
-- An xref's path is a single line of what text can hold, and at most 32,000 characters. The
-  leading CAD app finds no file by a path with a tab, replaces the private-use characters when it
-  saves the drawing, and finds no file by a path that comes to more than 32,767 characters with
-  the folder of the drawing.
-- An xref has no entities, no base point and no attribute definitions, and an insert of one sets
-  no attributes: its file holds what it draws.
-- An R12 drawing has no xrefs.
+Use R2018 for xrefs. The leading CAD app treats an xref as a block, so follow block naming rules.
+Choose a name unique across both blocks and xrefs.
+
+- **Case-only duplicates.** The app discards the drawing.
+- **Other equivalent names.** The app silently combines names like `straße` and `strasse` into one
+  xref.
+
+The referenced file supplies the geometry. Omit entities, base point and attribute definitions from
+the xref, and set no attributes on its inserts.
+
+#### Check the xref path
+
+Write the path relative to the drawing's folder on one line of valid text. Exclude `* ? < > | : "`
+and tabs.
+
+| Check                  | Requirement                                 | What the leading CAD app does                                               |
+| ---------------------- | ------------------------------------------- | --------------------------------------------------------------------------- |
+| Empty path             | Supply a path.                              | Otherwise looks for a DWG with the xref's name.                             |
+| File type              | Reference a DWG. Never end in `.dxf`.       | Reports a load failure for DXF and draws nothing.                           |
+| Start                  | Omit leading `/`, `\` or a drive like `C:`. | Accepts absolute paths but may load the wrong file.                         |
+| Characters             | Remove forbidden characters and tabs.       | Cannot find the file.                                                       |
+| Quotes                 | Omit surrounding quotes.                    | Uses the path inside the quotes.                                            |
+| Final dot              | Allowed only after `.dwg`.                  | For `base.`, looks for `base..dwg` and finds nothing.                       |
+| Length                 | At most 32,000 characters                   | Cannot find paths exceeding 32,767 characters including the drawing folder. |
+| Private-use characters | Follow the text exclusions.                 | Replaces these characters on save.                                          |
+
+**Absolute paths.** If the folder is missing on another machine, the app can load a same-named file
+from the drawing folder. It reports the xref as loaded.
+
+**Backslashes.** Before `M+` followed by a digit from 1 to 5 and four hex digits, use `/` instead of
+`\`. After saving, CAD reads `\M+10041` as one character and looks for a different file.
 
 ### Layouts and viewports
 
-- A layout's name is not empty, has at most 255 characters, holds none of
-  `< > / \ " : ; ? * | , =` and the backtick, no control character and no space at either end, and
-  is not `Model` in any case. The leading CAD app's `LAYOUT` command refuses such names, its
-  `-PLOT` finds no layout by a name with a space at an end, and it keeps `Model` for the model
-  tab. See [Names](layouts.md#names).
-- No two layouts have names the leading CAD app takes for one, as `Sheet` and `SHEET` are. That
-  app keeps one of the two, and its `AUDIT` reports the other as missing from the dictionary of
-  layouts.
-- A layout's paper is one of `PAPERS`, and its plot style table one of `PLOT_STYLE_TABLES`. The
-  leading CAD app plots nothing for a layout whose paper the plotter knows neither by name nor by
-  size, and plots one whose plot style table it does not have with no table.
-- A viewport's corner and center are points, its width and height are sizes, and its ratio is
-  greater than 0. The height of model space it shows, which a file holds in place of a scale, is
-  not written as 0 and is under 1e100.
-- A layout is not defined inside a block or another layout, and a block is not defined inside a
-  layout.
-- An R12 drawing has no layouts.
+Use R2018 for layouts. Define layouts outside blocks and other layouts, and define blocks outside
+layouts.
+
+The leading CAD app's `LAYOUT` command rejects invalid [names](layouts.md#names). Check each part of
+the name.
+
+- **Length.** Use 1–255 characters.
+- **Characters.** Exclude control characters and `< > / \ " : ; ? * | , =` and the backtick.
+- **Spaces.** Remove leading and trailing spaces or `-PLOT` cannot find the layout.
+- **Reserved name.** CAD reserves `Model` in every case for the model tab.
+- **Duplicates.** `Sheet` and `SHEET` name one layout. CAD keeps one and `AUDIT` reports the other
+  missing from the layout dictionary.
+
+| Check            | Requirement                                                                                             |
+| ---------------- | ------------------------------------------------------------------------------------------------------- |
+| Paper            | Choose from `PAPERS`. If the plotter recognizes neither name nor size, it plots nothing.                |
+| Plot style table | Choose from `PLOT_STYLE_TABLES`. If the app lacks the table, it plots without one.                      |
+| Viewport         | Give points for corner and center, valid sizes for width and height, and a positive ratio.              |
+| Model height     | The file stores visible model height in place of scale. Keep it nonzero after rounding and below 1e100. |
 
 ### Dimensions
 
-- A dimension names a dimension style the drawing defines, and not `Standard`, which is the
-  leading CAD app's own. That app discards a drawing with a dimension in a style it does not have.
+Use R2018 and name a defined dimension style. The leading CAD app reserves `Standard` for itself and
+discards drawings that reference missing dimension styles.
+
 - **Name.** Use a unique name of up to 255 characters following layer naming rules. Choose a
   defined text style.
 - **Sizes.** Text height and both scales must be positive. Arrow size, extensions and gap can be
@@ -300,27 +330,27 @@ drawing. A layer itself cannot use `ByLayer` or `ByBlock`.
 
 #### Labels and measured values
 
-- A prefix, a suffix and a dimension's own text have none of `\`, `{` and `}`, which the leading
-  CAD app reads as formatting. A prefix has no `<>`. A dimension's text is not empty or all
-  spaces, which that app draws as no text, and has no `[]` beside `<>`, for which that app writes
-  the measurement again in alternate units.
-- A dimension measures something, writes a number under 100,000,000 with no more than 15 digits
-  once it is rounded to its style's precision, and with closed filled arrowheads has room for its
-  text between its extension lines. The leading CAD app draws one that measures nothing with the
-  text 0, drops decimals of a larger number, works the 16th digit out from its own arithmetic, and
-  turns the arrowheads of one without room outward.
-- Every number a dimension draws is under 1e100: each size of its style times the scale, and each
-  point of its picture. A text height, and an arrow size other than 0, times the scale is not
-  written as 0.
-- A linear dimension measures along an angle from -360 to 360, by tsdraft's own rule, so that one
-  direction has one angle.
-- A dimension is not in a block. The leading CAD app draws nothing for it when it opens the file.
-- A block is not named `_ArchTick` or `_Oblique`, in any case. The leading CAD app draws a
-  dimension's ticks with the blocks of those names.
-- What a dimension style sets of how it looks is one of its lists, a stacked fraction is in feet
-  and inches, and a dimension leaves out what [Dimensions](dimensions.md#what-lint-reports) says
-  is not laid out yet.
-- An R12 drawing has no dimensions.
+Round the measured value to the style's precision before checking its magnitude and digit count.
+
+| Check                   | Limit                                                      | What the leading CAD app does               |
+| ----------------------- | ---------------------------------------------------------- | ------------------------------------------- |
+| Prefix, suffix and text | Exclude `\`, `{` and `}`.                                  | Reads them as formatting.                   |
+| Prefix                  | Exclude `<>`.                                              | Uses `<>` for the measurement.              |
+| Custom text             | Include a non-space character.                             | Draws nothing for empty or all-space text.  |
+| Alternate units         | Never combine `[]` with `<>`.                              | Repeats the measurement in alternate units. |
+| Measurement             | Measure a nonzero value.                                   | Labels a zero measurement `0`.              |
+| Magnitude               | Below 100,000,000 after rounding                           | Drops decimals for larger values.           |
+| Precision               | At most 15 digits after rounding                           | Calculates the 16th digit itself.           |
+| Text fit                | Fit text between extension lines for closed filled arrows. | Turns the arrows outward if space runs out. |
+
+- **Scaled sizes.** Keep each scaled style size and every drawn coordinate below 1e100 in magnitude.
+  Scaled text height and nonzero arrow size must survive rounding.
+- **Linear angle.** tsdraft limits the angle to −360° through 360° to give each direction one angle.
+- **Blocks.** Keep dimensions outside blocks. The leading CAD app skips dimensions inside blocks
+  when opening the file.
+- **Ticks.** Reserve `_ArchTick` and `_Oblique` in every case. CAD uses these blocks to draw ticks.
+- **Appearance.** Choose from the style's listed options. Use stacked fractions only for feet and
+  inches. Omit [unsupported dimension features](dimensions.md#what-lint-reports).
 
 ### Leaders
 
@@ -331,22 +361,23 @@ drawing. A layer itself cannot use `ByLayer` or `ByBlock`.
   factor from 1 to 5.
 - For a block leader, name a defined block and remove note-only settings. See
   [Leaders](leaders.md#what-lint-reports).
-- A leader's note is paragraphs of text with none of `\`, `{` and `}`, and one that is not empty
-  or all spaces. A leader has a shaft, and the first segment of each has a length once it is
-  written with 6 decimals. Every number a leader draws is under 1e100.
-- A leader is not in a block, and an R12 drawing has no leaders.
-- A block is not named `_Open`, `_Dot` or `_None`, in any case. The leading CAD app draws a
-  leader's arrowheads with the blocks of those names.
+- **Note.** Include at least one paragraph with a non-space character. Exclude `\`, `{` and `}`.
+- **Shafts.** Supply at least one shaft. Each shaft's first segment must retain length at six
+  decimals. Keep every drawn magnitude below 1e100.
+- **Placement.** Use R2018 and keep leaders outside blocks.
+- **Arrowheads.** Reserve `_Open`, `_Dot` and `_None` in every case. The leading CAD app uses these
+  blocks for leader arrowheads.
 
 ### IDs and handles
 
-- An entity's id has 1 to 64 letters A to Z or a to z, digits, `.`, `-` and `_`, and no two
-  entities share one, whatever its case, in model space, in a block or on a layout. A viewport's
-  id is one of them. See [Ids](format.md#ids).
-- No two ids give one handle. An entity's handle comes from its id, and the leading CAD app
-  discards a drawing in which two objects have one handle. It is rare: see
-  [An id gives a handle](format.md#an-id-gives-a-handle). The same goes for the handles a block's
-  name and an attribute's tag give: see [Handles](blocks.md#handles).
+Give each entity, including each viewport, a unique [ID](format.md#ids). Check uniqueness across
+model space, blocks and layouts without regard to case.
+
+Use 1–64 characters. Choose letters (A–Z or a–z), digits, `.`, `-` and `_`.
+
+The leading CAD app discards drawings with duplicate handles. In rare cases, distinct IDs produce
+the same handle. Check [entity IDs](format.md#an-id-gives-a-handle) as well as
+[block names and attribute tags](blocks.md#handles).
 
 ### Drawing data and fields
 
@@ -388,20 +419,21 @@ return can affect `lint`.
 
 A warning normally allows DXF export. The exception is [`check-capped`](#check-capped).
 
-| Rule                     | What to look for                                                                                                                                                                          |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `zero-length`            | A line, polyline or arc has no length, possibly after rounding.                                                                                                                           |
-| `text`                   | Check `%%` control codes. CAD stores them literally but displays `%%d` as a degree sign and `%%%` as one percent sign. Inspect dimension labels, prefixes, suffixes and leader notes too. |
-| `paragraph-code-in-text` | A single-line label contains paragraph formatting. Use `d.paragraph` if formatting was intended.                                                                                          |
-| `xref`                   | An unplaced reference may be purged when the file opens.                                                                                                                                  |
-| `viewport`               | The viewport extends beyond the paper or its view contains nothing from model space.                                                                                                      |
-| `linetype-shape`         | Check that `shx` includes a readable file containing the specified shape. The drawing stores a filename. A missing shape leaves a gap in the plot.                                        |
+| Rule                     | What to look for                                                                                                                                     |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `zero-length`            | A line, polyline or arc has no length, possibly after rounding.                                                                                      |
+| `text`                   | Inspect `%%` codes in text, dimension labels, prefixes, suffixes and leader notes. CAD stores them literally but displays `%%d` as ° and `%%%` as %. |
+| `paragraph-code-in-text` | A single-line label contains paragraph formatting. Use `d.paragraph` if formatting was intended.                                                     |
+| `xref`                   | An unplaced reference may be purged when the file opens.                                                                                             |
+| `viewport`               | The viewport extends beyond the paper or its view contains nothing from model space.                                                                 |
+| `linetype-shape`         | Check that `shx` includes a readable file containing the specified shape. The drawing stores a filename. A missing shape leaves a gap in the plot.   |
 
 ### `check-capped`
 
-**The remaining entities are unchecked.** The warning identifies where `lint` stopped. `toDXF`
-throws a `DrawingError` for this warning as well as for errors. Inspect its `diagnostics`. Other
-code can also throw `DrawingError` for its own checks.
+**`lint` stopped at the location in the warning.** The remaining entities are unchecked. Like an
+error, this warning makes `toDXF` throw `DrawingError`.
+
+Inspect the exception's `diagnostics`. Other code can throw `DrawingError` for its own checks.
 
 The repeated checks allow 500,000 work units plus 16 per entity and attribute definition. A shared
 list counts once when calculating that allowance. Look for repeated work in these places.
@@ -411,17 +443,20 @@ list counts once when calculating that allowance. Look for repeated work in thes
 - Dimension style prefixes and suffixes read for each dimension.
 - Paths back through block cycles when naming their members in errors.
 - Model and layout extents used by DXF and viewports.
-- Shared lists, point lists of 64 or more, insert values past the first 64 and strings of at least
-  256 characters read repeatedly in drawings built in code.
+- In drawings built in code, repeated reads of shared lists, lists of 64 or more points and insert
+  values past the first 64.
+- Repeated reads of strings of at least 256 characters in those drawings.
 
 Other checks take time proportional to the stored drawing. Even deeply nested blocks are checked
 by what they contain.
 
 ## A drawing's standard
 
-Pass `lint(drawing, { standard })` to apply firm rules to a drawing from any source, including
-JSON. Set `discipline` for entries with discipline-specific fields. Without `standard` these
-checks are skipped. A violation alone does not stop `toDXF` or prevent CAD from opening the file.
+Use `lint(drawing, { standard })` to apply firm rules to a drawing from any source, including JSON.
+Set `discipline` for entries with discipline-specific fields.
+
+Without `standard`, `lint` skips these checks. Standard violations alone allow `toDXF` to write the
+file and CAD to open it.
 
 `lint` validates standards from any copy of tsdraft and recomputes the hash. Invalid data or a
 mismatch produces a single `standard` error and stops the standard checks.
@@ -464,39 +499,39 @@ mismatch produces a single `standard` error and stops the standard checks.
 
 ### Warnings about a standard
 
-| Rule                         | What it means                                                                                                                                                          |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sheet-format-ambiguous`     | Several formats use this paper. No matching title block, or multiple blocks that the plot style cannot distinguish. Drawing area, title block and fields go unchecked. |
-| `title-block-missing`        | No insert for the chosen format's title block.                                                                                                                         |
-| `title-block-field-unset`    | An omitted attribute uses the definition's default.                                                                                                                    |
-| `title-block-field-overflow` | `measureText` puts the field value past its box.                                                                                                                       |
-| `discipline-unknown`         | Without a discipline, none of the discipline-specific versions of an entry was checked.                                                                                |
+| Rule                         | What it means                                                                                                                                        |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sheet-format-ambiguous`     | Several formats share the paper. No title block matches or plot style cannot distinguish matches. Drawing area, title block and fields go unchecked. |
+| `title-block-missing`        | No insert for the chosen format's title block.                                                                                                       |
+| `title-block-field-unset`    | An omitted attribute uses the definition's default.                                                                                                  |
+| `title-block-field-overflow` | `measureText` puts the field value past its box.                                                                                                     |
+| `discipline-unknown`         | Without a discipline, none of the discipline-specific versions of an entry was checked.                                                              |
 
 #### `viewport-shows-other-view`
 
-A viewport shows a text, insert, dimension or leader meant for another view at the same scale.
-This can happen when two elevations sit too close together or plan notes appear on a furniture
-plan. You get one warning per affected viewport. **Linework** tagged with a `view` is checked at
-every scale.
+Move the views apart in model space or freeze the unwanted layer in the affected viewport. For
+example, check for adjacent elevations or plan notes on a furniture plan.
 
-The check compares the intended `view` with the viewport's `view` or, if missing, its ID. An
-entity without `view` is skipped. The test uses geometry, including viewport twist and frozen
-layers. A dash gap or an overlaid mask cannot suppress it.
+You get one warning per affected viewport. For text, inserts, dimensions and leaders, `lint` checks
+for content meant for another view at the same scale. It checks tagged linework at every scale.
 
-Move the views apart in model space or freeze the unwanted layer in that viewport.
+- **View match.** `lint` compares the entity's `view` with the viewport's `view` or, if missing, its
+  ID. It skips entities without `view`.
+- **Visibility.** The geometry check accounts for viewport twist and frozen layers. Dash gaps and
+  overlaid masks cannot suppress the warning.
 
 #### `standard-check-capped`
 
-One warning identifies where repeated standard checks stopped. These checks account for the
-following work.
+One warning identifies where repeated standard checks stopped. Both groups count each error by
+message length.
 
-- Heights and dimension scales count each text, dimension label data (style name, text, prefix,
-  suffix and text style), traversed insert, block item, first read of a name by length and each
-  error by message length.
-- Layers, pens and styles count each reread of a list in another block, each error message by
-  length and shared strings of 256 characters or more each time they occur.
-- Text checks skip blocks unable to draw text. Walking text-free blocks adds no work to that
-  check.
+| Check                        | Other work counted                                                                                       |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Heights and dimension scales | Each text, traversed insert and block item. The first read of each name counts by length.                |
+| Dimension labels             | Style name, text, prefix, suffix and text style count toward the height and scale checks.                |
+| Layers, pens and styles      | Each reread of a list in another block and each occurrence of a shared string of 256 characters or more. |
+
+Text checks skip blocks that cannot draw text. Walking those blocks adds no work to the text check.
 
 Other checks scale with the drawing, standard and diagnostics. For a standard supplied as data,
 each pair of names the leading CAD app considers identical gets its own problem.
@@ -507,10 +542,13 @@ each pair of names the leading CAD app considers identical gets its own problem.
 formats share the paper. If they share a title block, `lint` checks against that block.
 
 **Text height.** Check each viewport where the text box meets the view and the layer is visible,
-thawed and plotting. Multiply text height by insert scale and viewport scale. For layout text, use
-only the insert scale. Compare at six decimals.
+thawed and plotting. Compare heights at six decimals.
 
-**Title block.** Compare the JSON of the block, nested blocks, text and attribute styles, entity
-linetypes and xref name and path. A complete match exempts its contents from pen, text style and
-role-height rules. `height-below-standard` still applies. Missing or differing definitions restore
-all checks.
+- In a viewport, multiply text height by insert scale and viewport scale.
+- On a layout, multiply text height by insert scale alone.
+
+**Title block.** Compare the JSON for the block and nested blocks, text and attribute styles, entity
+linetypes, and xref names and paths.
+
+An exact match exempts the contents from pen, text style and role-height checks.
+`height-below-standard` still applies. Missing or differing definitions restore all checks.

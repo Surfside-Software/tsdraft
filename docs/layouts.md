@@ -31,8 +31,8 @@ toSVG(drawing, { layout: "C-101" }); // the sheet as it plots
 
 ## A layout
 
-Use `d.layout(name, { paper, plotStyle }, draw)`. Everything inside `draw` goes on the sheet. The
-current layer starts at `"0"`. Use `d.layer(...)` to change it.
+With `d.layout(name, { paper, plotStyle }, draw)`, everything in the `draw` callback goes on the
+sheet. The current layer starts at `"0"`. Change it with `d.layer(...)`.
 
 1. Add each layout once, in tab order. The leading CAD app opens on the first one. You can add any
    number of layouts.
@@ -41,7 +41,7 @@ current layer starts at `"0"`. Use `d.layer(...)` to change it.
 3. Position content using `sheet.name`, `sheet.paper`, `sheet.units`, `sheet.width` and
    `sheet.height`.
 
-If `draw` throws, the layout, its name, IDs and contents are released. Drawing-wide layers,
+If `draw` throws, the builder releases the layout, its name, IDs and contents. Drawing-wide layers,
 linetypes, text styles and xrefs created in the callback remain.
 
 ### Use a drawing standard
@@ -57,9 +57,9 @@ Under a standard, names must also pass the leading CAD app's `AUDIT` comparison.
 
 ### Paper
 
-`paper` is one of `PAPERS`. Each is a size that the leading CAD app's `DWG To PDF.pc3` offers as
-full bleed, with no margin the plotter keeps clear, and a layout of each is landscape, with the
-longer side across.
+Choose `paper` from `PAPERS`. The leading CAD app's `DWG To PDF.pc3` plotter offers these sizes as
+full bleed, with no reserved margin. All layouts use landscape orientation, with the longer side
+across.
 
 | Paper    | Inches    |
 | -------- | --------- |
@@ -86,7 +86,7 @@ available. Otherwise it plots nothing.
 
 ### The page setup
 
-Every layout has the same page setup, apart from its paper and its plot style table:
+Only the paper and plot style table vary between layouts.
 
 | Setting          | Value                                        |
 | ---------------- | -------------------------------------------- |
@@ -107,9 +107,11 @@ installs. Each plots a line as wide as its lineweight, apart from `DWF Virtual P
 | `Grayscale.ctb`        | Each color in a gray of its own, and 7 in black                  |
 | `DWF Virtual Pens.ctb` | Each color in the color of its pen, and every line 0.254 mm wide |
 
-`toSVG` uses the selected table's colors and widths. `DWF Virtual Pens.ctb` assigns all pens and
-viewport borders a width of 0.254 mm. Its colors can differ from the index. For example, 9 plots
-as `#c0c0c0` and 12 as `#a50000`.
+`toSVG` uses the selected table's colors and widths. Under `DWF Virtual Pens.ctb`, all pens and
+viewport borders plot at 0.254 mm.
+
+Pen colors in that table can differ from the index. For example, 9 plots as `#c0c0c0` and 12 as
+`#a50000`.
 
 If the table is missing in the leading CAD app, it plots each pen in its own color.
 
@@ -117,18 +119,18 @@ If the table is missing in the leading CAD app, it plots each pen in its own col
 
 Choose a unique tab name from 1 to 255 characters. The `LAYOUT` command rejects longer names.
 
-- Avoid leading or trailing spaces. `-PLOT` cannot find those names. An empty answer selects the
-  current layout.
-- Omit control characters, the backtick and `< > / \ " : ; ? * | , =`. An existing file may open
-  with those characters even though the app's naming command rejects them.
-- **Reserve `Model` in every case.** `MODEL` can invalidate the file, `model` can lose the sheet
-  and a second `Model` can prevent the file from opening.
-- Avoid case-only differences such as `Sheet` and `SHEET` or `É1` and `é1`. The app keeps one tab
-  and `AUDIT` reports a missing dictionary entry.
+| Avoid                                                           | What the leading CAD app does                                                                                              |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Leading or trailing spaces                                      | `-PLOT` can't find the name. An empty answer selects the current layout.                                                   |
+| Control characters, the backtick and `< > / \ " : ; ? * \| , =` | The naming command rejects them even if the app opens an existing file containing them.                                    |
+| `Model` in any case                                             | `MODEL` can invalidate the file. With `model` the sheet can disappear. A second `Model` can prevent the file from opening. |
+| Case-only differences like `Sheet` and `SHEET` or `É1` and `é1` | The app keeps one tab and `AUDIT` reports a missing dictionary entry.                                                      |
 
 Layout lookup uses a different case table than layer lookup. It includes Ÿ but omits many letters
-added since about 2008. For example, `Ꭰ1` and `ꭰ1` stay distinct, as do `straße` and `STRASSE` and
-composed and decomposed é. The [standard](#use-a-drawing-standard) adds a stricter check.
+added since about 2008.
+
+For example, `Ꭰ1` and `ꭰ1` stay distinct, as do `straße` and `STRASSE` and composed and decomposed
+é. The [standard](#use-a-drawing-standard) adds a stricter check.
 
 ## A viewport
 
@@ -160,8 +162,8 @@ and visible box from the ratio and units.
 
 ### Frozen layers and a twist
 
-One model space serves several views: a plan, and a key plan of the same lot at a smaller scale
-and turned, as the [example sheet](../examples/site-plan.ts) has.
+Use multiple viewports to show the same model in different ways. The [example
+sheet](../examples/site-plan.ts) pairs a plan with a smaller, rotated key plan of the same lot.
 
 ```ts
 d.layer("G-ANNO-NPLT", () =>
@@ -176,17 +178,23 @@ d.layer("G-ANNO-NPLT", () =>
 
 #### Hide a layer in one view
 
-List it in `frozenLayers`. The rest of the model and other viewports remain unchanged. A frozen
-insert hides its whole block. Layer `0` inside a block follows the insert's layer.
+List the layer in `frozenLayers` to hide it without changing the model or other viewports.
+
+Freezing an insert's layer hides its whole block. Layer `0` inside a block follows the insert's
+layer.
 
 Use a defined layer or a declared xref layer. For example, `frozenLayers: ["BASE|WALL"]` hides the
 `WALL` layer of `BASE` and keeps the host's `WALL`. Names follow layer case rules and duplicates
 count once.
 
-The builder and `lint` check the xref and layer spelling. A layer missing from the referenced file
-hides nothing. The host records the layer with defaults (color 7, Continuous) and `VISRETAIN` set
-to 1 to preserve the freeze. Thawed CAD views may use these defaults. A supplied preview uses the
-referenced layer's own properties.
+The builder and `lint` check the xref and layer spelling. If the layer is missing from the
+referenced file, the freeze hides nothing.
+
+The host records the layer with color 7 and linetype Continuous. It sets `VISRETAIN` to 1 to
+preserve the freeze.
+
+Thawed CAD views may use these defaults. A supplied preview uses the referenced layer's own
+properties.
 
 #### Rotate the plan
 
@@ -214,14 +222,18 @@ d.layout("S-101B", (sheet) =>
 );
 ```
 
-Viewports that end at the match line need nothing more. When viewports overlap, put annotation
-that belongs to one side but lies in the other's window on a layer of its own and freeze it in the
-other viewport. This is needed only in the overlap. An enlarged plan beside its whole plan still
-uses two views, because the scales differ.
+If both viewports end at the match line, you're done. In an overlap, an annotation meant for one
+viewport can appear in both.
+
+1. Put that annotation on its own layer.
+2. Freeze the layer in the other viewport.
+
+An enlarged plan beside the whole plan still needs two views because the scales differ.
 
 ### The border
 
-A viewport is on the current layer, and that layer decides its border alone:
+A viewport goes on the current layer. The layer controls the border without changing the view
+itself.
 
 | The viewport's layer | The border  | The view |
 | -------------------- | ----------- | -------- |
@@ -230,9 +242,11 @@ A viewport is on the current layer, and that layer decides its border alone:
 | Frozen               | Not plotted | Plotted  |
 | Set not to plot      | Not plotted | Plotted  |
 
-The leading CAD app plots a border as its thinnest line, whatever lineweight the layer has.
-Offices keep viewports on a layer that does not plot. tsdraft has no such layer of its own: put
-the viewport on one, as the example above does.
+Offices typically hide the border by putting the viewport on a nonplotting layer. The builder
+provides none by default, so create one as in the example above.
+
+The leading CAD app plots a visible border as its thinnest line, regardless of the layer's
+lineweight.
 
 ### Linetypes on a sheet
 
@@ -252,9 +266,10 @@ On the model tab and in `toSVG` without `layout`, that dash measures 1/4 of a dr
 | Pattern starting with a dot | Put a dot at both ends. Split the spare length between the gaps next to the end dots.            |
 | Inside a block              | Same dash length except for an [unevenly scaled circle or mirrored arc](blocks.md#the-preview).  |
 
-With `DASHED` at 0.5, each repeat has a 1/4 in dash and 1/8 in gap. A 9½ in line fits 25 repeats
-with 1/8 in left. Its end dashes measure 3/16 in. A 4 in diameter circle fits about 33.5 repeats,
-so it gets 34 slightly shorter ones.
+With `DASHED` at 0.5, each repeat has a 1/4 in dash and 1/8 in gap.
+
+- A 9½ in line fits 25 repeats with 1/8 in left. Its end dashes measure 3/16 in.
+- A 4 in diameter circle fits about 33.5 repeats, so it gets 34 slightly shorter ones.
 
 #### Keep pipe labels and symbols on the line
 
@@ -262,33 +277,36 @@ so it gets 34 slightly shorter ones.
    so they move with the pipe.
 2. Set `linetypeGeneration: true` to continue the pattern past polyline vertices. Short segments
    between bends can then carry letters.
-3. For shapes such as fence circles or insulation loops, copy the shape file beside the drawing
-   for the CLI. Pass its bytes as `shx` to `toSVG`, `toPDF` and `lint`. Missing shapes leave gaps
+3. For shapes such as fence circles or insulation loops, copy the shape file beside the drawing for
+   the CLI.
+4. Pass the shape file's bytes as `shx` to `toSVG`, `toPDF` and `lint`. Missing shapes leave gaps
    and trigger `linetype-shape`.
 
 ## What is drawn on a sheet
 
-Lines, circles, arcs, polylines, texts and inserts of blocks and of xrefs are drawn on a sheet as
-they are in model space, with the same options and the same rules.
+Sheets use the same options and rules as model space for lines, circles, arcs, polylines, text,
+block inserts and xref inserts.
 
-- An insert on a sheet carries its attributes, so a title block is a block with attribute
-  definitions, inserted on the sheet. [Title blocks](title-blocks.md) has one, and a firm's own
-  border placed under a sheet as an xref.
-- A block is defined once and inserted wherever it is needed: a symbol of the plan is inserted in
-  model space at the plan's scale, and on the sheet, in its legend, at the size it plots.
-- What belongs to the paper is drawn on the sheet: the border, the title block, notes, legends,
-  each view's title and its graphic scale. What is read in the plan, such as a dimension or a
-  label, is drawn in model space and sized with `fromPaper` for the viewport's ratio.
-- The leading CAD app plots a layout as far as its paper goes. It plots a line that lies on the
-  left, the bottom or the right edge of the paper with half its width off the page, and no line
-  that lies on the top edge. Keep a border inside the paper.
+| Where to draw | What to put there                                                                                |
+| ------------- | ------------------------------------------------------------------------------------------------ |
+| Sheet         | Border, title block, notes, legends, each view's title and its graphic scale                     |
+| Model space   | Dimensions and labels you read in the plan. Size them with `fromPaper` for the viewport's ratio. |
+
+Define a symbol once as a block. Insert it in model space at the plan's scale and in the sheet
+legend at its plotted size.
+
+Sheet inserts carry attributes. For a title block, insert a block with attribute definitions. [Title
+blocks](title-blocks.md) also shows how to place a firm's border under the sheet as an xref.
+
+Keep the border inside the paper. The leading CAD app clips half the width of lines along the left,
+bottom and right edges. It omits lines along the top edge.
 
 An `id` is unique in the whole drawing: model space, every block and every layout share one set of
 ids.
 
 ## The preview
 
-`toSVG(drawing, { layout: name })` draws a sheet as it plots:
+`toSVG(drawing, { layout: name })` draws a sheet as it plots.
 
 The white sheet uses paper units. Lineweights and dashes keep their plotted sizes through each
 viewport. The selected plot table sets colors and widths, including black for indexed colors under
@@ -307,20 +325,18 @@ frozen layers and clipped to the intersection of the viewport, paper and picture
 A plotted border uses the thinnest printable line except under `DWF Virtual Pens.ctb`, where it is
 0.254 mm.
 
-Without `layout`, `toSVG` draws model space as it always has.
+Without `layout`, `toSVG` draws model space.
 
 ## What lint reports
 
-Beside the rules above, `lint` warns of what it can see of a view:
+`lint` warns when a viewport extends past the paper or shows none of the model. For a rotated view,
+it checks whether any model geometry reaches into the rotated rectangle.
 
-- A viewport that reaches past the paper. The leading CAD app plots a layout as far as its paper
-  goes.
-- A viewport that shows none of the drawing: nothing in model space lies in the box it shows.
-
-A viewport whose ratio is 0 or less, or whose size is, is an error. So is a twist of a turn or
-more either way, which a DXF holds in degrees and a DWG in radians, and a frozen layer the drawing
-does not have. A turned viewport warns that it shows none of the drawing when nothing in model
-space reaches into its turned rectangle.
+| Viewport setting       | Error condition                                                                       |
+| ---------------------- | ------------------------------------------------------------------------------------- |
+| Ratio, width or height | Zero or less                                                                          |
+| Twist                  | One full turn or more in either direction. DXF stores degrees and DWG stores radians. |
+| Frozen layer           | The drawing has no such layer.                                                        |
 
 ## Handles
 
@@ -338,5 +354,5 @@ setup and block. The block starts with a viewport for the whole sheet.
 The leading CAD app discards a file missing its model tab or containing another viewport before
 the whole-sheet viewport. `$TILEMODE` is 0, so the drawing opens on its first layout.
 
-A drawing with no layout is written as it was before layouts: the leading CAD app gives it the two
-empty layouts it gives any drawing.
+With no layouts, the writer keeps the original file structure. The leading CAD app supplies its
+usual two empty layouts.

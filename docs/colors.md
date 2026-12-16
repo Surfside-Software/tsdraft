@@ -81,6 +81,7 @@ d.paragraph("EXISTING {\\C1;TO BE REMOVED}", { at: [0, 0], height: 0.125 });
 
 ## In the file
 
-DXF stores an index in group 62 (0 for ByBlock). A true color adds `0xRRGGBB` in group 420. Group
-62 then carries the matching index used by the leading CAD app. [Reading](reading.md) returns
-both.
+DXF stores an index in group 62 (0 for ByBlock). A true color adds `0xRRGGBB` in group 420 and keeps
+the leading CAD app's matching index in group 62.
+
+[Reading](reading.md) returns both the true color and its index.

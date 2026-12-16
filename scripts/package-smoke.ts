@@ -108,6 +108,7 @@ try {
     "standard.schema.json",
     "cli/dist/cli.js",
     "cli/dist/worker.js",
+    "cli/dist/worker/imports.js",
     "cli/dist/png-api.js",
     "cli/dist/png-api.d.ts",
     "cli/dist/png-errors.d.ts",
@@ -123,7 +124,7 @@ try {
   const stray = files.filter(
     (f) =>
       f !== "dist/builder.md" &&
-      !/^(LICENSE|README\.md|GUIDE\.md|docs\/[\w-]+\.md|CHANGELOG\.md|package\.json|standard(\.schema)?\.json|dist\/((standard|read|read\/dwg|edit)\/)?[\w-]+\.(js|d\.ts)|cli\/dist\/([\w-]+\.js|png-(api|errors)\.d\.ts)|cli\/assets\/.+)$/.test(
+      !/^(LICENSE|README\.md|GUIDE\.md|docs\/[\w-]+\.md|CHANGELOG\.md|package\.json|standard(\.schema)?\.json|dist\/((standard|read|read\/dwg|edit)\/)?[\w-]+\.(js|d\.ts)|cli\/dist\/((worker\/)?[\w-]+\.js|png-(api|errors)\.d\.ts)|cli\/assets\/.+)$/.test(
         f,
       ),
   );

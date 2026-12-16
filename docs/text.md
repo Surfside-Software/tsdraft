@@ -6,8 +6,8 @@ Use `d.text` for a single label. For a note that wraps or includes inline format
 
 ## Styles and fonts
 
-Set the font, width factor and slant once with `textStyle()`. Set the height on each label. The
-first label below uses a named style. The second defines its style in place.
+Set the font, width factor and slant once with `textStyle()` and the height on each label. The first
+label below uses a named style. The second defines its style in place.
 
 ```ts
 import { createDrawing, FONTS } from "tsdraft";
@@ -28,8 +28,10 @@ filename or a TrueType family name from `FONTS`. The type of those names is `Fon
 | TrueType | `Arial`, `Calibri`, `Consolas`, `Courier New`, `Georgia`, `Segoe UI`, `Tahoma`, `Times New Roman`, `Trebuchet MS`, `Verdana`                           |
 
 The SHX drafting alphabets ship with the 2025 release of the leading CAD app. The TrueType faces
-ship with Windows. CAD can silently substitute a missing font without an `AUDIT` warning.
-TypeScript rejects an unlisted literal. The builder and `lint` check dynamic names too.
+ship with Windows.
+
+CAD can silently substitute a missing font without an `AUDIT` warning. TypeScript rejects unlisted
+literals. The builder and `lint` check dynamic names too.
 
 ### Adjust width and slant
 
@@ -77,11 +79,12 @@ const note = measureParagraph({ value: "SEE PLAN ABOVE", height: 0.125, width: 1
 
 1. Match both family and filename when present. Paths and case do not matter. Use a static,
    regular TrueType face that permits subset embedding.
-2. Build, check and write from `read` in the example. The original and global font list stay
-   unchanged. The copy retains measurements only, so resupply faces after another read or a JSON
-   reload.
+2. Build, check and write from `read` in the example. The original drawing and global font list stay
+   unchanged.
 3. For PDF, pass the same bytes in `fonts` under `face.family`. An SVG viewer needs access to the
    font. New text styles remain limited to `FONTS`.
+
+The copy retains measurements only. Supply the faces again after another read or a JSON reload.
 
 ### When a supplied font gives an estimate
 
@@ -129,8 +132,9 @@ d.text([50, 10], "Dog", { height: 1, style: "NOTES", align: "middle" });
 | `"middle"`   | Half way up a capital                            |
 | `"top"`      | At the top of a capital                          |
 
-CAD receives the alignment point, so centering or right alignment needs no width estimate. tsdraft
-omits the CAD modes "aligned" and "fit" that stretch a label between two points.
+CAD receives the alignment point, so centering or right alignment needs no width estimate.
+
+The builder omits the CAD modes "aligned" and "fit", which stretch a label between two points.
 
 ## How long a text is
 
@@ -157,9 +161,10 @@ const { length, corners, descent, approximate } = measureText({
 The second label, `LOT 12`, measures about **8.386 drawing units** along its rotated baseline. Its
 `approximate` flag is `false`.
 
-Only `value` and `height` are required. The default font is `txt.shx`. To include the other
-fields, spread a `Text` and its `TextStyle` into one object. Extents, `toSVG` and `inspectText`
-all use the resulting box.
+Only `value` and `height` are required, and the font defaults to `txt.shx`. To include the other
+fields, spread a `Text` and its `TextStyle` into one object.
+
+Extents, `toSVG` and `inspectText` all use the resulting box.
 
 | Result        | How to read it                                                                                   |
 | ------------- | ------------------------------------------------------------------------------------------------ |
@@ -170,9 +175,14 @@ all use the resulting box.
 
 ### Place the measured box
 
-A centered point lies halfway along the baseline. A right-justified point lies at its end. The
-vertical offsets are one height up for `top`, half up for `middle` or the font's descent below for
-`bottom`. Slant shifts the top by height times the tangent of the angle.
+A centered point lies halfway along the baseline and a right-justified point lies at its end. Slant
+shifts the top by height times the tangent of the angle.
+
+| Vertical alignment | Offset from the baseline |
+| ------------------ | ------------------------ |
+| `top`              | One height up            |
+| `middle`           | Half a height up         |
+| `bottom`           | The font's descent below |
 
 ### Recognize an estimate
 
@@ -187,11 +197,11 @@ vertical offsets are one height up for `top`, half up for `middle` or the font's
 for `data-height` to see the requested height. Control codes `%%d`, `%%p` and `%%c` draw as their
 symbols.
 
-| Font                                     | What the preview preserves                                                                                                                                |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| TrueType                                 | First point and character advances, as in CAD PDF. An overhanging final letter such as `f` adds no stretch. CSS falls back to a generic family if needed. |
-| SHX                                      | Drawn start and stroke length. A generic screen font assumes capitals are 0.7 of its size, so letter shapes and heights can differ.                       |
-| [Command PNG](command.md#fonts-in-a-png) | Sizing based on the actual typeface used to draw each label                                                                                               |
+| Font                                     | What the preview preserves                                                                                                          |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| TrueType                                 | First point and character advances as in CAD PDF. A final overhanging `f` adds no stretch. CSS can use a generic fallback.          |
+| SHX                                      | Drawn start and stroke length. A generic screen font assumes capitals are 0.7 of its size, so letter shapes and heights can differ. |
+| [Command PNG](command.md#fonts-in-a-png) | Sizing based on the actual typeface used to draw each label                                                                         |
 
 ### Find plotting problems
 
@@ -207,7 +217,8 @@ appear in `lint` and do not block `toDXF`.
 | `text-crossed-by-leader` | A leader shaft penetrates more than a tenth of the text height. |
 | `leader-crosses-leader`  | Two shafts cross away from their ends.                          |
 
-For drawings without a standard, call `inspectText(drawing, { checkTextSize: true })`. This checks paper at 1:1, every
+For drawings without a standard, call `inspectText(drawing, { checkTextSize: true })`. This checks
+paper at 1:1, every
 viewport showing the text and model space at a supplied `scale`. One warning per entity names the
 smallest printed line and the required height.
 
@@ -316,7 +327,8 @@ attributes, dimension labels, multileader notes and both new and old leaders.
 | `scale` with `handles` | Also report `text-over-linework` for model text. `otherHandle` gives the earliest nearby linework.                                                          |
 | `added` with `handles` | Check printed size for new entities among the selection, including insert attributes.                                                                       |
 
-For example, `inspectReadText(read, { handles, added })` checks printed size only for new entities in the selection.
+For example, `inspectReadText(read, { handles, added })` checks printed size only for new entities
+in the selection.
 
 The result identifies the text with `handle` and the other text or leader with `otherHandle`.
 Attributes count with their insert unless selected directly. Leader crossings count if either
@@ -329,9 +341,10 @@ Edit renders supply the handles, additions and edit units. Use
 
 - `text-too-small` checks for print below 3/32 in on a layout, through a visible viewport or at
   the given model `scale`. For unitless models, supply `units` directly or in `scale`.
-- `text-smaller-than-notes` can warn even without a known scale. It compares the first line of
-  each existing single-line text, paragraph or multileader note. Block labels, attributes, tables
-  and dimensions are excluded.
+- `text-smaller-than-notes` can warn even without a known scale. It compares the first line of each
+  existing single-line text, paragraph or multileader note.
+
+The comparison excludes block labels, attributes, tables and dimensions.
 
 A height must occur in more than half the notes on the same layer in the same space. With fewer
 than two samples on that layer, the check uses all layers in that space. Ties and a single example
@@ -344,11 +357,12 @@ in [`tsdraft render`](command.md#the-json).
 
 1. Read the underlying file with `geometry`. If its `$INSUNITS` disagrees with the drawing, the
    check throws `RangeError`.
-2. Exclude whole file layers such as contours in `skipLayers`. The check compares model text and
-   leaders against file text, leaders, linework and symbols. It skips collisions internal to the
-   file.
+2. Exclude whole file layers such as contours in `skipLayers`.
 3. Read `overHandle` for the file entity. If your leader approaches the file's text, the warning
    belongs to your leader.
+
+The check compares model text and leaders against file text, leaders, linework and symbols. It skips
+collisions internal to the file.
 
 ### Treat linework as leaders
 
@@ -416,8 +430,10 @@ file set `ratio` in the source for [the render](command.md#the-json).
 ## Escapes
 
 To draw a degree sign, write `°`. To draw all seven characters of `\U+00B0`, write the literal
-sequence. tsdraft escapes carets and the backslash starting `\U+XXXX` or `\M+NXXXX` so the first
-open preserves the label.
+sequence.
+
+To preserve the label on first open, the writer escapes carets and the backslash starting `\U+XXXX`
+or `\M+NXXXX`.
 
 **Recheck after a CAD save.** The leading CAD app can remove those escapes. After a DWG save and
 reopen, `\M+18140` becomes U+3000. After a DXF save and reopen, `\U+00B0` also becomes a degree
