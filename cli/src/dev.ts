@@ -12,7 +12,7 @@ import { plot } from "./pdf.ts";
 import { pngUnavailable, startRenderer, toPNG } from "./png.ts";
 import type { BuildState } from "./state.ts";
 import { fileVersion } from "./version.ts";
-import type { CallTable, FileVersion } from "./worker.ts";
+import type { CallTable, FileVersion } from "./worker/protocol.ts";
 
 const DEFAULT_PORT = 4610;
 

@@ -171,6 +171,29 @@ test("a build after another reads the drawing's files alone, and answers as the 
   assert.deepEqual(answer(warm!), answer(cold!));
 });
 
+test("the worker's own modules belong to neither the drawing nor the library loaded ahead", () =>
+  inScratch(async (dir) => {
+    const own = await ownCommand(dir);
+    const worker = join(dir, "cli/src/worker");
+    mkdirSync(worker, { recursive: true });
+
+    const [cold, warm] = await builds(
+      own.file,
+      2,
+      (n) => {
+        // A new package scope here changes nothing the waiting process loaded ahead.
+        if (n === 1) writeFileSync(join(worker, "package.json"), '{ "type": "module" }');
+      },
+      new own.Builder(WAITING),
+    );
+
+    assert.equal(cold!.ok, true);
+    assert.ok(warm!.modules.ahead > 0);
+    assert.equal(warm!.modules.read, 1);
+    assert.ok(warm!.files.every(([path]) => !path.startsWith(join(dir, "cli"))));
+    assert.deepEqual(answer(warm!), answer(cold!));
+  }));
+
 test("a drawing that throws, and one lint refuses, answer warm as they do cold", () =>
   inScratch(async (dir) => {
     const refused = join(dir, "refused.ts");

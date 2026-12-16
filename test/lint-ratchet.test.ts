@@ -28,7 +28,7 @@ const PINNED = new Map([
       ["cli/src/feedback.ts", 2],
       ["cli/src/mcp.ts", 7],
       ["cli/src/program.ts", 12],
-      ["cli/src/worker.ts", 6],
+      ["cli/src/worker/exports.ts", 6],
       ["src/colors.ts", 1],
       ["src/drawing.ts", 32],
       ["src/edit/change-shape.ts", 3],
