@@ -2,9 +2,11 @@
 // additions are written by `toDWG` as a drawing of their own, which numbers its handles as the
 // core's DXF writer does, so each record the plan takes is the drawing's record of the same handle:
 // decoded with its schema, its handles and the numbers of its classes made the file's, its mark
-// added as extended data, and encoded at the handle the plan gives it. The file's own records that
-// name the additions take them in their lists: a space's owned entities, a block's inserts, a
-// table's entries, a dictionary's entries and a style's reactors.
+// added as extended data, and encoded at the handle the plan gives it. The plan takes no table
+// record or object that `toDWG` leaves out of the drawing, as `drawn.ts` says. The file's own
+// records that name the additions take them in their lists: a space's owned entities, a block's
+// inserts, a table's entries, a dictionary's entries and a style's reactors.
+import type { Drawing } from "../../drawing.ts";
 import { addedOf } from "../../edit/added.ts";
 import { EditError, type Edit } from "../../edit/model.ts";
 import { MARK_FORMAT } from "../../edit/marks.ts";
@@ -17,7 +19,6 @@ import { DICTIONARY_FIELDS, object } from "../../read/dwg/object-schemas.ts";
 import { BitReader } from "../../read/dwg/bits.ts";
 import type { DecodeBudget } from "../../read/dwg/decode.ts";
 import { absolute, type DwgDocument } from "../../read/dwg/document.ts";
-import { readDWGBytes } from "../../read/dwg/reader.ts";
 import { handleOf, hexOf, keyOf } from "../../read/dwg/handles.ts";
 import { decodeObject, readRawObject } from "../../read/dwg/objects.ts";
 import { BLOCK_FIELDS, ENDBLK_FIELDS, schemaFor } from "../../read/dwg/schemas.ts";
@@ -34,7 +35,7 @@ import {
   type Value,
 } from "../../read/dwg/schema.ts";
 import { encodeClassesSection, encodeHeaderSection } from "./sections.ts";
-import { writeDwg } from "./writer.ts";
+import { drawnDwg, handlesOf } from "./drawn.ts";
 
 /** An XRECORD (spec 20.4.104) whose data holds no handle, as the edit's record is. */
 export const XRECORD_FIELDS = object(
@@ -228,7 +229,19 @@ export function dwgAdditionsFile(
   readonly control: (table: string) => number | undefined;
   readonly paperSpace: number | undefined;
   readonly layerZero: number | undefined;
+  /** A space's drawing as `toDWG` writes it, written once. */
+  readonly drawn: (drawing: Drawing) => Records;
 } {
+  const written = new WeakMap<Drawing, Records>();
+
+  const drawn = (drawing: Drawing): Records => {
+    let w = written.get(drawing);
+
+    if (w === undefined) written.set(drawing, (w = drawnDwg(drawing)));
+
+    return w;
+  };
+
   const doc = records.doc;
   const names = new Map<string, Map<string, string>>();
   const unread = new Set<string>();
@@ -342,6 +355,8 @@ export function dwgAdditionsFile(
     },
     paperSpace,
     layerZero: ((h) => (h === undefined ? undefined : keyOfHex(h)))(names.get("LAYER")?.get("0")),
+    writes: (drawing) => handlesOf(drawn(drawing)),
+    drawn,
   };
 }
 
@@ -540,17 +555,7 @@ export function addDwg(
   const entries = new Map<number, { table: string; key: number }[]>();
 
   plan.spaces.forEach((space, s) => {
-    let drawn: Uint8Array;
-
-    try {
-      drawn = writeDwg(space.drawing);
-    } catch (error) {
-      throw new EditError(
-        `The additions cannot be written as DWG: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-
-    const w = new Records(readDWGBytes(drawn).document);
+    const w = file.drawn(space.drawing);
     const wClasses = readClasses(sectionOf(w.doc, "AcDb:Classes")!, w.doc.format, w.budget).classes;
     const target = file.space(space.layout);
 
@@ -658,12 +663,23 @@ export function addDwg(
         if (end?.end !== undefined) rec["endBlock"] = { code: 3, value: end.end };
       }
 
-      // A layer names the plot style its DXF does, which `toDWG` leaves to the CAD app.
-      const style = t.record.groups.find(([c]) => c === 390)?.[1].trim();
+      // A layer names the plot style its DXF does, which `toDWG` leaves to the leading CAD app,
+      // where the file holds it: a file `toDWG` wrote holds none, and its layers name none.
+      const style = t.record.groups
+        .find(([c]) => c === 390)?.[1]
+        .trim()
+        .toUpperCase();
+
+      const fileStyle = style === undefined ? undefined : space.handles.get(style);
       const plotStyle = rec["plotStyle"];
 
-      if (kind === "LAYER" && style !== undefined && isHandle(plotStyle) && plotStyle.value === 0)
-        rec["plotStyle"] = { code: 5, value: map(keyOfHex(style.toUpperCase())) };
+      if (
+        kind === "LAYER" &&
+        fileStyle !== undefined &&
+        isHandle(plotStyle) &&
+        plotStyle.value === 0
+      )
+        rec["plotStyle"] = { code: 5, value: keyOfHex(fileStyle) };
 
       // An entity of a layout: on the paper the file opens, or owned by the layout's block.
       if (t.phase === "entity" && space.layout !== undefined && num(rec, "entityMode") === 2) {

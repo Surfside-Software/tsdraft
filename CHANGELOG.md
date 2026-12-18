@@ -23,6 +23,10 @@ Planned for 0.9.0.
   an entity the sheet lacks, or reaches past the paper. For a set of files, pass the other
   sheets' names as `lint(drawing, { sheets })`.
 - Breaking: exhaustive checks of `LintRule` need `"link"`.
+- Add to a DWG that `toDWG` wrote. The DWG editor refused an edit that adds a line, text, a
+  revision cloud or a block to such a file, with an error that the DWG of the additions holds no
+  record. It now writes the additions, and a new layer in such a file names no plot style, as the
+  file's own layers do.
 
 ## 0.8.1
 

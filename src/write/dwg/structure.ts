@@ -115,6 +115,10 @@ export function documentStructure(doc: DwgDocument): StructureReport {
   // The handle seed.
   const header = c.sections.find((s) => s.name === "AcDb:Header");
   let seed: bigint | undefined;
+  // A layer names a plot style where the file names its dictionary of plot style names. A file
+  // that names none, as `toDWG` writes one, holds layers that name none, which the leading CAD app
+  // accepts.
+  let plotStyles = true;
 
   try {
     if (header && header.problem === undefined) {
@@ -122,6 +126,7 @@ export function documentStructure(doc: DwgDocument): StructureReport {
       const h = fieldOf.handle(vars, "HANDSEED");
 
       if (h) seed = handleOf(h.value);
+      plotStyles = (fieldOf.handle(vars, "plotStyleDictionary")?.value ?? 0) !== 0;
     }
   } catch (e) {
     if (!(e instanceof Malformed)) throw e;
@@ -190,7 +195,7 @@ export function documentStructure(doc: DwgDocument): StructureReport {
     } else if (type === TYPE.LAYER) {
       const rec = decoded(i);
 
-      if (rec && target(rec, "plotStyle", own) === undefined)
+      if (plotStyles && rec && target(rec, "plotStyle", own) === undefined)
         defects.add("layer-plot-style", `the layer ${hexOf(own)} names no plot style`);
     } else if (INSERTS.has(type)) {
       const rec = decoded(i);
