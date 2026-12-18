@@ -1,9 +1,8 @@
 # Examples
 
-Each example builds a drawing and writes it to `examples/out/` as an R2018
-DXF and an SVG. `pnpm example` runs them all. The pictures here are the
-SVGs restyled by `pnpm readme:drawing`, which gives each layer a color and keeps
-the lineweights the drawing sets.
+Run `pnpm example` for the kitchen, site plan, permit set and shower details.
+It writes DXF files and SVG or PDF previews to `examples/out/`.
+[Copperleaf](#copperleaf-bungalow) has its own build.
 
 ## Outdoor kitchen
 
@@ -226,7 +225,28 @@ its own rather than a standard's title block. To draw a sheet of your own, start
 from the [site plan](#site-plan), which takes its sheet format, title block,
 layers and text roles from a standard.
 
+## Recessed shower
+
+[![Bonded membrane at the drain flange and sill](../docs/assets/shower-bonded.png)](https://tsdraft.com/drawings/shower-bonded.pdf#page=2)
+
+Run `node examples/shower/shower.ts` from the package root. The
+[model](shower/shower.ts) writes a DXF and a three-page PDF per system in
+`examples/out/shower/`. These are drafting examples only. Do not build from them.
+
+| System                                                            | Section | Drain and sill | Grading plan |
+| ----------------------------------------------------------------- | ------- | -------------- | ------------ |
+| [PVC liner](https://tsdraft.com/drawings/shower-pvc.pdf)          | P-1     | P-2            | P-3          |
+| [Bonded membrane](https://tsdraft.com/drawings/shower-bonded.pdf) | P-4     | P-5            | P-6          |
+
+Compare the second pages. Two viewports enlarge the drain and sill from the
+section, with dimensions and leaders drawn in paper space. The last page uses
+the grate edges to calculate the run and rise to each point in the grade table.
+
 ## Copperleaf bungalow
+
+[![B-1, the furnished floor plan and front porch](../docs/assets/copperleaf-b1.png)](https://tsdraft.com/drawings/copperleaf.pdf#page=9)
+
+[Open all 29 sheets](https://tsdraft.com/drawings/copperleaf.pdf) and use the index to jump to a drawing.
 
 [`copperleaf/`](copperleaf) is a set of 29 sheets on 36 × 24 inch paper for a
 one-story, three-bedroom house on a sample lot in Florida: a cover, seven civil
