@@ -428,7 +428,8 @@ same `ratio` as `fromPaper`, such as 120 for 1" = 10'.
 - Keep the border inside the paper.
 
 See [layouts.md](layouts.md) for papers, viewports and page setup, and [standard.md](standard.md)
-for the standard.
+for the standard. To make a callout go to another sheet in the PDF, use
+[`sheet.link(at, { layout })`](plotting.md#links-between-sheets).
 
 ## Hand it over
 
@@ -439,6 +440,12 @@ file when the build has no lint errors.
 
 In a script, use `writeFileSync("plan.dxf", toDXF(drawing))`. On lint errors, `toDXF` throws a
 `DrawingError` listing them.
+
+### DWG
+
+In a script, use `writeFileSync("plan.dwg", toDWG(drawing))` for a DWG of the 2018 format.
+`lintDWG(drawing)` lists what `toDWG` would refuse. On errors, `toDWG` throws a `DrawingError`
+listing them.
 
 ### PDF sheets
 
@@ -453,7 +460,7 @@ copy.
 It only replaces copies tsdraft made and listed in `.tsdraft-write.json` in the destination folder.
 It never replaces the firm's file by default.
 
-With a DWG editor installed, run `npx tsdraft write rev-1.edit.ts` for a DWG copy.
+For a DWG, run `npx tsdraft write rev-1.edit.ts` for the DWG copy.
 
 **`--in-place` overwrites the original** and saves it as `<name>.bak`. See [editing.md](editing.md).
 
@@ -483,14 +490,13 @@ Say what you made, which checks ran, what they showed and what no check covered.
   another plotter.
 - Paragraph character spacing (`\T`) and overlines (`\O`).
 - Color book colors.
-- DWG output. tsdraft alone can read and preview DWGs locally.
 - A new drawing over a read file. It imports nothing from that file and its pictures omit the file.
 
 To keep notes clear of a read file, use
 [`drawCallouts`](editing.md#notes-over-a-file-you-do-not-deliver). For text clearance, use
 [`tsdraft render plan.ts --ratio 480 --over survey.dxf`](command.md#the-json).
 
-To change a firm's DXF, write an edit file.
+To change a firm's DXF or DWG, write an edit file.
 
 If a drawing needs an unsupported feature, say so. Do not imitate it with something that will
 mislead

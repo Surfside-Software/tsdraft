@@ -1,9 +1,10 @@
 // The process that makes one edited copy for `tsdraft write`. `write.ts` starts it with the edit
 // file's path. It loads the edit file and says what file the edit names, then waits for the
-// command to say go, with the module of the editor of that file's format, or none for a DXF. Then it
-// looks for a lock beside the file, checks the file's SHA-256 against the edit's, reads it, makes
-// the edit, runs the checks of every job on what it made, and answers with the checks and the
-// bytes it wrote. Each message to the command is a length and JSON, on file descriptor 3.
+// command to say go, with the module of the editor of that file's format, or none for a DXF and for
+// a DWG that the core edits. Then it looks for a lock beside the file, checks the file's SHA-256
+// against the edit's, reads it, makes the edit, runs the checks of every job on what it made, and
+// answers with the checks and the bytes it wrote. Each message to the command is a length and JSON,
+// on file descriptor 3.
 import { createHash } from "node:crypto";
 import {
   closeSync,
@@ -20,6 +21,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   addedBlocks,
   checkEditedCopy,
+  dwgEditor,
   dxfEditor,
   editedRead,
   EditError,
@@ -214,7 +216,8 @@ send({
   sheets: (file.source.sheets ?? []).map((sheet) => resolve(folder, sheet)),
 });
 
-// The command says `go`, with the module of the editor of the source's format where there is one.
+// The command says `go`, with the module of the editor of the source's format where a package
+// edits it.
 const go = await new Promise<GoMessage | undefined>((settle) => {
   const lines = createInterface({ input: standardInput() });
   lines.once("line", (line) => {
@@ -295,6 +298,7 @@ let editor: FileEditor;
 const extension = extname(source).toLowerCase();
 
 if (extension === ".dxf") editor = dxfEditor;
+else if (editorModule === undefined && extension === ".dwg") editor = dwgEditor;
 else if (editorModule === undefined) refuse(`No installed package edits ${extension} files`);
 else {
   try {

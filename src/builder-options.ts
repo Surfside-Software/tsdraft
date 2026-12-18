@@ -159,4 +159,5 @@ export const OPTION_KEYS = {
   ],
   layout: ["paper", "plotStyle", "sheetFormat"],
   viewport: ["center", "ratio", "id", "frozenLayers", "twist", "view"],
+  link: ["layout", "view", "title"],
 };

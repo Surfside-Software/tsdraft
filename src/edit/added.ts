@@ -17,7 +17,8 @@ import type {
   ReadTextPlacement,
   ReadTextStyle,
 } from "../read/model.ts";
-import type { Point } from "../drawing.ts";
+import type { Drawing, Point } from "../drawing.ts";
+import { drawnDwg, handlesOf } from "../write/dwg/drawn.ts";
 import { readDXFNow } from "../read/dxf.ts";
 import { layerKey } from "../layers.ts";
 import { IMAGE_DICTIONARY } from "../images.ts";
@@ -331,9 +332,11 @@ function handleAtSeed(read: DrawingRead, seed: bigint): string | undefined {
 /**
  * What the read tells of the file the additions go into: its seed, the names its tables hold, and
  * its layouts. A record the read does not list, such as an application's, is taken to be absent;
- * the plan gives such records their handles last, so none of the handles the read shows moves.
+ * the plan gives such records their handles last, so none of the handles the read shows moves. A
+ * DWG's plan takes what `toDWG` writes of the additions, as the DWG editor's does.
  */
 export function readAdditionsFile(read: DrawingRead): AdditionsFile {
+  const dwg = read.fileFormat === "dwg";
   const records = new Map<string, string>();
 
   const put = (table: string, name: string, handle: string | undefined): void => {
@@ -348,7 +351,9 @@ export function readAdditionsFile(read: DrawingRead): AdditionsFile {
   put("STYLE", "Standard", undefined);
 
   for (const s of read.textStyles) put("STYLE", s.name, s.handle);
-  put("DIMSTYLE", "Standard", undefined);
+
+  // A DWG `toDWG` wrote with no dimension style holds no `Standard` one, and its read says so.
+  if (!dwg) put("DIMSTYLE", "Standard", undefined);
 
   for (const s of read.dimensionStyles) put("DIMSTYLE", s.name, s.handle);
 
@@ -418,5 +423,6 @@ export function readAdditionsFile(read: DrawingRead): AdditionsFile {
       return list && new Map(list.map((x) => [x.name, x.handle ?? "?"]));
     },
     classes: new Set(),
+    ...(dwg && { writes: (drawing: Drawing) => handlesOf(drawnDwg(drawing)) }),
   };
 }

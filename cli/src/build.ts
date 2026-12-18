@@ -94,9 +94,17 @@ function onSignal(signal: NodeJS.Signals): void {
   }
 }
 
-process.on("exit", endLive);
+/** Only the command owns process exit and terminal signals. */
+export function endBuildsWithCommand(): void {
+  process.on("exit", endLive);
+  command = true;
+}
+
+let command = false;
 
 export interface Outcome extends WorkerResult {
+  /** Only the parent knows it ended the build at its deadline. A thrown error can have any name. */
+  readonly timedOut?: boolean;
   readonly ms: number;
   readonly timings: Timings;
   readonly log: string;
@@ -126,6 +134,7 @@ interface Child {
 }
 
 export class Builder {
+  readonly #cwd: string | undefined;
   readonly #timeout: number;
   /** Whether the pictures show the layers that do not plot. */
   readonly #drawNoPlot: boolean;
@@ -179,6 +188,7 @@ export class Builder {
   #lateUntilBuild = false;
 
   constructor(options: {
+    cwd?: string;
     timeout: number;
     warm: boolean;
     drawNoPlot?: boolean;
@@ -199,6 +209,7 @@ export class Builder {
     /** What the text warnings of a drawing file are held to beside the drawing itself. */
     textCheck?: TextCheck;
   }) {
+    this.#cwd = options.cwd;
     this.#reader = options.reader;
     this.#changesLater = options.changesLater === true;
     this.#drawNoPlot = options.drawNoPlot === true;
@@ -231,7 +242,14 @@ export class Builder {
 
     for (let retried = false; ;) {
       const at = plain ? this.#spares.findIndex((spare) => spare.holds === undefined) : 0;
-      const child = (at < 0 ? undefined : this.#spares.splice(at, 1)[0]) ?? spawn();
+      let child: Child;
+
+      try {
+        child = (at < 0 ? undefined : this.#spares.splice(at, 1)[0]) ?? spawn(this.#cwd);
+      } catch (error) {
+        return unreached(file, started, error instanceof Error ? error.message : String(error));
+      }
+
       this.#running = child;
       let outcome: Awaited<ReturnType<typeof run>>;
 
@@ -240,6 +258,7 @@ export class Builder {
           child,
           {
             type: "build",
+            cwd: this.#cwd ?? process.cwd(),
             file,
             root,
             drawNoPlot: this.#drawNoPlot,
@@ -249,7 +268,7 @@ export class Builder {
             ...(this.#calls && { calls: true }),
             ...(this.#dxf && { dxf: true }),
             ...(this.#textCheck !== undefined && { textCheck: this.#textCheck }),
-            ...(this.#reader !== undefined && { reader: this.#reader, cwd: process.cwd() }),
+            ...(this.#reader !== undefined && { reader: this.#reader }),
           },
           started,
           // A read has its own time limit, as the read of any drawing file has.
@@ -394,7 +413,7 @@ export class Builder {
 
   #refill(): void {
     while (this.#warm && !this.#closed && this.#spares.length < SPARES) {
-      const child = spawn();
+      const child = spawn(this.#cwd);
       child.process.once("exit", () => {
         const at = this.#spares.indexOf(child);
 
@@ -417,21 +436,30 @@ export class Builder {
     let child = this.#previewer;
 
     if (!child || child.process.exitCode !== null || child.process.signalCode !== null) {
-      // Its pictures are large strings, which a structured clone copies faster than JSON.
-      child = this.#previewer = spawn("advanced");
+      try {
+        // Its pictures are large strings, which a structured clone copies faster than JSON.
+        child = this.#previewer = spawn(this.#cwd, "advanced");
+      } catch (error) {
+        return unreached(
+          plan.source,
+          started,
+          error instanceof Error ? error.message : String(error),
+        );
+      }
     }
 
     const id = ++this.#previews;
 
     const request: PreviewRequest = {
       type: "preview",
+      cwd: this.#cwd ?? process.cwd(),
       id,
       plan,
       drawNoPlot: this.#drawNoPlot,
       view: this.#view,
       ...(width !== undefined && { width }),
       changes: !this.#changesLater,
-      ...(this.#reader !== undefined && { reader: this.#reader, cwd: process.cwd() }),
+      ...(this.#reader !== undefined && { reader: this.#reader }),
     };
 
     const proc = child.process;
@@ -559,19 +587,22 @@ function now(): number {
   return performance.timeOrigin + performance.now();
 }
 
-function spawn(serialization: "json" | "advanced" = "json"): Child {
+function spawn(cwd: string | undefined, serialization: "json" | "advanced" = "json"): Child {
   const spawnedAt = now();
 
   const proc = fork(workerPath, [], {
     stdio: ["ignore", "pipe", "pipe", "ipc"],
+    cwd,
     serialization,
     // The child takes no flags from the command's own invocation, such as --test.
     execArgv: ["--disable-warning=ExperimentalWarning"],
     detached: !windows,
   });
 
-  if (live.size === 0) for (const signal of SIGNALS) process.on(signal, onSignal);
-  live.add(proc);
+  if (command) {
+    if (live.size === 0) for (const signal of SIGNALS) process.on(signal, onSignal);
+    live.add(proc);
+  }
 
   proc.once("exit", () => {
     // What the drawing file started ends with it, and output that something it started still
@@ -618,8 +649,8 @@ function spawn(serialization: "json" | "advanced" = "json"): Child {
     child.log = (child.log + chunk.toString()).slice(-LOG_LIMIT);
   };
 
-  proc.stdout!.on("data", keep);
-  proc.stderr!.on("data", keep);
+  proc.stdout?.on("data", keep);
+  proc.stderr?.on("data", keep);
 
   return child;
 }
@@ -736,6 +767,7 @@ function run(
 
       resolve({
         ...ending,
+        ...(timedOut && !result && { timedOut: true }),
         timings: start === undefined ? { ...ending.timings } : { start, ...ending.timings },
         ms: (doneAt ?? now()) - started,
         log: child.log.trim(),

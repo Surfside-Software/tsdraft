@@ -319,7 +319,11 @@ export interface SuppliedFace {
  * named by the standard and finally TSDRAFT_FONTS. Only regular files count. Do not follow links in a
  * project, descend indefinitely or try to read an entire drive into the build.
  */
-export function suppliedFaces(root: string, fontFiles: readonly string[] = []): SuppliedFace[] {
+export function suppliedFaces(
+  root: string,
+  fontFiles: readonly string[] = [],
+  cwd?: string,
+): SuppliedFace[] {
   const sources = (process.env.TSDRAFT_FONTS ?? "").split(delimiter).filter(Boolean);
   const supplied: SuppliedFace[] = [];
   const seen = new Set<string>();
@@ -364,7 +368,8 @@ export function suppliedFaces(root: string, fontFiles: readonly string[] = []): 
     if (path) visit(path);
   }
 
-  for (const source of sources) visit(resolve(source), 0);
+  for (const source of sources)
+    visit(cwd === undefined ? resolve(source) : resolve(cwd, source), 0);
 
   return supplied;
 }
@@ -373,10 +378,11 @@ export function suppliedFaces(root: string, fontFiles: readonly string[] = []): 
 export function projectFaces(
   root: string,
   fontFiles?: readonly string[],
+  cwd?: string,
 ): ReadonlyMap<string, Face> {
   const known = new Map(faces());
 
-  for (const { path, font } of suppliedFaces(root, fontFiles)) {
+  for (const { path, font } of suppliedFaces(root, fontFiles, cwd)) {
     const name = font.family;
     const standard = FAMILIES.get(name);
     const bold = known.get(name)?.bold;

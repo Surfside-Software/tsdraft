@@ -33,7 +33,7 @@ import { plot } from "./pdf.ts";
 import { projectFaces } from "./fonts.ts";
 import { RendererCrashed } from "./png-errors.ts";
 import { pngUnavailable, toPNG } from "./png.ts";
-import { editorFor, noReader, ReaderRefusal, type Readers } from "./readers.ts";
+import { builtInEditor, editorFor, noReader, ReaderRefusal, type Readers } from "./readers.ts";
 import { locks } from "./locks.ts";
 import { drawSheets, sheetStem } from "./sheets.ts";
 import {
@@ -1144,15 +1144,18 @@ export async function writeEdits(
       let editor: string | undefined;
 
       if (extension !== ".dxf") {
+        let builtIn: boolean;
+
         try {
           editor = editorFor(options.readers, extension)?.editors?.[extension];
+          builtIn = editor === undefined && builtInEditor(options.readers, extension);
         } catch (error) {
           if (!(error instanceof ReaderRefusal)) throw error;
           refused(error.message, copy);
           continue;
         }
 
-        if (editor === undefined) {
+        if (editor === undefined && !builtIn) {
           refused(noReader(options.readers, extension, "edits"), copy);
           continue;
         }

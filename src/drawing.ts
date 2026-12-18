@@ -145,6 +145,12 @@ import {
   layerTwinProblem,
   layoutNameProblem,
   layoutTwinProblem,
+  isPaperRect,
+  linkEntityLacks,
+  linkRectProblem,
+  linkRectMalformed,
+  LINK_PROBLEMS,
+  type PaperRect,
   paperProblem,
   plotStyleProblem,
   polylineSidesProblems,
@@ -1717,6 +1723,29 @@ export interface Layout {
   readonly viewports: readonly Viewport[];
   /** What is drawn on the paper, in paper units from its lower-left corner. */
   readonly entities: readonly Entity[];
+  /** The places on the sheet that go to another sheet when clicked in a PDF. Only `toPDF` reads them. */
+  readonly links?: readonly SheetLink[];
+}
+
+/**
+ * A place on a layout that goes to a sheet when it is clicked in the PDF `toPDF` plots. A DXF holds
+ * no link, and a link to a sheet that is not in the PDF is left out of it.
+ */
+export interface SheetLink {
+  /**
+   * What is clicked: a rectangle `[x0, y0, x1, y1]` from its lower-left corner to its upper-right,
+   * in paper units, or the `id` of an entity on the same layout, whose box `extents` gives.
+   */
+  readonly at: readonly [x0: number, y0: number, x1: number, y1: number] | string;
+  /** The name of the layout it goes to, which may be this one. */
+  readonly layout: string;
+  /**
+   * The rectangle of that layout's paper to show, `[x0, y0, x1, y1]` in its paper units, such as
+   * a detail's panel. The whole sheet when left out.
+   */
+  readonly view?: readonly [x0: number, y0: number, x1: number, y1: number];
+  /** What a PDF viewer shows for the link, such as `3 / S-6  Connection details`. */
+  readonly title?: string;
 }
 
 export interface Drawing {
@@ -3419,8 +3448,8 @@ export interface View<I extends string = string, C extends string = string> {
 }
 
 /**
- * The layout being drawn, which `layout()` gives its `draw`: the sheet's size, and the one
- * thing only a layout can hold, a viewport. Everything else is drawn with the builder's own
+ * The layout being drawn, which `layout()` gives its `draw`: the sheet's size, and the two
+ * things only a layout can hold, a viewport and a link. Everything else is drawn with the builder's own
  * methods, which put it on the sheet while `draw` runs.
  *
  * @typeParam Z - The drawing's standard, or `undefined` for none.
@@ -3469,6 +3498,25 @@ export interface Sheet<Z extends Standard | undefined = undefined> {
     height: Positive<H>,
     view: Z extends Standard ? StandardViewportOptions<I> : ViewportOptions<R, I>,
   ): this;
+  /**
+   * Makes a place on the sheet go to a sheet when it is clicked in the PDF `toPDF` plots: the
+   * rectangle `at`, `[x0, y0, x1, y1]` in paper units, or the box of the entity whose `id` is `at`,
+   * drawn on this layout before the link. `options.layout` names the sheet it goes to, which may
+   * be drawn later, `view` a rectangle of that sheet's paper to show in place of the whole, and
+   * `title` what a viewer shows for the link. `lint` warns of a sheet the drawing lacks and of a
+   * rectangle off the paper.
+   */
+  link(at: readonly [number, number, number, number] | string, options: LinkOptions): this;
+}
+
+/** Where `sheet.link()` goes: a layout, and a rectangle of its paper. */
+export interface LinkOptions {
+  /** The name of the layout. */
+  readonly layout: string;
+  /** The rectangle of its paper to show, `[x0, y0, x1, y1]` in its paper units. The whole sheet when left out. */
+  readonly view?: readonly [number, number, number, number];
+  /** What a PDF viewer shows for the link. */
+  readonly title?: string;
 }
 
 /** A box of the paper, in paper units: a zone of a sheet format, or its drawing area. */
@@ -3688,6 +3736,7 @@ interface OpenLayout {
   readonly info: PaperInfo;
   readonly plotStyle: PlotStyleTable | undefined;
   readonly viewports: Viewport[];
+  readonly links: SheetLink[];
   /** Keys added to the layer name check by this layout's viewports. */
   readonly xrefLayerKeys: string[];
   readonly entities: Entity[];
@@ -3750,7 +3799,7 @@ function checkOptions(call: keyof typeof OPTION_KEYS, options: unknown): void {
     const suggestion = other === undefined ? "" : ` Did you mean ${JSON.stringify(other)}?`;
     let topic: string = call;
 
-    if (call === "viewport") topic = "sheet.viewport";
+    if (call === "viewport" || call === "link") topic = `sheet.${call}`;
     else if (call !== "createDrawing") topic = `d.${call}`;
 
     refuse(
@@ -7843,6 +7892,7 @@ export class DrawingBuilder<
         info,
         plotStyle: table,
         viewports: [],
+        links: [],
         entities: [],
         calls: this.#calls ? [] : undefined,
         viewportCalls: [],
@@ -7896,6 +7946,15 @@ export class DrawingBuilder<
         // SAFETY: the method returns the sheet, so that calls chain.
         return sheet as never;
       },
+      link: (at, target) => {
+        try {
+          this.#link(open, at, target);
+        } catch (thrown) {
+          throw located(thrown, sheet.link, { layout: open.name });
+        }
+
+        return sheet;
+      },
     };
 
     try {
@@ -7927,16 +7986,76 @@ export class DrawingBuilder<
       recordCalls(open.viewports, open.viewportCalls);
     }
 
-    const { name: named, paper, plotStyle, viewports, entities } = open;
+    const { name: named, paper, plotStyle, viewports, entities, links } = open;
 
-    this.#layouts.set(
-      key,
-      plotStyle === undefined
-        ? { name: named, paper, viewports, entities }
-        : { name: named, paper, plotStyle, viewports, entities },
-    );
+    this.#layouts.set(key, {
+      name: named,
+      paper,
+      ...(plotStyle !== undefined && { plotStyle }),
+      viewports,
+      entities,
+      ...(links.length > 0 && { links }),
+    });
 
     return this;
+  }
+
+  /** Adds a link to the layout being drawn, from the arguments of `sheet.link()`. */
+  #link(open: OpenLayout, at: SheetLink["at"], options: LinkOptions): void {
+    // Plain JavaScript may give arguments of any type, so each is checked as it is read.
+    const given: unknown = at;
+    const target: unknown = options;
+
+    if (open.closed) refuse("link", LINK_PROBLEMS.closed);
+    checkOptions("link", target);
+
+    // Options that are no object are read as ones with no fields.
+    const o: { readonly layout?: unknown; readonly view?: unknown; readonly title?: unknown } =
+      isObjectOrArray(target) ? target : {};
+
+    let place: SheetLink["at"];
+
+    if (isString(given)) {
+      const key = idKey(given);
+      const drawn = open.entities.find((e) => isString(e.id) && idKey(e.id) === key);
+
+      if (!drawn) refuse("link", linkEntityLacks(given, open.name));
+      place = drawn.id!;
+    } else {
+      if (!isPaperRect(given)) refuse("link", linkRectMalformed("at"));
+      const problem = linkRectProblem(given, "at");
+
+      if (problem) refuse("link", problem);
+      place = [...given];
+    }
+
+    const name = o.layout;
+
+    if (!isString(name)) refuse("link", LINK_PROBLEMS.layout);
+    const nameProblem = layoutNameProblem(name);
+
+    if (nameProblem) refuse("link", nameProblem);
+    let view: PaperRect | undefined;
+    const shown = o.view;
+
+    if (shown !== undefined) {
+      if (!isPaperRect(shown)) refuse("link", linkRectMalformed("view"));
+      const problem = linkRectProblem(shown, "view");
+
+      if (problem) refuse("link", problem);
+      view = [...shown];
+    }
+
+    const title = o.title;
+
+    if (title !== undefined && !isString(title)) refuse("link", LINK_PROBLEMS.title);
+
+    open.links.push({
+      at: place,
+      layout: name,
+      ...(view !== undefined && { view }),
+      ...(isString(title) && { title }),
+    });
   }
 
   /** The title block of a sheet format, as the standard spells its id. */

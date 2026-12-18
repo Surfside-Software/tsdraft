@@ -23,7 +23,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import sheet from "../../examples/site-plan.ts";
-import { createDrawing, toDXF } from "../../src/index.ts";
+import { createDrawing, readDWG, toDWG, toDXF } from "../../src/index.ts";
 import { inScratch } from "./scratch.ts";
 import { timeLimit } from "../../test/time-limit.ts";
 
@@ -216,15 +216,15 @@ test("write refuses a stale hash and writes nothing, and a lock is a warning", a
   });
 });
 
-test("write refuses an edit file that is not one, a second edit of a file, and a DWG with no editor", async () => {
+test("write refuses an edit file that is not one, a second edit of a file, and a file no package edits", async () => {
   await inScratch((dir) => {
     const bytes = Buffer.from(toDXF(sheet));
     const sha = createHash("sha256").update(bytes).digest("hex");
     writeFileSync(join(dir, "PLAN.dxf"), bytes);
-    writeFileSync(join(dir, "PLAN.dwg"), bytes);
+    writeFileSync(join(dir, "PLAN.dgn"), bytes);
     writeFileSync(join(dir, "a.edit.ts"), editFile("PLAN.dxf", sha, "a"));
     writeFileSync(join(dir, "b.edit.ts"), editFile("PLAN.dxf", sha, "b"));
-    writeFileSync(join(dir, "c.edit.ts"), editFile("PLAN.dwg", sha, "c"));
+    writeFileSync(join(dir, "c.edit.ts"), editFile("PLAN.dgn", sha, "c"));
     writeFileSync(join(dir, "d.edit.ts"), "export default 42;\n");
 
     const { status, job } = write(
@@ -241,8 +241,48 @@ test("write refuses an edit file that is not one, a second edit of a file, and a
     const [a, b, c, d] = job.files;
     assert.equal(a.written, true);
     assert.match(b.reason, /edits the same file/);
-    assert.match(c.reason, /^No installed package edits \.dwg files\. Looked at .* --reader /);
+    assert.match(c.reason, /^No installed package edits \.dgn files\. Looked at .* --reader /);
     assert.match(d.reason, /must be an edit file/);
+  });
+});
+
+test("write edits a DWG with the core's own editor when no package reads DWG files", async () => {
+  await inScratch(async (dir) => {
+    const bytes = toDWG(sheet);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    writeFileSync(join(dir, "PLAN.dwg"), bytes);
+    writeFileSync(join(dir, "a.edit.ts"), editFile("PLAN.dwg", sha, "a"));
+
+    const { status, job } = write(dir, "a.edit.ts", "--out", join(dir, "copies"));
+
+    assert.equal(status, 0, JSON.stringify(job));
+    assert.equal(job.files[0].written, true);
+    const copy = new Uint8Array(readFileSync(join(dir, "copies", "PLAN.dwg")));
+    const [before, after] = await Promise.all([readDWG(bytes), readDWG(copy)]);
+    assert.deepEqual(after.model.census, before.model.census);
+  });
+});
+
+test("write refuses a DWG when --reader names a package that reads DWG files and edits none", async () => {
+  await inScratch((dir) => {
+    const bytes = toDWG(sheet);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    const reader = join(dir, "dwg-reader");
+    mkdirSync(reader);
+    writeFileSync(
+      join(reader, "package.json"),
+      JSON.stringify({ name: "dwg-reader", tsdraft: { readers: { ".dwg": "./read.js" } } }),
+    );
+    writeFileSync(join(dir, "PLAN.dwg"), bytes);
+    writeFileSync(join(dir, "a.edit.ts"), editFile("PLAN.dwg", sha, "a"));
+
+    const copies = join(dir, "copies");
+    const { status, job } = write(dir, "a.edit.ts", "--reader", "./dwg-reader", "--out", copies);
+
+    assert.equal(status, 2, JSON.stringify(job));
+    assert.equal(job.files[0].written, false);
+    assert.equal(job.files[0].reason, "--reader dwg-reader: it edits no .dwg files");
+    assert.equal(existsSync(join(copies, "PLAN.dwg")), false);
   });
 });
 

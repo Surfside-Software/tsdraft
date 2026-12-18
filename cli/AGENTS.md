@@ -204,7 +204,8 @@
   Use `readerOrRefuse` to resolve a read. A null result means a built-in reader. DXF always
   uses its own. DWG uses an installed reader first, then the built-in reader unless the user
   named a package explicitly. Route both built-in readers through `src/read-child.ts` with the
-  same limits. A built-in DWG read never supplies an editor.
+  same limits. A DWG that the built-in reader reads is edited by the core's `dwgEditor`;
+  `builtInEditor` in `src/readers.ts` says when. An installed reader supplies its own editor.
   `src/readers.ts` reads no package.json but those on the walks to the project and to the
   running tsdraft's own, the packages they list and the one `--reader` names, and none inside an
   input path, on either walk. Beside the running tsdraft it looks
@@ -217,10 +218,13 @@
   tsdraft a found reader would load; `src/read-child.ts` says in the command's words when Node
   denies it a file read as it loads, and keeps Node's message for anything else. Keep "Reading
   drawing files" in [docs/command.md](../docs/command.md) true when a limit or a rule changes.
+- `tsdraft/node` installs no process or signal handlers, including at import time. Only the
+  command ends builds and checks on exit and on signals. Library callers close their sessions.
 - `src/png-api.ts` is `tsdraft/png`, the library's PNG writer for Node: `toSVG`'s picture drawn
   by `toPNG` in `src/png.ts`, so its bytes are the command's. A consumer type-checks its
-  declarations without Node's types, so it and `src/png-errors.ts` export none, and the build
-  ships only their two `.d.ts` files.
+  declarations without Node's types, so it and `src/png-errors.ts` export none. The build ships
+  only the `.d.ts` files of the public entries and what they import: these two, and
+  `node-api.d.ts`, `node-types.d.ts` and `state.d.ts` for `tsdraft/node`.
 - `@resvg/resvg-js` is an optional dependency. Only `src/png.ts` and `src/png-child.ts` load
   it, and only when a PNG is asked for or `tsdraft dev` starts. Without it the command still gives the SVG and the JSON,
   with the reason in `outputs.pngError`.

@@ -168,6 +168,8 @@ export {
   type RadiusDimensionOptions,
   type RectOptions,
   type Sheet,
+  type SheetLink,
+  type LinkOptions,
   type StandardAlignedDimensionOptions,
   type StandardLeaderOptions,
   type StandardLinearDimensionOptions,
@@ -595,6 +597,12 @@ export {
 export { readDXF } from "./read/dxf.ts";
 
 export { readDWG } from "./read/dwg/reader.ts";
+
+export { lintDWG, toDWG } from "./write/dwg/to-dwg.ts";
+
+export { editDWG } from "./write/dwg/edit.ts";
+
+export { editor as dwgEditor } from "./write/dwg/editor.ts";
 
 export { MARK_APP, markOf, recordAdditions } from "./read/mark.ts";
 

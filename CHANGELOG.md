@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.9.0
+
+Write and edit DWG files with tsdraft alone, under the MIT license, and link sheets to each
+other in the PDF. If you handle every `LintRule`, add `"link"`.
+
+- Write a DWG. `toDWG(drawing)` returns the drawing as a DWG of the 2018 format (`AC1032`), and
+  `lintDWG(drawing)` lists what it would refuse first: the errors of `lint` for R2018, a text
+  longer than 65,534 characters, and a centered or right-justified text with characters a DWG
+  cannot place. It runs in Node and in a browser, and the same drawing always gives the same
+  bytes. See [DWG](README.md#dwg).
+- Save edits of a DWG. `tsdraft write` edits a DWG of the 2018 format with the core's own editor
+  when no installed package reads DWG files, so an edit file of a DWG needs nothing but tsdraft.
+  `editDWG(bytes, edit, read)` and `dwgEditor` do the same in code, as `editDXF` and `dxfEditor`
+  do for a DXF. A package that reads DWG files and names its own editor is still used first.
+- Make a view title, a callout or an index row go to another sheet in the PDF with
+  `sheet.link(at, { layout, view, title })`. Give `at` as a rectangle in paper units or as
+  the `id` of an entity on the sheet. A click shows the whole target sheet, or zooms to the
+  `view` rectangle of its paper. `toPDF`, `svgToPDF` and `tsdraft render --pdf` write each
+  link as a link annotation. A drawing with no links plots byte for byte as before. See
+  [Links between sheets](docs/plotting.md#links-between-sheets).
+- `lint` warns with the new rule `link` when a link goes to a sheet the drawing lacks, names
+  an entity the sheet lacks, or reaches past the paper. For a set of files, pass the other
+  sheets' names as `lint(drawing, { sheets })`.
+- Breaking: exhaustive checks of `LintRule` need `"link"`.
+- Add to a DWG that `toDWG` wrote. The DWG editor refused an edit that adds a line, text, a
+  revision cloud or a block to such a file, with an error that the DWG of the additions holds no
+  record. It now writes the additions, and a new layer in such a file names no plot style, as the
+  file's own layers do.
+
 ## 0.8.1
 
 This is the first 0.8 release on npm. The 0.8.0 release passed verification but stopped before
@@ -20,6 +49,10 @@ the breaking changes below before upgrading.
   and check the result against an example. Existing section links still work.
 - Run `tsdraft docs d.leader` to look up a builder call. Run `tsdraft --help` to pick
   a command, then add `--help` to that command for its options.
+
+- Build, render and check TypeScript drawing files from Node with
+  [`createSession` from `tsdraft/node`](README.md#drawing-files-from-node).
+  Calls return reports and tagged failures and accept an AbortSignal.
 
 - Read a DWG locally with `readDWG`, `tsdraft shows`, `render`, `dev` or the MCP server.
   The built-in reader supports the 2000, 2004, 2007, 2010, 2013 and 2018 file formats.

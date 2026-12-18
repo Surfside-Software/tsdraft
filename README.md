@@ -6,8 +6,8 @@
 Building design, written as code, so agents can do it and engineers can check it.
 
 tsdraft is the first part: an MIT TypeScript library that writes 2D CAD drawings. It
-writes DXF for CAD programs and SVG for a preview, plots sheets to PDF, and reads DXF
-and DWG files. Before it writes a DXF, it refuses a drawing that breaks a rule
+writes DXF and DWG for CAD programs and SVG for a preview, plots sheets to PDF, and reads
+and edits DXF and DWG files. Before it writes a file, it refuses a drawing that breaks a rule
 the leading CAD app holds a file to, such as a layer name that makes that app discard
 the whole file. `tsdraft dev` redraws the drawing on every save, so you, or an agent,
 can see each change.
@@ -25,9 +25,10 @@ npx tsdraft shows plan.dwg --sheet A-101
 npx tsdraft render plan.dwg
 ```
 
-**Does tsdraft write DWG?** No. The library writes DXF, which CAD programs open. DWG
-writing is planned for tsdraft Pro, a paid hosted writer that is not part of the npm
-package. Pro is not for sale yet; it has a [waitlist](https://tsdraft.com/waitlist).
+**Does tsdraft write DWG?** Yes, from tsdraft 0.9.0. `toDWG(drawing)` returns a 2018
+format DWG as bytes, and `tsdraft write` saves an edit file's changes to a firm's DWG. Both
+run locally, with no CAD program, account or upload. See [DWG](#dwg) for what a DWG
+cannot hold.
 
 Using Claude Code or Codex? [Install the local plugin](#claude-code-and-codex).
 For other agents, connect `npx tsdraft mcp` and read [the guide for agents](docs/guide.md).
@@ -364,7 +365,7 @@ ordinate, in decimal units or feet and inches with stacked fractions, with words
 line and text on a leader. It draws layouts with a page setup and viewports, which can freeze
 their own layers or twist the view, and layers that are off, frozen, locked or not plotted. A
 firm's [standard](docs/standard.md) sets its layers, pens, text and sheets. The library
-writes DXF.
+writes DXF and DWG.
 
 Most of this is R2018 only, the default. An R12 drawing keeps to layers, lines, straight
 polylines, circles, arcs and single-line text, and `lint` refuses the rest.
@@ -438,8 +439,8 @@ Node 22.18 or later, and the project's `package.json` must say `"type": "module"
 [the guide for agents](docs/guide.md) describes the loop to work in.
 
 The PNG is drawn by `@resvg/resvg-js`, the package's one dependency. npm installs it, with a
-native build for the platform, unless optional packages are left out. Only the command and
-`tsdraft/png` load it. Installed with `--omit=optional`, the command still writes the SVG and
+native build for the platform, unless optional packages are left out. Only the command,
+`tsdraft/node` and `tsdraft/png` load it. Installed with `--omit=optional`, the command still writes the SVG and
 the JSON, and the JSON says why there is no PNG.
 
 A script on Node draws the same PNG without the command:
@@ -460,6 +461,52 @@ the script goes on. Without the renderer it rejects with a `PngUnavailable` that
 For an SVG you already drew with `toSVG` or `readPicture`, import `svgToPNG` from
 `tsdraft/png`. Pass the trusted SVG text to `await svgToPNG(svg, { width: 800 })`.
 This keeps its frame and margins. It uses the same renderer and pixel limit as `toPNG`.
+
+### Drawing files from Node
+
+Use `tsdraft/node` on Node 22.18 or later to run a **trusted** TypeScript drawing file.
+It runs with your permissions. Give the session an absolute working directory. Relative
+paths and the drawing's own file operations start there.
+
+```ts
+import { createSession } from "tsdraft/node";
+
+const session = createSession(import.meta.dirname);
+try {
+  const built = await session.build("plan.ts");
+  if (built.kind === "ok") {
+    const result = await session.render("plan.ts", {
+      out: "plots",
+      pdf: true,
+      signal: AbortSignal.timeout(30_000),
+    });
+    if ("state" in result) console.log(result.state.outputs.svg);
+    if (result.kind !== "ok") console.warn(result.message);
+  } else {
+    console.warn(built.message);
+  }
+  const types = await session.check();
+  console.log(types.kind === "ok" ? types.check.diagnostics : types.message);
+} finally {
+  await session.close();
+}
+```
+
+`build` returns the [render report](docs/command.md) without writing pictures.
+`render` runs the file again and writes SVG and PNG, plus the sheets and set with
+`pdf: true`. Use `pngs: 0` to skip PNGs. Without the optional renderer you get
+`kind: "png-unavailable"` with the SVG paths in `state.outputs`. The default
+`out` folder beside the drawing belongs to the renderer, which clears old pictures.
+
+`check` runs the project's TypeScript on the session folder's `tsconfig.json`.
+A completed call can report errors. Read `state.diagnostics` for lint and
+`check.ok` and `check.diagnostics` for TypeScript.
+
+Calls may overlap. Each build and check has its own process. PNGs run one at a time,
+as do PDF plots. Give concurrent renders separate output folders to avoid overwrites.
+Pass `signal` to cancel a call or `timeout` in milliseconds to limit the build or compiler.
+`close()` cancels and waits for outstanding calls. Files already written can remain.
+Closing twice is safe. Further calls return `kind: "closed"`.
 
 ## DXF versions
 
@@ -484,6 +531,34 @@ the drawing's version, and `toDXF(drawing, { version })` writes another one.
 R12 gets no new features. Choose it only for a program that cannot read R2018.
 CAD needs the stored units to scale a drawing inserted into another, and the leading
 CAD app shows layer names from an R12 file in upper case.
+
+## DWG
+
+`toDWG(drawing)` writes the drawing as a DWG of the 2018 format, `AC1032`, and returns its
+bytes. It takes the drawings `toDXF` takes for R2018, apart from the limits below, and the
+same drawing always gives the same bytes.
+
+```ts
+import { writeFileSync } from "node:fs";
+import { lintDWG, toDWG } from "tsdraft";
+
+if (lintDWG(drawing).length === 0) writeFileSync("plan.dwg", toDWG(drawing));
+```
+
+`lintDWG(drawing)` lists what `toDWG` would refuse, without writing. It gives the errors of
+`lint` for R2018 and the `check-capped` warning that `toDXF` refuses too. When there are none,
+it gives what a DWG cannot hold though a DXF can:
+
+- A text holds at most 65,534 characters.
+- A centered or right-justified text holds only the characters U+0020 to U+007E and U+00A0 to
+  U+00FF, and no `%%`.
+- A centered or right-justified text cannot start or end with a space.
+
+`toDWG` throws a `DrawingError` with the same diagnostics. Attribute values are texts too.
+
+To change a firm's DWG, write an edit file and run `tsdraft write`. It saves the edited copy
+with the built-in editor, and `editDWG` does the same in code. See
+[Editing a firm's drawing](docs/editing.md).
 
 ## Checks
 

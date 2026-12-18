@@ -87,7 +87,7 @@ for (const module of modules.values()) {
 }
 
 const use = new vm.SourceTextModule(
-  `import { BUILT_IN_STANDARD, createDrawing, DASHED, defineStandard, fromJSON, lint, readDWG, readPicture, toDXF, toJSON, toSVG } from "./index.js";
+  `import { BUILT_IN_STANDARD, createDrawing, DASHED, defineStandard, fromJSON, lint, readDWG, readPicture, toDWG, toDXF, toJSON, toSVG } from "./index.js";
    const bytes = new Uint8Array(${JSON.stringify([...readFileSync(new URL("../test/workshop.dwg", import.meta.url))])});
    const dwg = await readDWG(bytes, { geometry: true });
    if (!readPicture(dwg, { layout: "A-101" }).svg.includes("WORKSHOP")) throw new Error("missing DWG text");
@@ -102,7 +102,8 @@ const use = new vm.SourceTextModule(
    const drawing = d.build();
    const again = fromJSON(toJSON(drawing));
    const standard = defineStandard({ id: "alone", version: "1", extends: BUILT_IN_STANDARD, layers: { "A-WALL": { color: 4, pen: "bold" } } });
-   export default [lint(drawing).length, toSVG(again).slice(0, 4), toDXF(again).slice(-5), again.entities.length, standard.chain[0].hash === BUILT_IN_STANDARD.hash];`,
+   const written = await readDWG(toDWG(again));
+   export default [lint(drawing).length, toSVG(again).slice(0, 4), toDXF(again).slice(-5), again.entities.length, standard.chain[0].hash === BUILT_IN_STANDARD.hash, written.version];`,
   { identifier: "use.js", context, importModuleDynamically: refuse },
 );
 
@@ -114,6 +115,6 @@ const { namespace } = use;
 
 assert.ok("default" in namespace && Array.isArray(namespace.default));
 
-assert.deepEqual([...namespace.default], [0, "<svg", "EOF\r\n", 5, true]);
+assert.deepEqual([...namespace.default], [0, "<svg", "EOF\r\n", 5, true, "AC1032"]);
 
 console.log(`the library stands alone: ${names.length} files, no Node module and no package`);

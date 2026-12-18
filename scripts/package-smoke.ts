@@ -8,6 +8,7 @@
 // renderer needs the npm registry, or a cache that has the renderer.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -17,6 +18,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -102,6 +104,9 @@ try {
     "dist/index.d.ts",
     "dist/read/dwg/reader.js",
     "dist/read/dwg/reader.d.ts",
+    "dist/write/dwg/to-dwg.js",
+    "dist/write/dwg/to-dwg.d.ts",
+    "dist/write/dwg/editor.js",
     "dist/builder.md",
     "dist/standard/define.js",
     "standard.json",
@@ -109,6 +114,10 @@ try {
     "cli/dist/cli.js",
     "cli/dist/worker.js",
     "cli/dist/worker/imports.js",
+    "cli/dist/node-api.js",
+    "cli/dist/node-api.d.ts",
+    "cli/dist/node-types.d.ts",
+    "cli/dist/state.d.ts",
     "cli/dist/png-api.js",
     "cli/dist/png-api.d.ts",
     "cli/dist/png-errors.d.ts",
@@ -124,7 +133,7 @@ try {
   const stray = files.filter(
     (f) =>
       f !== "dist/builder.md" &&
-      !/^(LICENSE|README\.md|GUIDE\.md|docs\/[\w-]+\.md|CHANGELOG\.md|package\.json|standard(\.schema)?\.json|dist\/((standard|read|read\/dwg|edit)\/)?[\w-]+\.(js|d\.ts)|cli\/dist\/((worker\/)?[\w-]+\.js|png-(api|errors)\.d\.ts)|cli\/assets\/.+)$/.test(
+      !/^(LICENSE|README\.md|GUIDE\.md|docs\/[\w-]+\.md|CHANGELOG\.md|package\.json|standard(\.schema)?\.json|dist\/((standard|read|read\/dwg|write\/dwg|edit)\/)?[\w-]+\.(js|d\.ts)|cli\/dist\/((worker\/)?[\w-]+\.js|(node-(api|types)|state|png-(api|errors))\.d\.ts)|cli\/assets\/.+)$/.test(
         f,
       ),
   );
@@ -162,8 +171,15 @@ try {
   writeFileSync(
     join(consumer, "main.ts"),
     [
-      `import { BUILT_IN_STANDARD, createDrawing, defineStandard, lint, readDWG, toDXF, toSVG, type Drawing, type DrawingRead } from "tsdraft";`,
+      `import { BUILT_IN_STANDARD, createDrawing, defineStandard, lint, lintDWG, readDWG, toDWG, toDXF, toSVG, type Drawing, type DrawingRead } from "tsdraft";`,
       `import builtIn from "tsdraft/standard.json" with { type: "json" };`,
+      `import { createSession, type BuildState, type Session } from "tsdraft/node";`,
+      `const session: Session = createSession("/project");`,
+      `const report = async (signal: AbortSignal): Promise<BuildState | undefined> => {`,
+      `  const result = await session.render("plan.ts", { signal, pdf: true });`,
+      `  return "state" in result ? result.state : undefined;`,
+      `};`,
+      `await session.close();`,
       `import { PngUnavailable, svgToPNG, toPNG } from "tsdraft/png";`,
       `const open: (bytes: Uint8Array) => Promise<DrawingRead> = readDWG;`,
       `const d: Drawing = createDrawing({ units: "ft" }).layer("A", { color: 1 }, () => {}).rect([0, 0], 10, 5).build();`,
@@ -194,6 +210,8 @@ try {
       `const dxf: string = toDXF(d);`,
       `const svg: string = toSVG(d);`,
       `if (!dxf.endsWith("EOF\\r\\n") || !svg.startsWith("<svg")) throw new Error("unexpected output");`,
+      `const dwg: Uint8Array = toDWG(d);`,
+      `if (lintDWG(d).length > 0 || (await readDWG(dwg)).version !== "AC1032") throw new Error("unexpected DWG");`,
       `// This consumer has no PNG renderer installed, so tsdraft/png says so with its own error.`,
       `const png: Promise<Uint8Array> = toPNG(d, { width: 100, ink: [0, 0, 0] });`,
       `const saved: Promise<Uint8Array> = svgToPNG(svg, { width: 100 });`,
@@ -348,8 +366,38 @@ try {
     assert.ok(stopped, "tsdraft dev stopped within 5 s of being asked to");
   };
 
+  // Exercise both installations from a host whose working directory is outside the project.
+  const nodeSession = ({ dir }: Project, renderer: boolean) => {
+    symlinkSync(
+      join(root, "node_modules", "typescript"),
+      join(dir, "node_modules", "typescript"),
+      "junction",
+    );
+    writeFileSync(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { module: "nodenext", target: "es2023", types: [], strict: true },
+        files: ["plan.ts"],
+      }),
+    );
+    const script = join(dir, "session.mjs");
+    copyFileSync(join(root, "scripts", "node-consumer.mjs"), script);
+
+    const done = spawnSync(process.execPath, [script, String(renderer)], {
+      cwd: tmp,
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+
+    assert.equal(done.signal, null, "a closed session lets the host end");
+    assert.equal(done.status, 0, done.stderr);
+    assert.equal(done.stdout, "");
+    assert.equal(done.stderr, "");
+  };
+
   // As npm installs it by default, with the optional PNG renderer.
   const full = project("project");
+  nodeSession(full, true);
   const drawn = render(full).state;
   assert.equal(drawn.outputs.pngError, null);
   const png = readFileSync(drawn.outputs.png!);
@@ -372,6 +420,18 @@ try {
   const sheet = preview.outputs.layouts[0];
   assert.ok(sheet);
   assert.match(readFileSync(sheet.svg, "utf8"), /A-101/);
+
+  // It edits the DWG with the core's own editor too, and writes the edited copy.
+  const planSha = createHash("sha256")
+    .update(readFileSync(join(full.dir, "plan.DWG")))
+    .digest("hex");
+
+  writeFileSync(
+    join(full.dir, "plan.edit.ts"),
+    `import { editDrawing } from "tsdraft";\nexport default editDrawing({ file: "plan.DWG", sha256: "${planSha}", name: "rev-1" });\n`,
+  );
+  run(full.bin, ["write", "plan.edit.ts", "--out", "copies"], full.dir);
+  assert.ok(existsSync(join(full.dir, "copies", "plan.DWG")), "the edited DWG is written");
 
   // The installed server serves its skill from the files the package ships.
   const meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28" };
@@ -440,6 +500,7 @@ try {
 
   // Without it, the drawing still builds, the SVG is written, and the JSON says why no PNG.
   const lean = project("project-no-png", "--omit=optional");
+  nodeSession(lean, false);
   assert.match(run(lean.bin, ["docs", "linearDimension"], lean.dir), /\| `textPlacement` \|/);
   assert.match(run(lean.bin, ["docs", "setup"], lean.dir), /^## Setup/);
   assert.ok(

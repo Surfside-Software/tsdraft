@@ -5,9 +5,11 @@ import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { brief } from "./brief.ts";
-import { Builder } from "./build.ts";
+import { endBuildsWithCommand } from "./build.ts";
+import { endChecks } from "./check.ts";
 import { readerGone, TIMER_MAX } from "./guards.ts";
-import { dxfPathProblem, render } from "./render.ts";
+import { commandRender } from "./command-render.ts";
+import { dxfPathProblem } from "./render.ts";
 import type { TextCheck } from "./worker/protocol.ts";
 import type { WriteOptions } from "./write.ts";
 
@@ -20,6 +22,10 @@ if (major < 22 || (major === 22 && minor < 18) || (major === 23 && minor < 6)) {
   );
   process.exit(1);
 }
+
+endBuildsWithCommand();
+
+process.on("exit", endChecks);
 
 const HELP = `Usage: tsdraft <command> [options]
 
@@ -554,24 +560,9 @@ async function main(): Promise<number | undefined> {
 
     const textCheck = textCheckOf(values);
 
-    const builder = new Builder({
-      timeout,
-      warm: false,
-      ...(textCheck !== undefined && { textCheck }),
-      drawNoPlot: values["draw-no-plot"] === true,
-      drawingJson: values["drawing-json"] === true,
-      dxf: values.dxf !== undefined,
-      ...(values.reader !== undefined && { reader: values.reader }),
-      view:
-        view &&
-        (values.layout === undefined ? { box: view } : { box: view, layout: values.layout }),
-    });
-
     // A signal ends the command without its exit handler, so the compiler, in a process group
     // of its own, is ended first, and the signal then ends the command as it would have.
     if (values.check) {
-      const { endChecks } = await import("./check.ts");
-
       for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
         process.once(signal, () => {
           endChecks();
@@ -580,9 +571,11 @@ async function main(): Promise<number | undefined> {
       }
     }
 
-    const { state, code } = await render(file, {
-      builder,
-      closeBuilder: true,
+    const { state, code } = await commandRender(file, {
+      timeout,
+      ...(textCheck !== undefined && { textCheck }),
+      drawNoPlot: values["draw-no-plot"] === true,
+      ...(values.layout !== undefined && { layout: values.layout }),
       width,
       pdf: values.pdf === true,
       drawingJson: values["drawing-json"] === true,

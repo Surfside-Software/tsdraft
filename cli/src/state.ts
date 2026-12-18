@@ -131,10 +131,12 @@ export interface BuildState {
   readonly log: string;
 }
 
+/** The project check included by render with --check. */
 export type TypescriptCheck =
   | { readonly ok: boolean; readonly diagnostics: readonly TypescriptDiagnostic[] }
   | { readonly ok: false; readonly error: string };
 
+/** One diagnostic from the project compiler. */
 export interface TypescriptDiagnostic {
   /** The file, by its absolute path. None for the project as a whole. */
   readonly file?: string;
@@ -421,11 +423,13 @@ export interface BuildDiagnostic extends Omit<Diagnostic, "rule"> {
   readonly provided?: number;
 }
 
+/** Lower left and upper right corners in drawing or paper units. */
 export interface Box {
   readonly min: readonly [x: number, y: number];
   readonly max: readonly [x: number, y: number];
 }
 
+/** Elapsed milliseconds by build step. */
 export interface Timings {
   /** Starting the child process that runs the file, up to its first line of work. */
   readonly start?: number;
@@ -443,6 +447,7 @@ export interface Timings {
   readonly png?: number;
 }
 
+/** Contents and measurements of the drawing that built. */
 export interface DrawingSummary {
   readonly units: Units;
   readonly dxf: DxfVersion;
@@ -654,6 +659,7 @@ export interface XrefSummary {
   readonly xrefs: readonly XrefSummary[];
 }
 
+/** A block definition and how often the drawing uses it. */
 export interface BlockSummary {
   readonly name: string;
   /** How many entities the block holds. An insert of another block is one of them. */
@@ -664,6 +670,7 @@ export interface BlockSummary {
   readonly inserts: number;
 }
 
+/** A placement of a block or an external reference. */
 export interface InsertSummary {
   /**
    * The insert's index among the entities of its space, model space's or its layout's, which
@@ -689,6 +696,7 @@ export interface InsertSummary {
   readonly attributes: Readonly<Record<string, string>>;
 }
 
+/** A layer and the entities that use it. */
 export interface LayerSummary {
   readonly name: string;
   /** A number in the color index CAD programs share. */
@@ -708,6 +716,7 @@ export interface LayerSummary {
   readonly entities: number;
 }
 
+/** Why a build or output write failed. */
 export interface BuildError {
   /**
    * `Error`, `SyntaxError`, `Timeout` when the file ran too long, `Exit` when its process died,

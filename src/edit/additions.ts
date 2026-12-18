@@ -110,6 +110,13 @@ export interface AdditionsFile {
   entries(dictionary: string): ReadonlyMap<string, string> | undefined;
   /** The DXF names of the file's classes. */
   readonly classes: ReadonlySet<string>;
+  /**
+   * The handles of the records the file's own writer writes of a space's drawing, where it leaves
+   * some of the DXF's to the leading CAD app, as `toDWG` leaves the plot styles' placeholder. A
+   * table record or object it leaves out is taken from the file or not at all. Undefined, it writes
+   * all.
+   */
+  readonly writes?: (drawing: Drawing) => ReadonlySet<string>;
 }
 
 /** A record of the additions' drawing the file takes, with the handle it takes. */
@@ -638,6 +645,8 @@ export function planAdditions(
     readonly tables: DrawnRecord[];
     readonly objects: DrawnRecord[];
     readonly owners: Map<string, string>;
+    /** Whether the file's writer writes a record of the drawing, by its handle. */
+    readonly written: (handle: string) => boolean;
   }
 
   const spaces: Working[] = drawings.map((drawing, s) => {
@@ -663,6 +672,8 @@ export function planAdditions(
         if (o !== undefined) owners.set(r.handle, o.toUpperCase());
       }
 
+    const writes = file.writes?.(drawing);
+
     return {
       layout: layouts[s],
       drawing,
@@ -677,6 +688,7 @@ export function planAdditions(
       tables: [],
       objects: [],
       owners,
+      written: (h) => writes === undefined || writes.has(h),
     };
   });
 
@@ -730,7 +742,7 @@ export function planAdditions(
       const own = file.record(table, key) ?? madeByName.get(`${table}:${key}`);
 
       if (own !== undefined) w.handles.set(r.handle, own);
-      else w.tables.push(r);
+      else if (w.written(r.handle)) w.tables.push(r);
     }
 
     // The anonymous blocks take names the file does not hold.
@@ -819,7 +831,7 @@ export function planAdditions(
 
         if (r === undefined) continue;
 
-        if (r.section === "OBJECTS") {
+        if (r.section === "OBJECTS" && w.written(h)) {
           needed.add(h);
           w.objects.push(r);
           queue.push(r);

@@ -13,7 +13,7 @@ export const LEFT_OUT: Entity = { kind: "polyline", layer: "", points: [], close
  * such as `entities[3]` or `blocks[0].entities[1]`, a whole list, such as `xrefs`,
  * `dimensionStyles`, `leaderStyles` or `patterns`, or
  * `linetypeScale`. A layout is left out whole, or keeps what is left of it: `layouts[0]`,
- * `layouts[0].viewports[1]`, `layouts[0].entities[2]`.
+ * `layouts[0].viewports[1]`, `layouts[0].entities[2]`, `layouts[0].links[1]`.
  */
 export function without(drawing: Drawing, items: ReadonlySet<string>): Drawing {
   const kept = <T>(list: readonly T[] | undefined, at: string): T[] | undefined =>
@@ -52,6 +52,7 @@ export function without(drawing: Drawing, items: ReadonlySet<string>): Drawing {
           ...layout,
           viewports: kept(layout.viewports, `${at}.viewports`) ?? [],
           entities: entities(layout.entities, `${at}.entities`),
+          ...(layout.links !== undefined && { links: kept(layout.links, `${at}.links`) ?? [] }),
         },
       ];
     });

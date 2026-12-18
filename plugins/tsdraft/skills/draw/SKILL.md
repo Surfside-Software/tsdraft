@@ -1,6 +1,6 @@
 ---
 name: draw
-description: Draw, check and hand over a 2D CAD drawing with tsdraft, in TypeScript, as DXF and PDF, and change a firm's DXF, or a DWG where a package that edits DWG is installed, through an edit file. Use before writing or editing a tsdraft drawing file, or when a brief from render is unclear. Not for 3D models.
+description: Draw, check and hand over a 2D CAD drawing with tsdraft, in TypeScript, as DXF, DWG and PDF, and change a firm's DXF or DWG through an edit file. Use before writing or editing a tsdraft drawing file, or when a brief from render is unclear. Not for 3D models.
 ---
 
 # Draw with tsdraft
@@ -12,11 +12,11 @@ project in an empty folder.
 ```sh
 npm init -y
 npm pkg set type=module
-npm install --save-dev --save-exact tsdraft@0.8.1 typescript @types/node
+npm install --save-dev --save-exact tsdraft@0.9.0 typescript @types/node
 ```
 
 Read `node_modules/tsdraft/docs/guide.md` for the drawing and check loop. The plugin
-starts `tsdraft@0.8.1` as an MCP server. Skip the guide's installation and server
+starts `tsdraft@0.9.0` as an MCP server. Skip the guide's installation and server
 registration steps. If the project uses a different version, run the project's
 `npx tsdraft` commands from its own guide.
 

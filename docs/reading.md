@@ -25,8 +25,8 @@ npx tsdraft shows plan.dwg --sheet A-101
 
 `render` reports where it saved the preview. `shows` lists the objects visible on that sheet.
 
-Neither command changes the DWG. Saving a DWG edit requires a
-[separate editor](editing.md#register-a-dwg-editor).
+Neither command changes the DWG. To save a change to it, write an edit file and run
+`tsdraft write`, as [Editing a firm's drawing](editing.md) says.
 
 ### Read a DWG in TypeScript
 
@@ -72,7 +72,8 @@ Use the format stored in the file, even if a newer program saved it.
 - **File fails to open.** The promise rejects with `ReadError`.
 - **Record missing.** Check `read.unread` for unsupported and malformed records. Before 2007, the
   reader uses Windows-1252 and counts non-ASCII text in other code pages under `unread.malformed`.
-- **Need a saved DWG edit.** Use a [separate editor](editing.md).
+- **Need a saved DWG edit.** Use an edit file and `tsdraft write`, as
+  [Editing a firm's drawing](editing.md) says.
 
 ## DXF
 

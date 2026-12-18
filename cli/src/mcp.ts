@@ -4,13 +4,14 @@
 // answers with only what the program returns. The drawing files stay on disk, written with the
 // agent's own tools, and the rest of the command stays the command.
 import { type ChildProcess, fork } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { BRIEF_DIAGNOSTICS, brief, type Brief } from "./brief.ts";
 import { Builder } from "./build.ts";
-import { CHECK_TIMEOUT, check } from "./check.ts";
+import { openSession } from "./session.ts";
+import { buildOptions, commandRender, type Rendered } from "./command-render.ts";
 import type { Feedback } from "./feedback.ts";
 import { feedbackMode } from "./feedback-mode.ts";
 import {
@@ -32,7 +33,7 @@ import {
   RESULT_LIMIT,
   SHOW_LIMIT,
 } from "./program.ts";
-import { dxfPathProblem, render, type Rendered } from "./render.ts";
+import { dxfPathProblem } from "./render.ts";
 import { SKILLS_EXTENSION, skillEntries, skillEntry, skillFiles } from "./skills.ts";
 import { standardInput, standardOutput } from "./stdio.ts";
 
@@ -365,11 +366,10 @@ interface Token {
   cancelled: boolean;
 }
 
-/** The build running, by the token of what asked for it, and the builder it runs in. */
+/** The build running, by the token of what asked for it, and how to stop it. */
 interface Running {
   readonly token: Token;
-  builder?: Builder;
-  /** Stops the render's check of the project's TypeScript. */
+  /** Stops the build and any check running beside it. */
   readonly stop: AbortController;
 }
 
@@ -407,7 +407,7 @@ class Builds {
       this.#running = running;
 
       try {
-        return use(await this.#render(realpath(resolve(file)), input, running));
+        return use(await this.#render(resolve(file), input, running));
       } finally {
         this.#running = undefined;
       }
@@ -421,50 +421,15 @@ class Builds {
   /** Stops the build `token` asked for, when it is the one running, so the next need not wait. */
   stop(token: Token): void {
     if (this.#running?.token !== token) return;
-    this.#running.builder?.cancel();
     this.#running.stop.abort();
   }
 
   async #render(file: string, input: RenderInput, running: Running): Promise<Rendered> {
-    const common = {
-      timeout: input.timeout,
-      drawNoPlot: input.drawNoPlot,
-      drawingJson: input.drawingJson,
-      dxf: input.dxf !== undefined,
-      ...(input.reader !== undefined && { reader: input.reader }),
-    };
-
-    const options = {
-      width: input.width,
-      pdf: input.pdf,
-      drawingJson: input.drawingJson,
-      ...(input.dxf !== undefined && { dxf: input.dxf }),
-      ...(input.reader !== undefined && { reader: input.reader }),
-      check: input.check,
-      signal: running.stop.signal,
-      ...(input.pngs !== undefined && { pngs: input.pngs }),
-    };
+    const options = { ...input, signal: running.stop.signal };
 
     // A view is drawn by a builder of its own, as `render --view` draws it.
-    if (input.view) {
-      const builder = new Builder({
-        ...common,
-        warm: false,
-        view:
-          input.layout === undefined
-            ? { box: input.view }
-            : { box: input.view, layout: input.layout },
-      });
-
-      running.builder = builder;
-
-      try {
-        return await render(file, { ...options, builder, closeBuilder: true, view: input.view });
-      } finally {
-        builder.close();
-      }
-    }
-
+    if (input.view) return commandRender(file, options);
+    const common = buildOptions(input);
     const key = JSON.stringify(common);
 
     if (this.#warm?.key !== key) {
@@ -472,9 +437,7 @@ class Builds {
       this.#warm = { key, builder: new Builder({ ...common, warm: true }) };
     }
 
-    running.builder = this.#warm.builder;
-
-    return render(file, { ...options, builder: this.#warm.builder, closeBuilder: false });
+    return commandRender(file, options, this.#warm.builder);
   }
 
   close(): void {
@@ -934,7 +897,11 @@ function programMessage(m: unknown): (Done & { readonly type: "done" }) | Progra
 }
 
 async function checkOf(cwd: string, signal: AbortSignal): Promise<CallValue> {
-  const checked = await check(cwd, { signal, timeout: CHECK_TIMEOUT });
+  const session = openSession(cwd);
+  const result = await session.check({ signal }).finally(() => session.close());
+
+  if (result.kind !== "ok") throw new Error(result.message);
+  const checked = result.check;
 
   return {
     ok: checked.ok,
@@ -1059,15 +1026,6 @@ async function feedbackCall(
     if (!(error instanceof FeedbackRefusal)) throw error;
 
     return { content: [{ type: "text", text: error.message }], isError: true };
-  }
-}
-
-function realpath(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    // Missing: the build reports it.
-    return path;
   }
 }
 

@@ -5,7 +5,8 @@ that hold for every change.
 
 ## Clean-room rules for DWG
 
-These rules apply to `src/read/dwg/`, its callers, documentation and tests.
+These rules apply to `src/read/dwg/`, the writer and editor in `src/write/dwg/`, their callers,
+documentation and tests.
 
 - Use the ODA's published _Open Design Specification for .dwg files_, the DXF Reference
   and independent experiments with drawings created for that purpose. Use the published
@@ -22,6 +23,15 @@ These rules apply to `src/read/dwg/`, its callers, documentation and tests.
   DWG requires random access. Collect a stream within the limit in `src/read/dwg/reader.ts`.
 - Export `readDWG` from `tsdraft`. The modules in `tsdraft/internal/dwg/*` are implementation
   details. Keep the public function on the shared `ReadOptions` and `DrawingRead` contract.
+- Export `toDWG`, `lintDWG`, `editDWG` and `dwgEditor` from `tsdraft`. The modules in
+  `tsdraft/internal/dwg-write/*` are implementation details. The reader imports nothing of
+  `src/write/`.
+- The writer uses no Node module and reads no file. `toDWG` runs `lint` for R2018 first and
+  throws its `DrawingError`. The same drawing always gives the same bytes: dates are fixed and
+  the drawing's GUIDs come from a hash of the drawing.
+- Copy no bytes of another program's file into the writer: no template drawing, and no section
+  or object kept as an opaque block. Every byte it writes comes from code that knows the field.
+  An edit copies the records it does not change from the file it edits, and from no other.
 
 ## Shared model
 

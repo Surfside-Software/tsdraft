@@ -4,9 +4,9 @@
 [`--in-place`](#writing-into-the-firms-file---in-place) to replace the source and save a backup. A
 SHA-256 check ensures edits apply only to the bytes you reviewed.
 
-**Check the file format first.** The npm package can save DXF edits. It can also
-[read and preview DWG files](reading.md#dwg). To save a DWG edit, install a
-[compatible editor](#register-a-dwg-editor).
+**DXF and DWG.** The npm package saves edits of a DXF or a DWG of the 2018 format. It
+[reads and previews DWG files](reading.md#dwg) of 2000 through 2018. In code, `editDXF` and
+`editDWG` make the copy that `tsdraft write` makes.
 
 ## Choose an operation
 
@@ -1459,6 +1459,10 @@ include `editPreview`, `changesPicture` and `statementPlace`.
 `editDXF(bytes, edit, read)` edits a text DXF in 2018 format (`AC1032`). Unchanged records retain
 their original bytes and line endings. A no-op returns an identical file.
 
+`editDWG(bytes, edit, read)` edits a DWG in 2018 format (`AC1032`), with the `read` that
+`dwgEditor.read(bytes)` gives. Records the edit does not change keep their bytes, and the
+sections around them are written anew.
+
 For `EditError`, check the source hash and read, format, binary encoding, record limits and lint
 errors. The file's records can also reject an operation. `statement` gives its position in the
 edit.
@@ -1481,8 +1485,9 @@ The writer advances `$HANDSEED` past all new handles.
 
 ### Register a DWG editor
 
-The built-in reader can preview a DWG edit. Writing requires a package that declares an editor
-next to its reader in `package.json`.
+The core edits a DWG with its own `dwgEditor` when no installed package reads DWG files. A
+package that reads DWG files can supply its own editor too, which `tsdraft write` then uses. It
+declares the editor next to its reader in `package.json`.
 
 ```json
 {
@@ -1613,8 +1618,14 @@ models and sheets.
   layouts that no longer change.
 
 **Exit status.** Expect 0 when every copy was written and 2 otherwise. Without a PNG renderer,
-nothing is written. For DWG install a compatible editor found like a reader (see
-[Which reader](command.md#which-reader)) or set `--reader`.
+nothing is written.
+
+**The DWG editor.** The core edits a DWG unless an installed package reads DWG files. Then that
+package's editor is used. It is found like a reader (see [Which reader](command.md#which-reader))
+or named with `--reader`.
+
+When that package declares no editor, `write` refuses the file and does not fall back to the
+core's.
 
 ### Writing into the firm's file: `--in-place`
 

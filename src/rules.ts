@@ -4773,6 +4773,64 @@ export function viewportOffPaperWarning(
     : undefined;
 }
 
+/** A rectangle of paper, `[x0, y0, x1, y1]`, from its lower-left corner to its upper-right. */
+export type PaperRect = readonly [x0: number, y0: number, x1: number, y1: number];
+
+/** True for a rectangle of paper: a list of four finite numbers, with no empty slot. */
+export function isPaperRect(value: unknown): value is PaperRect {
+  if (!Array.isArray(value) || value.length !== 4) return false;
+
+  for (let i = 0; i < 4; i++) {
+    const n: unknown = value[i];
+
+    if (!isNumber(n) || !Number.isFinite(n)) return false;
+  }
+
+  return true;
+}
+
+/** What is wrong with a sheet link's rectangle, `field` naming it, that is no `PaperRect`. */
+export function linkRectMalformed(field: "at" | "view"): string {
+  return `A link's ${field} must be a rectangle [x0, y0, x1, y1] of four finite numbers in paper units`;
+}
+
+/**
+ * What is wrong with a sheet link's rectangle, `field` naming it: it must run from a lower-left
+ * corner to an upper-right one, with a width and a height as written.
+ */
+export function linkRectProblem(rect: PaperRect, field: "at" | "view"): string | undefined {
+  const [x0, y0, x1, y1] = rect.map(written);
+
+  return x0! < x1! && y0! < y1!
+    ? undefined
+    : `A link's ${field}, [${rect.join(", ")}], must run from its lower-left corner to its upper-right, with a width and a height`;
+}
+
+/** What the builder says of a link whose `at` names no entity drawn on its layout. */
+export function linkEntityLacks(id: string, layout: string): string {
+  return `A link's at names the entity ${JSON.stringify(id)}, which is not drawn on layout ${JSON.stringify(layout)} before the link. Draw the entity on the sheet first, or give at as a rectangle [x0, y0, x1, y1]`;
+}
+
+/** The warning for a rectangle of a sheet link that reaches past its paper. */
+export function linkOffPaperWarning(
+  rect: PaperRect,
+  field: "at" | "view",
+  paper: { readonly width: number; readonly height: number },
+): string | undefined {
+  const [x0, y0, x1, y1] = rect;
+
+  return x0 < 0 || y0 < 0 || x1 > paper.width || y1 > paper.height
+    ? `its ${field} reaches from ${x0}, ${y0} to ${x1}, ${y1}, past the paper, which is ${paper.width} by ${paper.height}. A PDF viewer cannot click or show what lies off the page`
+    : undefined;
+}
+
+/** What the builder says of a sheet link made wrong. */
+export const LINK_PROBLEMS = {
+  closed: "A link is added while its layout is drawn. Call link() inside the draw of layout()",
+  layout: 'A link names the layout it goes to as a string, as { layout: "S-6" }',
+  title: "A link's title is a string",
+} as const;
+
 /**
  * The warning for a viewport that frames a part of model space where nothing is drawn. A turned
  * view is named by its rectangle, its size in drawing units about its center, and its twist.
