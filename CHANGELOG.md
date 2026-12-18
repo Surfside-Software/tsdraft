@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
-Planned for 0.9.0.
+Write and edit DWG files with tsdraft alone, under the MIT license, and link sheets to each
+other in the PDF. If you handle every `LintRule`, add `"link"`.
 
 - Write a DWG. `toDWG(drawing)` returns the drawing as a DWG of the 2018 format (`AC1032`), and
   `lintDWG(drawing)` lists what it would refuse first: the errors of `lint` for R2018, a text
