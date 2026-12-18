@@ -29,6 +29,7 @@ import {
   type Image,
   type Underlay,
   type Insert,
+  type Layout,
   type Layer,
   type Leader,
   type Table,
@@ -164,6 +165,9 @@ import { arrowheadInfo, DEFAULT_ARROWHEAD } from "./arrowheads.ts";
 import { DEFAULT_PLOT_STYLE_TABLE, paperInfo } from "./papers.ts";
 import {
   drawnEllipse,
+  idKey,
+  isPaperRect,
+  linkRectProblem,
   MARK_ORIENTS,
   shown as quoted,
   SplineMemo,
@@ -2864,6 +2868,23 @@ export function svgWithin(
     if (paperRun === undefined) for (const element of onSheet) parts.push(element);
     else parts.push({ ...paperRun, open: "\n    ", between: "\n    " });
 
+    const links = sheetLinks(
+      layout,
+      paper,
+      space,
+      // An entity on a layer that does not show, as `shownOf` leaves it out, has no box.
+      (entity, at) =>
+        (entity.kind === "insert" ? frozen({ name: entity.layer }) : hidden({ name: entity.layer }))
+          ? undefined
+          : boxOf([entity], () => at),
+      (characters) => {
+        if (!write(characters)) refuse(space);
+      },
+    );
+
+    // Each was paid for as it was made.
+    for (const link of links) parts.push(link);
+
     const readMedium =
       readPaper && readPaper !== paperInfo(layout.paper)
         ? ` data-paper-units="${readPaper.units}" data-medium-rotation="${readPaper.medium.rotation}"`
@@ -5562,6 +5583,77 @@ function sidesOf(list: readonly Point[], known: Known): Sides {
 function rad(degrees: number): number {
   return (degrees * Math.PI) / 180;
 }
+
+/**
+ * The hidden rectangle of each link of a layout that `svgToPDF` makes a link of, in the sheet's
+ * group, in paper units: what is clicked, the rectangle given or the box `boxOf` gives the
+ * entity named, cut to the paper, with the layout it goes to in `data-link`, the rectangle of that
+ * layout's paper to show in `data-link-view`, from its lower-left corner to its upper-right, and
+ * its title in `data-link-title`. A link `lint` warns makes no link is left out, and so is an
+ * empty or inverted view, so that the link shows the whole sheet. `pay` is told what each costs
+ * before it is made, and refuses past the picture's limit.
+ */
+function* sheetLinks(
+  layout: Layout,
+  paper: { readonly width: number; readonly height: number },
+  space: string,
+  boxOf: (entity: Entity, at: string) => readonly number[] | undefined,
+  pay: (characters: number) => void,
+): Generator<string> {
+  const given: unknown = layout.links;
+
+  if (!Array.isArray(given)) return;
+  /** Each entity of the layout with an id, by its key, read once for the links that name one. */
+  let ids: Map<string, Entity> | undefined;
+
+  for (const [index, item] of filled(given).entries()) {
+    const link: unknown = item;
+    pay(1);
+
+    if (!isRecord(link) || !isString(link.layout)) continue;
+    const { at, view, title } = link;
+    let rect: readonly number[] | undefined;
+
+    if (isString(at)) {
+      if (!ids) {
+        ids = new Map();
+
+        for (const entity of filled(layout.entities)) {
+          const id: unknown = isRecord(entity) ? entity.id : undefined;
+
+          if (isString(id) && id.length <= MAX_ID && !ids.has(idKey(id)))
+            ids.set(idKey(id), entity);
+        }
+      }
+
+      const entity = at.length <= MAX_ID ? ids.get(idKey(at)) : undefined;
+      rect = entity && boxOf(entity, `link #${index} of ${space}`);
+    } else if (isPaperRect(at) && linkRectProblem(at, "at") === undefined) rect = at;
+
+    if (!rect) continue;
+
+    const [x0, y0, x1, y1] = [
+      Math.max(written(rect[0]!), 0),
+      Math.max(written(rect[1]!), 0),
+      Math.min(written(rect[2]!), written(paper.width)),
+      Math.min(written(rect[3]!), written(paper.height)),
+    ];
+
+    if (!(x0 < x1 && y0 < y1)) continue;
+    const shows = isPaperRect(view) && linkRectProblem(view, "view") === undefined;
+    const titled = isString(title) ? title : undefined;
+    // Escaping a character writes at most six.
+    pay(6 * (link.layout.length + (titled?.length ?? 0)) + 400);
+
+    const shown = shows ? ` data-link-view="${view.map(fmt).join(" ")}"` : "";
+    const named = titled === undefined ? "" : ` data-link-title="${esc(titled)}"`;
+
+    yield `<rect x="${fmt(x0)}" y="${fmt(y0)}" width="${fmt(x1 - x0)}" height="${fmt(y1 - y0)}" visibility="hidden" data-link="${esc(link.layout)}"${shown}${named}/>`;
+  }
+}
+
+/** The longest id an entity has. */
+const MAX_ID = 64;
 
 /**
  * A value as XML holds it: its markup escaped, and each character XML cannot hold, a control

@@ -90,6 +90,51 @@ printable line.
   the mask's own color.
 - Hatches use loop parity or clip pattern lines and dashes to the loops.
 
+## Links between sheets
+
+Call `sheet.link(at, { layout, view, title })` inside a layout's `draw` to make a place on the
+sheet clickable in the PDF. A click goes to the sheet `layout` names, or zooms to the `view`
+rectangle of that sheet's paper, such as a detail's panel.
+
+```ts
+d.layout("G-001", { paper: "ARCH D" }, (sheet) => {
+  d.text([2, 20], "3 / S-6", { height: 0.125, id: "ref-s6-3" });
+  // The box where the text plots, to the detail's panel on S-6.
+  sheet.link("ref-s6-3", { layout: "S-6", view: [24, 12, 35, 23], title: "3 / S-6  Connections" });
+  // A rectangle of the sheet, in paper units, to the whole of S-6.
+  sheet.link([1, 1, 4, 1.5], { layout: "S-6" });
+});
+d.layout("S-6", { paper: "ARCH D" }, (sheet) => {
+  // ...
+});
+```
+
+| Argument | What to give                                                                                                      |
+| -------- | ----------------------------------------------------------------------------------------------------------------- |
+| `at`     | `[x0, y0, x1, y1]` in paper units, lower-left corner first, or the `id` of an entity already drawn on this sheet. |
+| `layout` | The target sheet's name. It may be this sheet or one drawn later.                                                 |
+| `view`   | Optional. `[x0, y0, x1, y1]` on the target's paper. Without it, the link shows the whole page.                    |
+| `title`  | Optional. The text a viewer shows for the link.                                                                   |
+
+An entity's box comes from `extents`. For a text it covers the plotted length and the part below
+the baseline. An entity on a layer that does not plot has no box and gets no link.
+
+The PDF writes each link as a borderless link annotation. The same drawing gives the same bytes,
+and a drawing with no links plots exactly as it did before links existed.
+
+- **A sheet the PDF lacks.** A link to a sheet outside the PDF is left out. `toPDF(drawing,
+  { layouts: ["G-001"] })` has no links to other sheets.
+- **A set of files.** Give `toPDF` the list of sheets. A link finds its target there by name.
+  Tell `lint` the other sheets with `lint(drawing, { sheets })`.
+- **The command.** `tsdraft render plan.ts --pdf` writes the links in the set's PDF.
+- **DXF and DWG.** The links stay out of both files.
+
+`lint` warns with the rule `link` about each of these:
+
+- a target sheet it doesn't know
+- an `at` that names no entity on the sheet
+- a rectangle that is empty or reaches past its paper
+
 ## Text
 
 Text plots at the position and length given by `measureText`. Capital letters reach the specified

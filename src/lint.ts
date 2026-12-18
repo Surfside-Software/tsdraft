@@ -43,6 +43,7 @@ import type {
   Image,
   Underlay,
   Layout,
+  SheetLink,
   Viewport,
   Layer,
   Leader,
@@ -71,7 +72,7 @@ import {
   validLeaderStyleHandle,
 } from "./leaders.ts";
 import { leaderPlacesBlock, leaderRepeats } from "./leader-walks.ts";
-import { paperInfo } from "./papers.ts";
+import { paperInfo, type PaperInfo } from "./papers.ts";
 import { isUnits } from "./units.ts";
 import type { Standard } from "./standard/document.ts";
 import { lintStandard } from "./standard/lint.ts";
@@ -247,6 +248,10 @@ import {
   undefinedHatchPatternProblem,
   ORDINATE_AXIS,
   type PatternLineFields,
+  isPaperRect,
+  linkOffPaperWarning,
+  linkRectProblem,
+  linkRectMalformed,
 } from "./rules.ts";
 import { pointStyleProblems } from "./points.ts";
 import {
@@ -293,6 +298,7 @@ export type LintRule =
   | "layout"
   | "duplicate-layout"
   | "viewport"
+  | "link"
   | "attribute"
   | "duplicate-attribute"
   | "undefined-attribute"
@@ -441,6 +447,11 @@ export type LintOptions = {
    * warns only of a shape the plot cannot draw from them.
    */
   readonly shx?: ShxFiles;
+  /**
+   * The names of the other sheets of the set the drawing is in, as `toPDF` plots a list of sheets,
+   * which its sheets' links may go to beside its own layouts.
+   */
+  readonly sheets?: readonly string[];
 } & (
   | {
       /** The DXF version to check against. Defaults to the drawing's own. */
@@ -538,6 +549,10 @@ interface DefinitionFields {
   readonly align?: unknown;
   readonly valign?: unknown;
 }
+
+/** The longest name a layout has, and the longest id an entity has. */
+const MAX_LAYOUT_NAME = 255;
+const MAX_ID = 64;
 
 /** The values of an insert that gives none. */
 const NO_VALUES: Readonly<Record<string, string>> = Object.freeze({});
@@ -3464,6 +3479,30 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
     return modelBox;
   };
 
+  // The sheets a link may go to, by the key that app compares layout names by: each layout of the
+  // drawing, with its paper, and each other sheet of its set. A longer name is no layout's.
+  const targets = new Map<string, PaperInfo | undefined>();
+  const allLayouts: unknown = drawing.layouts;
+
+  for (const other of Array.isArray(allLayouts) ? filled(allLayouts) : []) {
+    const named: unknown = isRecord(other) ? other.name : undefined;
+
+    if (!isString(named) || named.length > MAX_LAYOUT_NAME) continue;
+    const key = layoutNameKey(named);
+    const paperName: unknown = isRecord(other) ? other.paper : undefined;
+
+    if (!targets.has(key)) targets.set(key, isString(paperName) ? paperInfo(paperName) : undefined);
+  }
+
+  const setSheets: unknown = options?.sheets;
+
+  for (const other of Array.isArray(setSheets) ? filled(setSheets) : []) {
+    if (!isString(other) || other.length > MAX_LAYOUT_NAME) continue;
+    const key = layoutNameKey(other);
+
+    if (!targets.has(key)) targets.set(key, undefined);
+  }
+
   const dependent = new Map<string, string>();
   each(listed<Layout>("layouts", "layout"), "layouts", "layout", TYPED.layout, (layout, i) => {
     const at = `layouts[${i}]`;
@@ -3649,6 +3688,98 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
 
     each(viewports, `${at}.viewports`, "viewport", TYPED.viewport, lintViewport, inLayout);
     lintEntities(isList(layout.entities) ? layout.entities : [], undefined, { name, at });
+
+    const linkList: unknown = layout.links;
+    // SAFETY: an array the shape of the layout passed, whose items `each` checks.
+    const links = Array.isArray(linkList) && isList(linkList) ? (linkList as SheetLink[]) : [];
+
+    // A list of links that another layout holds too is read again, and paid for by its length.
+    if (again(links) && !spend(links.length, () => `the links of layout ${shown(name)}`)) return;
+    /** The key of each id of an entity on the layout, read once for the links that name one. */
+    let ids: Set<string> | undefined;
+
+    const lintLink = (link: SheetLink, index: number): void => {
+      // Past the limit no link is read.
+      if (stopped !== undefined) return;
+      const path = `${at}.links[${index}]`;
+
+      if (malformed(WALKABLE.link, link, path, "link", inLayout)) return;
+
+      const add = (severity: "error" | "warning", found: string) =>
+        out.push({
+          rule: "link",
+          severity,
+          message: `Link #${index} of layout ${shown(name)}: ${found}`,
+          ...inLayout,
+          // What cannot be written is left out by what reads the drawing.
+          ...(severity === "error" && { item: path }),
+        });
+
+      const warn = (found: string) => add("warning", found);
+      const { at: place, layout: target, view } = link;
+      // A long name another link holds too is read and quoted again, and paid for by its length.
+      const repeated = repeat(place) + repeat(target);
+
+      if (repeated > 0 && !spend(repeated, () => path)) return;
+
+      // A rectangle that is no four finite numbers cannot be written.
+      if (!isString(place) && !isPaperRect(place)) add("error", linkRectMalformed("at"));
+
+      if (view !== undefined && !isPaperRect(view)) add("error", linkRectMalformed("view"));
+
+      if (isString(place)) {
+        if (!ids) {
+          const entities: unknown = layout.entities;
+          const list = Array.isArray(entities) && isList(entities) ? filled(entities) : [];
+          ids = new Set();
+
+          if (!spend(list.length, () => `the links of layout ${shown(name)}`)) return;
+
+          for (const entity of list) {
+            const id: unknown = isRecord(entity) ? entity.id : undefined;
+
+            if (isString(id) && id.length <= MAX_ID) ids.add(idKey(id));
+          }
+        }
+
+        if (!(place.length <= MAX_ID && ids.has(idKey(place)))) {
+          warn(
+            `its at names ${shown(place)}, which is no entity of the layout, so the PDF has no link there`,
+          );
+        }
+      } else if (isPaperRect(place)) {
+        const problem = linkRectProblem(place, "at");
+
+        if (problem) warn(`${problem}. The PDF has no link there`);
+        else if (paper) {
+          const off = linkOffPaperWarning(place, "at", paper);
+
+          if (off) warn(off);
+        }
+      }
+
+      const key = target.length <= MAX_LAYOUT_NAME ? layoutNameKey(target) : undefined;
+
+      if (key === undefined || !targets.has(key)) {
+        warn(
+          `it goes to the layout ${shown(target)}, which the drawing does not have, so the PDF has no link there. For a sheet of another drawing of the set, give lint the set's sheets`,
+        );
+      }
+
+      if (isPaperRect(view)) {
+        const problem = linkRectProblem(view, "view");
+        const onto = key === undefined ? undefined : targets.get(key);
+
+        if (problem) warn(`${problem}. The link shows the whole sheet`);
+        else if (onto) {
+          const off = linkOffPaperWarning(view, "view", onto);
+
+          if (off) warn(off);
+        }
+      }
+    };
+
+    each(links, `${at}.links`, "link", TYPED.link, lintLink, inLayout);
   });
 
   // The DXF writer works the extents out within the same limit, so a drawing whose extents can

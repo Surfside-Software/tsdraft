@@ -40,6 +40,8 @@ sheet. The current layer starts at `"0"`. Change it with `d.layer(...)`.
    inside it.
 3. Position content using `sheet.name`, `sheet.paper`, `sheet.units`, `sheet.width` and
    `sheet.height`.
+4. Make a view title or a callout go to another sheet in the PDF with `sheet.link()`. See
+   [Links between sheets](plotting.md#links-between-sheets).
 
 If `draw` throws, the builder releases the layout, its name, IDs and contents. Drawing-wide layers,
 linetypes, text styles and xrefs created in the callback remain.
@@ -329,7 +331,8 @@ Without `layout`, `toSVG` draws model space.
 
 ## What lint reports
 
-`lint` warns when a viewport extends past the paper or shows none of the model. For a rotated view,
+`lint` warns when a viewport extends past the paper or shows none of the model. It also warns
+of a broken [link](plotting.md#links-between-sheets). For a rotated view,
 it checks whether any model geometry reaches into the rotated rectangle.
 
 | Viewport setting       | Error condition                                                                       |

@@ -168,6 +168,8 @@ export {
   type RadiusDimensionOptions,
   type RectOptions,
   type Sheet,
+  type SheetLink,
+  type LinkOptions,
   type StandardAlignedDimensionOptions,
   type StandardLeaderOptions,
   type StandardLinearDimensionOptions,

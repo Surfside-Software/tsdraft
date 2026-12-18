@@ -74,6 +74,10 @@ Inserts have no linetype or lineweight of their own.
 Each entry in [`layouts`](layouts.md) holds `name`, `paper`, `viewports` and sheet `entities`.
 `plotStyle` appears when different from `"monochrome.ctb"`.
 
+`links` appears when the sheet has [links to other sheets](plotting.md#links-between-sheets).
+Each link holds `at`, a rectangle `[x0, y0, x1, y1]` in paper units or an entity `id`. It also
+holds the target `layout`, and can carry a `view` rectangle of that sheet and a `title`.
+
 Each viewport has a `layer`, paper-space `corner`, `width` and `height`, model-space `center` and
 a `ratio`. It can also carry an `id`, `frozenLayers` and `twist`.
 

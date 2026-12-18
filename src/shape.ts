@@ -22,6 +22,7 @@ import type {
   Insert,
   Layer,
   Layout,
+  SheetLink,
   Leader,
   LeaderStyle,
   Table,
@@ -386,6 +387,7 @@ export interface FormChecks {
   readonly xref: Check;
   readonly layout: Check;
   readonly viewport: Check;
+  readonly link: Check;
   readonly entity: Check;
 }
 
@@ -449,6 +451,21 @@ function formChecks(all: boolean, typed = all): FormChecks {
     };
 
   const point = pair("a point, [x, y]");
+
+  /** A rectangle of paper, `[x0, y0, x1, y1]`. */
+  const rect: Check = (value, at, problems) => {
+    // SAFETY: read only once `array` has found it an Array.
+    const items = value as readonly unknown[];
+
+    if (array(value, at) || items.length !== 4 || ![0, 1, 2, 3].every((i) => isNumeric(items[i]))) {
+      problems.push(`${at} must be a rectangle, [x0, y0, x1, y1]`);
+    }
+  };
+
+  const rectOrName: Check = (value, at, problems) => {
+    if (!isString(value)) rect(value, at, problems);
+  };
+
   const scale = pair("a scale along each axis, [x, y]");
   const sideWidths = pair("the widths at a side's start and end, [start, end]");
 
@@ -1162,6 +1179,14 @@ function formChecks(all: boolean, typed = all): FormChecks {
     ),
   );
 
+  // A rule of `lint` reports each rectangle of a link, whatever its type.
+  const link = record(
+    fields<SheetLink>(
+      { at: ruled(rectOrName), layout: string },
+      { view: ruled(rect), title: string },
+    ),
+  );
+
   const layout = record(
     fields<Layout>(
       {
@@ -1170,7 +1195,7 @@ function formChecks(all: boolean, typed = all): FormChecks {
         viewports: table(viewport),
         entities: table(entity),
       },
-      { plotStyle: ruled(string) },
+      { plotStyle: ruled(string), links: table(link) },
     ),
   );
 
@@ -1217,6 +1242,7 @@ function formChecks(all: boolean, typed = all): FormChecks {
     xref: record(xref),
     layout,
     viewport,
+    link,
     entity,
   };
 }

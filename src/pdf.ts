@@ -15,6 +15,7 @@ import { fromBase64, plotDecodes, pngPixels, rasterInfo, uncompressed } from "./
 import { readTrueType, type TrueType } from "./truetype.ts";
 import { isObjectOrArray, isString } from "./guards.ts";
 import { isPaperUnit } from "./units.ts";
+import { layoutNameKey } from "./layers.ts";
 
 export interface PdfOptions {
   /** The layouts to plot, in this order. Defaults to every layout, in the drawing's order. */
@@ -1095,7 +1096,7 @@ class PdfWriter {
   private next = 1;
   private readonly catalog = this.reserve();
   private readonly tree = this.reserve();
-  private readonly pages: { readonly object: number; readonly name: string }[] = [];
+  private readonly pages: PdfPage[] = [];
   /** The object of each face used, and of each layer, by name. */
   private readonly faces = new Map<Face, number>();
   private readonly layers = new Map<string, number>();
@@ -1455,8 +1456,11 @@ class PdfWriter {
     const where = (tag: string) => `the element <${tag}> of picture ${page}`;
 
     let paper:
-      | { name: string; layout: string; size: [number, number]; rotate: boolean }
+      | { name: string; layout: string; size: [number, number]; rotate: boolean; toPage: Matrix }
       | undefined;
+
+    /** The links of the page: what is clicked, in points, and where it goes. */
+    const links: PageLink[] = [];
 
     const stack: Inherited[] = [];
     /** The tag of each group open, the root's first, and whether the root has closed. */
@@ -1810,15 +1814,18 @@ class PdfWriter {
           );
         }
 
+        const flat: Matrix = [k, 0, 0, -k, -x * k, (y + h) * k];
+        const root = upright ? compose([0, -1, 1, 0, 0, w * k], flat) : flat;
+        // A point of the paper, with Y up, is a point of the picture with Y down.
         paper = {
           name,
           layout: element["data-layout"],
           size,
           rotate: upright,
+          toPage: compose(root, [1, 0, 0, -1, 0, 0]),
         };
-        const flat: Matrix = [k, 0, 0, -k, -x * k, (y + h) * k];
         stack.push({
-          matrix: upright ? compose([0, -1, 1, 0, 0, w * k], flat) : flat,
+          matrix: root,
           stroke: undefined,
           fill: undefined,
           strokeWidth: 1,
@@ -2114,6 +2121,46 @@ class PdfWriter {
         continue;
       }
 
+      if (element["data-link"] !== undefined) {
+        // A link: a hidden rectangle on the sheet, outside every view.
+        if (tag !== "rect" || element.visibility !== "hidden" || names.length !== 2) {
+          throw refuse("a link that is not a hidden rectangle of the sheet", where(tag));
+        }
+
+        const [x, y, w, h] = [number("x"), number("y"), number("width"), number("height")];
+        const view = element["data-link-view"]?.trim().split(/\s+/).map(numeral);
+
+        if (!(w > 0 && h > 0)) throw refuse(`a link of width ${w} and height ${h}`, where(tag));
+
+        if (
+          view !== undefined &&
+          !(
+            view.length === 4 &&
+            view.every(Number.isFinite) &&
+            view[0]! < view[2]! &&
+            view[1]! < view[3]!
+          )
+        ) {
+          throw refuse(
+            `the data-link-view ${JSON.stringify(element["data-link-view"])}`,
+            where(tag),
+          );
+        }
+
+        const rect = pageBox(matrix, [x, y, x + w, y + h], paper!.size);
+
+        if (rect) {
+          links.push({
+            rect,
+            layout: element["data-link"],
+            ...(view !== undefined && { view: [view[0]!, view[1]!, view[2]!, view[3]!] as const }),
+            ...(element["data-link-title"] !== undefined && { title: element["data-link-title"] }),
+          });
+        }
+
+        continue;
+      }
+
       // The hidden rectangle of a view, and the white of the paper, put no ink on the page.
       if (element.visibility === "hidden" || element["data-paper-sheet"] !== undefined) continue;
       const named = /^url\(#([^)]+)\)$/.exec(element.fill ?? "")?.[1];
@@ -2308,11 +2355,20 @@ class PdfWriter {
 
     // One dictionary of resources, which the page and each of its forms name.
     this.object(resourcesObject, `<< ${resources} >>`);
+    // The page's links are written with the last page, once every page they may go to has its number.
+    const annots = links.length > 0 ? this.reserve() : undefined;
     this.object(
       pageObject,
-      `<< /Type /Page /Parent ${this.tree} 0 R /MediaBox [0 0 ${num(paper.size[0])} ${num(paper.size[1])}]${paper.rotate ? " /Rotate 270" : ""} /Resources ${resourcesObject} 0 R /Contents ${contentObject} 0 R >>`,
+      `<< /Type /Page /Parent ${this.tree} 0 R /MediaBox [0 0 ${num(paper.size[0])} ${num(paper.size[1])}]${paper.rotate ? " /Rotate 270" : ""} /Resources ${resourcesObject} 0 R /Contents ${contentObject} 0 R${annots === undefined ? "" : ` /Annots ${annots} 0 R`} >>`,
     );
-    this.pages.push({ object: pageObject, name: paper.layout });
+    this.pages.push({
+      object: pageObject,
+      name: paper.layout,
+      size: paper.size,
+      toPage: paper.toPage,
+      links,
+      annots,
+    });
 
     if (missing.size > 0) this.missing?.(paper.layout, [...missing].join(""), page - 1);
   }
@@ -2454,6 +2510,51 @@ class PdfWriter {
     };
   }
 
+  /**
+   * Writes each page's links, in order: a link to a sheet of the PDF, by the first page of its
+   * layout's name as the leading CAD app compares names, shows the whole page or the rectangle of
+   * its paper the link gives, cut to the page. A link to a sheet the PDF lacks is left out.
+   */
+  private writeLinks(): void {
+    const byName = new Map<string, PdfPage>();
+
+    // A name longer than a layout's is no layout's, and is not looked up.
+    for (const page of this.pages) {
+      const key = page.name.length <= MAX_LAYOUT_NAME ? layoutNameKey(page.name) : undefined;
+
+      if (key !== undefined && !byName.has(key)) byName.set(key, page);
+    }
+
+    for (const page of this.pages) {
+      if (page.annots === undefined) continue;
+      const written: number[] = [];
+
+      for (const link of page.links) {
+        const target =
+          link.layout.length <= MAX_LAYOUT_NAME
+            ? byName.get(layoutNameKey(link.layout))
+            : undefined;
+
+        if (target === undefined) continue;
+        const view = link.view && pageBox(target.toPage, link.view, target.size);
+
+        const dest = view
+          ? `[${target.object} 0 R /FitR ${view.map(num).join(" ")}]`
+          : `[${target.object} 0 R /Fit]`;
+
+        const title = link.title === undefined ? "" : ` /Contents ${textString(link.title)}`;
+        const object = this.reserve();
+        this.object(
+          object,
+          `<< /Type /Annot /Subtype /Link /Rect [${link.rect.map(num).join(" ")}] /Border [0 0 0] /Dest ${dest}${title} >>`,
+        );
+        written.push(object);
+      }
+
+      this.object(page.annots, `[${written.map((object) => `${object} 0 R`).join(" ")}]`);
+    }
+  }
+
   /** Writes the fonts, the layers, the bookmarks, the page tree and the catalog. */
   finish(): Uint8Array {
     for (const embedded of this.embedded.values()) if (embedded) this.embed(embedded);
@@ -2476,6 +2577,7 @@ class PdfWriter {
       this.object(number, `<< /Type /OCG /Name ${textString(name)} >>`);
     }
 
+    this.writeLinks();
     // A bookmark for each sheet, by its layout's name.
     const outlines = this.reserve();
     const items = this.pages.map(() => this.reserve());
@@ -2538,6 +2640,60 @@ class PdfWriter {
 
     return out;
   }
+}
+
+/** The longest name a layout has. */
+const MAX_LAYOUT_NAME = 255;
+
+/** A page as the writer keeps it, for the links and the bookmarks written after the last. */
+interface PdfPage {
+  readonly object: number;
+  /** The name of its layout. */
+  readonly name: string;
+  /** The page's size in points, and the map from its paper to it. */
+  readonly size: readonly [number, number];
+  readonly toPage: Matrix;
+  readonly links: readonly PageLink[];
+  /** The array of its links, when it has any. */
+  readonly annots: number | undefined;
+}
+
+/** A link of a page: what is clicked, in points, the layout it goes to, and what it shows there. */
+interface PageLink {
+  readonly rect: readonly [number, number, number, number];
+  readonly layout: string;
+  /** The rectangle of the layout's paper to show, in its paper units. */
+  readonly view?: readonly [number, number, number, number];
+  readonly title?: string;
+}
+
+/**
+ * The box on a page of a rectangle `[x0, y0, x1, y1]` that `m` maps to it, cut to the page, or
+ * undefined when nothing of it is on the page.
+ */
+function pageBox(
+  m: Matrix,
+  [x0, y0, x1, y1]: readonly [number, number, number, number],
+  [width, height]: readonly [number, number],
+): [number, number, number, number] | undefined {
+  const corners = [apply(m, x0, y0), apply(m, x1, y0), apply(m, x0, y1), apply(m, x1, y1)];
+  const xs = corners.map(([x]) => x);
+  const ys = corners.map(([, y]) => y);
+
+  const box: [number, number, number, number] = [
+    Math.max(Math.min(...xs), 0),
+    Math.max(Math.min(...ys), 0),
+    Math.min(Math.max(...xs), width),
+    Math.min(Math.max(...ys), height),
+  ];
+
+  // A box past the page, or of NaN, is empty. One that is not lies on the page, so it can be
+  // written, and is judged as it is.
+  if (!(box[0] < box[2] && box[1] < box[3])) return undefined;
+
+  return Number(num(box[0])) < Number(num(box[2])) && Number(num(box[1])) < Number(num(box[3]))
+    ? box
+    : undefined;
 }
 
 /** Whether `toPDF` is given the sheets of a set, rather than a drawing. */

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Make a view title, a callout or an index row go to another sheet in the PDF with
+  `sheet.link(at, { layout, view, title })`. Give `at` as a rectangle in paper units or as
+  the `id` of an entity on the sheet. A click shows the whole target sheet, or zooms to the
+  `view` rectangle of its paper. `toPDF`, `svgToPDF` and `tsdraft render --pdf` write each
+  link as a link annotation. A drawing with no links plots byte for byte as before. See
+  [Links between sheets](docs/plotting.md#links-between-sheets).
+- `lint` warns with the new rule `link` when a link goes to a sheet the drawing lacks, names
+  an entity the sheet lacks, or reaches past the paper. For a set of files, pass the other
+  sheets' names as `lint(drawing, { sheets })`.
+- Breaking: exhaustive checks of `LintRule` need `"link"`.
+
 ## 0.8.1
 
 This is the first 0.8 release on npm. The 0.8.0 release passed verification but stopped before

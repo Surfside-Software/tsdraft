@@ -821,6 +821,7 @@ export const full: Required<Drawing> & {
       ],
       // One of each kind of entity on the sheet, each with an id of its own.
       entities: Object.values(kinds).map((entity) => ({ ...entity, id: `sheet-${entity.id}` })),
+      links: [{ at: [1, 1, 2, 2], layout: "Blank", view: [0, 0, 1, 1], title: "Blank" }],
     },
     { name: "Blank", paper: "ANSI B", viewports: [], entities: [] },
   ],

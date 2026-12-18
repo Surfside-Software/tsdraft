@@ -428,7 +428,8 @@ same `ratio` as `fromPaper`, such as 120 for 1" = 10'.
 - Keep the border inside the paper.
 
 See [layouts.md](layouts.md) for papers, viewports and page setup, and [standard.md](standard.md)
-for the standard.
+for the standard. To make a callout go to another sheet in the PDF, use
+[`sheet.link(at, { layout })`](plotting.md#links-between-sheets).
 
 ## Hand it over
 

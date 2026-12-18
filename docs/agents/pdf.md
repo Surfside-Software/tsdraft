@@ -23,3 +23,13 @@ has the rules that hold for every change.
   string, never a throw. A composite glyph built of itself, or nested deeper than 16, is refused,
   so cutting a font it took always ends. `test/truetype.test.ts` mutates the shipped font from a
   seed.
+- A sheet's links, `Layout.links`, reach the PDF through the picture as well: `toSVG` writes each
+  link it can make as a hidden `<rect>` in the sheet's group, in paper units, with the layout it
+  goes to in `data-link`, the rectangle of that layout's paper in `data-link-view` and the title
+  in `data-link-title`, after everything the sheet draws. A link `lint` warns makes no link is
+  left out there. `svgToPDF` reads such a rectangle only in the sheet's group, cuts it to the
+  page, and writes the page's `/Annots` as an object of its own, so the annotations, written in
+  `finish`, can go to a page after their own. A link goes to the first page whose layout has the
+  name, compared by `layoutNameKey`, and is left out when the PDF has no such page. A picture
+  with no `data-link` writes the bytes it wrote before links: keep it so. A copy of `svgToPDF`
+  older than links skips the hidden rectangles, so the links added no format to `SHEET_PICTURE`.
