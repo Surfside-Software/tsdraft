@@ -97,16 +97,20 @@ const svg = toSVG(drawing);
 ```
 
 A drawing is a program, so dimensions can come from variables, drawings can
-share code, and changes show up as diffs. [`examples/plan-set`](examples/plan-set)
-is a 15-sheet permit set for a house, every sheet drawn from one model of it.
-This is its first floor plan:
+share code, and changes show up as diffs. [Copperleaf](examples/copperleaf)
+draws a bungalow on 29 sheets. Open the [floor plan](https://tsdraft.com/drawings/copperleaf.pdf#page=9)
+and follow the B-5 callout to see the porch in elevation.
 
-<a href="https://github.com/Surfside-Software/tsdraft/tree/main/examples/plan-set">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Surfside-Software/tsdraft/main/docs/assets/plan-set-A-101-dark.svg">
-    <img src="https://raw.githubusercontent.com/Surfside-Software/tsdraft/main/docs/assets/plan-set-A-101-light.svg" alt="Sheet A-101 of the permit set, the first floor plan at 1/4 inch to 1 foot: walls, doors, windows, the stair and the fixtures, with door and window tags, room names and areas, dimension strings, revision clouds, plan notes and a legend, inside a border with the firm, the project and the sheet number in a strip down the right side" width="100%">
-  </picture>
-</a>
+[![Copperleaf B-5, east and west elevations with porch columns, dormers and roof pitches](https://raw.githubusercontent.com/Surfside-Software/tsdraft/main/docs/assets/copperleaf-b5.png)](https://tsdraft.com/drawings/copperleaf.pdf#page=13)
+
+For a closer look, [one shower model](examples/shower/shower.ts) draws two
+waterproofing systems. Compare the [PVC liner](https://tsdraft.com/drawings/shower-pvc.pdf#page=2)
+with the [bonded membrane](https://tsdraft.com/drawings/shower-bonded.pdf#page=2).
+Each three-sheet PDF includes a section, enlarged drain and sill details, and a grading plan.
+
+[![PVC liner at the clamping drain and recessed shower sill](https://raw.githubusercontent.com/Surfside-Software/tsdraft/main/docs/assets/shower-pvc.png)](https://tsdraft.com/drawings/shower-pvc.pdf#page=2)
+
+These drawings demonstrate the library. Do not use them for construction.
 
 Coordinates are in drawing units with Y pointing up, as in CAD. Angles are in
 degrees, counterclockwise from +X. Layer colors are numbers from the color index CAD programs share.
