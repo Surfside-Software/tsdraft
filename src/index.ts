@@ -598,6 +598,12 @@ export { readDXF } from "./read/dxf.ts";
 
 export { readDWG } from "./read/dwg/reader.ts";
 
+export { lintDWG, toDWG } from "./write/dwg/to-dwg.ts";
+
+export { editDWG } from "./write/dwg/edit.ts";
+
+export { editor as dwgEditor } from "./write/dwg/editor.ts";
+
 export { MARK_APP, markOf, recordAdditions } from "./read/mark.ts";
 
 export { editDXF } from "./edit/dxf.ts";

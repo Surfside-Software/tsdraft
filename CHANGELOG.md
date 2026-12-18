@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+Planned for 0.9.0.
+
+- Write a DWG. `toDWG(drawing)` returns the drawing as a DWG of the 2018 format (`AC1032`), and
+  `lintDWG(drawing)` lists what it would refuse first: the errors of `lint` for R2018, a text
+  longer than 65,534 characters, and a centered or right-justified text with characters a DWG
+  cannot place. It runs in Node and in a browser, and the same drawing always gives the same
+  bytes. See [DWG](README.md#dwg).
+- Save edits of a DWG. `tsdraft write` edits a DWG of the 2018 format with the core's own editor
+  when no installed package reads DWG files, so an edit file of a DWG needs nothing but tsdraft.
+  `editDWG(bytes, edit, read)` and `dwgEditor` do the same in code, as `editDXF` and `dxfEditor`
+  do for a DXF. A package that reads DWG files and names its own editor is still used first.
 - Make a view title, a callout or an index row go to another sheet in the PDF with
   `sheet.link(at, { layout, view, title })`. Give `at` as a rectangle in paper units or as
   the `id` of an entity on the sheet. A click shows the whole target sheet, or zooms to the

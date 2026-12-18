@@ -6,8 +6,8 @@
 Building design, written as code, so agents can do it and engineers can check it.
 
 tsdraft is the first part: an MIT TypeScript library that writes 2D CAD drawings. It
-writes DXF for CAD programs and SVG for a preview, plots sheets to PDF, and reads DXF
-and DWG files. Before it writes a DXF, it refuses a drawing that breaks a rule
+writes DXF and DWG for CAD programs and SVG for a preview, plots sheets to PDF, and reads
+and edits DXF and DWG files. Before it writes a file, it refuses a drawing that breaks a rule
 the leading CAD app holds a file to, such as a layer name that makes that app discard
 the whole file. `tsdraft dev` redraws the drawing on every save, so you, or an agent,
 can see each change.
@@ -25,9 +25,10 @@ npx tsdraft shows plan.dwg --sheet A-101
 npx tsdraft render plan.dwg
 ```
 
-**Does tsdraft write DWG?** No. The library writes DXF, which CAD programs open. DWG
-writing is planned for tsdraft Pro, a paid hosted writer that is not part of the npm
-package. Pro is not for sale yet; it has a [waitlist](https://tsdraft.com/waitlist).
+**Does tsdraft write DWG?** Yes, from tsdraft 0.9.0. `toDWG(drawing)` returns a 2018
+format DWG as bytes, and `tsdraft write` saves an edit file's changes to a firm's DWG. Both
+run locally, with no CAD program, account or upload. See [DWG](#dwg) for what a DWG
+cannot hold.
 
 Using Claude Code or Codex? [Install the local plugin](#claude-code-and-codex).
 For other agents, connect `npx tsdraft mcp` and read [the guide for agents](docs/guide.md).
@@ -364,7 +365,7 @@ ordinate, in decimal units or feet and inches with stacked fractions, with words
 line and text on a leader. It draws layouts with a page setup and viewports, which can freeze
 their own layers or twist the view, and layers that are off, frozen, locked or not plotted. A
 firm's [standard](docs/standard.md) sets its layers, pens, text and sheets. The library
-writes DXF.
+writes DXF and DWG.
 
 Most of this is R2018 only, the default. An R12 drawing keeps to layers, lines, straight
 polylines, circles, arcs and single-line text, and `lint` refuses the rest.
@@ -530,6 +531,34 @@ the drawing's version, and `toDXF(drawing, { version })` writes another one.
 R12 gets no new features. Choose it only for a program that cannot read R2018.
 CAD needs the stored units to scale a drawing inserted into another, and the leading
 CAD app shows layer names from an R12 file in upper case.
+
+## DWG
+
+`toDWG(drawing)` writes the drawing as a DWG of the 2018 format, `AC1032`, and returns its
+bytes. It takes the drawings `toDXF` takes for R2018, apart from the limits below, and the
+same drawing always gives the same bytes.
+
+```ts
+import { writeFileSync } from "node:fs";
+import { lintDWG, toDWG } from "tsdraft";
+
+if (lintDWG(drawing).length === 0) writeFileSync("plan.dwg", toDWG(drawing));
+```
+
+`lintDWG(drawing)` lists what `toDWG` would refuse, without writing. It gives the errors of
+`lint` for R2018 and the `check-capped` warning that `toDXF` refuses too. When there are none,
+it gives what a DWG cannot hold though a DXF can:
+
+- A text holds at most 65,534 characters.
+- A centered or right-justified text holds only the characters U+0020 to U+007E and U+00A0 to
+  U+00FF, and no `%%`.
+- A centered or right-justified text cannot start or end with a space.
+
+`toDWG` throws a `DrawingError` with the same diagnostics. Attribute values are texts too.
+
+To change a firm's DWG, write an edit file and run `tsdraft write`. It saves the edited copy
+with the built-in editor, and `editDWG` does the same in code. See
+[Editing a firm's drawing](docs/editing.md).
 
 ## Checks
 

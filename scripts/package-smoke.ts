@@ -8,6 +8,7 @@
 // renderer needs the npm registry, or a cache that has the renderer.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -103,6 +104,9 @@ try {
     "dist/index.d.ts",
     "dist/read/dwg/reader.js",
     "dist/read/dwg/reader.d.ts",
+    "dist/write/dwg/to-dwg.js",
+    "dist/write/dwg/to-dwg.d.ts",
+    "dist/write/dwg/editor.js",
     "dist/builder.md",
     "dist/standard/define.js",
     "standard.json",
@@ -129,7 +133,7 @@ try {
   const stray = files.filter(
     (f) =>
       f !== "dist/builder.md" &&
-      !/^(LICENSE|README\.md|GUIDE\.md|docs\/[\w-]+\.md|CHANGELOG\.md|package\.json|standard(\.schema)?\.json|dist\/((standard|read|read\/dwg|edit)\/)?[\w-]+\.(js|d\.ts)|cli\/dist\/((worker\/)?[\w-]+\.js|(node-(api|types)|state|png-(api|errors))\.d\.ts)|cli\/assets\/.+)$/.test(
+      !/^(LICENSE|README\.md|GUIDE\.md|docs\/[\w-]+\.md|CHANGELOG\.md|package\.json|standard(\.schema)?\.json|dist\/((standard|read|read\/dwg|write\/dwg|edit)\/)?[\w-]+\.(js|d\.ts)|cli\/dist\/((worker\/)?[\w-]+\.js|(node-(api|types)|state|png-(api|errors))\.d\.ts)|cli\/assets\/.+)$/.test(
         f,
       ),
   );
@@ -167,7 +171,7 @@ try {
   writeFileSync(
     join(consumer, "main.ts"),
     [
-      `import { BUILT_IN_STANDARD, createDrawing, defineStandard, lint, readDWG, toDXF, toSVG, type Drawing, type DrawingRead } from "tsdraft";`,
+      `import { BUILT_IN_STANDARD, createDrawing, defineStandard, lint, lintDWG, readDWG, toDWG, toDXF, toSVG, type Drawing, type DrawingRead } from "tsdraft";`,
       `import builtIn from "tsdraft/standard.json" with { type: "json" };`,
       `import { createSession, type BuildState, type Session } from "tsdraft/node";`,
       `const session: Session = createSession("/project");`,
@@ -206,6 +210,8 @@ try {
       `const dxf: string = toDXF(d);`,
       `const svg: string = toSVG(d);`,
       `if (!dxf.endsWith("EOF\\r\\n") || !svg.startsWith("<svg")) throw new Error("unexpected output");`,
+      `const dwg: Uint8Array = toDWG(d);`,
+      `if (lintDWG(d).length > 0 || (await readDWG(dwg)).version !== "AC1032") throw new Error("unexpected DWG");`,
       `// This consumer has no PNG renderer installed, so tsdraft/png says so with its own error.`,
       `const png: Promise<Uint8Array> = toPNG(d, { width: 100, ink: [0, 0, 0] });`,
       `const saved: Promise<Uint8Array> = svgToPNG(svg, { width: 100 });`,
@@ -414,6 +420,18 @@ try {
   const sheet = preview.outputs.layouts[0];
   assert.ok(sheet);
   assert.match(readFileSync(sheet.svg, "utf8"), /A-101/);
+
+  // It edits the DWG with the core's own editor too, and writes the edited copy.
+  const planSha = createHash("sha256")
+    .update(readFileSync(join(full.dir, "plan.DWG")))
+    .digest("hex");
+
+  writeFileSync(
+    join(full.dir, "plan.edit.ts"),
+    `import { editDrawing } from "tsdraft";\nexport default editDrawing({ file: "plan.DWG", sha256: "${planSha}", name: "rev-1" });\n`,
+  );
+  run(full.bin, ["write", "plan.edit.ts", "--out", "copies"], full.dir);
+  assert.ok(existsSync(join(full.dir, "copies", "plan.DWG")), "the edited DWG is written");
 
   // The installed server serves its skill from the files the package ships.
   const meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28" };

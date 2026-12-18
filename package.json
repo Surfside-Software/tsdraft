@@ -1,7 +1,7 @@
 {
   "name": "tsdraft",
   "version": "0.8.1",
-  "description": "2D CAD drawings as TypeScript: write the drawing in code, export DXF, plot sheets to PDF, read DXF and DWG, and preview it live with the tsdraft command.",
+  "description": "2D CAD drawings as TypeScript: write the drawing in code, export DXF and DWG, plot sheets to PDF, read and edit DXF and DWG, and preview it live with the tsdraft command.",
   "keywords": [
     "2d",
     "cad",
@@ -45,6 +45,10 @@
     "./internal/dwg/*": {
       "types": "./dist/read/dwg/*.d.ts",
       "default": "./dist/read/dwg/*.js"
+    },
+    "./internal/dwg-write/*": {
+      "types": "./dist/write/dwg/*.d.ts",
+      "default": "./dist/write/dwg/*.js"
     },
     "./node": {
       "types": "./cli/dist/node-api.d.ts",

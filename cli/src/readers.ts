@@ -402,6 +402,15 @@ export function editorFor(readers: Readers, extension: string): ReaderPackage | 
   return reader?.editors !== undefined && extension.toLowerCase() in reader.editors ? reader : null;
 }
 
+/**
+ * Whether the core edits files of an extension itself: a DWG that the core reads too, because no
+ * installed package reads DWG files and `--reader` names none.
+ */
+export const builtInEditor = (readers: Readers, extension: string): boolean =>
+  extension.toLowerCase() === ".dwg" &&
+  namedReader(readers) === undefined &&
+  readerFor(readers, extension) === null;
+
 /** What a command says when no package reads, or edits, files of an extension: where it looked. */
 export function noReader(readers: Readers, extension: string, does: "reads" | "edits"): string {
   const key = extension.toLowerCase();

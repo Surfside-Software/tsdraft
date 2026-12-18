@@ -1463,8 +1463,8 @@ Check for unanswered frames. Use each stale frame's labelled PNG and note to upd
 | DWG    | An installed reader when available, otherwise [`readDWG`](reading.md#dwg)       |
 | Other  | Install a [reader package](reading.md#readers-of-other-formats) for the format. |
 
-With tsdraft alone, you can query and preview a DWG offline. To save DWG changes, `tsdraft write`
-needs a package with an editor.
+With tsdraft alone, you can query, preview and edit a DWG offline. `tsdraft write` edits it with
+the core's editor, or with the editor of the installed package that reads it.
 
 ### Which reader
 
