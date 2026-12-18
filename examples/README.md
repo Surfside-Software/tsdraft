@@ -225,3 +225,30 @@ heights are its own, in `lib/kit.ts`, and its border is an xref and a block of
 its own rather than a standard's title block. To draw a sheet of your own, start
 from the [site plan](#site-plan), which takes its sheet format, title block,
 layers and text roles from a standard.
+
+## Copperleaf bungalow
+
+[`copperleaf/`](copperleaf) is a set of 29 sheets on 36 × 24 inch paper for a
+one-story, three-bedroom house on a sample lot in Florida: a cover, seven civil
+sheets, six building sheets, eleven structural sheets, and the mechanical,
+electrical and plumbing sheets. The set is unsealed. It shows what tsdraft can
+draw and is never for construction.
+
+It is a project of its own, unlike the examples above. It installs tsdraft from
+npm, so run it in its folder:
+
+```sh
+cd examples/copperleaf
+npm install
+node build.mjs
+```
+
+The build checks the set with `lint`, `readDXF`, `inspectDimensions` and
+`inspectText`, then writes `Copperleaf-Site.dxf` and `Copperleaf-Site.pdf`. Each
+sheet draws its links with `sheet.link` as the last thing it draws: the sheet
+index on every page, the cover's list of drawings, the section and detail
+callouts, the civil sheets' zoom windows and the sheet numbers printed in the
+notes, 1,282 links in all. The engineering numbers come from calculations kept
+outside the example, stored as JSON that the sheets read.
+[Its README](copperleaf/README.md) says what tsdraft does there and what it
+does not.

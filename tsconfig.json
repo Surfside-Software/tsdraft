@@ -29,5 +29,6 @@
     "cli/examples",
     "cli/scripts",
     "tools/oxlint/tsdraft"
-  ]
+  ],
+  "exclude": ["examples/copperleaf"]
 }
