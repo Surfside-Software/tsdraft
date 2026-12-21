@@ -14,3 +14,6 @@ to `main`. CI runs on the pull request, which is merged with squash.
 Releases are published from this repository. A GitHub release tagged
 `v<version>`, on the commit that carries that version, runs the Release
 workflow, which publishes to npm through trusted publishing.
+
+The rules for changing the code are in [docs/agents](docs/agents/README.md): the ones that hold for
+every change, and a page for each part of the library.

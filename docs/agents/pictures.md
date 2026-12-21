@@ -1,7 +1,7 @@
 # What `toSVG` draws: views, text and linetypes
 
 Rules for agents who change `toSVG`, a view's clip and cull, the measure of a text, paragraphs,
-fonts or dashes.
+fonts or dashes. [README.md](README.md) has the rules that hold for every change.
 
 - A view is drawn only where it can be seen. The clip of a view, the hidden rectangle and
   the cull all use one rectangle: the viewport, cut to the paper, cut to the picture `toSVG`

@@ -1,6 +1,7 @@
 # `inspectText` and `checkIntent`
 
-Rules for agents who change the text warnings or the checks of intent.
+Rules for agents who change the text warnings or the checks of intent. [README.md](README.md)
+has the rules that hold for every change.
 
 - `inspectText` in `src/inspect.ts` warns about text as it plots. It is not `lint`: its rules
   and its type are its own, `LintRule` stays closed, and `toDXF` never asks it. It shares
