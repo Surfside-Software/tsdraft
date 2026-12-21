@@ -1,7 +1,7 @@
 # Layouts, dimensions and leaders
 
 Rules for agents who change layouts, viewports, papers, dimensions or leaders.
-[AGENTS.md](../../AGENTS.md) has the rules that hold for every change.
+[README.md](README.md) has the rules that hold for every change.
 
 - A layout is a sheet: `Drawing.layouts` holds each with its paper, its viewports and the
   entities drawn on it in paper units. `src/papers.ts` is the one list of papers and of plot

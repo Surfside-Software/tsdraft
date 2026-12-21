@@ -1,4 +1,7 @@
-# Agent notes
+# The command
+
+Rules for agents who change the `tsdraft` command. [README.md](README.md) has the rules that hold for
+every change. Paths here are from `cli/`.
 
 - `BuildState` in `src/state.ts` is what agents program against. Change a field's meaning or
   remove one only with a bump of `schema`, and keep `test/render.test.ts` in step. A field of
@@ -181,9 +184,9 @@
 - The command imports the library by its package name, `tsdraft`, which resolves to `../dist`
   in a checkout and in an install, so `check` and `test` build the library first. The worker
   never loads it for itself when the drawing loaded a copy: the drawing file's own import
-  decides which copy checks and draws it, and [docs/command.md](../docs/command.md) gives the
+  decides which copy checks and draws it, and [docs/command.md](../command.md) gives the
   order after that.
-- `../src` never imports from this folder. The command is compiled to `dist/` here, and
+- `../src` never imports from `cli/`. The command is compiled to `dist/` here, and
   `assets/` holds every file it reads at run time, found with a path from `import.meta.url`
   that is the same from `src/` and from `dist/`.
 - `src/read.ts` reads each drawing file in a process of its own, `src/read-child.ts`, which
@@ -217,7 +220,7 @@
   the command looks, not whether a reader it found is used. Nothing checks in advance which
   tsdraft a found reader would load; `src/read-child.ts` says in the command's words when Node
   denies it a file read as it loads, and keeps Node's message for anything else. Keep "Reading
-  drawing files" in [docs/command.md](../docs/command.md) true when a limit or a rule changes.
+  drawing files" in [docs/command.md](../command.md) true when a limit or a rule changes.
 - `tsdraft/node` installs no process or signal handlers, including at import time. Only the
   command ends builds and checks on exit and on signals. Library callers close their sessions.
 - `src/png-api.ts` is `tsdraft/png`, the library's PNG writer for Node: `toSVG`'s picture drawn
@@ -228,12 +231,12 @@
 - `@resvg/resvg-js` is an optional dependency. Only `src/png.ts` and `src/png-child.ts` load
   it, and only when a PNG is asked for or `tsdraft dev` starts. Without it the command still gives the SVG and the JSON,
   with the reason in `outputs.pngError`.
-- [docs/guide.md](../docs/guide.md) is what an agent that uses tsdraft reads, and
-  [docs/command.md](../docs/command.md) is the full page. Keep both true when the JSON, a flag
+- [docs/guide.md](../guide.md) is what an agent that uses tsdraft reads, and
+  [docs/command.md](../command.md) is the full page. Keep both true when the JSON, a flag
   or the setup changes, and run the guide's commands and snippets again. Both tell an agent
   to fit text with `measureText`, to act on the `text-` warnings, and to read small text with
   `--view`: the pictures show what the plot shows, and no page may say otherwise.
 - A command, an option or an argument of an MCP tool that the skill or the guide stops using keeps
   working, hidden if need be, for 30 days after the release that stopped using it, since agents
   and their saved prompts keep using what an older skill taught. The pull request that removes it
-  after the 30 days says so. [agent-text.md](../docs/agents/agent-text.md) has the rules for the text itself.
+  after the 30 days says so. [agent-text.md](agent-text.md) has the rules for the text itself.

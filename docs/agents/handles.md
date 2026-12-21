@@ -1,7 +1,7 @@
 # Handles, blocks and xrefs
 
 Rules for agents who change handles from ids and names, blocks, inserts, attributes or xrefs.
-[AGENTS.md](../../AGENTS.md) has the rules that hold for every change.
+[README.md](README.md) has the rules that hold for every change.
 
 - An entity with an id takes the handle `idHandle` in `src/handles.ts` gives the id, from
   2^52 up to 2^53, and a drawing that has ids has a `$HANDSEED` of 2^53. Every other object

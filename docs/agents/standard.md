@@ -1,7 +1,7 @@
 # The standard
 
 Rules for agents who change anything under `src/standard/`, or what the builder and `lint` do under
-a standard. [AGENTS.md](../../AGENTS.md) has the rules that hold for every change.
+a standard. [README.md](README.md) has the rules that hold for every change.
 
 - `src/standard/` is a firm's standard. `shape.ts` is the one table of a document's fields: each
   field's type, the rule of its value, its default and whether the hash reads it.

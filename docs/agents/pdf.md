@@ -1,6 +1,6 @@
 # The plot to PDF
 
-Rules for agents who change `toPDF`, `svgToPDF` or the TrueType reader. [AGENTS.md](../../AGENTS.md)
+Rules for agents who change `toPDF`, `svgToPDF` or the TrueType reader. [README.md](README.md)
 has the rules that hold for every change.
 
 - `src/pdf.ts` plots layouts to PDF from the pictures `toSVG` draws of them, and decides
