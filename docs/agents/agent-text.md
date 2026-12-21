@@ -5,7 +5,6 @@ which is also the skill `draw`, since `tsdraft mcp` serves it as `SKILL.md` unde
 in `cli/assets/skills/draw/SKILL.md`, with the pages beside the guide as the skill's other files
 (`cli/src/skills.ts`); the MCP server's instructions and its tools' descriptions
 (`cli/src/mcp.ts`); each command's `--help`; and the messages of a refusal or a diagnostic.
-[AGENTS.md](../../AGENTS.md) has the rules that hold for every change.
 
 ## What the text is for
 

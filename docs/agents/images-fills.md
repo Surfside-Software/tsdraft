@@ -1,7 +1,6 @@
 # Images, underlays, hatches and masks
 
 Rules for agents who change images, PDF underlays, hatches, gradients, wipeouts or masks.
-[AGENTS.md](../../AGENTS.md) has the rules that hold for every change.
 
 - `src/images.ts` is the one place of where an image's pixels go, its clip as the file holds it
   and its frame: the writers, the plots, the extents and the readers all take an image from it.

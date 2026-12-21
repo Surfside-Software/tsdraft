@@ -1,8 +1,7 @@
 # Bounded walks, and data of any shape
 
 Rules for agents who change `lint`, `inspectText`, the extents or any walk of a drawing, or what
-they do with data of the wrong shape. [AGENTS.md](../../AGENTS.md) has the rules that hold for every
-change.
+they do with data of the wrong shape.
 
 - `lint`, `inspectText`, `inspectDimensions`, the extents and `toSVG` must stay bounded on any data, by construction:
   each reads a list up to its first empty slot, works out each name's `layerKey` once a call,

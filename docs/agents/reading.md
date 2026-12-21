@@ -1,7 +1,6 @@
 # The readers
 
-Rules for agents who change anything under `src/read/`. [AGENTS.md](../../AGENTS.md) has the rules
-that hold for every change.
+Rules for agents who change anything under `src/read/`.
 
 ## Clean-room rules for DWG
 
