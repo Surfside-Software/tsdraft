@@ -144,7 +144,8 @@ export function openSession(cwd: string, command?: RenderOptions): Session {
           signal,
           width,
           pdf,
-          ...(!command && { interrupt: signal, skipRenderer: pngs === 0 }),
+          ...(!command && { interrupt: signal }),
+          skipRenderer: pngs === 0,
           ...(pngs !== undefined && { pngs }),
           ...(out !== undefined && { out: resolve(cwd, out) }),
         });

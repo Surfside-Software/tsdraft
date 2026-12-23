@@ -150,6 +150,27 @@ test("the drawing uses the session directory, and a failed build retains its own
     }
   }));
 
+test("a drawing without layouts fails only the requested PDF", () =>
+  inScratch(async (dir) => {
+    writeFileSync(join(dir, "model.ts"), plan.replace(/^d\.layout.*$/m, ""));
+    const session = createSession(dir);
+
+    try {
+      const model = await session.render("model.ts", { pngs: 0 });
+      assert.equal(model.kind, "ok");
+      assert.equal(model.state.outputs.pdfError, null);
+
+      const plot = await session.render("model.ts", { pdf: true, pngs: 0 });
+      assert.equal(plot.kind, "pdf-failed");
+      assert.equal(plot.state.ok, true);
+      assert.equal(plot.state.outputs.pdf, null);
+      assert.equal(plot.state.outputs.pdfError, plot.message);
+      assert.match(plot.message, /no layout/i);
+    } finally {
+      await session.close();
+    }
+  }));
+
 test("a render writes each sheet and the set, and keeps the report when an output fails", () =>
   inScratch(async (dir) => {
     writeFileSync(join(dir, "plan.ts"), plan);

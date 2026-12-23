@@ -329,6 +329,9 @@ The border and viewport follow the sheet size. A smaller sheet shows less of the
 the same scale. Adjust `ratio` to show more, then print the PDF at **Actual size** to keep
 the scale you chose.
 
+[Print one drawing on ARCH D, Tabloid and A4](docs/layouts.md#print-one-drawing-on-arch-d-tabloid-and-a4)
+shows how to set a different scale for each printer.
+
 [Paper sizes](docs/layouts.md#paper) include Letter, Tabloid, Ledger, ANSI and ARCH in
 inches, and A0 through A5 in millimetres. Each comes in landscape and portrait. On
 `"A4 portrait"`, for example, `sheet.width` is 210 and a 10 mm margin is `10`.

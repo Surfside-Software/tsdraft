@@ -17,6 +17,7 @@ import type {
   BuildState,
   ChangesOutput,
   LayoutOutput,
+  PngOutput,
   TypescriptCheck,
   ViewOutput,
 } from "./state.ts";
@@ -26,7 +27,7 @@ import { writeWhole } from "./write-whole.ts";
 export interface RenderOptions {
   /** Working folder for paths supplied by the caller. */
   readonly cwd: string;
-  /** A library render with no PNGs does not probe the optional renderer. */
+  /** A render with no PNGs does not probe the optional renderer. */
   readonly skipRenderer?: boolean;
   /** The command prints PNG failures as they happen. */
   readonly warn?: (message: string) => void;
@@ -240,9 +241,9 @@ async function rendered(
     svg: string,
     to: string,
     sheet?: Mutable<LayoutOutput>,
-  ): Promise<string | null> => {
+  ): Promise<PngOutput> => {
     // A cancelled render draws no picture after the one in flight.
-    if (options.signal?.aborted === true) return PNG_CANCELLED;
+    if (options.signal?.aborted === true) return { png: null, pngError: PNG_CANCELLED };
 
     const t = performance.now();
 
@@ -259,7 +260,12 @@ async function rendered(
 
       if (sheet && coverage) sheet.coverage = coverage;
 
-      return null;
+      // IHDR records the final dimensions, including the renderer's rounding of the height.
+      return {
+        png: to,
+        pngError: null,
+        pngSize: { width: png.readUInt32BE(16), height: png.readUInt32BE(20) },
+      };
     } catch (error) {
       options.interrupt?.throwIfAborted();
 
@@ -273,7 +279,7 @@ async function rendered(
       if (why === undefined) throw error;
       warn("png-failed", why);
 
-      return why;
+      return { png: null, pngError: why };
     } finally {
       pngMs = (pngMs ?? 0) + performance.now() - t;
     }
@@ -342,8 +348,7 @@ async function rendered(
         outputs.view = { ...made, pngError: PNG_SKIPPED };
       } else if (unavailable === null) {
         path = join(dir, `${name}.view.png`);
-        const pngError = await drawPng(outcome.view.svg, path);
-        outputs.view = { ...made, pngError, png: pngError === null ? path : null };
+        outputs.view = { ...made, ...(await drawPng(outcome.view.svg, path)) };
       } else {
         warn("png-unavailable", unavailable);
       }
@@ -361,9 +366,7 @@ async function rendered(
         outputs.pngError = PNG_SKIPPED;
       } else if (outputs.pngError === null) {
         path = join(dir, `${name}.png`);
-        outputs.pngError = await drawPng(outcome.svg, path);
-
-        if (outputs.pngError === null) outputs.png = path;
+        Object.assign(outputs, await drawPng(outcome.svg, path));
       } else {
         warn("png-unavailable", outputs.pngError);
       }
@@ -395,9 +398,7 @@ async function rendered(
           made.pngError = PNG_SKIPPED;
         } else if (unavailable === null) {
           path = join(dir, `${stem}.png`);
-          made.pngError = await drawPng(sheet.svg, path, made);
-
-          if (made.pngError === null) made.png = path;
+          Object.assign(made, await drawPng(sheet.svg, path, made));
         }
 
         layouts.push(made);
@@ -410,28 +411,22 @@ async function rendered(
           path = join(dir, `${stem}.svg`);
           writePicture(path, svg);
           const svgPath = path;
-          let pngError = unavailable === null && !drawn.has(key) ? PNG_SKIPPED : unavailable;
-          let png: string | null = null;
+          const pngError = unavailable === null && !drawn.has(key) ? PNG_SKIPPED : unavailable;
 
-          if (pngError === null) {
-            path = join(dir, `${stem}.png`);
-            pngError = await drawPng(svg, path);
+          if (pngError !== null) return { svg: svgPath, png: null, pngError };
 
-            if (pngError === null) png = path;
-          }
+          path = join(dir, `${stem}.png`);
 
-          return { svg: svgPath, png, pngError };
+          return { svg: svgPath, ...(await drawPng(svg, path)) };
         };
 
         const model =
           outcome.changes.svg === null
-            ? null
+            ? { svg: null, png: null, pngError: null }
             : await write(outcome.changes.svg, `${name}.changes`, "changes");
 
         const changed: Mutable<ChangesOutput> = {
-          svg: model?.svg ?? null,
-          png: model?.png ?? null,
-          pngError: model?.pngError ?? null,
+          ...model,
           layouts: [],
         };
 
@@ -447,7 +442,10 @@ async function rendered(
       }
 
       // Each sheet, then the set: a page for each sheet, in the order of the layouts.
-      if (pdf && sheets.length > 0) {
+      if (pdf && sheets.length === 0) {
+        outputs.pdfError =
+          "The drawing has no layout to plot. Add a layout before requesting a PDF";
+      } else if (pdf) {
         options.interrupt?.throwIfAborted();
         const { plot } = pdf;
         const omitted = outcome.drawing?.omitted?.length ?? 0;

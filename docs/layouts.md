@@ -106,6 +106,43 @@ Page setups need exact plotter names such as `ARCH_full_bleed_D_(36.00_x_24.00_I
 why the list is fixed. For an unknown name the leading CAD app uses matching dimensions if
 available. Otherwise it plots nothing.
 
+### Print one drawing on ARCH D, Tabloid and A4
+
+Save this as `bench.ts`. Draw a 96 × 36 inch workbench once. Each viewport centers on
+the same point in model inches, while its margin uses the units of its sheet.
+
+```ts
+import { createDrawing } from "tsdraft";
+
+const d = createDrawing({ units: "in" });
+d.rect([0, 0], 96, 36);
+d.layer("VIEWPORTS", { color: 8, plot: false });
+
+for (const [paper, ratio] of [
+  ["ARCH D", 4],
+  ["Tabloid", 8],
+  ["A4", 12],
+] as const) {
+  d.layout(paper, { paper }, (sheet) => {
+    const margin = sheet.units === "mm" ? 12 : 0.5;
+    const width = sheet.width - 2 * margin;
+    const height = sheet.height - 2 * margin;
+    d.layer("VIEWPORTS", {}, () =>
+      sheet.viewport([margin, margin], width, height, { center: [48, 18], ratio }),
+    );
+    d.text([margin, margin], `WORKBENCH  1:${ratio}`, { height: margin / 3 });
+  });
+}
+
+export default d.build();
+```
+
+Run `npx tsdraft render bench.ts --pdf`. Open `out/bench.pdf` for the three-page set
+or print the individual PDFs beside it on the matching printers.
+
+At **Actual size**, the long edge measures 24 inches on ARCH D, 12 inches on Tabloid
+and 203.2 mm on A4. Measure that edge to check the printer scaling.
+
 ### The page setup
 
 Only the paper and plot style table vary between layouts.

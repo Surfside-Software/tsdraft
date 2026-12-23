@@ -249,14 +249,15 @@ Check and build in one call.
 `check` runs the project's `tsc` alongside the build. It flags wrong arguments and misspelt options
 and shows the expected type. The build alone strips types.
 
-**Read `typescript.ok` too.** With no lint errors, `dxf` writes the file even if `tsc` reports an
-error.
+**Check `success` before handing over files.** A drawing can build (`ok: true`) and write a DXF
+even when `tsc` reports an error (`typescript.ok: false`). In that case `success` is false.
 
 For the example above, expect this brief.
 
 ```json
 {
   "ok": true,
+  "success": true,
   "code": 0,
   "file": "plan.ts",
   "ms": 939.5,
@@ -283,7 +284,15 @@ For the example above, expect this brief.
     }
   ],
   "more": 0,
-  "pictures": [{ "shows": "model", "svg": "out/plan.svg", "png": "out/plan.png" }],
+  "pictures": [
+    {
+      "shows": "model",
+      "svg": "out/plan.svg",
+      "png": "out/plan.png",
+      "width": 1600,
+      "height": 2255
+    }
+  ],
   "dxf": "plan.dxf",
   "typescript": { "ok": true, "diagnostics": [], "more": 0 }
 }
@@ -357,7 +366,7 @@ Without MCP, run `npx tsdraft render plan.ts` without `--brief`. Read the full
 | Change                     | Check                                                                                       | Limits                                                                               |
 | -------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | New call or options        | `check`                                                                                     | Confirm the value yourself.                                                          |
-| Any edit                   | Read the brief's `code`, then each diagnostic.                                              | A clean build only establishes validity. Check that the drawing matches your intent. |
+| Any edit                   | Read the brief's `success`, then each diagnostic.                                           | A clean build only establishes validity. Check that the drawing matches your intent. |
 | Geometry, sizes, positions | The brief's `extents` and the picture                                                       | Read measurements from code or with `execute`. Never measure by eye.                 |
 | Text, notes, title block   | `text-` warnings, then a full-size `view` of each                                           | Check wording yourself.                                                              |
 | A sheet                    | Inspect the sheet (step 2) and each viewport's `shows` in the whole build.                  | Judge dashes on the sheet. Linetypes can look different in model space.              |

@@ -9,6 +9,12 @@
 - Use `"Letter"`, `"Tabloid"` or `"Ledger"` for office printers. New sizes include ARCH E1,
   ANSI E and F, and ISO A0 through A5. ISO layouts use millimetres and accept short names
   such as `"A4 portrait"`. CAD files read back with the corresponding ANSI or ISO name.
+- Check `success` in [render briefs](docs/command.md#read-a-brief-report) for the result of
+  the build, requested checks and outputs. `ok` still reports whether the drawing built.
+  Each PNG now includes its actual pixel `width` and `height` in `pictures`.
+- Requesting a PDF for a drawing with no layouts sets `pdfError` and makes the brief's
+  `success` false. The CLI exit code stays the same. In `tsdraft/node`, a render that
+  otherwise succeeds now returns `pdf-failed` in this case.
 - Breaking: exhaustive checks of `Paper` need the new names. Code that assumes all sheets
   use inches should check `sheet.units`.
 
