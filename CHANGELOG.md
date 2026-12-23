@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.9.1
+
+Print one model on office or large-format paper in either orientation. Try the
+[three-sheet example](docs/layouts.md#print-one-drawing-on-arch-d-tabloid-and-a4)
+and check `success` in the render brief before handing over the files.
 
 - Choose landscape or portrait for every [paper](docs/layouts.md#paper). For example,
   `"ARCH D portrait"` is 24 by 36 inches and `"ARCH D"` remains 36 by 24. DXF and DWG previews
