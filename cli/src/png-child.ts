@@ -5,6 +5,7 @@ import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import type { renderAsync as RenderAsync } from "@resvg/resvg-js";
+import { sheetPlotScale } from "./framed.ts";
 import { sheetCoverage } from "./sheet-coverage.ts";
 import type { SheetCoverage } from "./state.ts";
 
@@ -85,7 +86,7 @@ async function draw({
   // A layout's lines are as wide as their lineweights on the paper. They are kept, and all
   // widened alike only where the default pen would come out under a pixel wide.
   const toUnits = / data-layout="/.test(svg)
-    ? Math.max(1, 1 / (base * (fitted / w)))
+    ? Math.max(1, 1 / (base * sheetPlotScale(svg) * (fitted / w)))
     : Math.max(1, fitted / 1200) / (fitted / w) / base;
 
   // `toSVG` gives each text the height of its capitals, and sizes it for the font it names.
