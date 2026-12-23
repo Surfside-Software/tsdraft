@@ -8,7 +8,7 @@ export interface PaperInfo {
   readonly media: string;
   /** The unit of the size, and of everything drawn on a layout of this paper. */
   readonly units: PaperUnit;
-  /** The width of a layout of this paper, which is its longer side. */
+  /** The width across the layout in paper units. */
   readonly width: number;
   readonly height: number;
   /**
@@ -31,27 +31,78 @@ export interface PaperInfo {
   readonly printable: readonly [left: number, bottom: number, right: number, top: number];
 }
 
-/**
- * Every paper a layout may have. Each is a size that the leading CAD app's `DWG To PDF.pc3` offers
- * as full bleed, with no margin the plotter keeps clear, and a layout of each is landscape, with
- * the longer side across. The plotter holds `ARCH E` upright, so its plot is turned a quarter turn
- * onto it. The list is closed because a page setup names its paper by the name the plotter
- * gives it, and that app plots a layout whose paper the plotter does not have on another size.
- */
-export const PAPERS = {
-  "ARCH A": inches("ARCH_full_bleed_A_(12.00_x_9.00_Inches)", 12, 9),
-  "ARCH B": inches("ARCH_full_bleed_B_(18.00_x_12.00_Inches)", 18, 12),
-  "ARCH C": inches("ARCH_full_bleed_C_(24.00_x_18.00_Inches)", 24, 18),
-  "ARCH D": inches("ARCH_full_bleed_D_(36.00_x_24.00_Inches)", 36, 24),
-  "ARCH E": inches("ARCH_full_bleed_E_(36.00_x_48.00_Inches)", 48, 36, 1),
-  "ANSI A": inches("ANSI_full_bleed_A_(11.00_x_8.50_Inches)", 11, 8.5),
-  "ANSI B": inches("ANSI_full_bleed_B_(17.00_x_11.00_Inches)", 17, 11),
-  "ANSI C": inches("ANSI_full_bleed_C_(22.00_x_17.00_Inches)", 22, 17),
-  "ANSI D": inches("ANSI_full_bleed_D_(34.00_x_22.00_Inches)", 34, 22),
+// The names a reader can recover from a page setup. A plotter may substitute another size
+// if the media name is not exact. Some sizes have only an upright medium, so their landscape
+// layouts turn the plot a quarter turn.
+const sizes = {
+  "ARCH A": paper("in", "ARCH_full_bleed_A_(12.00_x_9.00_Inches)", 12, 9),
+  "ARCH B": paper("in", "ARCH_full_bleed_B_(18.00_x_12.00_Inches)", 18, 12),
+  "ARCH C": paper("in", "ARCH_full_bleed_C_(24.00_x_18.00_Inches)", 24, 18),
+  "ARCH D": paper("in", "ARCH_full_bleed_D_(36.00_x_24.00_Inches)", 36, 24),
+  "ARCH E": paper("in", "ARCH_full_bleed_E_(36.00_x_48.00_Inches)", 48, 36, 1),
+  "ANSI A": paper("in", "ANSI_full_bleed_A_(11.00_x_8.50_Inches)", 11, 8.5),
+  "ANSI B": paper("in", "ANSI_full_bleed_B_(17.00_x_11.00_Inches)", 17, 11),
+  "ANSI C": paper("in", "ANSI_full_bleed_C_(22.00_x_17.00_Inches)", 22, 17),
+  "ANSI D": paper("in", "ANSI_full_bleed_D_(34.00_x_22.00_Inches)", 34, 22),
+  "ARCH A portrait": paper("in", "ARCH_full_bleed_A_(9.00_x_12.00_Inches)", 9, 12),
+  "ARCH B portrait": paper("in", "ARCH_full_bleed_B_(12.00_x_18.00_Inches)", 12, 18),
+  "ARCH C portrait": paper("in", "ARCH_full_bleed_C_(18.00_x_24.00_Inches)", 18, 24),
+  "ARCH D portrait": paper("in", "ARCH_full_bleed_D_(24.00_x_36.00_Inches)", 24, 36),
+  "ARCH E portrait": paper("in", "ARCH_full_bleed_E_(36.00_x_48.00_Inches)", 36, 48),
+  "ANSI A portrait": paper("in", "ANSI_full_bleed_A_(8.50_x_11.00_Inches)", 8.5, 11),
+  "ANSI B portrait": paper("in", "ANSI_full_bleed_B_(11.00_x_17.00_Inches)", 11, 17),
+  "ANSI C portrait": paper("in", "ANSI_full_bleed_C_(17.00_x_22.00_Inches)", 17, 22),
+  "ANSI D portrait": paper("in", "ANSI_full_bleed_D_(22.00_x_34.00_Inches)", 22, 34),
+  "ARCH E1": paper("in", "ARCH_full_bleed_E1_(30.00_x_42.00_Inches)", 42, 30, 1),
+  "ARCH E1 portrait": paper("in", "ARCH_full_bleed_E1_(30.00_x_42.00_Inches)", 30, 42),
+  "ANSI E": paper("in", "ANSI_full_bleed_E_(34.00_x_44.00_Inches)", 44, 34, 1),
+  "ANSI E portrait": paper("in", "ANSI_full_bleed_E_(34.00_x_44.00_Inches)", 34, 44),
+  "ANSI F": paper("in", "ANSI_full_bleed_F_(28.00_x_40.00_Inches)", 40, 28, 1),
+  "ANSI F portrait": paper("in", "ANSI_full_bleed_F_(28.00_x_40.00_Inches)", 28, 40),
+  "ISO A0": paper("mm", "ISO_full_bleed_A0_(841.00_x_1189.00_MM)", 1189, 841, 1),
+  "ISO A0 portrait": paper("mm", "ISO_full_bleed_A0_(841.00_x_1189.00_MM)", 841, 1189),
+  "ISO A1": paper("mm", "ISO_full_bleed_A1_(841.00_x_594.00_MM)", 841, 594),
+  "ISO A1 portrait": paper("mm", "ISO_full_bleed_A1_(594.00_x_841.00_MM)", 594, 841),
+  "ISO A2": paper("mm", "ISO_full_bleed_A2_(594.00_x_420.00_MM)", 594, 420),
+  "ISO A2 portrait": paper("mm", "ISO_full_bleed_A2_(420.00_x_594.00_MM)", 420, 594),
+  "ISO A3": paper("mm", "ISO_full_bleed_A3_(420.00_x_297.00_MM)", 420, 297),
+  "ISO A3 portrait": paper("mm", "ISO_full_bleed_A3_(297.00_x_420.00_MM)", 297, 420),
+  "ISO A4": paper("mm", "ISO_full_bleed_A4_(297.00_x_210.00_MM)", 297, 210),
+  "ISO A4 portrait": paper("mm", "ISO_full_bleed_A4_(210.00_x_297.00_MM)", 210, 297),
+  "ISO A5": paper("mm", "ISO_full_bleed_A5_(210.00_x_148.00_MM)", 210, 148),
+  "ISO A5 portrait": paper("mm", "ISO_full_bleed_A5_(148.00_x_210.00_MM)", 148, 210),
 } as const satisfies Readonly<Record<string, PaperInfo>>;
 
-/** A paper in inches, `width` across the layout, on a medium the plot turns `rotation` onto. */
-function inches<M extends string, W extends number, H extends number>(
+/**
+ * Full-bleed papers for the leading CAD app's `DWG To PDF.pc3`. The base names give landscape
+ * sheets. Append ` portrait` for upright sheets. Common printer names share the same paper
+ * as their ANSI or ISO equivalents, which come first so readers return the standard name.
+ */
+export const PAPERS = {
+  ...sizes,
+  Letter: sizes["ANSI A"],
+  "Letter portrait": sizes["ANSI A portrait"],
+  Tabloid: sizes["ANSI B"],
+  "Tabloid portrait": sizes["ANSI B portrait"],
+  Ledger: sizes["ANSI B"],
+  "Ledger portrait": sizes["ANSI B portrait"],
+  A0: sizes["ISO A0"],
+  "A0 portrait": sizes["ISO A0 portrait"],
+  A1: sizes["ISO A1"],
+  "A1 portrait": sizes["ISO A1 portrait"],
+  A2: sizes["ISO A2"],
+  "A2 portrait": sizes["ISO A2 portrait"],
+  A3: sizes["ISO A3"],
+  "A3 portrait": sizes["ISO A3 portrait"],
+  A4: sizes["ISO A4"],
+  "A4 portrait": sizes["ISO A4 portrait"],
+  A5: sizes["ISO A5"],
+  "A5 portrait": sizes["ISO A5 portrait"],
+} as const;
+
+/** A layout of the given size, on a medium the plot turns `rotation` onto. */
+function paper<U extends PaperUnit, M extends string, W extends number, H extends number>(
+  units: U,
   media: M,
   width: W,
   height: H,
@@ -60,7 +111,7 @@ function inches<M extends string, W extends number, H extends number>(
   const medium =
     rotation === 0 ? { width, height, rotation } : { width: height, height: width, rotation };
 
-  return { media, units: "in", width, height, medium, printable: [0, 0, width, height] } as const;
+  return { media, units, width, height, medium, printable: [0, 0, width, height] } as const;
 }
 
 /** The name of a paper a layout may have. */

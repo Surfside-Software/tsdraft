@@ -720,6 +720,31 @@ test("a string names a standard or a drawing in files, and the library reads no 
   assert.equal(plain.titleBlocks.p.block, BUILT_IN_STANDARD.titleBlocks.plain.block);
 });
 
+test("a title block, sheet format and layout can use different names for the same paper", () => {
+  const standard = defineStandard({
+    ...base,
+    titleBlocks: {
+      small: {
+        paper: "ANSI B",
+        layer: "G-ANNO-TTLB",
+        drawingArea: [0.5, 0.5, 16.5, 10.5],
+        xref: { name: "BORDER", path: "border.dwg" },
+      },
+    },
+    sheetFormats: { small: { paper: "Tabloid", titleBlock: "small" } },
+  });
+
+  const d = createDrawing({ standard });
+  d.layout("A-101", { sheetFormat: "small" }, (sheet) => sheet.titleBlock());
+  const drawing = d.build();
+
+  const on = (paper: string) =>
+    lint({ ...drawing, layouts: [{ ...drawing.layouts![0]!, paper }] }, { standard });
+
+  assert.deepEqual(on("Ledger"), []);
+  assert.ok(on("Ledger portrait").some((d) => d.rule === "sheet-format-outside-standard"));
+});
+
 test("how a firm keeps its sheets decides where a title block's fields come from", () => {
   const area = {
     paper: "ARCH D",

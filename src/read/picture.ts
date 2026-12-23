@@ -2061,20 +2061,22 @@ interface SpaceMade {
   sources: ReadSource[];
 }
 
-/** The paper of a read layout: one of `PAPERS` where its media is one's, else its own size. */
+/** Use the named paper when its orientation matches, otherwise use the saved dimensions. */
 function paperOf(layout: ReadLayout): ReadPaper {
   const units = layout.paperUnits === 1 ? "mm" : "in";
 
-  // A paper of `PAPERS` where the page setup names its media in its units.
+  // ARCH E uses the same medium in both orientations. A half turn preserves the orientation.
+  const rotation = layout.plotRotation % 2;
+
   const known = Object.entries(PAPERS).find(
-    ([, info]) => info.media === layout.media && info.units === units,
+    ([, info]) =>
+      info.media === layout.media && info.units === units && info.medium.rotation === rotation,
   );
 
   if (known !== undefined) return { name: known[0], info: paperInfo(known[0])! };
   const [w, h] = layout.paperSize ?? [279.4, 215.9];
   const per = units === "mm" ? 1 : 1 / 25.4;
-  const turned = layout.plotRotation % 2 === 1;
-  const [width, height] = turned ? [h * per, w * per] : [w * per, h * per];
+  const [width, height] = rotation === 1 ? [h * per, w * per] : [w * per, h * per];
 
   return {
     name: layout.media ?? "",
@@ -2083,7 +2085,7 @@ function paperOf(layout: ReadLayout): ReadPaper {
       units,
       width,
       height,
-      medium: { width: w * per, height: h * per, rotation: turned ? 1 : 0 },
+      medium: { width: w * per, height: h * per, rotation: rotation === 1 ? 1 : 0 },
       printable: [0, 0, width, height],
     },
   };

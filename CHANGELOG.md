@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Choose landscape or portrait for every [paper](docs/layouts.md#paper). For example,
+  `"ARCH D portrait"` is 24 by 36 inches and `"ARCH D"` remains 36 by 24. DXF and DWG previews
+  use the saved plot rotation to distinguish orientations that share a medium. Thanks to
+  [Fernando Maytorena](https://github.com/Surfside-Software/tsdraft/issues/85) for the portrait patch.
+- Use `"Letter"`, `"Tabloid"` or `"Ledger"` for office printers. New sizes include ARCH E1,
+  ANSI E and F, and ISO A0 through A5. ISO layouts use millimetres and accept short names
+  such as `"A4 portrait"`. CAD files read back with the corresponding ANSI or ISO name.
+- Breaking: exhaustive checks of `Paper` need the new names. Code that assumes all sheets
+  use inches should check `sheet.units`.
+
 ## 0.9.0
 
 Write and edit DWG files with tsdraft alone, under the MIT license, and link sheets to each

@@ -21,6 +21,7 @@ import {
 } from "../src/index.ts";
 import { layoutNameKey } from "../src/layers.ts";
 import { findLayout, viewReaches } from "../src/layouts.ts";
+import { paperInfo } from "../src/papers.ts";
 import { written } from "../src/format.ts";
 import { pairs, records } from "./dxf-groups.ts";
 import { dataOf, wrong, type Data, type Field } from "./values.ts";
@@ -265,6 +266,55 @@ test("an ARCH E layout is 48 by 36, with its plot turned onto the upright medium
   assert.deepEqual([PAPERS["ARCH E"].width, PAPERS["ARCH E"].height], [48, 36]);
 });
 
+test("each paper has a portrait twin, plotted as it is on a medium the plotter holds upright", () => {
+  for (const [name, info] of Object.entries(PAPERS)) {
+    if (name.endsWith(" portrait")) continue;
+    const twin = paperInfo(`${name} portrait`);
+    assert.ok(twin, name);
+    assert.deepEqual(
+      [twin.width, twin.height, twin.units],
+      [info.height, info.width, info.units],
+      name,
+    );
+    assert.deepEqual(twin.medium, { width: twin.width, height: twin.height, rotation: 0 }, name);
+    assert.deepEqual(twin.printable, [0, 0, twin.width, twin.height], name);
+    // The name the plotter gives a medium says its size.
+    const unit = info.units === "in" ? "Inches" : "MM";
+    assert.ok(
+      twin.media.endsWith(`_(${twin.width.toFixed(2)}_x_${twin.height.toFixed(2)}_${unit})`),
+      name,
+    );
+  }
+});
+
+test("common printer names select the corresponding ANSI or ISO size in either orientation", () => {
+  for (const suffix of ["", " portrait"]) {
+    for (const [alias, standard] of [
+      ["Letter", "ANSI A"],
+      ["Tabloid", "ANSI B"],
+      ["Ledger", "ANSI B"],
+    ] as const) {
+      assert.equal(paperInfo(alias + suffix), paperInfo(standard + suffix));
+    }
+
+    for (let n = 0; n <= 5; n++) {
+      assert.equal(paperInfo(`A${n}${suffix}`), paperInfo(`ISO A${n}${suffix}`));
+    }
+  }
+});
+
+test("a portrait layout is taller than wide, and its plot is not turned", () => {
+  const d = createDrawing({ units: "ft" });
+  d.layout("P-101", { paper: "ANSI B portrait" }, (sheet) => {
+    assert.deepEqual([sheet.width, sheet.height], [11, 17]);
+    d.line([0, 0], [1, 1]);
+  });
+  const dxf = toDXF(d.build());
+  const setup = dxf.slice(dxf.indexOf("ANSI_full_bleed_B_(11.00_x_17.00_Inches)"));
+  assert.match(setup, /\r\n44\r\n279\.399994\r\n45\r\n431\.799988\r\n/);
+  assert.match(setup, /\r\n72\r\n0\r\n73\r\n0\r\n/);
+});
+
 test("a layout's name is held to the leading CAD app's rules, at compile time and when the code runs", () => {
   const d = createDrawing();
 
@@ -286,7 +336,7 @@ test("a layout's name is held to the leading CAD app's rules, at compile time an
   // @ts-expect-error a space at the end
   refused(() => d.layout("A ", { paper: "ARCH D" }, () => {}), /start or end with a space/);
   // @ts-expect-error a paper that is not in the list
-  refused(() => d.layout("A", { paper: "A1" }, () => {}), /must be one of PAPERS/);
+  refused(() => d.layout("A", { paper: "A9" }, () => {}), /must be one of PAPERS/);
   // @ts-expect-error a plot style table that is not in the list
   refused(() => d.layout("A", { paper: "ARCH D", plotStyle: "mine.ctb" }, () => {}), /plot style/);
   refused(() => d.layout("x".repeat(256), { paper: "ARCH D" }, () => {}), /255 characters/);
@@ -662,7 +712,7 @@ test("lint repeats every layout rule for a drawing built another way", () => {
     /error layout: Layout 7: A layout's name must be a string/,
   );
   assert.match(one([{ ...goodData, name: "model" }]), /cannot be named Model/);
-  assert.match(one([{ ...goodData, paper: "A0" }]), /error layout: .*must be one of PAPERS/);
+  assert.match(one([{ ...goodData, paper: "A9" }]), /error layout: .*must be one of PAPERS/);
   assert.match(one([{ ...goodData, paper: null }]), /must be one of PAPERS/);
   assert.match(one([{ ...goodData, plotStyle: "x.ctb" }]), /error layout: .*plot style table/);
   assert.match(one([{ ...goodData, plotStyle: null }]), /plot style table/);
@@ -705,7 +755,7 @@ test("lint repeats every layout rule for a drawing built another way", () => {
     }),
     /no layouts to R12/,
   );
-  assert.throws(() => toDXF({ ...base, layouts: [{ ...good, paper: "A0" }] }), DrawingError);
+  assert.throws(() => toDXF({ ...base, layouts: [{ ...good, paper: "A9" }] }), DrawingError);
   // What lint can see of a view: one that reaches past the paper, and one with nothing in it.
   assert.match(
     one(withView({ corner: [10, 10] })),

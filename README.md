@@ -3,32 +3,22 @@
   <img src="https://raw.githubusercontent.com/Surfside-Software/tsdraft/main/docs/assets/tsdraft-logo-light.svg" alt="tsdraft" width="292" height="64">
 </picture>
 
-Building design, written as code, so agents can do it and engineers can check it.
+**tsdraft is an MIT-licensed TypeScript library for 2D CAD.** Create drawings in code,
+read and edit DWG and DXF files locally, and plot sheets to PDF. Run `tsdraft dev` to
+see a live SVG preview each time you or an agent saves a change.
 
-tsdraft is the first part: an MIT TypeScript library that writes 2D CAD drawings. It
-writes DXF and DWG for CAD programs and SVG for a preview, plots sheets to PDF, and reads
-and edits DXF and DWG files. Before it writes a file, it refuses a drawing that breaks a rule
-the leading CAD app holds a file to, such as a layer name that makes that app discard
-the whole file. `tsdraft dev` redraws the drawing on every save, so you, or an agent,
-can see each change.
+The library runs in Node and in the browser. You can work without a CAD program, an
+account or a file upload. Before writing, tsdraft [checks the drawing](#checks) for
+errors that can keep a CAD program from opening it.
 
-**Can I generate a DXF from TypeScript?** Yes. `npm install tsdraft`, draw with
-`createDrawing`, and `toDXF(drawing)` returns the DXF as a string, R2018 by default or
-R12. It needs no CAD program and runs in Node or a browser.
-
-**Can I read a DWG locally?** Yes. The [built-in reader](docs/reading.md#dwg)
-in tsdraft 0.8.1 and later supports DWG file formats from 2000 through 2018.
-Install tsdraft in your project, then use your drawing path and sheet name.
-
-```sh
-npx tsdraft shows plan.dwg --sheet A-101
-npx tsdraft render plan.dwg
-```
-
-**Does tsdraft write DWG?** Yes, from tsdraft 0.9.0. `toDWG(drawing)` returns a 2018
-format DWG as bytes, and `tsdraft write` saves an edit file's changes to a firm's DWG. Both
-run locally, with no CAD program, account or upload. See [DWG](#dwg) for what a DWG
-cannot hold.
+- **Create a drawing.** Install with `npm install tsdraft`, then call `createDrawing()`. Export
+  [DWG](#dwg) bytes with `toDWG(drawing)` or a [DXF](#dxf-versions) string with
+  `toDXF(drawing)`.
+- **Inspect an existing file** with `npx tsdraft shows plan.dwg --sheet A-101`.
+  Use your file and sheet name. The [reader](docs/reading.md#dwg) supports DWG
+  formats from 2000 through 2018 and ASCII DXF.
+- **Save edits** to a copy of a 2018-format DWG or a DXF with
+  [`tsdraft write`](docs/editing.md). In code, use `editDWG` or `editDXF`.
 
 Using Claude Code or Codex? [Install the local plugin](#claude-code-and-codex).
 For other agents, connect `npx tsdraft mcp` and read [the guide for agents](docs/guide.md).
@@ -55,7 +45,7 @@ parameters at the top of the file.
 A smaller drawing, start to finish:
 
 ```ts
-import { createDrawing, DASHED, PHANTOM, toDXF, toSVG } from "tsdraft";
+import { createDrawing, DASHED, PHANTOM, toDWG, toDXF, toSVG } from "tsdraft";
 
 const lot = { width: 120, depth: 80 }; // ft
 const setbacks = { front: 20, side: 10, rear: 15 };
@@ -92,6 +82,7 @@ d.layer("V-TREE", { color: 3, lineweight: 0.18 }, () => {
 });
 
 const drawing = d.build();
+const dwg = toDWG(drawing);
 const dxf = toDXF(drawing);
 const svg = toSVG(drawing);
 ```
@@ -315,18 +306,32 @@ the text above the line or in a break of it and moves a text with no room out on
 a dimension takes words below its line. [Dimensions](docs/dimensions.md) has the rest.
 
 A layout is a sheet of paper that a CAD program shows as a tab and plots as one page. What is drawn
-inside `layout` is on the sheet, in inches of paper, and a viewport shows the model on it at a
-scale:
+inside `layout` uses the sheet's units. A viewport shows the model at a chosen scale. This
+ARCH D sheet has a half-inch border and a one-inch margin around the viewport.
 
 ```ts
 d.layer("G-ANNO-NPLT", { color: 8, plot: false });
 d.layout("C-101", { paper: "ARCH D" }, (sheet) => {
-  d.rect([0.5, 0.5], sheet.width - 1, sheet.height - 1);
+  const border = sheet.units === "mm" ? 12 : 0.5;
+  const inset = 2 * border;
+  d.rect([border, border], sheet.width - inset, sheet.height - inset);
   d.layer("G-ANNO-NPLT", {}, () =>
-    sheet.viewport([1, 1], 34, 22, { center: [50, 70], ratio: 120 }),
+    sheet.viewport([inset, inset], sheet.width - 2 * inset, sheet.height - 2 * inset, {
+      center: [50, 70],
+      ratio: 120,
+    }),
   );
 });
 ```
+
+Change `paper` to `"Tabloid"` for a 17 × 11 inch print or `"Letter portrait"` for 8½ × 11.
+The border and viewport follow the sheet size. A smaller sheet shows less of the model at
+the same scale. Adjust `ratio` to show more, then print the PDF at **Actual size** to keep
+the scale you chose.
+
+[Paper sizes](docs/layouts.md#paper) include Letter, Tabloid, Ledger, ANSI and ARCH in
+inches, and A0 through A5 in millimetres. Each comes in landscape and portrait. On
+`"A4 portrait"`, for example, `sheet.width` is 210 and a 10 mm margin is `10`.
 
 The file opens on the sheet with its page setup: `DWG To PDF.pc3`, the paper, 1:1 and
 `monochrome.ctb`. `toSVG(drawing, { layout: "C-101" })` draws the sheet as it plots, and
@@ -375,7 +380,7 @@ Most of this is R2018 only, the default. An R12 drawing keeps to layers, lines, 
 polylines, circles, arcs and single-line text, and `lint` refuses the rest.
 
 It does not yet have overlines in paragraph text, viewports that are not rectangles, attributes
-that are hidden or constant, papers in portrait, or colors of a color book.
+that are hidden or constant, or colors of a color book.
 [Dimensions](docs/dimensions.md#what-is-not-drawn-yet) lists what its dimensions do not draw
 yet.
 
