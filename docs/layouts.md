@@ -60,31 +60,88 @@ Under a standard, names must also pass the leading CAD app's `AUDIT` comparison.
 ### Paper
 
 Choose `paper` from `PAPERS`. The leading CAD app's `DWG To PDF.pc3` plotter offers these sizes as
-full bleed, with no reserved margin. All layouts use landscape orientation, with the longer side
-across.
+full bleed, with no reserved margin.
 
-| Paper    | Inches    |
-| -------- | --------- |
-| `ARCH A` | 12 by 9   |
-| `ARCH B` | 18 by 12  |
-| `ARCH C` | 24 by 18  |
-| `ARCH D` | 36 by 24  |
-| `ARCH E` | 48 by 36  |
-| `ANSI A` | 11 by 8.5 |
-| `ANSI B` | 17 by 11  |
-| `ANSI C` | 22 by 17  |
-| `ANSI D` | 34 by 22  |
+Use the name as shown for landscape or append ` portrait` for an upright sheet.
+For example, `"Tabloid"` is 17 × 11 inches and `"Tabloid portrait"` is 11 × 17 inches.
+`"A4 portrait"` is 210 × 297 mm.
 
-Measure paper in inches from `[0, 0]` at the lower left. Text with `height: 0.125` prints 1/8 in
-high regardless of model units.
+| Paper     | Also accepted       | Landscape width × height |
+| --------- | ------------------- | ------------------------ |
+| `ANSI A`  | `Letter`            | 11 × 8.5 in              |
+| `ANSI B`  | `Tabloid`, `Ledger` | 17 × 11 in               |
+| `ANSI C`  |                     | 22 × 17 in               |
+| `ANSI D`  |                     | 34 × 22 in               |
+| `ANSI E`  |                     | 44 × 34 in               |
+| `ANSI F`  |                     | 40 × 28 in               |
+| `ARCH A`  |                     | 12 × 9 in                |
+| `ARCH B`  |                     | 18 × 12 in               |
+| `ARCH C`  |                     | 24 × 18 in               |
+| `ARCH D`  |                     | 36 × 24 in               |
+| `ARCH E`  |                     | 48 × 36 in               |
+| `ARCH E1` |                     | 42 × 30 in               |
+| `ISO A0`  | `A0`                | 1189 × 841 mm            |
+| `ISO A1`  | `A1`                | 841 × 594 mm             |
+| `ISO A2`  | `A2`                | 594 × 420 mm             |
+| `ISO A3`  | `A3`                | 420 × 297 mm             |
+| `ISO A4`  | `A4`                | 297 × 210 mm             |
+| `ISO A5`  | `A5`                | 210 × 148 mm             |
 
-**ARCH E orientation.** The plotter stores `ARCH_full_bleed_E_(36.00_x_48.00_Inches)` upright, 36
-× 48 in. The landscape setup rotates the plot a quarter turn so the PDF is 48 × 36 in with upright
-content. `PaperInfo.medium` includes the stored size and rotation.
+Measure from `[0, 0]` at the lower left in `sheet.units`, inches for ARCH and ANSI or
+millimetres for ISO, regardless of model units. For a drawing that uses both, choose
+a margin with `const margin = sheet.units === "mm" ? 12 : 0.5`.
+
+**Printing to scale.** Choose the matching paper in the printer dialog and print the PDF
+at actual size (100%). Fitting to the printable area changes the scale. Keep the border
+and notes inside the printer's margins even though the PDF goes to the edge.
+
+**Reading a sheet.** DXF and DWG store the plotter's medium and rotation. A preview of a
+file written with `"Letter portrait"` therefore reports `"ANSI A portrait"`.
+
+For ARCH E, ARCH E1, ANSI E, ANSI F and ISO A0 the plotter has only an upright medium.
+Landscape uses a quarter turn and portrait uses none. `PaperInfo.medium` gives the stored
+size and rotation.
 
 Page setups need exact plotter names such as `ARCH_full_bleed_D_(36.00_x_24.00_Inches)`, which is
 why the list is fixed. For an unknown name the leading CAD app uses matching dimensions if
 available. Otherwise it plots nothing.
+
+### Print one drawing on ARCH D, Tabloid and A4
+
+Save this as `bench.ts`. Draw a 96 × 36 inch workbench once. Each viewport centers on
+the same point in model inches, while its margin uses the units of its sheet.
+
+```ts
+import { createDrawing } from "tsdraft";
+
+const d = createDrawing({ units: "in" });
+d.rect([0, 0], 96, 36);
+d.layer("VIEWPORTS", { color: 8, plot: false });
+
+for (const [paper, ratio] of [
+  ["ARCH D", 4],
+  ["Tabloid", 8],
+  ["A4", 12],
+] as const) {
+  d.layout(paper, { paper }, (sheet) => {
+    const margin = sheet.units === "mm" ? 12 : 0.5;
+    const width = sheet.width - 2 * margin;
+    const height = sheet.height - 2 * margin;
+    d.layer("VIEWPORTS", {}, () =>
+      sheet.viewport([margin, margin], width, height, { center: [48, 18], ratio }),
+    );
+    d.text([margin, margin], `WORKBENCH  1:${ratio}`, { height: margin / 3 });
+  });
+}
+
+export default d.build();
+```
+
+Run `npx tsdraft render bench.ts --pdf`. Open `out/bench.pdf` for the three-page set
+or print the individual PDFs beside it on the matching printers.
+
+At **Actual size**, the long edge measures 24 inches on ARCH D, 12 inches on Tabloid
+and 203.2 mm on A4. Measure that edge to check the printer scaling.
 
 ### The page setup
 
@@ -97,7 +154,7 @@ Only the paper and plot style table vary between layouts.
 | Scale            | 1:1                                          |
 | Plot style table | One of `PLOT_STYLE_TABLES`                   |
 | Lineweights      | Plotted, each line as wide as its lineweight |
-| Orientation      | Landscape                                    |
+| Orientation      | Landscape or portrait, set by `paper`        |
 
 `plotStyle` is one of `PLOT_STYLE_TABLES`, the color-dependent tables the leading CAD app
 installs. Each plots a line as wide as its lineweight, apart from `DWF Virtual Pens.ctb`:

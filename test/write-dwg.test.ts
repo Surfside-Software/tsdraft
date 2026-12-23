@@ -13,11 +13,13 @@ import {
   dwgEditor,
   editDrawing,
   editDWG,
+  FONT_METRICS,
   lintDWG,
   readDWG,
   toDWG,
   type Drawing,
   type DrawingRead,
+  type FontMetrics,
 } from "../src/index.ts";
 
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
@@ -71,6 +73,32 @@ test("toDWG refuses what lintDWG names, and writes the same bytes each time", ()
   assert.match(lintDWG(long)[0]?.message ?? "", /at most 65534/);
   assert.throws(() => toDWG(long), DrawingError);
   assert.equal(sha256(toDWG(sitePlan)), sha256(toDWG(sitePlan)));
+});
+
+test("lintDWG and toDWG suggest working fixes for missing font widths", () => {
+  const label = (font: "Verdana" | "txt.shx", align: "center" | "left") =>
+    createDrawing()
+      .textStyle({ name: "Notes", font })
+      .text([0, 0], "SHOP", { style: "NOTES", align, valign: "baseline" })
+      .build();
+
+  const metrics: Record<string, FontMetrics> = FONT_METRICS;
+  const verdana = metrics["Verdana"]!;
+  delete metrics["Verdana"];
+
+  try {
+    const drawing = label("Verdana", "center");
+    const problems = lintDWG(drawing);
+    assert.equal(
+      problems[0]?.message,
+      'text #0: toDWG has no widths for the font "Verdana", so it cannot place justified text. Choose another font from FONTS for this text style, or set align to "left" and valign to "baseline".',
+    );
+    assert.throws(() => toDWG(drawing), { name: "DrawingError", diagnostics: problems });
+    toDWG(label("txt.shx", "center"));
+    toDWG(label("Verdana", "left"));
+  } finally {
+    metrics["Verdana"] = verdana;
+  }
 });
 
 test("editDWG and dwgEditor make the same edited copy of a DWG, which reads back", async () => {

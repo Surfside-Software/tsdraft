@@ -213,8 +213,9 @@ fill, `drawingArea` and `box`. See [Title blocks](title-blocks.md#the-title-bloc
 An entry in `sheetFormats` selects paper, a title block, optional `plotStyle` and named zones. Use
 `[left, bottom, right, top]` boxes inside the drawing area.
 
-Every paper in `PAPERS` uses inches,
-so millimetre standards cannot supply a sheet format.
+Choose a [paper](layouts.md#paper) that matches the standard's `paperUnits`. Use ANSI or
+ARCH for `"in"` and ISO for `"mm"`. A title block and its sheet format may use different
+names for the same size and orientation, such as `"ANSI B"` and `"Tabloid"`.
 
 For example,
 `"arch-d": { "paper": "ARCH D", "titleBlock": "plain", "zones": { "views": [0.5, 2, 27.5, 23.5] } }`

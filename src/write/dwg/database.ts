@@ -204,7 +204,7 @@ import {
   VIEW_LOCKED,
   VIEW_STATUS,
 } from "./layouts.ts";
-import { autocadFold } from "./names.ts";
+import { foldDwgName } from "./names.ts";
 import { arcRadians, capped, dxfDouble, dxfNumber, radians, round6 } from "./numbers.ts";
 import { encodeObject } from "./object-frame.ts";
 import * as S from "../../read/dwg/object-schemas.ts";
@@ -400,9 +400,9 @@ export function drawingExtents(
     }
   };
 
-  const styles = new Map(dimensionStyles.map((style) => [autocadFold(style.name), style]));
-  const leaders = new Map(leaderStyles.map((style) => [autocadFold(style.name), style]));
-  const lettering = new Map(textStyles.map((style) => [autocadFold(style.name), style]));
+  const styles = new Map(dimensionStyles.map((style) => [foldDwgName(style.name), style]));
+  const leaders = new Map(leaderStyles.map((style) => [foldDwgName(style.name), style]));
+  const lettering = new Map(textStyles.map((style) => [foldDwgName(style.name), style]));
   /**
    * The corners of the box of what a paragraph draws, as tsdraft lays it out, worked out once for
    * each paragraph however many inserts place it.
@@ -414,7 +414,7 @@ export function drawingExtents(
     let corners = laidOut.get(e);
 
     if (!corners) {
-      const style = e.style === undefined ? undefined : lettering.get(autocadFold(e.style));
+      const style = e.style === undefined ? undefined : lettering.get(foldDwgName(e.style));
       laidOut.set(e, (corners = measureParagraph(paragraphInStyle(e, style)).corners ?? []));
     }
 
@@ -515,7 +515,7 @@ export function drawingExtents(
     let n = block.attributes?.length ?? 0;
 
     for (const inner of block.entities) {
-      const held = inner.kind === "insert" ? byName.get(autocadFold(inner.block)) : undefined;
+      const held = inner.kind === "insert" ? byName.get(foldDwgName(inner.block)) : undefined;
       n += held === undefined ? 1 : 1 + countOf(held);
     }
 
@@ -541,7 +541,7 @@ export function drawingExtents(
         continue;
       }
 
-      const held = byName.get(autocadFold(inner.block));
+      const held = byName.get(foldDwgName(inner.block));
       const innerBox = held === undefined ? undefined : blockBox(held);
 
       if (held === undefined || innerBox === undefined) continue;
@@ -564,12 +564,12 @@ export function drawingExtents(
     switch (e.kind) {
       case "leader": {
         // A leader counts for its shafts, its arrowheads and its landing, and its note by its corner.
-        const style = leaders.get(autocadFold(e.style));
+        const style = leaders.get(foldDwgName(e.style));
 
         if (style === undefined) break;
         const named = e.textStyle ?? style.textStyle;
-        const lettered = named === undefined ? undefined : lettering.get(autocadFold(named));
-        const picture = leaderPicture(e, style, lettered, (name) => byName.get(autocadFold(name)));
+        const lettered = named === undefined ? undefined : lettering.get(foldDwgName(named));
+        const picture = leaderPicture(e, style, lettered, (name) => byName.get(foldDwgName(name)));
 
         for (const shaft of picture.shafts) for (const p of shaft) add(...p);
 
@@ -605,12 +605,12 @@ export function drawingExtents(
       case "arc-length-dimension":
       case "ordinate-dimension": {
         // A dimension counts for its lines, its arcs and its arrowheads, and its text by its middle.
-        const style = styles.get(autocadFold(e.style));
+        const style = styles.get(foldDwgName(e.style));
 
         if (style === undefined) break;
 
         const font =
-          style.textStyle === undefined ? undefined : lettering.get(autocadFold(style.textStyle));
+          style.textStyle === undefined ? undefined : lettering.get(foldDwgName(style.textStyle));
 
         const picture = dimensionPicture(e, style, font);
 
@@ -631,7 +631,7 @@ export function drawingExtents(
       }
 
       case "insert": {
-        const block = byName.get(autocadFold(e.block));
+        const block = byName.get(foldDwgName(e.block));
 
         if (block === undefined) break;
         const n = countOf(block);
@@ -748,7 +748,7 @@ export function drawingExtents(
         const box =
           picture &&
           tableBox(e, picture, (name) =>
-            name === undefined ? undefined : lettering.get(autocadFold(name)),
+            name === undefined ? undefined : lettering.get(foldDwgName(name)),
           );
 
         if (box) {
@@ -1706,20 +1706,20 @@ export function buildDatabase(
   const blockByName = blocksByName(blocks);
   const xrefs = drawing.xrefs ?? [];
   const xrefRecords = xrefs.map((xref) => named(blockHandle(xref.name)));
-  const xrefRecordByName = new Map(xrefs.map((x, i) => [autocadFold(x.name), xrefRecords[i]!]));
+  const xrefRecordByName = new Map(xrefs.map((x, i) => [foldDwgName(x.name), xrefRecords[i]!]));
   // A dimension style takes the handle tsdraft gives its name, and so do the block of an
   // arrowhead and the stroke in it.
   const dimensionStyles = drawing.dimensionStyles ?? [];
 
   const dimensionStyleByName = new Map(
     dimensionStyles.map((style): [string, { style: DimensionStyle; handle: number }] => [
-      autocadFold(style.name),
+      foldDwgName(style.name),
       { style, handle: named(dimensionStyleHandle(style.name)) },
     ]),
   );
 
   const dimensionStyleOf = (name: string): { style: DimensionStyle; handle: number } => {
-    const found = dimensionStyleByName.get(autocadFold(name));
+    const found = dimensionStyleByName.get(foldDwgName(name));
 
     if (found === undefined) throw new RangeError(`dimension style ${name} is not defined`);
 
@@ -1758,13 +1758,13 @@ export function buildDatabase(
 
   const leaderStyleByName = new Map(
     leaderStyles.map((style): [string, { style: LeaderStyle; handle: number }] => [
-      autocadFold(style.name),
+      foldDwgName(style.name),
       { style, handle: named(leaderStyleHandle(style.name)) },
     ]),
   );
 
   const leaderStyleOf = (name: string): { style: LeaderStyle; handle: number } => {
-    const found = leaderStyleByName.get(autocadFold(name));
+    const found = leaderStyleByName.get(foldDwgName(name));
 
     if (found === undefined) throw new RangeError(`leader style ${name} is not defined`);
 
@@ -1808,9 +1808,9 @@ export function buildDatabase(
 
   /** The block an insert places, or undefined for an insert of an xref. */
   const blockOf = (insert: Insert): Block | undefined => {
-    const block = blockByName.get(autocadFold(insert.block));
+    const block = blockByName.get(foldDwgName(insert.block));
 
-    if (block === undefined && !xrefRecordByName.has(autocadFold(insert.block)))
+    if (block === undefined && !xrefRecordByName.has(foldDwgName(insert.block)))
       throw new RangeError(`block ${insert.block} is not defined`);
 
     return block;
@@ -1922,7 +1922,7 @@ export function buildDatabase(
   const recordOf = (insert: Insert): number => {
     const block = blockOf(insert);
 
-    return block ? recordOfBlock.get(block)! : xrefRecordByName.get(autocadFold(insert.block))!;
+    return block ? recordOfBlock.get(block)! : xrefRecordByName.get(foldDwgName(insert.block))!;
   };
 
   // Each block and each xref lists the inserts of it, wherever they are.
@@ -1934,10 +1934,10 @@ export function buildDatabase(
   );
 
   // The text style of each dimension style's text, which sets out the picture's text.
-  const fonts = new Map(textStyles.map((style) => [autocadFold(style.name), style]));
+  const fonts = new Map(textStyles.map((style) => [foldDwgName(style.name), style]));
 
   const letteringOf = (style: DimensionStyle): TextStyle | undefined =>
-    style.textStyle === undefined ? undefined : fonts.get(autocadFold(style.textStyle));
+    style.textStyle === undefined ? undefined : fonts.get(foldDwgName(style.textStyle));
 
   // The block of each dimension's picture, by the dimension's space and place, with the handles
   // tsdraft's DXF gives it.
@@ -1945,7 +1945,7 @@ export function buildDatabase(
   [drawing.entities, ...sheets.map((sheet) => sheet.layout.entities)].forEach((entities, space) => {
     entities.forEach((e, index) => {
       if (!isDimension(e)) return;
-      const found = dimensionStyleByName.get(autocadFold(e.style));
+      const found = dimensionStyleByName.get(foldDwgName(e.style));
 
       if (found === undefined) return;
       const layout = space === 0 ? undefined : sheets[space - 1]!.layout.name;
@@ -2007,7 +2007,7 @@ export function buildDatabase(
     tablesHeld.set(`${space}/${index}`, held);
     insertsOf.set(record, [handle]);
     picture.blocks.forEach((block, n) => {
-      const found = blockByName.get(autocadFold(block.block));
+      const found = blockByName.get(foldDwgName(block.block));
 
       if (found) insertsOf.get(recordOfBlock.get(found)!)?.push(held.blocks[n]!);
     });
@@ -2032,13 +2032,13 @@ export function buildDatabase(
   }
 
   // The leading CAD app takes two spellings of a name as one layer by its own table of letters.
-  const layerByName = new Map(layers.map((l, i) => [autocadFold(l.name), layerHandles[i]!]));
+  const layerByName = new Map(layers.map((l, i) => [foldDwgName(l.name), layerHandles[i]!]));
   const layerZero = layerByName.get("0");
 
   if (layerZero === undefined) throw new RangeError('layer "0" is missing');
 
   const layerOf = (name: string): number => {
-    const h = layerByName.get(autocadFold(name));
+    const h = layerByName.get(foldDwgName(name));
 
     if (h === undefined) throw new RangeError(`layer ${name} is not defined`);
 
@@ -2047,14 +2047,14 @@ export function buildDatabase(
 
   // The leading CAD app takes linetype names as it takes layer names.
   const linetypeByName = new Map<string, number>([
-    [autocadFold("ByBlock"), ltypeByBlock],
-    [autocadFold("ByLayer"), ltypeByLayer],
-    [autocadFold("Continuous"), ltypeContinuous],
-    ...linetypes.map((t, i): [string, number] => [autocadFold(t.name), linetypeHandles[i]!]),
+    [foldDwgName("ByBlock"), ltypeByBlock],
+    [foldDwgName("ByLayer"), ltypeByLayer],
+    [foldDwgName("Continuous"), ltypeContinuous],
+    ...linetypes.map((t, i): [string, number] => [foldDwgName(t.name), linetypeHandles[i]!]),
   ]);
 
   const linetypeHandle = (name: string): number => {
-    const h = linetypeByName.get(autocadFold(name));
+    const h = linetypeByName.get(foldDwgName(name));
 
     if (h === undefined) throw new RangeError(`linetype ${name} is not defined`);
 
@@ -2076,9 +2076,9 @@ export function buildDatabase(
 
   // Text style names are taken as layer names are.
   const textStyleByName = new Map<string, TextStyleRef>([
-    [autocadFold("Standard"), { handle: standardStyle }],
+    [foldDwgName("Standard"), { handle: standardStyle }],
     ...textStyles.map((style, i): [string, TextStyleRef] => [
-      autocadFold(style.name),
+      foldDwgName(style.name),
       { handle: textStyleHandles[i]!, style },
     ]),
   ]);
@@ -2087,7 +2087,7 @@ export function buildDatabase(
 
   const textStyleOf = (style: string | undefined): TextStyleRef => {
     const name = style ?? "Standard";
-    const ref = textStyleByName.get(autocadFold(name));
+    const ref = textStyleByName.get(foldDwgName(name));
 
     if (ref === undefined) throw new RangeError(`text style ${name} is not defined`);
 
@@ -2216,7 +2216,7 @@ export function buildDatabase(
         // In the order the leading CAD app saves them: by the name in lower case, a character's
         // code at a time.
         imageFiles
-          .map((file) => ({ key: autocadFold(file.name), file }))
+          .map((file) => ({ key: foldDwgName(file.name), file }))
           .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
           .map(({ file }): [string, number] => [file.name, named(file.handle)]),
       ),
@@ -2284,7 +2284,7 @@ export function buildDatabase(
         softPointer(rootDictionary),
         [softPointer(rootDictionary)],
         underlayPages
-          .map((page) => ({ key: autocadFold(page.name), page }))
+          .map((page) => ({ key: foldDwgName(page.name), page }))
           .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
           .map(({ page }): [string, number] => [page.name, named(page.handle)]),
       ),
@@ -2599,7 +2599,7 @@ export function buildDatabase(
       // A layer that is off keeps its color here, where DXF negates it.
       color: aciColor(layer.color),
       xrefBlock: layer.xref
-        ? hardPointer(xrefRecordByName.get(autocadFold(layer.xref))!)
+        ? hardPointer(xrefRecordByName.get(foldDwgName(layer.xref))!)
         : NO_HARD_POINTER,
       plotStyle: NO_HARD_POINTER,
       material: NO_HARD_POINTER,
@@ -2846,7 +2846,7 @@ export function buildDatabase(
 
       // The style's block as the drawing names it, whose record's handle comes from that name.
       const styleBlock =
-        style.block === undefined ? undefined : blockByName.get(autocadFold(style.block))?.name;
+        style.block === undefined ? undefined : blockByName.get(foldDwgName(style.block))?.name;
 
       out.add(handle, LEADER_CLASS.MLEADERSTYLE, S.MLEADERSTYLE_FIELDS, {
         ...objectHead(handle, ownerRef(handle, leaderDictionary), [
@@ -2913,7 +2913,7 @@ export function buildDatabase(
     const tablesOf = new Map<string, Handle[]>();
 
     for (const { style, handle } of tablesHeld.values()) {
-      const key = autocadFold(style.name);
+      const key = foldDwgName(style.name);
       let tables = tablesOf.get(key);
 
       if (!tables) tablesOf.set(key, (tables = []));
@@ -2940,7 +2940,7 @@ export function buildDatabase(
       out.add(handle, classNumbers.TABLESTYLE, S.TABLESTYLE_FIELDS, {
         ...objectHead(handle, ownerRef(handle, tableDictionary), [
           softPointer(tableDictionary),
-          ...(tablesOf.get(autocadFold(style.name)) ?? []),
+          ...(tablesOf.get(foldDwgName(style.name)) ?? []),
         ]),
         ...tableStyleData(style, (name) => textStyleOf(name).handle),
       });
@@ -2971,10 +2971,10 @@ export function buildDatabase(
     const { style, handle: styleHandle } = leaderStyleOf(e.style);
     const noteStyle = e.textStyle ?? style.textStyle;
     const { handle: textStyle, style: lettered } = textStyleOf(noteStyle);
-    const picture = leaderPicture(e, style, lettered, (name) => blockByName.get(autocadFold(name)));
+    const picture = leaderPicture(e, style, lettered, (name) => blockByName.get(foldDwgName(name)));
     const { sizes } = picture;
     const content = picture.block;
-    const contentBlock = content && blockByName.get(autocadFold(content.block));
+    const contentBlock = content && blockByName.get(foldDwgName(content.block));
     const byInsertion = style.blockConnection === "insertion" ? 1 : 0;
     const attachment = attachmentCode(picture.attachment);
     const vertical = verticalAttachmentCode(picture.verticalAttachment);
@@ -3350,7 +3350,7 @@ export function buildDatabase(
             const own = cellStyleOf(style, kind);
 
             const block =
-              content.block === undefined ? undefined : blockByName.get(autocadFold(content.block));
+              content.block === undefined ? undefined : blockByName.get(foldDwgName(content.block));
 
             return tableCell(
               content,
@@ -4133,7 +4133,7 @@ export function buildDatabase(
       });
     });
     picture.blocks.forEach((block, n) => {
-      const found = blockByName.get(autocadFold(block.block));
+      const found = blockByName.get(foldDwgName(block.block));
 
       if (found === undefined) return;
       const scale = dxfDouble(block.scale);

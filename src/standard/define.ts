@@ -757,7 +757,7 @@ function resolve<F extends Readonly<Record<string, unknown>>>(
 
     if (!block) continue;
 
-    if (block.paper !== format.paper) {
+    if (paperInfo(block.paper) !== paperInfo(format.paper)) {
       add(
         `${path}.paper`,
         `The sheet format's paper, ${shown(format.paper)}, is not its title block's, ${shown(block.paper)}`,

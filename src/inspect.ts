@@ -59,9 +59,9 @@ import {
 import { fromPaper, plotRatioProblem, type PaperScale } from "./paper.ts";
 import { paperInfo, type PaperInfo } from "./papers.ts";
 import { arcPoint, polylineBands, polylineSides } from "./polylines.ts";
-import { READ_PAPER, type ReadPaperLayout } from "./picture-marks.ts";
+import { READ_PAPER, READ_PLOT_SCALE, type ReadPaperLayout } from "./picture-marks.ts";
 import type { DrawingRead, ReadEntity } from "./read/model.ts";
-import { pictureDrawing, UNITS } from "./read/picture.ts";
+import { layoutPaper, pictureDrawing, UNITS } from "./read/picture.ts";
 import { idKey, shown, tableProblem, turning, viewportProblem } from "./rules.ts";
 import { filled, isFinitePair, Strings } from "./shape.ts";
 import { visibility } from "./svg.ts";
@@ -223,7 +223,7 @@ interface Clearance {
  * The clearances a plot scale gives, in drawing units. Throws on a ratio `plotRatioProblem`
  * refuses, and on units that are not the drawing's.
  */
-function clearanceOf(scale: PaperScale, units: Units | undefined): Clearance {
+function clearanceOf(scale: PaperScale, units: Units | undefined, plotScale = 1): Clearance {
   const problem = plotRatioProblem(scale.ratio);
 
   if (problem !== undefined) throw new RangeError(`scale.ratio: ${problem}`);
@@ -235,9 +235,9 @@ function clearanceOf(scale: PaperScale, units: Units | undefined): Clearance {
   }
 
   return {
-    gap: fromPaper(GAP, "in", scale),
-    slack: fromPaper(SLACK, "in", scale),
-    symbol: fromPaper(SYMBOL, "in", scale),
+    gap: fromPaper(GAP, "in", scale) / plotScale,
+    slack: fromPaper(SLACK, "in", scale) / plotScale,
+    symbol: fromPaper(SYMBOL, "in", scale) / plotScale,
   };
 }
 
@@ -654,7 +654,7 @@ export interface InternalChecks {
    * earliest whose linework is the text's own, as `own` says. It needs `concerns`.
    */
   readonly linework?: LineworkChecks;
-  /** The linework checks of a read layout, at 1:1 in its paper units. */
+  /** The linework checks of a read layout, at its own plot scale. */
   readonly layoutLinework?: LineworkChecks;
   /**
    * Under a plot scale, the text an old leader names as its note, by the leader: the entity whose
@@ -1273,9 +1273,11 @@ export function inspectWithin(
     layout?: string,
     paper?: PaperInfo,
     viewports?: readonly Viewport[],
+    plotScale?: number,
   ): void => {
-    const paperBox: Box | undefined = paper && [0, 0, paper.width, paper.height];
-    // The plot scale is model space's. Layout clearance applies only to linework.
+    const sheet = paper && layoutPaper(paper, plotScale);
+    const paperBox: Box | undefined = sheet && [0, 0, sheet.width, sheet.height];
+    // The caller's scale is model space's. Layout clearance applies only to linework.
     const clear = layout === undefined ? clearance : undefined;
     const layoutChecks = layout === undefined ? undefined : judged.layoutLinework;
 
@@ -3153,7 +3155,9 @@ export function inspectWithin(
 
     if (checks && (textConcerned?.includes(true) === true || collect)) {
       const lineClear =
-        layoutChecks && paper ? clearanceOf({ ratio: 1, units: paper.units }, undefined) : clear;
+        layoutChecks && paper
+          ? clearanceOf({ ratio: 1, units: paper.units }, undefined, sheet?.scale)
+          : clear;
 
       lineworkChecks.push(() => overLinework(textConcerned ?? [], checks, lineClear));
     }
@@ -3188,9 +3192,12 @@ export function inspectWithin(
     if (!Array.isArray(layout?.entities)) continue;
     // SAFETY: only the picture of a read sets `READ_PAPER`, as the layout's own paper, which
     // `toSVG` plots it on; no caller can name it.
-    const own = (layout as ReadPaperLayout)[READ_PAPER];
-    const paper = own ?? (isString(layout.paper) ? paperInfo(layout.paper) : undefined);
-    space(layout.entities, layout.name, paper, layout.viewports);
+    const read = layout as ReadPaperLayout;
+
+    const paper =
+      read[READ_PAPER] ?? (isString(layout.paper) ? paperInfo(layout.paper) : undefined);
+
+    space(layout.entities, layout.name, paper, layout.viewports, read[READ_PLOT_SCALE]);
   }
 
   for (const check of lineworkChecks) if (!capped) check();

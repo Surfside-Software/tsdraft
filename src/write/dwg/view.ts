@@ -20,7 +20,7 @@ import type { DrawnTable } from "../../table-pictures.ts";
 import { underlayCorners, underlayFrame } from "../../underlays.ts";
 import { blocksByName, compose, insertMatrix, mapPoint, type Matrix } from "./blocks.ts";
 import { curveBox } from "./curves.ts";
-import { autocadFold } from "./names.ts";
+import { foldDwgName } from "./names.ts";
 import { capped, dxfDouble } from "./numbers.ts";
 
 /** The most blocks the walks of a drawing's inserts enter one by one, past each one's `FREE`. */
@@ -69,13 +69,13 @@ function roughBox(
   leaderStyles: readonly LeaderStyle[],
   tables: readonly DrawnTable[] = [],
 ): [minX: number, minY: number, maxX: number, maxY: number] {
-  const styles = new Map(textStyles.map((t) => [autocadFold(t.name), t]));
+  const styles = new Map(textStyles.map((t) => [foldDwgName(t.name), t]));
 
   const dimensionStylesByName = new Map(
-    dimensionStyles.map((style) => [autocadFold(style.name), style]),
+    dimensionStyles.map((style) => [foldDwgName(style.name), style]),
   );
 
-  const leaderStylesByName = new Map(leaderStyles.map((style) => [autocadFold(style.name), style]));
+  const leaderStylesByName = new Map(leaderStyles.map((style) => [foldDwgName(style.name), style]));
   const all = empty();
   let add = (x: number, y: number): void => include(all, x, y);
 
@@ -114,7 +114,7 @@ function roughBox(
       }
 
       case "text": {
-        const style = e.style === undefined ? undefined : styles.get(autocadFold(e.style));
+        const style = e.style === undefined ? undefined : styles.get(foldDwgName(e.style));
         const { corners, descent } = measureText(style ? { ...e, ...style } : e);
         const [c0, c1, c2, c3] = corners;
 
@@ -127,7 +127,7 @@ function roughBox(
       }
 
       case "paragraph": {
-        const style = e.style === undefined ? undefined : styles.get(autocadFold(e.style));
+        const style = e.style === undefined ? undefined : styles.get(foldDwgName(e.style));
 
         for (const [x, y] of measureParagraph(paragraphInStyle(e, style)).corners ?? []) add(x, y);
         break;
@@ -172,12 +172,12 @@ function roughBox(
       case "angular-dimension":
       case "arc-length-dimension":
       case "ordinate-dimension": {
-        const style = dimensionStylesByName.get(autocadFold(e.style));
+        const style = dimensionStylesByName.get(foldDwgName(e.style));
 
         if (style === undefined) break;
 
         const font =
-          style.textStyle === undefined ? undefined : styles.get(autocadFold(style.textStyle));
+          style.textStyle === undefined ? undefined : styles.get(foldDwgName(style.textStyle));
 
         const picture = dimensionPicture(e, style, font);
 
@@ -203,12 +203,12 @@ function roughBox(
       }
 
       case "leader": {
-        const style = leaderStylesByName.get(autocadFold(e.style));
+        const style = leaderStylesByName.get(foldDwgName(e.style));
 
         if (style === undefined) break;
         const named = e.textStyle ?? style.textStyle;
-        const lettered = named === undefined ? undefined : styles.get(autocadFold(named));
-        const picture = leaderPicture(e, style, lettered, (name) => byName.get(autocadFold(name)));
+        const lettered = named === undefined ? undefined : styles.get(foldDwgName(named));
+        const picture = leaderPicture(e, style, lettered, (name) => byName.get(foldDwgName(name)));
 
         for (const shaft of picture.shafts) for (const p of shaft) add(...p);
 
@@ -290,7 +290,7 @@ function roughBox(
     if (!list) {
       list = block.entities.flatMap((e) => {
         if (e.kind !== "insert") return [];
-        const inner = byName.get(autocadFold(e.block));
+        const inner = byName.get(foldDwgName(e.block));
 
         return inner
           ? [
@@ -377,7 +377,7 @@ function roughBox(
   let walks = 0;
 
   const placeInsert = (e: Insert): void => {
-    const block = byName.get(autocadFold(e.block));
+    const block = byName.get(foldDwgName(e.block));
 
     if (!block) return;
     const m = insertMatrix(e, block);
@@ -409,7 +409,7 @@ function roughBox(
   const pictures = new Map(tables.map((drawn) => [drawn.table, drawn.picture]));
 
   const styleOf = (name: string | undefined) =>
-    name === undefined ? undefined : styles.get(autocadFold(name));
+    name === undefined ? undefined : styles.get(foldDwgName(name));
 
   for (const e of entities) {
     if (e.kind === "table") {

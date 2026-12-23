@@ -8,6 +8,9 @@ import type { ReadMultileader, ReadOleFrame } from "./read/model.ts";
 /** On a layout: the paper of a read layout, which need not be one of `PAPERS`. */
 export const READ_PAPER: unique symbol = Symbol("tsdraft read paper");
 
+/** Paper units plotted per unit of the layout's own coordinates. */
+export const READ_PLOT_SCALE: unique symbol = Symbol("tsdraft read plot scale");
+
 /** Keep the target for the edit's preview only. A read must have plain data and no symbol keys. */
 export const leaderTargets = new WeakMap<ReadMultileader, string>();
 
@@ -48,6 +51,7 @@ export const READ_SOURCES: unique symbol = Symbol("tsdraft read sources");
 /** A layout of a read, with its paper. */
 export interface ReadPaperLayout {
   readonly [READ_PAPER]?: PaperInfo;
+  readonly [READ_PLOT_SCALE]?: number;
 }
 
 /** An entity with its own linetype scale. */

@@ -19,13 +19,14 @@ import { layoutMtext } from "../read/mtext.ts";
 import { written } from "../format.ts";
 import { layerKey } from "../layers.ts";
 import { fieldReachOf, OUTSIDE_THE_READ, partFilter, type PartFilter } from "../read/part.ts";
-import type { DrawingRead, ReadEntity, ReadTable } from "../read/model.ts";
-import { ANGULAR_TEXT_OUT } from "../rules.ts";
+import type { DrawingRead, ReadEntity, ReadTable, ReadViewport } from "../read/model.ts";
+import { viewportPaper } from "../read/picture.ts";
+import { ANGULAR_TEXT_OUT, viewportOffPaperWarning } from "../rules.ts";
 import { addedOf, readAdditionsFile, type Added } from "./added.ts";
 import { additionSheets } from "./edited.ts";
 import { checkPlotInk } from "./plot-ink.ts";
 import { isStandIn } from "./file-tables.ts";
-import { changedEntity } from "./changed.ts";
+import { changedEntity, changedViewport } from "./changed.ts";
 import {
   addsNothing,
   canonicalHandle,
@@ -35,8 +36,8 @@ import {
   type Edit,
 } from "./model.ts";
 import { replacement, writesAdditions } from "./replaced.ts";
-import { revisionProblems } from "./revision.ts";
-import { movedEntity, NOT_MOVED, NOT_SCALED } from "./moved.ts";
+import { revisionProblems, viewportBox } from "./revision.ts";
+import { movedEntity, movedViewport, NOT_MOVED, NOT_SCALED } from "./moved.ts";
 import {
   editReach,
   indexRead,
@@ -232,7 +233,7 @@ export type EditRule =
   | "edit-paragraph-code"
   /** A layer's change it cannot make: a layer the file holds no record of. */
   | "edit-layer"
-  /** A viewport's change it cannot make, or a viewport named by another kind of statement. */
+  /** A refused viewport edit, or a warning when its new frame reaches past the paper. */
   | "edit-viewport"
   /**
    * A new path it cannot give an xref: a name the file holds as no xref of its own, a path it
@@ -796,6 +797,40 @@ export function lintEdit(
     const index = indexRead(read);
     const reach = editReach(edit, index);
 
+    const checkFrame = (
+      handle: string,
+      statement: number,
+      at: Extract<Located, { kind: "viewport" }>,
+      after: ReadViewport,
+    ) => {
+      const { layout, viewport } = at;
+
+      if (
+        viewport.center[0] === after.center[0] &&
+        viewport.center[1] === after.center[1] &&
+        viewport.width === after.width &&
+        viewport.height === after.height
+      )
+        return;
+
+      const paper = viewportPaper(layout);
+
+      if (!(paper.width > 0 && paper.height > 0)) return;
+      // Custom media store rounded millimetres. Allow 0.001 mm on the printed sheet,
+      // converted to the same layout units as the viewport frame.
+      const tolerance = (layout.paperUnits === 1 ? 0.001 : 0.001 / 25.4) / paper.scale;
+      const warning = viewportOffPaperWarning(viewportBox(after), paper, tolerance);
+
+      if (warning)
+        report({
+          rule: "edit-viewport",
+          severity: "warning",
+          statement,
+          handle,
+          message: `${handle} on layout ${JSON.stringify(layout.name)}: ${warning}`,
+        });
+    };
+
     for (const [h, first, second] of reach.twice) {
       const a = edit.statements[first]!.kind;
       const b = edit.statements[second]!.kind;
@@ -866,6 +901,9 @@ export function lintEdit(
 
         const at = index.byHandle.get(h);
 
+        if (at?.kind === "viewport" && s.kind === "move" && !problem)
+          checkFrame(h, i, at, movedViewport(at.viewport, applied(s.transform)));
+
         if (at?.kind !== "entity") continue;
 
         if (locked.has(layerKey(at.entity.layer)))
@@ -910,8 +948,20 @@ export function lintEdit(
       }
 
       if (s.kind === "viewport") {
-        for (const p of viewportChangeProblems(read, index, s, missingWhy(read)))
-          report({ ...p, statement: i });
+        const problems = viewportChangeProblems(read, index, s, missingWhy(read));
+
+        for (const p of problems) report({ ...p, statement: i });
+
+        const h = canonicalHandle(s.handle);
+        const at = index.byHandle.get(h);
+        const c = s.changes;
+
+        if (
+          problems.length === 0 &&
+          at?.kind === "viewport" &&
+          (c.corner !== undefined || c.width !== undefined || c.height !== undefined)
+        )
+          checkFrame(h, i, at, changedViewport(at.viewport, c, read));
 
         return;
       }

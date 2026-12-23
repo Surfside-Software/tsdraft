@@ -426,7 +426,7 @@ const LAYOUT_NAME_MODEL =
   "A layout cannot be named Model, in any case of its letters. The leading CAD app keeps that name for the model tab: it discards a drawing whose layout is named MODEL, takes a layout named model for the model tab's own and loses its sheet, and never finishes opening a drawing with a second layout named Model";
 
 const PAPER =
-  'A paper must be one of PAPERS, the full-bleed sizes of the leading CAD app\'s DWG To PDF.pc3, such as "ARCH D", each laid out landscape. A page setup names its paper as the plotter does, and that app plots nothing for a layout whose paper the plotter knows neither by its name nor by its size';
+  'A paper must be one of PAPERS, the full-bleed sizes of the leading CAD app\'s DWG To PDF.pc3, such as "ARCH D" for landscape or "ARCH D portrait" for portrait. A page setup names its paper as the plotter does, and that app plots nothing for a layout whose paper the plotter knows neither by its name nor by its size';
 
 const PLOT_STYLE =
   'A plot style table must be "monochrome.ctb", "acad.ctb", "Grayscale.ctb" or "DWF Virtual Pens.ctb", which the leading CAD app installs. That app plots a layout whose plot style table it does not have with no table, each pen in its own color';
@@ -2241,9 +2241,7 @@ export function lineweightProblem(value: unknown, of: "layer" | "entity"): strin
     return undefined;
   }
 
-  if (isNumber(value) && isOneOf(LINEWEIGHTS, value)) return undefined;
-
-  return of === "layer" ? LAYER_LINEWEIGHT : ENTITY_LINEWEIGHT;
+  return lineweightValueProblem(value, of === "layer" ? LAYER_LINEWEIGHT : ENTITY_LINEWEIGHT);
 }
 
 /**
@@ -3434,8 +3432,10 @@ export function obliqueAngleProblem(value: unknown): string | undefined {
  * Returns what is wrong with a lineweight in millimetres, or undefined when it is one of
  * the leading CAD app's. Its type is `LineweightOf`.
  */
-export function lineweightValueProblem(value: unknown): string | undefined {
-  return isNumber(value) && isOneOf(LINEWEIGHTS, value) ? undefined : LINEWEIGHT;
+export function lineweightValueProblem(value: unknown, message = LINEWEIGHT): string | undefined {
+  if (!isNumber(value)) return message;
+
+  return isOneOf(LINEWEIGHTS, value) ? undefined : `Received ${value} mm. ${message}`;
 }
 
 /** Returns what is wrong with a scale ratio, or undefined. Its type is `Ratio`. */
@@ -4765,11 +4765,15 @@ export function viewportProblem(
 export function viewportOffPaperWarning(
   rectangle: readonly [minX: number, minY: number, maxX: number, maxY: number],
   paper: { readonly width: number; readonly height: number },
+  tolerance = 0,
 ): string | undefined {
   const [minX, minY, maxX, maxY] = rectangle;
 
-  return minX < 0 || minY < 0 || maxX > paper.width || maxY > paper.height
-    ? `the viewport reaches from ${minX}, ${minY} to ${maxX}, ${maxY}, past the paper, which is ${paper.width} by ${paper.height}. The leading CAD app plots a layout as far as its paper goes`
+  return minX < -tolerance ||
+    minY < -tolerance ||
+    maxX > paper.width + tolerance ||
+    maxY > paper.height + tolerance
+    ? `the viewport reaches from ${minX}, ${minY} to ${maxX}, ${maxY}, past the paper, which is ${written(paper.width)} by ${written(paper.height)}. The leading CAD app plots a layout as far as its paper goes`
     : undefined;
 }
 
@@ -5266,9 +5270,9 @@ export function dimensionStyleLookProblem(s: DimensionStyleLook): string | undef
 
     if (value === undefined) continue;
 
-    if (isNumber(value) && isOneOf(LINEWEIGHTS, value)) continue;
+    const problem = lineweightValueProblem(value);
 
-    return `${field}: ${LINEWEIGHT}`;
+    if (problem) return `${field}: ${problem}`;
   }
 
   return undefined;
@@ -6362,9 +6366,12 @@ function cellStyleProblem(value: unknown, kind: string): string | undefined {
     cellPlaceProblem(o, at) ??
     cellColorProblem(o.color, `${at}color`) ??
     cellColorProblem(o.fill, `${at}fill`) ??
-    (o.lineweight === undefined || (isNumber(o.lineweight) && isOneOf(LINEWEIGHTS, o.lineweight))
+    (o.lineweight === undefined
       ? undefined
-      : `${at}lineweight must be one of LINEWEIGHTS, in millimetres`)
+      : lineweightValueProblem(
+          o.lineweight,
+          `${at}lineweight must be one of LINEWEIGHTS, in millimetres`,
+        ))
   );
 }
 

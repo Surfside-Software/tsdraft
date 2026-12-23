@@ -42,7 +42,7 @@ const inRanges = (code: number, ranges: readonly Range[]): boolean =>
  * A name with every letter the leading CAD app folds in its lower case. Two names with the same
  * fold are one name to the leading CAD app.
  */
-export function autocadFold(name: string): string {
+export function foldDwgName(name: string): string {
   let out = "";
 
   for (let i = 0; i < name.length; i++) {

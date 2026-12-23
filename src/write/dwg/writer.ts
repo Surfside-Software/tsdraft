@@ -21,7 +21,7 @@ import {
   encodeTemplate,
 } from "./sections.ts";
 import { hashDrawing } from "./drawing-hash.ts";
-import { autocadFold } from "./names.ts";
+import { foldDwgName } from "./names.ts";
 import { layoutProblem, type Justified } from "./text-layout.ts";
 
 /** The version code of AC1032 in the file header and in AcDb:AuxHeader (spec chapter 27). */
@@ -47,17 +47,17 @@ export const MAX_TEXT_LENGTH = MOST_STORED_TEXT;
  */
 function unwritable(drawing: Drawing): Diagnostic[] {
   const out: Diagnostic[] = [];
-  const styles = new Map((drawing.textStyles ?? []).map((t) => [autocadFold(t.name), t]));
-  const blocks = new Map((drawing.blocks ?? []).map((b) => [autocadFold(b.name), b]));
+  const styles = new Map((drawing.textStyles ?? []).map((t) => [foldDwgName(t.name), t]));
+  const blocks = new Map((drawing.blocks ?? []).map((b) => [foldDwgName(b.name), b]));
 
   const dimensionStyles = new Map(
-    (drawing.dimensionStyles ?? []).map((style) => [autocadFold(style.name), style]),
+    (drawing.dimensionStyles ?? []).map((style) => [foldDwgName(style.name), style]),
   );
 
   /** What is wrong with a text, and with the place its justification gives it. */
   const problems = (text: Justified & { style?: string }): string[] => {
     const found: string[] = [];
-    const style = text.style === undefined ? undefined : styles.get(autocadFold(text.style));
+    const style = text.style === undefined ? undefined : styles.get(foldDwgName(text.style));
     const layout = layoutProblem(text, style);
 
     if (layout !== undefined) found.push(layout);
@@ -96,7 +96,7 @@ function unwritable(drawing: Drawing): Diagnostic[] {
 
         if (tooLong) add(tooLong, "dimension");
         // The texts of its picture, with the code the leading CAD app writes before each.
-        const style = dimensionStyles.get(autocadFold(e.style));
+        const style = dimensionStyles.get(foldDwgName(e.style));
 
         for (const drawn of style ? pictureTexts(e, style) : []) {
           const problem = lengthProblem("its text as drawn", drawn);
@@ -148,7 +148,7 @@ function unwritable(drawing: Drawing): Diagnostic[] {
       if (e.kind !== "insert") return;
 
       // An insert draws each attribute of its block with its own value.
-      for (const definition of blocks.get(autocadFold(e.block))?.attributes ?? []) {
+      for (const definition of blocks.get(foldDwgName(e.block))?.attributes ?? []) {
         const set = e.attributes;
 
         const value =

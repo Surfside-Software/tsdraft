@@ -83,7 +83,7 @@ export function layoutProblem(text: Justified, style: TextStyle | undefined): st
   const metrics = FONT_METRICS[font];
 
   if (metrics === undefined) {
-    return `toDWG has no widths for the font ${JSON.stringify(font)}, so it cannot place a justified text in it. Run tools/font-widths.ts again, which measures every font of tsdraft's FONTS`;
+    return `toDWG has no widths for the font ${JSON.stringify(font)}, so it cannot place justified text. Choose another font from FONTS for this text style, or set align to "left" and valign to "baseline".`;
   }
 
   if (text.align !== "center" && text.align !== "right" && text.align !== "middle")

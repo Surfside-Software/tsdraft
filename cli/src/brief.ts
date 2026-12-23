@@ -8,6 +8,7 @@ import type {
   BuildDiagnostic,
   BuildState,
   Box,
+  PngOutput,
   TypescriptDiagnostic,
   XrefSummary,
 } from "./state.ts";
@@ -19,7 +20,10 @@ export const BRIEF_DIAGNOSTICS = 12;
 const BRIEF_LOG = 1_500;
 
 export interface Brief {
+  /** Whether the drawing built, even if a check or an output failed. */
   readonly ok: boolean;
+  /** The build, lint, any requested type check and all requested outputs succeeded. */
+  readonly success: boolean;
   /** As `tsdraft render` exits: 0 built with no lint errors, 2 lint reported errors, 1 failed. */
   readonly code: 0 | 1 | 2;
   readonly file: string;
@@ -76,6 +80,8 @@ export interface BriefDiagnostic {
   readonly message: string;
   /** The call in the drawing's code that made it, as `file:line:column` from the working folder. */
   readonly at?: string;
+  /** The project call that led to `at` for a builder error, when known. */
+  readonly caller?: string;
   /** Where in the drawing it is, as the diagnostic names it. */
   readonly where?: string;
   /** Its box in the coordinates of its picture: give it to `render`'s `view`. */
@@ -97,6 +103,9 @@ export interface Picture {
   /** A sheet that holds nothing: its picture is a blank page. */
   readonly blank?: true;
   readonly png: string | null;
+  /** Actual pixel dimensions, only when a PNG was written. */
+  readonly width?: number;
+  readonly height?: number;
   readonly svg: string;
   readonly pngError?: string;
   /** True when the answer of `tsdraft mcp`'s render carries it as an image. */
@@ -125,16 +134,14 @@ export function brief(state: BuildState, code: 0 | 1 | 2, cwd: string): Brief {
   const { outputs } = state;
   const pictures: Picture[] = [];
 
-  const picture = (
-    shows: string,
-    made: { svg: string | null; png: string | null; pngError: string | null; blank?: true },
-  ) => {
+  const picture = (shows: string, made: PngOutput & { svg: string | null; blank?: true }) => {
     if (made.svg === null) return;
     pictures.push({
       shows,
       ...(made.blank && { blank: true }),
       svg: near(made.svg),
       png: made.png === null ? null : near(made.png),
+      ...made.pngSize,
       // A PNG left out on purpose needs no word: `png` is null.
       ...(made.pngError !== null && made.pngError !== PNG_SKIPPED && { pngError: made.pngError }),
     });
@@ -175,6 +182,14 @@ export function brief(state: BuildState, code: 0 | 1 | 2, cwd: string): Brief {
 
   return {
     ok: state.ok,
+    success:
+      state.ok &&
+      code === 0 &&
+      checked?.ok !== false &&
+      !outputs.pdfError &&
+      !outputs.dxfError &&
+      !outputs.drawingJsonError &&
+      !pictures.some((p) => p.pngError),
     code,
     file: near(state.file),
     ms: state.ms,
@@ -250,6 +265,7 @@ function diagnostic(d: BuildDiagnostic, near: (path: string) => string): BriefDi
     rule: d.rule,
     message: d.message,
     ...(d.call && { at: `${near(d.call.file)}:${d.call.line}:${d.call.column}` }),
+    ...(d.caller && { caller: `${near(d.caller.file)}:${d.caller.line}:${d.caller.column}` }),
     ...(where.length > 0 && { where: where.join(", ") }),
     ...(d.bounds && {
       // Rounded outward, so the box still holds all it is about, however small.

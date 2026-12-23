@@ -86,17 +86,17 @@ function insertKnot(degree: number, knots: number[], points: number[][], u: numb
   points.splice(0, points.length, ...next);
 }
 
-/**
- * A B-spline clamped at the ends of what it draws, `knots[degree]` and `knots[count]`: each knot
- * inserted until it is there `degree + 1` times, and what lies outside cut off. The leading CAD app
- * holds a spline it reads with knots that are not clamped so.
- */
 /** A spline's knots and control points. */
 export interface ClampedSpline {
   knots: number[];
   points: number[][];
 }
 
+/**
+ * A B-spline clamped at the ends of what it draws, `knots[degree]` and `knots[count]`: each knot
+ * inserted until it is there `degree + 1` times, and what lies outside cut off. The leading CAD app
+ * holds a spline it reads with knots that are not clamped so.
+ */
 export function clamped(
   degree: number,
   knots: readonly number[],

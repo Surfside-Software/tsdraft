@@ -1090,6 +1090,70 @@ test("a diagnostic gives the entity's id and the call that drew it", () => {
   assert.deepEqual(warning?.call, { file, line: 6, column: 3 });
 });
 
+test("a rejected lineweight names the helper and the call that supplied it", () =>
+  inScratch((dir) => {
+    writeFileSync(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          module: "nodenext",
+          strict: true,
+          noEmit: true,
+          allowImportingTsExtensions: true,
+          types: [],
+        },
+      }),
+    );
+    const helper = join(dir, "helper.mts");
+    const file = join(dir, "case.mts");
+    writeFileSync(
+      helper,
+      `import { createDrawing } from "tsdraft";
+export const d = createDrawing({ units: "ft" });
+export function segment(weight: number) {
+  d.line([0, 0], [1, 1], { lineweight: weight });
+}
+`,
+    );
+
+    const drawing = `import { d, segment } from "./helper.mts";
+d.block("EQUIPMENT", {}, () => {
+  segment(0.2);
+  segment(0.22);
+  segment(0.25);
+});
+d.insert("EQUIPMENT", [0, 0]);
+export default d.build();
+`;
+
+    writeFileSync(file, drawing);
+    const { state, status } = render(file);
+    assert.equal(status, 1);
+    const problem = state.diagnostics[0]!;
+    assert.equal(problem.rule, "lineweight");
+    assert.deepEqual(problem.call, { file: helper, line: 4, column: 5 });
+    assert.deepEqual(problem.caller, { file, line: 4, column: 3 });
+    assert.match(problem.message, /0\.22 mm/);
+    assert.equal(state.error?.message, problem.message);
+
+    const run = renderRun("case.mts", ["--brief", "--check"], dir);
+    assert.equal(run.status, 1);
+    // SAFETY: with --brief the command prints a Brief.
+    const made = JSON.parse(run.stdout) as Brief;
+    assert.equal(made.typescript?.ok, true, run.stdout);
+    assert.equal(made.error?.at, "helper.mts:4:5");
+    const diagnostic = made.diagnostics[0]!;
+    assert.equal(diagnostic.where, "block EQUIPMENT");
+    assert.equal(diagnostic.at, "helper.mts:4:5");
+    assert.equal(diagnostic.caller, "case.mts:4:3");
+    assert.equal(diagnostic.message, problem.message);
+
+    writeFileSync(file, drawing.replace("0.22", "0.20"));
+    const fixed = render(file, "--width", "200");
+    assert.equal(fixed.status, 0, fixed.state.error?.message);
+    assert.deepEqual(fixed.state.diagnostics, []);
+  }));
+
 test("a throw in an imported helper is placed in the helper", () => {
   const dir = realpathSync(tempDir());
   writeFileSync(
@@ -2196,6 +2260,8 @@ test("render --brief prints the brief, and --dxf writes the drawing as toDXF doe
   // SAFETY: with --brief the command prints a Brief.
   const made = JSON.parse(run.stdout) as Brief;
   assert.ok(!("schema" in made));
+  assert.equal(made.success, true);
+  assert.equal(made.typescript, undefined);
   assert.equal(made.code, 0);
   assert.ok(Array.isArray(made.diagnostics));
   assert.ok(made.pictures.some((p) => p.shows === "model" && p.svg.endsWith("site-plan.svg")));
@@ -2205,6 +2271,93 @@ test("render --brief prints the brief, and --dxf writes the drawing as toDXF doe
   const { default: drawing } = await import(pathToFileURL(file).href);
   assert.equal(text, toDXF(drawing));
 });
+
+test("render --brief gives the PNG dimensions of each picture after fitting it", () => {
+  const dir = tempDir();
+  const d = createDrawing({ units: "in" });
+  d.line([0, 0], [18, 3]);
+  d.layout("Test", { paper: "ARCH D" }, (sheet) => {
+    sheet.viewport([1, 1], 34, 22, { ratio: 1, center: [9, 5] });
+  });
+  writeFileSync(join(dir, "plan.ts"), `export default ${JSON.stringify(d.build())};\n`);
+
+  const run = renderRun("plan.ts", ["--brief", "--width", "5400"], dir);
+  assert.equal(run.status, 0, run.stderr || run.stdout);
+  // SAFETY: with --brief the command prints a Brief.
+  const made = JSON.parse(run.stdout) as Brief;
+  assert.equal(made.pictures.length, 2);
+
+  for (const picture of made.pictures) {
+    assert.ok(picture.png);
+    const png = readFileSync(join(dir, picture.png));
+    assert.deepEqual([picture.width, picture.height], [png.readUInt32BE(16), png.readUInt32BE(20)]);
+  }
+
+  // The sheet hits the cap. The wide, shallow model fits at the requested width.
+  assert.equal(made.pictures[0]?.width, 4898);
+  assert.equal(made.pictures[1]?.width, 5400);
+});
+
+test("render --brief reports a missing PDF when there is no layout", () => {
+  const dir = tempDir();
+  const drawing = createDrawing().line([0, 0], [2, 3]).build();
+  writeFileSync(join(dir, "plan.ts"), `export default ${JSON.stringify(drawing)};\n`);
+
+  const run = renderRun("plan.ts", ["--brief", "--pdf", "--width", "200"], dir);
+  assert.equal(run.status, 0);
+  // SAFETY: with --brief the command prints a Brief.
+  const made = JSON.parse(run.stdout) as Brief;
+  assert.equal(made.ok, true);
+  assert.equal(made.code, 0);
+  assert.equal(made.success, false);
+  assert.equal(made.pdf, undefined);
+  assert.match(made.pdfError ?? "", /no layout/i);
+  assert.ok(made.pictures[0]?.png);
+});
+
+test("render --brief reports a PNG failure even when the SVG was written", () => {
+  const file = join(root, "test/fixtures/crowded.ts");
+  const run = renderRun(file, ["--brief", "--out", tempDir(), "--view", "0,0,0.001,100000"]);
+  assert.equal(run.status, 0);
+  // SAFETY: with --brief the command prints a Brief.
+  const made = JSON.parse(run.stdout) as Brief;
+  assert.equal(made.ok, true);
+  assert.equal(made.success, false);
+  const view = made.pictures[0]!;
+  assert.ok(existsSync(view.svg));
+  assert.equal(view.png, null);
+  assert.match(view.pngError ?? "", /^No PNG/);
+  assert.ok(!("width" in view) && !("height" in view));
+});
+
+test("render --brief --check distinguishes a clean run from a failed build", () =>
+  inScratch((dir) => {
+    writeFileSync(
+      join(dir, "tsconfig.json"),
+      '{"compilerOptions":{"module":"nodenext","types":[]},"include":["*.ts"]}',
+    );
+    const plan = join(dir, "plan.ts");
+    const args = ["--brief", "--check", "--width", "200"];
+    writeFileSync(
+      plan,
+      'import { createDrawing } from "tsdraft";\nconst d = createDrawing();\nd.line([0, 0], [4, 2]);\nexport default d.build();\n',
+    );
+    const clean = renderRun("plan.ts", args, dir);
+    assert.equal(clean.status, 0, clean.stdout);
+    // SAFETY: with --brief the command prints a Brief.
+    const passed = JSON.parse(clean.stdout) as Brief;
+    assert.equal(passed.typescript?.ok, true);
+    assert.equal(passed.success, true);
+
+    writeFileSync(plan, 'throw new Error("cannot build");\nexport default {};\n');
+    const failed = renderRun("plan.ts", args, dir);
+    assert.equal(failed.status, 1, failed.stdout);
+    // SAFETY: with --brief the command prints a Brief.
+    const broken = JSON.parse(failed.stdout) as Brief;
+    assert.equal(broken.ok, false);
+    assert.equal(broken.success, false);
+    assert.match(broken.error?.message ?? "", /cannot build/);
+  }));
 
 test("render --brief --ratio reports a grid through a dimension in source and DXF", () => {
   const dir = tempDir();
@@ -2260,6 +2413,49 @@ test("render catches an unknown key in a variable without a type check", () =>
     assert.match(error.message, /"colour".*Did you mean "color"\?.*tsdraft docs d\.line/);
   }));
 
+test("render --check accepts a literal RGB palette and writes the same DXF as an annotated Rgb", () =>
+  inScratch((dir) => {
+    // Consumers using strict alone leave exactOptionalPropertyTypes off, unlike this package.
+    writeFileSync(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { module: "nodenext", strict: true, noEmit: true, types: [] },
+        files: ["plan.ts"],
+      }),
+    );
+
+    function palette(annotation: "" | ": Rgb") {
+      writeFileSync(
+        join(dir, "plan.ts"),
+        `import { createDrawing, type Rgb } from "tsdraft";
+const d = createDrawing({ units: "in" });
+const black = [0, 0, 0] as const;
+const blue = [0, 0, 255] as const;
+for (const y of [0, 1]) {
+  const color${annotation} = y ? black : blue;
+  d.line([0, y], [1, y], { color });
+  d.circle([1, y], 0.2, { color });
+  d.text([2, y], "HELLO", { height: 0.2, color });
+  d.hatch([[4, y], [5, y], [5, y + 0.5], [4, y + 0.5]], { color });
+  d.polyline([[6, y], [7, y], [7, y + 0.5]], false, { color });
+  d.rect([8, y], 0.8, 0.8, { color });
+}
+export default d.build();
+`,
+      );
+      const dxf = annotation ? "annotated.dxf" : "inferred.dxf";
+      const run = renderRun("plan.ts", ["--check", "--brief", "--width", "200", "--dxf", dxf], dir);
+      assert.equal(run.status, 0, run.stderr || run.stdout);
+
+      return readFileSync(join(dir, dxf), "utf8");
+    }
+
+    const inferred = palette("");
+    assert.equal(inferred, palette(": Rgb"));
+    assert.equal(inferred.match(/\r\n420\r\n255\r\n/g)?.length, 6);
+    assert.equal(inferred.match(/\r\n420\r\n0\r\n/g)?.length, 6);
+  }));
+
 test("render --check gives tsc's error on a drawing that builds, and exits 2", () =>
   inScratch((dir) => {
     writeFileSync(
@@ -2280,6 +2476,10 @@ test("render --check gives tsc's error on a drawing that builds, and exits 2", (
     // SAFETY: with --brief the command prints a Brief.
     const made = JSON.parse(run.stdout) as Brief;
     assert.equal(made.ok, true);
+    assert.equal(made.success, false);
+    assert.equal(made.code, 2);
+    assert.ok(made.pictures[0]?.png);
+    assert.ok(existsSync(join(dir, made.pictures[0].png)));
     assert.ok(made.typescript && "diagnostics" in made.typescript);
     assert.equal(made.typescript.ok, false);
     assert.match(made.typescript.diagnostics[0]?.at ?? "", /^plan\.ts:3:\d+$/);
@@ -2431,6 +2631,7 @@ test("render --check without a tsconfig.json says why and keeps the build's exit
     // SAFETY: with --brief the command prints a Brief.
     const made = JSON.parse(run.stdout) as Brief;
     assert.ok(made.typescript && "error" in made.typescript);
+    assert.equal(made.success, false);
     assert.match(made.typescript.error, /No tsconfig\.json/);
   }));
 
@@ -2648,6 +2849,7 @@ test("render --view draws one rectangle of model space or of a layout, and nothi
     box: { min: [8, 5.5], max: [18.5, 7] },
     svg: join(out, "crowded.view.svg"),
     png: join(out, "crowded.view.png"),
+    pngSize: { width: 700, height: 100 },
     pngError: null,
     pngFonts: [{ font: "txt.shx", face: "JetBrains Mono" }],
   });

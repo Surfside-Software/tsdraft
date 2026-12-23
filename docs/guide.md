@@ -249,14 +249,15 @@ Check and build in one call.
 `check` runs the project's `tsc` alongside the build. It flags wrong arguments and misspelt options
 and shows the expected type. The build alone strips types.
 
-**Read `typescript.ok` too.** With no lint errors, `dxf` writes the file even if `tsc` reports an
-error.
+**Check `success` before handing over files.** A drawing can build (`ok: true`) and write a DXF
+even when `tsc` reports an error (`typescript.ok: false`). In that case `success` is false.
 
 For the example above, expect this brief.
 
 ```json
 {
   "ok": true,
+  "success": true,
   "code": 0,
   "file": "plan.ts",
   "ms": 939.5,
@@ -283,7 +284,15 @@ For the example above, expect this brief.
     }
   ],
   "more": 0,
-  "pictures": [{ "shows": "model", "svg": "out/plan.svg", "png": "out/plan.png" }],
+  "pictures": [
+    {
+      "shows": "model",
+      "svg": "out/plan.svg",
+      "png": "out/plan.png",
+      "width": 1600,
+      "height": 2255
+    }
+  ],
   "dxf": "plan.dxf",
   "typescript": { "ok": true, "diagnostics": [], "more": 0 }
 }
@@ -357,7 +366,7 @@ Without MCP, run `npx tsdraft render plan.ts` without `--brief`. Read the full
 | Change                     | Check                                                                                       | Limits                                                                               |
 | -------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | New call or options        | `check`                                                                                     | Confirm the value yourself.                                                          |
-| Any edit                   | Read the brief's `code`, then each diagnostic.                                              | A clean build only establishes validity. Check that the drawing matches your intent. |
+| Any edit                   | Read the brief's `success`, then each diagnostic.                                           | A clean build only establishes validity. Check that the drawing matches your intent. |
 | Geometry, sizes, positions | The brief's `extents` and the picture                                                       | Read measurements from code or with `execute`. Never measure by eye.                 |
 | Text, notes, title block   | `text-` warnings, then a full-size `view` of each                                           | Check wording yourself.                                                              |
 | A sheet                    | Inspect the sheet (step 2) and each viewport's `shows` in the whole build.                  | Judge dashes on the sheet. Linetypes can look different in model space.              |
@@ -397,8 +406,8 @@ For small models far from the origin, the build warns `picture-far-from-origin`.
 Draw the site and building at real size in **model space**. Keep plan annotation there too,
 including dimensions and labels. Size it with `fromPaper` for the viewport's ratio.
 
-Draw the **layout** in inches at plotted size. Include the border, title block, notes, legend, each
-view's title, north arrow and graphic scale.
+Draw the **layout** at plotted size in `sheet.units` (inches for ARCH and ANSI, millimetres for ISO).
+Include the border, title block, notes, legend, each view's title, north arrow and graphic scale.
 
 Never scale up a sheet around the plan in model space. A drafter would find oversized notes and no
 sheet to plot.
@@ -486,8 +495,7 @@ Say what you made, which checks ran, what they showed and what no check covered.
   export its drawing in `xrefs` (see [xrefs.md](xrefs.md)).
 - Hidden or constant attributes.
 - Nonrectangular viewports.
-- Paper outside landscape `ARCH A`–`E` and `ANSI A`–`D`, including portrait paper, or page setup for
-  another plotter.
+- Paper outside [`PAPERS`](layouts.md#paper) or page setup for another plotter.
 - Paragraph character spacing (`\T`) and overlines (`\O`).
 - Color book colors.
 - A new drawing over a read file. It imports nothing from that file and its pictures omit the file.

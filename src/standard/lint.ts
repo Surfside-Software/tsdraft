@@ -46,7 +46,7 @@ import { validViewportView, viewReaches } from "../layouts.ts";
 import { aboutWith, type Diagnostic, type LintRule } from "../lint.ts";
 import { inStyle, measureText, type TextToMeasure } from "../measure.ts";
 import { measureParagraph, paragraphInStyle } from "../paragraphs.ts";
-import { DEFAULT_PLOT_STYLE_TABLE, paperInfo } from "../papers.ts";
+import { DEFAULT_PLOT_STYLE_TABLE, paperInfo, type PaperInfo } from "../papers.ts";
 import {
   idKey,
   isStandardDimensionStyle,
@@ -975,7 +975,7 @@ export function lintStandard(
     const insertsOf = (name: string | undefined) =>
       name === undefined ? [] : inserts.filter(([, e]) => layerKey(e.block) === layerKey(name));
 
-    const onPaper = index.formatsByPaper.get(layout.paper);
+    const onPaper = index.formatsByPaper.get(paper);
 
     if (!onPaper) {
       error(
@@ -2248,7 +2248,7 @@ interface Index {
   /** Every text style of every title block's closure, by `layerKey`. */
   readonly titleBlockStyles: ReadonlySet<string>;
   /** The sheet formats on each paper. */
-  readonly formatsByPaper: ReadonlyMap<string, OnPaper>;
+  readonly formatsByPaper: ReadonlyMap<PaperInfo, OnPaper>;
 }
 
 /** A style of a standard by the `layerKey` of its name in the leading CAD app, with the scale the name gives. */
@@ -2435,16 +2435,18 @@ function indexOf(standard: Standard): Index {
     }
   }
 
-  const byPaper = new Map<string, Format[]>();
+  // Printer aliases and their standard names share one PaperInfo.
+  const byPaper = new Map<PaperInfo, Format[]>();
 
   for (const [id, format] of Object.entries<StandardSheetFormat>(standard.sheetFormats)) {
     const block = titleBlocksById.get(format.titleBlock)!;
-    const list = byPaper.get(format.paper) ?? [];
+    const paper = paperInfo(format.paper)!;
+    const list = byPaper.get(paper) ?? [];
     list.push({ id, block, table: format.plotStyle ?? standard.plotStyle });
-    byPaper.set(format.paper, list);
+    byPaper.set(paper, list);
   }
 
-  const formatsByPaper = new Map<string, OnPaper>();
+  const formatsByPaper = new Map<PaperInfo, OnPaper>();
 
   for (const [paper, formats] of byPaper) {
     const byBlock = new Map<

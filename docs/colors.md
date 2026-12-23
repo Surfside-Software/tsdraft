@@ -24,6 +24,17 @@ d.layer("C-PAVE", { color: 7 }, () => {
 Use R2018 for overrides. The builder and `lint` allow only `"ByLayer"` in R12. For opacity, see
 [Transparency](transparency.md).
 
+Use `as const` on a palette to keep each RGB triple as a tuple. You can pass a choice of
+colors directly to an entity. TypeScript checks the channels of every choice.
+
+```ts
+const pens = { existing: [128, 128, 128], proposed: [0, 0, 255] } as const;
+for (const y of [0, 5]) {
+  const color = y === 0 ? pens.existing : pens.proposed;
+  d.line([0, y], [100, y], { color });
+}
+```
+
 ### Which parts change
 
 - A dimension or leader uses the color for all parts, including text and arrowheads.

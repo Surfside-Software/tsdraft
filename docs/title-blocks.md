@@ -15,7 +15,7 @@ survives a save, but the next export restores the values from the code.
 
 ## A title block drawn in code
 
-Draw the block in paper inches and insert it at `[0, 0]` on the layout. Define each field once,
+Draw the block in paper units and insert it at `[0, 0]` on the layout. Define each field once,
 then give it a value per insert. This example produces sheet C-101.
 
 ```ts

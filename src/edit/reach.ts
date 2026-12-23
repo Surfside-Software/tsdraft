@@ -5,6 +5,7 @@ import type {
   DrawingRead,
   ReadBlock,
   ReadEntity,
+  ReadLayout,
   ReadUnreadEntity,
   ReadViewport,
 } from "../read/model.ts";
@@ -22,7 +23,7 @@ export type EditSpace =
 export type Located =
   | { readonly kind: "entity"; readonly space: EditSpace; readonly entity: ReadEntity }
   | { readonly kind: "attribute"; readonly space: EditSpace; readonly insert: string }
-  | { readonly kind: "viewport"; readonly layout: string; readonly viewport: ReadViewport }
+  | { readonly kind: "viewport"; readonly layout: ReadLayout; readonly viewport: ReadViewport }
   | { readonly kind: "unread"; readonly space: EditSpace; readonly unread: ReadUnreadEntity }
   | { readonly kind: "picture"; readonly block: string; readonly of: string };
 
@@ -113,7 +114,7 @@ export function indexRead(read: DrawingRead): ReadIndex {
     unread(layout.unread, space);
 
     for (const viewport of layout.viewports) {
-      set(viewport.handle, { kind: "viewport", layout: layout.name, viewport });
+      set(viewport.handle, { kind: "viewport", layout, viewport });
       const h = handleOf(viewport.handle);
 
       if (h !== undefined && viewport.clipBy !== undefined)

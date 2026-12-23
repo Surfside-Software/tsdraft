@@ -394,6 +394,7 @@ test("render answers with a brief and draws only the PNGs it attaches", async ()
       const brief = textOf(blocks);
       assert.equal(brief.ok, true);
       assert.equal(brief.code, 0);
+      assert.equal(brief.success, true);
       assert.equal(brief.file, "sheet.ts");
       assert.deepEqual(brief.layouts, ["C-101: ARCH D, 1 viewport"]);
       assert.equal(blocks.length, 2);
@@ -411,12 +412,16 @@ test("render answers with a brief and draws only the PNGs it attaches", async ()
         ],
       );
 
+      assert.ok("width" in pictures[0]! && "height" in pictures[0]!);
+      assert.ok(!("width" in pictures[1]!) && !("height" in pictures[1]!));
+
       // The sheet's PNG alone was rasterized.
       const out = readdirSync(join(dir, "out")).filter((f) => f.endsWith(".png"));
       assert.deepEqual(out, ["sheet.layout-C-101.png"]);
 
       const none = await call(server, "render", { file: "sheet.ts", images: 0 });
       assert.equal(none.length, 1);
+      assert.equal(textOf(none).success, true);
       assert.deepEqual(
         readdirSync(join(dir, "out")).filter((f) => f.endsWith(".png")),
         [],

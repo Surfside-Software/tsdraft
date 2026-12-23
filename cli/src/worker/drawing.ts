@@ -59,7 +59,7 @@ export async function buildCode(request: BuildRequest): Promise<WorkerResult> {
     files: [...readFiles(file), ...missingFile(cause)],
     timings,
     drawing: null,
-    diagnostics: drawingErrorDiagnostics(cause),
+    diagnostics: drawingErrorDiagnostics(cause, error.stack, root),
     svg: null,
     fonts: [],
     layouts: [],

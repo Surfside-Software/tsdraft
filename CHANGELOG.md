@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.9.1
+
+Print one model on office or large-format paper in either orientation. Try the
+[three-sheet example](docs/layouts.md#print-one-drawing-on-arch-d-tabloid-and-a4)
+and check `success` in the render brief before handing over the files.
+
+- Choose landscape or portrait for every [paper](docs/layouts.md#paper). For example,
+  `"ARCH D portrait"` is 24 by 36 inches and `"ARCH D"` remains 36 by 24. DXF and DWG previews
+  use the saved plot rotation to distinguish orientations that share a medium. Thanks to
+  [Fernando Maytorena](https://github.com/Surfside-Software/tsdraft/issues/85) for the portrait patch.
+- Use `"Letter"`, `"Tabloid"` or `"Ledger"` for office printers. New sizes include ARCH E1,
+  ANSI E and F, and ISO A0 through A5. ISO layouts use millimetres and accept short names
+  such as `"A4 portrait"`. CAD files read back with the corresponding ANSI or ISO name.
+- Check `success` in [render briefs](docs/command.md#read-a-brief-report) for the result of
+  the build, requested checks and outputs. `ok` still reports whether the drawing built.
+  Each PNG now includes its actual pixel `width` and `height` in `pictures`.
+- Requesting a PDF for a drawing with no layouts sets `pdfError` and makes the brief's
+  `success` false. The CLI exit code stays the same. In `tsdraft/node`, a render that
+  otherwise succeeds now returns `pdf-failed` in this case.
+- Breaking: exhaustive checks of `Paper` need the new names. Code that assumes all sheets
+  use inches should check `sheet.units`.
+- When a font's widths are missing, `lintDWG` and `toDWG` now suggest choosing another font
+  from `FONTS` or aligning the text to the left on its baseline.
+- On layouts read from DXF or DWG, `inspectReadText` uses the page setup's plot scale for the
+  1/32 in gap from linework and the paper edges, including when the layout and paper use
+  different units.
+- `lintEdit` warns when a move or resize takes a viewport frame past the paper edge. The edit
+  can still be saved.
+- When a changed sheet has no page setup, `tsdraft write` names the layout and asks for a
+  paper size.
+- A rejected numeric lineweight now shows the value in millimetres. When a builder call fails
+  inside a helper, the render diagnostic keeps the helper location and adds `caller` when the
+  stack shows which project call led to it. The brief includes both locations.
+- Choose between literal RGB tuples for an entity's `color` without a `Rgb` annotation.
+  TypeScript used to reject the second choice even when both colors were valid.
+  The DXF is unchanged.
+
 ## 0.9.0
 
 Write and edit DWG files with tsdraft alone, under the MIT license, and link sheets to each

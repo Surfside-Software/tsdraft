@@ -173,6 +173,31 @@ test("a gradient is a shading painted inside its loops, and a gradient toSVG doe
   assert.equal(many.match(/\/Sh1 sh/g)?.length, 50);
 });
 
+test("a print set can mix Tabloid in inches and portrait A4 in millimetres", () => {
+  const d = createDrawing({ units: "ft" });
+  d.layout("T", { paper: "Tabloid" }, (s) => {
+    assert.deepEqual([s.units, s.width, s.height], ["in", 17, 11]);
+  });
+  d.layout("A", { paper: "A4 portrait" }, (s) => {
+    assert.deepEqual([s.units, s.width, s.height], ["mm", 210, 297]);
+    d.line([10, 20], [30, 20]);
+  });
+  const pdf = latin1(toPDF(d.build()));
+  assert.match(pdf, /\/MediaBox \[0 0 1224 792\]/);
+  assert.match(pdf, /\/MediaBox \[0 0 595\.276 841\.89\]/);
+  assert.match(pdf, /28\.346 56\.693 m\n85\.039 56\.693 l/);
+  assert.doesNotMatch(pdf, /\/Rotate/);
+});
+
+test("ARCH E portrait plots upright on the 36 by 48 inch medium", () => {
+  const d = createDrawing();
+  d.layout("P", { paper: "ARCH E portrait" }, () => d.line([1, 47], [2, 47]));
+  const pdf = latin1(toPDF(d.build()));
+  assert.match(pdf, /\/MediaBox \[0 0 2592 3456\]/);
+  assert.doesNotMatch(pdf, /\/Rotate/);
+  assert.match(pdf, /72 3384 m\n144 3384 l/);
+});
+
 test("a page sets the thinnest pen 0 wide, turns ARCH E as the plotter holds it, and says what it lacks", () => {
   const d = createDrawing({ units: "in" });
   d.textStyle({ name: "NOTE", font: "Arial" });

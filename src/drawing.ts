@@ -253,6 +253,7 @@ import {
   type WidthFactor,
   type XrefPath,
   type LayerColor,
+  type ENTITY_COLOR,
   type EntityColorGiven,
   type EntityColorOf,
   type R12EntityColor,
@@ -2161,6 +2162,15 @@ export interface LayerOptions<
   readonly locked?: V extends "R12" ? false | R12LayerStates : boolean;
   /** Whether the layer plots. Defaults to `true`. R2018 only. */
   readonly plot?: V extends "R12" ? true | R12LayerStates : boolean;
+}
+
+/**
+ * Infer the whole color before EntityColorOf checks each choice. With strict alone,
+ * the optional field adds undefined and inference through the check can pick just
+ * the first RGB tuple in a union. Keep the messages of both color rules visible.
+ */
+interface ColorInput<C extends EntityColorGiven> {
+  readonly color?: C | typeof ENTITY_COLOR | R12EntityColor;
 }
 
 /**
@@ -4537,7 +4547,11 @@ export class DrawingBuilder<
     I extends string = string,
     P extends string = string,
     const C extends EntityColorGiven = EntityColor,
-  >(from: Point, to: Point, options: EntityOptions<V, T, W, L, I, Z, P, C, X> = {}): this {
+  >(
+    from: Point,
+    to: Point,
+    options: EntityOptions<V, T, W, L, I, Z, P, C, X> & ColorInput<C> = {},
+  ): this {
     return this.#add("line", options, () => ({
       kind: "line",
       layer: this.#current,
@@ -4563,7 +4577,7 @@ export class DrawingBuilder<
   >(
     points: readonly Point[],
     closed = false,
-    options: PolylineOptions<V, T, W, L, I, Z, P, N, R, C, X> = {},
+    options: PolylineOptions<V, T, W, L, I, Z, P, N, R, C, X> & ColorInput<C> = {},
   ): this {
     return this.#add("polyline", options, () => {
       if (points.length < 2) refuse("geometry", "A polyline needs at least 2 points");
@@ -4603,7 +4617,7 @@ export class DrawingBuilder<
     corner: Point,
     width: Positive<W>,
     height: Positive<H>,
-    options: RectOptions<V, T, LW, L, I, Z, P, R, C, X> = {},
+    options: RectOptions<V, T, LW, L, I, Z, P, R, C, X> & ColorInput<C> = {},
   ): this {
     return this.#add("rect", options, () => {
       const [x, y] = pt(corner);
@@ -4650,7 +4664,9 @@ export class DrawingBuilder<
     const C extends EntityColorGiven = EntityColor,
   >(
     outline: readonly Point[],
-    options: V extends "R12" ? R12Polylines : CloudOptions<A, T, W, L, I, Z, P, N, C, X>,
+    options: V extends "R12"
+      ? R12Polylines
+      : CloudOptions<A, T, W, L, I, Z, P, N, C, X> & ColorInput<C>,
   ): this;
   cloud(outline: readonly Point[], options: WithView<CloudOptions> | R12Polylines): this {
     // SAFETY: the other types are messages that make a literal a compile error; a value of any
@@ -4697,7 +4713,9 @@ export class DrawingBuilder<
   >(
     center: Point,
     outside: V extends "R12" ? R12Polylines : Positive<D>,
-    options?: V extends "R12" ? R12Polylines : DonutOptions<H, T, W, L, I, Z, P, C, X>,
+    options?: V extends "R12"
+      ? R12Polylines
+      : DonutOptions<H, T, W, L, I, Z, P, C, X> & ColorInput<C>,
   ): this;
   donut(
     center: Point,
@@ -4785,7 +4803,7 @@ export class DrawingBuilder<
     const C extends EntityColorGiven = EntityColor,
   >(
     boundary: readonly Point[] | readonly HatchLoop[],
-    options: HatchOptions<V, T, W, L, I, Z, P, S, G, C, X> = {},
+    options: HatchOptions<V, T, W, L, I, Z, P, S, G, C, X> & ColorInput<C> = {},
   ): this {
     return this.#add("hatch", options, () => {
       if (this.dxf === "R12") refuse("hatch", R12_ONLY.hatches);
@@ -4898,7 +4916,10 @@ export class DrawingBuilder<
     I extends string = string,
     P extends string = string,
     const C extends EntityColorGiven = EntityColor,
-  >(points: readonly Point[], options: EntityOptions<V, T, W, L, I, Z, P, C, X> = {}): this {
+  >(
+    points: readonly Point[],
+    options: EntityOptions<V, T, W, L, I, Z, P, C, X> & ColorInput<C> = {},
+  ): this {
     return this.#add("wipeout", options, () => {
       if (this.dxf === "R12") refuse("wipeout", R12_ONLY.hatches);
 
@@ -4939,7 +4960,9 @@ export class DrawingBuilder<
   >(
     path: V extends "R12" ? R12Images : ImagePath<F>,
     at: Point,
-    options: V extends "R12" ? R12Images : ImageOptions<IW, IH, T, W, L, I, Z, P, C, X>,
+    options: V extends "R12"
+      ? R12Images
+      : ImageOptions<IW, IH, T, W, L, I, Z, P, C, X> & ColorInput<C>,
   ): this;
   image(path: string, at: Point, options: WithView<ImageOptions> | R12Images): this {
     // SAFETY: the other types are messages that make a literal a compile error; a value of any
@@ -5192,7 +5215,7 @@ export class DrawingBuilder<
   >(
     center: Point,
     radius: Positive<R>,
-    options: EntityOptions<V, T, W, L, I, Z, P, C, X> = {},
+    options: EntityOptions<V, T, W, L, I, Z, P, C, X> & ColorInput<C> = {},
   ): this {
     return this.#add("circle", options, () => ({
       kind: "circle",
@@ -5251,7 +5274,7 @@ export class DrawingBuilder<
     radius: Positive<R>,
     startAngle: number,
     endAngle: number,
-    options: EntityOptions<V, T, W, L, I, Z, P, C, X> = {},
+    options: EntityOptions<V, T, W, L, I, Z, P, C, X> & ColorInput<C> = {},
   ): this {
     return this.#add("arc", options, () => {
       const start = turn(num(startAngle, "startAngle"));
@@ -5296,7 +5319,7 @@ export class DrawingBuilder<
     center: Point,
     majorAxis: Point,
     ratio: EllipseRatio<R>,
-    options: EllipseOptions<V, T, W, L, I, Z, P, O, X> = {},
+    options: EllipseOptions<V, T, W, L, I, Z, P, O, X> & ColorInput<O> = {},
   ): this {
     return this.#add("ellipse", options, () => {
       if (this.dxf === "R12") refuse("geometry", R12_ONLY.curves);
@@ -5343,7 +5366,10 @@ export class DrawingBuilder<
     const E extends PointInput = PointInput,
     C extends boolean = false,
     const O extends EntityColorGiven = EntityColor,
-  >(fitPoints: FitPoints<F>, options?: SplineOptions<V, T, W, L, I, Z, P, S, E, C, O, X>): this;
+  >(
+    fitPoints: FitPoints<F>,
+    options?: SplineOptions<V, T, W, L, I, Z, P, S, E, C, O, X> & ColorInput<O>,
+  ): this;
   spline(fitPoints: FitPoints<readonly Point[]>, options: SplineGiven = {}): this {
     return this.#add("spline", options, () => {
       if (this.dxf === "R12") refuse("geometry", R12_ONLY.curves);
@@ -5403,7 +5429,7 @@ export class DrawingBuilder<
     const O extends EntityColorGiven = EntityColor,
   >(
     controlPoints: ControlPoints<C, D>,
-    options?: ControlSplineOptions<V, T, W, L, I, Z, P, D, K, C, H, O, X>,
+    options?: ControlSplineOptions<V, T, W, L, I, Z, P, D, K, C, H, O, X> & ColorInput<O>,
   ): this;
   controlSpline(controlPoints: readonly Point[], options: ControlSplineGiven = {}): this {
     return this.#add("controlSpline", options, () => {
@@ -5488,7 +5514,11 @@ export class DrawingBuilder<
     P extends string = string,
     R extends string = string,
     const C extends EntityColorGiven = EntityColor,
-  >(at: Point, value: string, options?: TextOptions<H, V, T, W, L, I, S, D, Z, P, R, C, X>): this;
+  >(
+    at: Point,
+    value: string,
+    options?: TextOptions<H, V, T, W, L, I, S, D, Z, P, R, C, X> & ColorInput<C>,
+  ): this;
   text(
     at: Point,
     value: string,
@@ -5546,7 +5576,7 @@ export class DrawingBuilder<
     value: ParagraphValue<Q>,
     options: V extends "R12"
       ? R12Paragraphs
-      : ParagraphOptions<H, T, W, L, I, S, D, Z, P, R, N, F, C, X>,
+      : ParagraphOptions<H, T, W, L, I, S, D, Z, P, R, N, F, C, X> & ColorInput<C>,
   ): this;
   paragraph(
     value: string,
@@ -6015,7 +6045,7 @@ export class DrawingBuilder<
   >(
     block: V extends "R12" ? R12Blocks : BlockName<N>,
     at: Point,
-    options: InsertOptions<S, I, Z, C> = {},
+    options: InsertOptions<S, I, Z, C> & ColorInput<C> = {},
   ): this {
     return this.#add("insert", options, () => this.#placed(block, at, options));
   }
@@ -6391,10 +6421,10 @@ export class DrawingBuilder<
     to: Point,
     line: Point,
     options: Z extends Standard
-      ? StandardLinearDimensionOptions<S, T, I, Z, C>
+      ? StandardLinearDimensionOptions<S, T, I, Z, C> & ColorInput<C>
       : V extends "R12"
         ? R12Dimensions
-        : LinearDimensionOptions<S, T, I, C>,
+        : LinearDimensionOptions<S, T, I, C> & ColorInput<C>,
   ): this;
   linearDimension(
     from: Point,
@@ -6457,10 +6487,10 @@ export class DrawingBuilder<
     to: Point,
     offset: number,
     options: Z extends Standard
-      ? StandardAlignedDimensionOptions<S, T, I, Z, C>
+      ? StandardAlignedDimensionOptions<S, T, I, Z, C> & ColorInput<C>
       : V extends "R12"
         ? R12Dimensions
-        : AlignedDimensionOptions<S, T, I, C>,
+        : AlignedDimensionOptions<S, T, I, C> & ColorInput<C>,
   ): this;
   alignedDimension(
     from: Point,
@@ -6504,10 +6534,10 @@ export class DrawingBuilder<
     center: Point,
     point: Point,
     options: Z extends Standard
-      ? StandardRadiusDimensionOptions<S, T, I, Z, C>
+      ? StandardRadiusDimensionOptions<S, T, I, Z, C> & ColorInput<C>
       : V extends "R12"
         ? R12Dimensions
-        : RadiusDimensionOptions<S, T, I, C>,
+        : RadiusDimensionOptions<S, T, I, C> & ColorInput<C>,
   ): this {
     return this.#add("radiusDimension", options, () =>
       this.#radial("radius-dimension", center, point, options),
@@ -6529,10 +6559,10 @@ export class DrawingBuilder<
     center: Point,
     point: Point,
     options: Z extends Standard
-      ? StandardRadiusDimensionOptions<S, T, I, Z, C>
+      ? StandardRadiusDimensionOptions<S, T, I, Z, C> & ColorInput<C>
       : V extends "R12"
         ? R12Dimensions
-        : DiameterDimensionOptions<S, T, I, C>,
+        : DiameterDimensionOptions<S, T, I, C> & ColorInput<C>,
   ): this {
     return this.#add("diameterDimension", options, () =>
       this.#radial("diameter-dimension", center, point, options),
@@ -6555,10 +6585,10 @@ export class DrawingBuilder<
     start: Point,
     jog: Point,
     options: Z extends Standard
-      ? StandardDimensionOptions<S, T, I, Z, C>
+      ? StandardDimensionOptions<S, T, I, Z, C> & ColorInput<C>
       : V extends "R12"
         ? R12Dimensions
-        : JoggedRadiusDimensionOptions<S, T, I, C>,
+        : JoggedRadiusDimensionOptions<S, T, I, C> & ColorInput<C>,
   ): this;
   joggedRadiusDimension(
     center: Point,
@@ -6606,10 +6636,10 @@ export class DrawingBuilder<
     to: Point,
     at: Point,
     options: Z extends Standard
-      ? StandardDimensionOptions<S, T, I, Z, C>
+      ? StandardDimensionOptions<S, T, I, Z, C> & ColorInput<C>
       : V extends "R12"
         ? R12Dimensions
-        : AngularDimensionOptions<S, T, I, C>,
+        : AngularDimensionOptions<S, T, I, C> & ColorInput<C>,
   ): this;
   angularDimension(
     vertex: Point,
@@ -6655,10 +6685,10 @@ export class DrawingBuilder<
     endAngle: number,
     at: Point,
     options: Z extends Standard
-      ? StandardDimensionOptions<S, T, I, Z, C>
+      ? StandardDimensionOptions<S, T, I, Z, C> & ColorInput<C>
       : V extends "R12"
         ? R12Dimensions
-        : ArcLengthDimensionOptions<S, T, I, C>,
+        : ArcLengthDimensionOptions<S, T, I, C> & ColorInput<C>,
   ): this;
   arcLengthDimension(
     center: Point,
@@ -6706,10 +6736,10 @@ export class DrawingBuilder<
     feature: Point,
     leaderEnd: Point,
     options: Z extends Standard
-      ? StandardOrdinateDimensionOptions<S, T, I, Z, C>
+      ? StandardOrdinateDimensionOptions<S, T, I, Z, C> & ColorInput<C>
       : V extends "R12"
         ? R12Dimensions
-        : OrdinateDimensionOptions<S, T, I, C>,
+        : OrdinateDimensionOptions<S, T, I, C> & ColorInput<C>,
   ): this;
   ordinateDimension(
     feature: Point,
@@ -7406,10 +7436,10 @@ export class DrawingBuilder<
   >(
     text: LeaderText<T> | LeaderBlockContent,
     options: Z extends Standard
-      ? StandardLeaderOptions<S, I, R, Z, AS, L, G, TO, W, C>
+      ? StandardLeaderOptions<S, I, R, Z, AS, L, G, TO, W, C> & ColorInput<C>
       : V extends "R12"
         ? R12Leaders
-        : LeaderOptions<S, I, TS, H, AS, L, G, TO, W, C>,
+        : LeaderOptions<S, I, TS, H, AS, L, G, TO, W, C> & ColorInput<C>,
   ): this {
     return this.#add("leader", options, () => this.#leader(text, options));
   }

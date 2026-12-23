@@ -98,10 +98,8 @@ export interface BuildState {
    * `dxf` is the path `render --dxf` wrote the drawing's DXF to, as `toDXF` writes it, and
    * `dxfError` says why it is `null`. Both are missing from every other run.
    */
-  readonly outputs: {
+  readonly outputs: PngOutput & {
     readonly svg: string | null;
-    readonly png: string | null;
-    readonly pngError: string | null;
     readonly pngFonts: readonly PngFont[];
     readonly layouts: readonly LayoutOutput[];
     readonly view: ViewOutput | null;
@@ -200,6 +198,14 @@ export interface EditStatementSummary {
   readonly layouts: readonly { readonly name: string; readonly box: Box }[];
 }
 
+export interface PngOutput {
+  readonly png: string | null;
+  /** Why this picture has no PNG, or `null` when it has one. */
+  readonly pngError: string | null;
+  /** Pixels in the file written by render, after fitting this picture to the pixel limit. */
+  readonly pngSize?: { readonly width: number; readonly height: number };
+}
+
 /**
  * The pictures of what an edit changes: every entity it does not reach faint, each it erases
  * dashed in red where it was, each it moves or stretches dashed in amber where it was and at full
@@ -207,16 +213,12 @@ export interface EditStatementSummary {
  * layout's sheet in the order of
  * `outputs.layouts`.
  */
-export interface ChangesOutput {
+export interface ChangesOutput extends PngOutput {
   readonly svg: string | null;
-  readonly png: string | null;
-  readonly pngError: string | null;
-  readonly layouts: readonly {
+  readonly layouts: readonly (PngOutput & {
     readonly name: string;
     readonly svg: string;
-    readonly png: string | null;
-    readonly pngError: string | null;
-  }[];
+  })[];
 }
 
 /** An estimate of how full a sheet is, from the ink in the layout PNG. */
@@ -235,7 +237,7 @@ export interface SheetCoverage {
 }
 
 /** The pictures of one layout: its sheet as it plots, in paper units. */
-export interface LayoutOutput {
+export interface LayoutOutput extends PngOutput {
   /**
    * The layout's name, as `drawing.layouts` has it. A sheet an edit names, drawn with the edited
    * file in place of its xref, is `<sheet file's name>/<layout>`, or the sheet's path as the edit
@@ -250,13 +252,6 @@ export interface LayoutOutput {
    */
   readonly blank?: true;
   readonly svg: string;
-  /** `null` when there is no PNG, for the reason `pngError` gives. */
-  readonly png: string | null;
-  /**
-   * Why this sheet has no PNG: the reason `outputs.pngError` gives for every picture, or that
-   * the renderer stopped on this one. `null` when it has a PNG.
-   */
-  readonly pngError: string | null;
   /** The typeface this sheet's PNG sets each of its fonts in. */
   readonly pngFonts: readonly PngFont[];
   /** Present when the whole sheet was drawn as a PNG. */
@@ -283,15 +278,12 @@ export interface LayoutOutput {
 }
 
 /** The picture of one rectangle of model space or of a layout, which `render --view` asks for. */
-export interface ViewOutput {
+export interface ViewOutput extends PngOutput {
   /** The layout the rectangle is on, or `null` for one of model space. */
   readonly layout: string | null;
   /** The rectangle: in drawing units in model space, in paper units on a layout. */
   readonly box: Box;
   readonly svg: string;
-  /** `null` when there is no PNG, for the reason `pngError` gives. */
-  readonly png: string | null;
-  readonly pngError: string | null;
   readonly pngFonts: readonly PngFont[];
 }
 
@@ -379,6 +371,8 @@ export interface PngFont {
  * with the view's rectangle as `bounds`.
  */
 export interface BuildDiagnostic extends Omit<Diagnostic, "rule"> {
+  /** For a builder error, the next call in the project after `call` on the stack, when known. */
+  readonly caller?: CallSite;
   readonly rule:
     | Diagnostic["rule"]
     | TextWarning["rule"]

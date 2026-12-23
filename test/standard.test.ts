@@ -189,7 +189,7 @@ test("literal mistakes in a standard are compile errors and runtime errors", () 
   // @ts-expect-error: colors are integers.
   throws(() => defineStandard({ ...base, layers: { A: { color: 1.5 } } }), /color index/);
   // @ts-expect-error: 0.33 mm is not one of the leading CAD app's lineweights.
-  throws(() => defineStandard({ ...base, pens: { p: { lineweight: 0.33 } } }), /CAD app's, in/);
+  throws(() => defineStandard({ ...base, pens: { p: { lineweight: 0.33 } } }), /0\.33 mm/);
   // @ts-expect-error: a font must be one of FONTS.
   throws(() => defineStandard({ ...base, textRoles: { r: { ...role, font: "Ariel" } } }), /FONTS/);
   throws(
@@ -718,6 +718,31 @@ test("a string names a standard or a drawing in files, and the library reads no 
   });
 
   assert.equal(plain.titleBlocks.p.block, BUILT_IN_STANDARD.titleBlocks.plain.block);
+});
+
+test("a title block, sheet format and layout can use different names for the same paper", () => {
+  const standard = defineStandard({
+    ...base,
+    titleBlocks: {
+      small: {
+        paper: "ANSI B",
+        layer: "G-ANNO-TTLB",
+        drawingArea: [0.5, 0.5, 16.5, 10.5],
+        xref: { name: "BORDER", path: "border.dwg" },
+      },
+    },
+    sheetFormats: { small: { paper: "Tabloid", titleBlock: "small" } },
+  });
+
+  const d = createDrawing({ standard });
+  d.layout("A-101", { sheetFormat: "small" }, (sheet) => sheet.titleBlock());
+  const drawing = d.build();
+
+  const on = (paper: string) =>
+    lint({ ...drawing, layouts: [{ ...drawing.layouts![0]!, paper }] }, { standard });
+
+  assert.deepEqual(on("Ledger"), []);
+  assert.ok(on("Ledger portrait").some((d) => d.rule === "sheet-format-outside-standard"));
 });
 
 test("how a firm keeps its sheets decides where a title block's fields come from", () => {

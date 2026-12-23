@@ -237,6 +237,9 @@ See the [edit preview](editing.md#the-preview) for the full workflow.
 Use `--pdf` on a drawing with layouts. It cannot be combined with `--view` or `--draw-no-plot`.
 Without `--pdf`, every PDF field is `null`.
 
+If you request a PDF with no layouts, `pdfError` explains why there is no file. The brief
+reports `success: false` and the command keeps the build's exit code.
+
 | What to open                      | Filename                     | Report field            |
 | --------------------------------- | ---------------------------- | ----------------------- |
 | One sheet                         | `<name>.layout-<layout>.pdf` | `outputs.layouts[].pdf` |
@@ -354,7 +357,13 @@ For multiple edits or explicit `--in-place` writes, see
 `--brief` prints the [MCP render brief](#the-mcp-server) with paths relative to the working folder.
 See [Fields in the brief](#fields-in-the-brief) for counts, diagnostics and picture paths.
 
-The flag leaves the exit code and files unchanged.
+Use `success` to decide whether to hand over the files. It requires a successful build, exit
+code 0, a passing type check if requested and no output errors. Warnings and PNGs skipped
+by the MCP image limit do not count as errors.
+
+A drawing that builds with type errors gives `ok: true`, `success: false` and `code: 2`.
+If the check cannot run, `success` is false even when the command exits 0.
+`--brief` leaves the exit code and files unchanged.
 
 ### Check types
 
@@ -527,6 +536,7 @@ The tool accepts `view`, `layout`, `pdf`, `drawingJson`, `dxf`, `check`, `drawNo
 
 | Field         | What it is                                                                                                   |
 | ------------- | ------------------------------------------------------------------------------------------------------------ |
+| `success`     | Whether the build, checks and outputs [succeeded](#read-a-brief-report)                                      |
 | `ok`, `code`  | Whether the file built and the [`render` exit code](#exit-codes-and-streams) (`0`, `2` or `1`)               |
 | `error`       | Why the build failed, with `at`, the line to fix, as `file:line:column`                                      |
 | `counts`      | `drawing.counts`, with `units` and `extents` beside it                                                       |
@@ -539,6 +549,10 @@ The tool accepts `view`, `layout`, `pdf`, `drawingJson`, `dxf`, `check`, `drawNo
 | `drawingJson` | With `drawingJson`, the drawing's JSON path or `drawingJsonError` explaining why the file is missing         |
 | `dxf`         | With `dxf`, the DXF path or `dxfError` explaining why the file is missing                                    |
 | `typescript`  | With `check`, the [type-check result](#check-types)                                                          |
+
+For each PNG, `pictures[].width` and `height` give its actual dimensions in pixels. The
+16-million-pixel limit applies separately to each picture. A picture with `png: null`
+has neither field.
 
 ### Combine steps with `execute`
 
@@ -964,6 +978,9 @@ To read a title block, find its insert in the layout's `inserts` and look up eac
 Look up a sheet by `name` in `outputs.layouts`. `render` writes `<name>.layout-<layout>.svg` and
 `.png` beside the other pictures, replacing forbidden filename characters with `_`.
 
+For each PNG that `render` writes, `pngSize.width` and `pngSize.height` beside `png` give
+the file's pixel dimensions.
+
 If a PNG is missing, `pngError` says why. Otherwise it is `null`. `tsdraft dev` opens the first
 layout, with tabs for each layout and model space.
 
@@ -1214,6 +1231,10 @@ threw, open its line. If tsdraft threw, open your call.
 
 A diagnostic's `call` points directly to the builder method call, even inside a helper or package
 outside your project.
+
+For a builder error, `caller` gives the next project call on the stack when available.
+If several calls use the same helper, check `caller` to find the one that failed.
+The brief shows `call` as `at` and both locations as `file:line:column`.
 
 ### Read an edit report
 

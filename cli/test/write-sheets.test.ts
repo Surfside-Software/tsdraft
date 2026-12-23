@@ -822,6 +822,28 @@ test("a named sheet shows an edit through a nested attachment with no paper of i
     assert.ok(existsSync(drawn!.png));
   }));
 
+test("write names a layout with no page setup and asks for a paper size", () =>
+  inScratch(async (dir) => {
+    const d = createDrawing({ units: "in" });
+    d.layout("Sheet", { paper: "ARCH D" }, () => d.line([1, 1], [2, 2]));
+
+    const plan = toDXF(d.build()).replace(
+      /4\r\nARCH_full_bleed_D_[^\r]+\r\n([\s\S]*?)44\r\n[\d.]+\r\n45\r\n[\d.]+\r\n/,
+      "4\r\n\r\n$1" + "44\r\n0\r\n45\r\n0\r\n",
+    );
+
+    const layout = (await readDXF(plan, { geometry: true })).layouts[0]!;
+    assert.deepEqual(layout.paperSize, [0, 0]);
+    assert.equal(layout.media, "");
+    writeFileSync(join(dir, "plan.dxf"), plan);
+    const line = layout.entities![0]!.handle!;
+    writeFileSync(join(dir, "rev.edit.ts"), editFile(sha256(plan), [], `e.erase("${line}");`));
+    const { status, json } = run(dir, "write", "rev.edit.ts");
+    assert.equal(status, 2);
+    assert.match(sheetsCheck(json).problems.join("\n"), /Sheet.*no page setup.*paper size/i);
+    assert.equal(json.files[0].written, false);
+  }));
+
 test("a sheet an edit names that attaches no xref of its file fails the sheets' check", () =>
   inScratch(async (dir) => {
     const { plan, tag } = await project(dir);

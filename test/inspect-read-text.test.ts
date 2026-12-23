@@ -462,6 +462,43 @@ test("layout text named by handle keeps 1/32 in clear of paper linework, indepen
   }
 });
 
+for (const [units, per, paperUnits, plotScale] of [
+  ["in", 1, 1, 25.4],
+  ["mm", 25.4, 0, 1 / 25.4],
+] as const) {
+  test(`layout text (${units}) keeps its printed gap and paper edges at plot scale ${plotScale}`, async () => {
+    const d = createDrawing({ units: "ft" });
+    d.layout("Notes", { paper: "ARCH D" }, () => {
+      for (const [y, gap] of [
+        [2, 0.02],
+        [4, 0.04],
+      ] as const) {
+        d.line([per, (y - gap) * per], [6 * per, (y - gap) * per]);
+        d.text([2 * per, y * per], "NOTE", { height: 0.125 * per });
+      }
+
+      d.text([2 * per, 13 * per], "PAST THE TOP", { height: 0.125 * per });
+    });
+    const read = await readDXF(toDXF(d.build()), { geometry: true });
+
+    const layout = {
+      ...read.layouts[0]!,
+      media: "CUSTOM",
+      paperSize: [457.2, 304.8] as const,
+      paperUnits,
+      plotScale,
+    };
+
+    const handles = new Set(layout.entities!.map((e) => e.handle!));
+    const warnings = inspectReadText({ ...read, layouts: [layout] }, { handles });
+    assert.deepEqual(warnings.map((w) => [w.rule, w.entity]).sort(), [
+      ["text-off-paper", 4],
+      ["text-over-linework", 1],
+    ]);
+    assert.match(warnings.find((w) => w.rule === "text-over-linework")!.message, /0.020 in/);
+  });
+}
+
 test("a read that states no units it draws in is taken to be in the scale's", async () => {
   const d = createDrawing({ units: "ft" });
   d.text([0, 0], "9.30", { height: 1.875 });

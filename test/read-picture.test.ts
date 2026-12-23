@@ -8,10 +8,13 @@ import { storedPng } from "../src/raster.ts";
 import {
   createDrawing,
   joinPicture,
+  PAPERS,
   pictureDrawing,
+  readDWG,
   readDXF,
   readPicture,
   svgToPDF,
+  toDWG,
   toDXF,
   toSVG,
   type DrawingRead,
@@ -32,14 +35,43 @@ interface Pool {
 const runsOf = (pieces: readonly PicturePiece[]): PictureRun[] =>
   pieces.filter((p): p is PictureRun => !isString(p) && p.kind === "fragments");
 
-test("reading a layout on a paper in PAPERS leaves its SVG unchanged", async () => {
+test("DXF and DWG preserve every paper, including both orientations of the same ARCH E medium", async () => {
   const d = createDrawing();
-  d.layout("Sheet", { paper: "ARCH E" }, () => {});
 
+  for (const paper of Object.keys(PAPERS)) d.layout(paper, { paper }, () => {});
   const drawing = d.build();
-  const read = await readDXF(toDXF(drawing), { geometry: true });
-  const options = { layout: "Sheet" };
-  assert.equal(toSVG(read, options), toSVG(drawing, options));
+  const dxf = await readDXF(toDXF(drawing), { geometry: true });
+  const dwg = await readDWG(toDWG(drawing), { geometry: true });
+
+  for (const [layout, info] of Object.entries(PAPERS)) {
+    // A CAD page setup stores the medium and rotation, so aliases read as their standard names.
+    const canonical = Object.entries(PAPERS).find(([, paper]) => paper === info)![0];
+
+    const drawn = toSVG(drawing, { layout }).replace(
+      `data-paper="${layout}"`,
+      `data-paper="${canonical}"`,
+    );
+
+    assert.ok(drawn.includes(`data-paper="${canonical}"`));
+    assert.equal(toSVG(dxf, { layout }), drawn, `DXF ${layout}`);
+    assert.equal(toSVG(dwg, { layout }), drawn, `DWG ${layout}`);
+  }
+});
+
+test("a layout turned on a medium that PAPERS holds unturned is read at its turned size", async () => {
+  const d = createDrawing();
+  d.layout("Sheet", { paper: "ARCH D" }, () => {});
+
+  const setup = "\r\n72\r\n0\r\n73\r\n0\r\n";
+  const [start, ...rest] = toDXF(d.build()).split("ARCH_full_bleed_D_(36.00_x_24.00_Inches)");
+  assert.equal(rest.length, 1);
+  assert.ok(rest[0]!.includes(setup));
+
+  const turned = rest[0]!.replace(setup, "\r\n72\r\n0\r\n73\r\n1\r\n");
+  const dxf = `${start}ARCH_full_bleed_D_(36.00_x_24.00_Inches)${turned}`;
+  const svg = toSVG(await readDXF(dxf, { geometry: true }), { layout: "Sheet" });
+  const [, width, height] = /viewBox="\S+ \S+ (\S+) (\S+)"/.exec(svg)!;
+  assert.deepEqual([Math.round(Number(width)), Math.round(Number(height))], [24, 36]);
 });
 
 test("a read's picture joins back from its fragments, one for each entity that shows", () => {

@@ -2,8 +2,8 @@
 import { readFileSync } from "node:fs";
 import { isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Diagnostic } from "tsdraft";
-import type { BuildError } from "../state.ts";
+import type { CallSite, Diagnostic } from "tsdraft";
+import type { BuildDiagnostic, BuildError } from "../state.ts";
 import { isObject, isString } from "../guards.ts";
 import type { FileVersion } from "./protocol.ts";
 import { tracked } from "./imports.ts";
@@ -33,13 +33,35 @@ export function withPath<D extends Pick<Diagnostic, "call">>(d: D): D {
  * The diagnostics of a `DrawingError`, as `toDXF` and the builder throw. Matched by shape:
  * tsdraft may be another copy.
  */
-export function drawingErrorDiagnostics(cause: unknown): Diagnostic[] {
+export function drawingErrorDiagnostics(
+  cause: unknown,
+  stack: string,
+  root: string,
+): BuildDiagnostic[] {
   const thrown: ThrownFields | undefined = isObject(cause) ? cause : undefined;
   const diagnostics = thrown?.diagnostics;
 
-  return cause instanceof Error && cause.name === "DrawingError" && Array.isArray(diagnostics)
-    ? diagnostics.map(withPath)
-    : [];
+  if (!(cause instanceof Error) || cause.name !== "DrawingError" || !Array.isArray(diagnostics)) {
+    return [];
+  }
+
+  const problems: Diagnostic[] = diagnostics.map(withPath);
+  const problem = problems[0];
+
+  // A builder refusal has one diagnostic. Match its call on the stack because a lint
+  // error can name a call made long before the throw.
+  if (problems.length !== 1 || !problem?.call) return problems;
+  const { call } = problem;
+  const frames = stackFrames(stack.split("\n"));
+
+  const index = frames.findIndex(
+    (f) => f.file === call.file && f.line === call.line && f.column === call.column,
+  );
+
+  if (index < 0) return problems;
+  const caller = frames.find((f, i) => i > index && inProject(f.file, root));
+
+  return caller ? [{ ...problem, caller }] : problems;
 }
 
 /** The file an import named that does not exist, so its creation can be watched. */
@@ -59,7 +81,17 @@ export function missingFile(cause: unknown): FileVersion[] {
 
 /** Whether the file is the user's code, to place an error in. */
 function inProject(path: string, root: string): boolean {
-  return path.startsWith(root + sep) && tracked(path);
+  return (
+    path.startsWith(root + sep) && tracked(path) && !ownCode.some((dir) => path.startsWith(dir))
+  );
+}
+
+function stackFrames(lines: readonly string[]): CallSite[] {
+  return lines.flatMap((l) => {
+    const m = /^\s+at .*?\(?((?:file:\/\/)?\/[^\s()]+):(\d+):(\d+)\)?$/.exec(l);
+
+    return m ? [{ file: toPath(m[1]!), line: Number(m[2]), column: Number(m[3]) }] : [];
+  });
 }
 
 /** An error about the default export, placed at the `export default` line when there is one. */
@@ -132,17 +164,9 @@ function locate(
     };
   }
 
-  const frames = lines.flatMap((l) => {
-    const m = /^\s+at .*?\(?((?:file:\/\/)?\/[^\s()]+):(\d+):(\d+)\)?$/.exec(l);
-
-    return m ? [{ file: toPath(m[1]!), line: Number(m[2]), column: Number(m[3]) }] : [];
-  });
-
   // The innermost frame of the user's code. tsdraft's frames lie outside the project or in
   // `ownCode`, as this worker's do, so a throw inside either lands on the call that led to it.
-  const frame = frames.find(
-    (f) => !ownCode.some((dir) => f.file.startsWith(dir)) && inProject(f.file, root),
-  );
+  const frame = stackFrames(lines).find((f) => inProject(f.file, root));
 
   if (frame) return frame;
   // "Cannot find module '/x/y.ts' imported from /x/drawing.ts" names the importer.
