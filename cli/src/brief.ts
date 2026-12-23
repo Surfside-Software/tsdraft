@@ -80,6 +80,8 @@ export interface BriefDiagnostic {
   readonly message: string;
   /** The call in the drawing's code that made it, as `file:line:column` from the working folder. */
   readonly at?: string;
+  /** The project call that led to `at` for a builder error, when known. */
+  readonly caller?: string;
   /** Where in the drawing it is, as the diagnostic names it. */
   readonly where?: string;
   /** Its box in the coordinates of its picture: give it to `render`'s `view`. */
@@ -263,6 +265,7 @@ function diagnostic(d: BuildDiagnostic, near: (path: string) => string): BriefDi
     rule: d.rule,
     message: d.message,
     ...(d.call && { at: `${near(d.call.file)}:${d.call.line}:${d.call.column}` }),
+    ...(d.caller && { caller: `${near(d.caller.file)}:${d.caller.line}:${d.caller.column}` }),
     ...(where.length > 0 && { where: where.join(", ") }),
     ...(d.bounds && {
       // Rounded outward, so the box still holds all it is about, however small.

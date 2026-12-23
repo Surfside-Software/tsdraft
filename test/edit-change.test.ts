@@ -498,6 +498,101 @@ test("a viewport's frame is resized and moved about the view it shows, within wh
   ]);
 });
 
+test("a moved or enlarged viewport warns past the paper and still appears in the edit", async () => {
+  const { text, viewport } = await viewportSheet();
+  const bytes = new TextEncoder().encode(text);
+  const read = await readDXF(bytes, { geometry: true });
+  const handle = viewport.handle!;
+
+  const change = (changes: ViewportChanges): EditStatement => ({
+    kind: "viewport",
+    handle,
+    changes,
+  });
+
+  const move = (x: number): EditStatement => ({
+    kind: "move",
+    handles: [handle],
+    transform: { by: [x, 0] },
+  });
+
+  for (const statement of [change({ corner: [-1, 1] }), change({ height: 12 }), move(11)]) {
+    const edit = editOf(bytes, [statement]);
+    const warnings = lintEdit(edit, read);
+    assert.deepEqual(
+      warnings.map((w) => [w.rule, w.severity, w.statement, w.handle]),
+      [["edit-viewport", "warning", 0, handle]],
+    );
+    assert.match(warnings[0]!.message, /past the paper, which is 18 by 12/);
+    const preview = editedRead(read, edit).layouts[0]!.viewports[0]!;
+    assert.notDeepEqual(preview.center, viewport.center);
+    const back = await readDXF(editDXF(bytes, edit, read), { geometry: true });
+    assert.deepEqual(back.layouts[0]!.viewports[0]!.center, preview.center);
+  }
+
+  // These end exactly at the paper edge.
+  for (const statement of [change({ width: 17, height: 11 }), move(10)])
+    assert.deepEqual(lintEdit(editOf(bytes, [statement]), read), []);
+});
+
+test("a viewport flush with a custom paper edge tolerates the stored millimetre precision", async () => {
+  const { text, viewport } = await viewportSheet();
+  const bytes = new TextEncoder().encode(text);
+  const read = await readDXF(bytes, { geometry: true });
+  const handle = viewport.handle!;
+
+  for (const [paperUnits, plotScale] of [
+    [0, 1],
+    [1, 25.4],
+  ] as const) {
+    const sheet = {
+      ...read.layouts[0]!,
+      media: "ANSI_expand_B_(17.00_x_11.00_Inches)",
+      paperSize: [431.799988, 279.399994] as const,
+      paperUnits,
+      plotScale,
+      plotRotation: 0,
+    };
+
+    const check = (width: number) => {
+      const changes = { corner: [0, 0], width, height: 11 } as const;
+
+      return lintEdit(editOf(bytes, [{ kind: "viewport", handle, changes }]), {
+        ...read,
+        layouts: [sheet],
+      });
+    };
+
+    assert.deepEqual(check(17), []);
+    assert.match(check(17.0001)[0]?.message ?? "", /past the paper, which is 17 by 11/);
+  }
+});
+
+test("a viewport frame is checked in the layout's units on a turned custom sheet", async () => {
+  const { text, viewport } = await viewportSheet();
+  const bytes = new TextEncoder().encode(text);
+  const read = await readDXF(bytes, { geometry: true });
+
+  const layout = {
+    ...read.layouts[0]!,
+    media: "CUSTOM",
+    paperSize: [304.8, 457.2] as const,
+    paperUnits: 1,
+    plotRotation: 1,
+    plotScale: 25.4,
+  };
+
+  const check = (changes: ViewportChanges) =>
+    lintEdit(editOf(bytes, [{ kind: "viewport", handle: viewport.handle!, changes }]), {
+      ...read,
+      layouts: [layout],
+    });
+
+  assert.deepEqual(check({ width: 17 }), []);
+  assert.equal(check({ height: 12 })[0]?.severity, "warning");
+  assert.deepEqual(check({ center: [500, 500] }), []);
+});
+
 test("a viewport clipped by an entity, or whose frame has no height, is refused a new frame", async () => {
   const { text, viewport, outline } = await viewportSheet();
   const h = viewport.handle!;

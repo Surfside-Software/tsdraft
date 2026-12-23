@@ -1085,7 +1085,7 @@ test("what a style sets of how its dimensions look is checked as literals and wh
   assert.throws(() => d.dimensionStyle({ ...style, textFit: "beside" }), /textFit/);
   // @ts-expect-error: the dimension can extend its line, draw a leader or move the text freely.
   assert.throws(() => d.dimensionStyle({ ...style, textMove: "beside" }), /textMove/);
-  assert.throws(() => d.dimensionStyle({ ...style, dimensionLineweight: 0.33 }), /lineweight/);
+  assert.throws(() => d.dimensionStyle({ ...style, dimensionLineweight: 0.33 }), /0\.33 mm/);
   assert.throws(
     () => d.dimensionStyle({ ...style, textFit: "leader", textPlacement: "centered" }),
     /closed filled arrowheads/,

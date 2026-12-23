@@ -1232,6 +1232,10 @@ threw, open its line. If tsdraft threw, open your call.
 A diagnostic's `call` points directly to the builder method call, even inside a helper or package
 outside your project.
 
+For a builder error, `caller` gives the next project call on the stack when available.
+If several calls use the same helper, check `caller` to find the one that failed.
+The brief shows `call` as `at` and both locations as `file:line:column`.
+
 ### Read an edit report
 
 For an edit file, start with `edit.applied`. A mismatch between the expected `sha256` and the

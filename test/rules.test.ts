@@ -822,6 +822,25 @@ test("a block a leader places takes no percent of its own, which CAD programs dr
   );
 });
 
+test("every choice in a true color palette must be valid for the drawing", () => {
+  const black = [0, 0, 0] as const;
+  const blue = [0, 0, 255] as const;
+  const invalid = [0, 0, 256] as const;
+
+  const pen = (useBlack: boolean) => (useBlack ? black : invalid);
+
+  const d = createDrawing();
+  // @ts-expect-error: one choice has a channel above 255.
+  assert.throws(() => d.line([0, 0], [1, 1], { color: pen(false) }), /An entity's color is/);
+
+  const r12 = createDrawing({ dxf: "R12" });
+
+  for (const color of [black, blue] as const) {
+    // @ts-expect-error: R12 takes only the layer's color.
+    assert.throws(() => r12.line([0, 0], [1, 1], { color }), /R12 entities take no color/);
+  }
+});
+
 test("entity color mistakes are compile errors and runtime errors", () => {
   const r12 = createDrawing({ dxf: "R12" });
   const d = createDrawing();
@@ -901,7 +920,11 @@ test("linetype mistakes the compiler cannot see are checked when the code runs",
   const weight: number = 0.33;
   const name: string = "NOPE";
   const pattern: number[] = [1];
-  assert.throws(() => d.line([0, 0], [1, 1], { lineweight: weight }), /CAD app's, in/);
+  assert.throws(() => d.line([0, 0], [1, 1], { lineweight: weight }), /0\.33 mm/);
+  assert.throws(
+    () => d.tableStyle({ name: "S", textHeight: 1, data: { lineweight: weight } }),
+    /0\.33 mm.*data\.lineweight/,
+  );
   assert.throws(() => d.line([0, 0], [1, 1], { linetype: name }), /"NOPE" is not defined/);
   assert.throws(() => d.linetype({ name: "P", pattern }), /2 to 12 lengths/);
   assert.throws(
@@ -999,8 +1022,9 @@ test("lint checks the linetypes, lineweights and layer states of a drawing", () 
     ],
   };
 
+  const problems = lint(drawing);
   assert.deepEqual(
-    lint(drawing).map((p) => `${p.rule} ${p.linetype ?? p.layer ?? p.entity ?? ""}`),
+    problems.map((p) => `${p.rule} ${p.linetype ?? p.layer ?? p.entity ?? ""}`),
     [
       "linetype ",
       "duplicate-linetype dashed",
@@ -1014,7 +1038,9 @@ test("lint checks the linetypes, lineweights and layer states of a drawing", () 
       "lineweight 1",
     ],
   );
-  assert.match(lint(drawing)[8]?.message ?? "", /discards a drawing that uses a linetype/);
+  assert.match(problems[6]!.message, /0\.33 mm/);
+  assert.match(problems[8]!.message, /discards a drawing that uses a linetype/);
+  assert.match(problems[9]!.message, /2\.12 mm/);
 
   const r12: Drawing = {
     ...drawing,

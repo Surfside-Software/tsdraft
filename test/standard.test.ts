@@ -189,7 +189,7 @@ test("literal mistakes in a standard are compile errors and runtime errors", () 
   // @ts-expect-error: colors are integers.
   throws(() => defineStandard({ ...base, layers: { A: { color: 1.5 } } }), /color index/);
   // @ts-expect-error: 0.33 mm is not one of the leading CAD app's lineweights.
-  throws(() => defineStandard({ ...base, pens: { p: { lineweight: 0.33 } } }), /CAD app's, in/);
+  throws(() => defineStandard({ ...base, pens: { p: { lineweight: 0.33 } } }), /0\.33 mm/);
   // @ts-expect-error: a font must be one of FONTS.
   throws(() => defineStandard({ ...base, textRoles: { r: { ...role, font: "Ariel" } } }), /FONTS/);
   throws(

@@ -508,7 +508,7 @@ export function editPreview(read: DrawingRead, edit: Edit): EditPreview {
   for (const h of [...reach.erased.keys(), ...reach.moved.keys(), ...reach.changed.keys()]) {
     const at = index.byHandle.get(h);
 
-    if (at?.kind === "viewport") redrawn.add(at.layout);
+    if (at?.kind === "viewport") redrawn.add(at.layout.name);
 
     if (at?.kind !== "entity") continue;
 

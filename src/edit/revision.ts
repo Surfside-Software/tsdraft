@@ -237,7 +237,7 @@ const finiteBox = (b: Box): boolean => b.every((n) => Number.isFinite(n));
 
 const named = (b: Box): string => `(${b.map((n) => Number(n.toPrecision(6))).join(", ")})`;
 
-const viewportBox = (v: {
+export const viewportBox = (v: {
   readonly center: Point;
   readonly width: number;
   readonly height: number;
@@ -861,7 +861,7 @@ export function cloudAsk(
     if (at === undefined) return fail(`cloud: the read holds no entity ${h}`);
 
     if (at.kind === "viewport") {
-      onPaper(at.layout, h);
+      onPaper(at.layout.name, h);
       continue;
     }
 

@@ -3,7 +3,7 @@
 // what toDXF prints.
 import { attributeParagraph, placeAttribute } from "../../blocks.ts";
 import type { Block, Entity, Insert, Text } from "../../drawing.ts";
-import { autocadFold } from "./names.ts";
+import { foldDwgName } from "./names.ts";
 
 /** A map of the plane: `x' = a x + c y + e` and `y' = b x + d y + f`. */
 export type Matrix = readonly [a: number, b: number, c: number, d: number, e: number, f: number];
@@ -45,7 +45,7 @@ export function mapPoint(m: Matrix, x: number, y: number): [number, number] {
 
 /** The blocks of a drawing by name, as the leading CAD app takes names. */
 export function blocksByName(blocks: readonly Block[] | undefined): Map<string, Block> {
-  return new Map((blocks ?? []).map((block) => [autocadFold(block.name), block]));
+  return new Map((blocks ?? []).map((block) => [foldDwgName(block.name), block]));
 }
 
 /**
@@ -60,7 +60,7 @@ export function eachInserted(
   draw: (entity: Exclude<Entity, Insert>, matrix: Matrix) => void,
   outer?: Matrix,
 ): void {
-  const block = blocks.get(autocadFold(insert.block));
+  const block = blocks.get(foldDwgName(insert.block));
 
   if (!block) return;
   const own = insertMatrix(insert, block);

@@ -371,6 +371,8 @@ export interface PngFont {
  * with the view's rectangle as `bounds`.
  */
 export interface BuildDiagnostic extends Omit<Diagnostic, "rule"> {
+  /** For a builder error, the next call in the project after `call` on the stack, when known. */
+  readonly caller?: CallSite;
   readonly rule:
     | Diagnostic["rule"]
     | TextWarning["rule"]

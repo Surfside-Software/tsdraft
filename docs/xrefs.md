@@ -8,22 +8,24 @@ Name the file with `d.xref`, place it with `d.insert` and
 [pass the drawing to the preview](#the-preview).
 
 ```ts
-import { createDrawing, toDXF, toSVG } from "tsdraft";
+import { writeFileSync } from "node:fs";
+import { createDrawing, toDWG, toSVG } from "tsdraft";
 
-// base.ts: the drawing other sheets reference. It is exported to base.dwg.
+// Write the base plan once for all the sheets.
 const b = createDrawing({ units: "ft" });
 b.layer("C-PROP", { color: 2 }, () => b.rect([0, 0], 75, 120));
 b.layer("C-BLDG", { color: 1 }, () => b.rect([20, 30], 35, 50, { id: "footprint" }));
 const base = b.build();
+writeFileSync("base.dwg", toDWG(base));
 
-// sheet.ts: a sheet in the same folder, which draws its notes over the base.
+// Place the base under the notes and save the sheet beside it.
 const d = createDrawing({ units: "ft" });
 d.xref("BASE", "base.dwg");
 d.layer("X-BASE", { color: 8 }, () => d.insert("BASE", [0, 0], { id: "base" }));
 d.layer("C-ANNO", { color: 7 }, () => d.text([20, 85], "PROPOSED HOUSE", { height: 2 }));
 const sheet = d.build();
 
-toDXF(sheet); // holds the path "base.dwg", and one insert of it
+writeFileSync("sheet.dwg", toDWG(sheet)); // stores the path and one insert
 toSVG(sheet, { xrefs: { BASE: base } }); // draws the base under the notes
 ```
 
@@ -34,6 +36,23 @@ filename.
 
 Resolve `path` from your drawing's folder. Keep the same relative locations when moving the files.
 The referenced file supplies the entities, base point and attribute definitions.
+
+### Reference a drawing produced by a script
+
+Write `toDWG(base)` directly to `base.dwg` and reference it with `d.xref("BASE", "base.dwg")`.
+If you use `toDXF`, open the DXF in CAD and save it as a DWG first.
+
+The referenced DWG controls whether you can edit it in place from the host.
+
+| Source                 | `XEDIT` in the DWG                | `-REFEDIT` in the host                 |
+| ---------------------- | --------------------------------- | -------------------------------------- |
+| `toDWG`                | 0                                 | Reports that the xref is not editable. |
+| R2018 DXF saved as DWG | 0, from `$XEDIT` in the DXF       | Reports that the xref is not editable. |
+| R12 DXF saved as DWG   | 1, because the DXF omits `$XEDIT` | Allows in-place editing.               |
+
+**Regenerating a file can overwrite manual changes**, including edits made by opening the DWG
+directly. To allow in-place edits after you stop generating a file, set `XEDIT` to 1 in that file
+and save it.
 
 ### Choose an overlay or attachment
 
@@ -124,20 +143,6 @@ load from there without showing where it looked.
 3. If both are missing, look for `Xref` and the saved path at each insertion point.
 
 The app reports only the missing filename and still opens the host. `AUDIT` finds no error.
-
-### Reference a drawing produced by a script
-
-Save the result of `toDXF` as DWG in CAD before referencing it from another file. Choose R2018 for
-a reference that a script regenerates.
-
-| Source    | In-place editing after saving as DWG                                      |
-| --------- | ------------------------------------------------------------------------- |
-| R2018 DXF | `$XEDIT` is 0. `-REFEDIT` reports that the xref is not editable.          |
-| R12 DXF   | Omits `$XEDIT`. The app opens with `XEDIT` 1 and allows in-place editing. |
-
-**Regenerating a file can overwrite manual changes**, including edits made by opening the DWG
-directly. To allow in-place edits after you stop generating a file, set `XEDIT` to 1 in that file
-and save it.
 
 ## Names
 

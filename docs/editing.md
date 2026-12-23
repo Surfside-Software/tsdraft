@@ -579,8 +579,11 @@ layer records and refuses the change.
 | Change visibility       | `on`, and layer lists `freeze` and `thaw`                                            |
 | Move or resize on paper | Lower-left `corner`, `width` and `height` in paper units. Omitted fields stay fixed. |
 
-A larger frame shows more of the model at the same center and ratio. For `edit-viewport` on a
-clipped viewport, keep the frame fixed. Changing it would leave the outline behind.
+A larger frame shows more of the model at the same center and ratio. On a clipped viewport,
+`e.viewport` refuses a frame change because it would leave the outline behind.
+
+If `e.move` or `e.viewport` puts the frame past the paper edge, `lintEdit` gives an
+`edit-viewport` warning. You can save the edit, but only the part on paper plots.
 
 ### Before retrying a change
 
@@ -1447,7 +1450,11 @@ the statement's call.
 ### Check labels at plot size
 
 On paper, `inspectReadText` with `handles` reports `text-over-linework` within 1/32 in of layout
-linework, using paper units. A paper multileader note also checks text and linework
+linework. Both that gap and the paper edges use `ReadLayout.plotScale`, the paper units per
+layout unit.
+
+For example, a layout drawn in inches on millimetre paper at 25.4 keeps 1/32 of a layout unit
+clear. A paper multileader note also checks text and linework
 [visible through a viewport](text.md#text-as-it-plots).
 
 For repeat previews, `dev` retains the read and entity fragments in a separate process. Saves
@@ -1593,6 +1600,8 @@ follows stored project paths.
   Keep added blocks and otherwise omitted blocks needed by retained entities separate.
 - **Failures.** Check for an undrawable layout, a named sheet without the expected model reference
   or a read that omits visible model content.
+- **Missing page setup.** If a changed layout has zero width and height and no medium,
+  set its paper size in the source before retrying.
 - **Repaths.** These pass the sheet check without pictures and give `edit-xref`. Keep them in a
   [separate job](#a-new-path-for-an-xref).
 

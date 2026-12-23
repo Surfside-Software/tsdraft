@@ -1780,6 +1780,11 @@ class PdfWriter {
           );
         }
 
+        if (name === "" && element["data-layout"] !== undefined && box[2] === 0 && box[3] === 0)
+          throw new RangeError(
+            `Layout ${JSON.stringify(element["data-layout"])} has no page setup. Choose a paper size for that layout before plotting`,
+          );
+
         const units = element["data-paper-units"] ?? info?.units;
         const rotation = element["data-medium-rotation"] ?? (info && String(info.medium.rotation));
 

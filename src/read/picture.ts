@@ -53,6 +53,7 @@ import {
   OWN_LINETYPE_SCALE,
   READ_INSERT_CLIP,
   READ_PAPER,
+  READ_PLOT_SCALE,
   READ_SOURCES,
   type PicturePiece,
   type ReadSource,
@@ -2031,7 +2032,23 @@ function layoutOf(
     viewports,
     entities,
     [READ_PAPER]: paper.info,
+    ...(layout.plotScale !== undefined && { [READ_PLOT_SCALE]: layout.plotScale }),
   } as Layout;
+}
+
+/** The paper edges in the coordinates of the layout, shared by text and viewport checks. */
+export function layoutPaper(paper: PaperInfo, plotScale = 1) {
+  const scale =
+    Number.isFinite(plotScale) && plotScale > 0 && Number.isFinite(25.4 / plotScale)
+      ? plotScale
+      : 1;
+
+  return { width: paper.width / scale, height: paper.height / scale, scale };
+}
+
+/** The sheet a viewport of a read layout must fit on. */
+export function viewportPaper(layout: ReadLayout) {
+  return layoutPaper(paperOf(layout).info, layout.plotScale);
 }
 
 /** A paper of a read layout: the name a `Layout` gives it, and its size and medium. */
