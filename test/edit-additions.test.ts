@@ -499,6 +499,39 @@ test("a text style only a leader names is written with the additions", async () 
   assert.deepEqual(styles.toSorted(), ["ARIAL", "ROMANS"]);
 });
 
+test("an edit keeps blocks used only in a table's title, header and data", async () => {
+  const { errors, out } = await edited(firmFile(), "rev", (e) =>
+    e.model((m) => {
+      m.block("INNER", {}, () => m.circle([0, 0], 1));
+      m.block("TITLE", {}, () => m.insert("INNER", [0, 0]));
+      m.block("HEAD", {}, () => m.line([0, 0], [1, 1]));
+      m.block("DATA", {}, () => m.circle([0, 0], 2));
+      m.tableStyle({ name: "SCHED", textHeight: 0.1 });
+      m.layer("A-NOTE", () =>
+        m.table({
+          style: "SCHED",
+          at: [40, 40],
+          columns: [2],
+          title: { block: "TITLE" },
+          header: [{ block: "HEAD" }],
+          rows: [[{ block: "DATA" }]],
+        }),
+      );
+    }),
+  );
+
+  assert.deepEqual(errors, []);
+  assert.ok(out);
+  const back = await geometry(out);
+  const table = added(back).find((e) => e.kind === "table");
+  assert.ok(table);
+  assert.deepEqual(
+    table.cells.map((cell) => cell.block),
+    ["TITLE", "HEAD", "DATA"],
+  );
+  assert.ok(back.blocks.some((b) => b.name === "INNER"));
+});
+
 test("a text style only a table's cell style names is defined with the additions", async () => {
   const { errors, out } = await edited(firmFile(), "rev", (e) =>
     e.model((m) => {

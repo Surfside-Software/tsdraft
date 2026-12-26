@@ -13,6 +13,7 @@ import {
   type LeaderSide,
   type Paragraph,
   type Point,
+  type TableCell,
   type TableCellStyle,
   type TableStyle,
   type Units,
@@ -3751,6 +3752,17 @@ function restyledFor(
   const nameIn = (renamed: ReadonlyMap<string, { readonly name: string }>, name: string) =>
     renamed.get(layerKey(name))?.name ?? name;
 
+  /** A table cell with the drawing's block under the name it takes in the preview. */
+  const cellIn = (cell: TableCell): TableCell => {
+    if (isString(cell) || cell.block === undefined) return cell;
+    const alias = reblocked.get(layerKey(cell.block));
+
+    return alias === undefined ? cell : { ...cell, block: alias.name };
+  };
+
+  const rowIn = (row: readonly (TableCell | null)[]) =>
+    row.map((cell) => (cell === null ? null : cellIn(cell)));
+
   /** An entity with the styles, block and layer it names as written. */
   const restyle = (e: Entity): Entity => {
     const named = restyleOnly(e);
@@ -3781,7 +3793,19 @@ function restyledFor(
       };
     }
 
-    if (e.kind === "table") return { ...e, style: nameIn(retabled, e.style) };
+    if (e.kind === "table") {
+      const style = nameIn(retabled, e.style);
+
+      if (reblocked.size === 0) return { ...e, style };
+
+      return {
+        ...e,
+        style,
+        ...(e.title !== undefined && { title: cellIn(e.title) }),
+        ...(e.header !== undefined && { header: rowIn(e.header) }),
+        rows: e.rows.map(rowIn),
+      };
+    }
 
     if (e.kind === "insert") return { ...e, block: nameIn(reblocked, e.block) };
 

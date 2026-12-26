@@ -1,11 +1,55 @@
-// The walks of a table made by hand that must stay bounded: what reading its cells costs, and what
-// reading it again costs when it shares its lists with another, each read from fields of any type.
-import { isObjectOrArray, isString } from "./guards.ts";
-import { TABLE_CELLS } from "./rules.ts";
+// Bounded walks of a table made by hand. Find the blocks its cells name and count the work
+// to read the table, including when it shares lists with another. Its fields may have any type.
+import type { Table, TableCell } from "./drawing.ts";
+import { isObjectOrArray, isRecord, isString } from "./guards.ts";
+import { blockNameProblem, TABLE_CELLS, TABLE_COLUMNS } from "./rules.ts";
 import { filled, Strings } from "./shape.ts";
 
 /** The shortest text of a cell that `tableRepeats` tells apart by its value. */
 const LONG = 256;
+
+/**
+ * Collect the blocks that an edit's tables need before lint checks their cells. A space
+ * needs each definition once, so read each shared list just once for the whole space.
+ */
+export function tableBlockNames(use: (name: string) => void): (table: Table) => void {
+  const lists = new WeakSet<object>();
+  const rows = new WeakSet<object>();
+
+  const cell = (value: TableCell | null | undefined): void => {
+    const name = isRecord(value) ? value.block : undefined;
+
+    if (isString(name) && name.length <= 255 && !blockNameProblem(name)) use(name);
+  };
+
+  const row = (value: readonly (TableCell | null)[] | undefined, width: number): void => {
+    if (!Array.isArray(value) || value.length !== width || rows.has(value)) return;
+    rows.add(value);
+
+    for (const entry of filled(value)) cell(entry);
+  };
+
+  return (table) => {
+    const { columns, rows: data, title, header } = table;
+
+    if (!Array.isArray(columns) || !Array.isArray(data)) return;
+    const width = columns.length;
+    const height = data.length + (title === undefined ? 0 : 1) + (header === undefined ? 0 : 1);
+
+    if (width === 0 || width > TABLE_COLUMNS || width * height > TABLE_CELLS) return;
+    cell(title);
+    row(header, width);
+
+    if (lists.has(data)) return;
+    // A malformed table can share these rows with one that has the right column count.
+    const first: unknown = data[0];
+
+    if (!Array.isArray(first) || first.length !== width) return;
+    lists.add(data);
+
+    for (const cells of filled(data)) row(cells, width);
+  };
+}
 
 /**
  * For the tables of one call, what reading a table again costs when it shares its rows, a row, a

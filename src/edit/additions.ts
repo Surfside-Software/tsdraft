@@ -20,6 +20,7 @@ import { toDXF } from "../dxf.ts";
 import { canonical } from "../json.ts";
 import { idKey } from "../rules.ts";
 import { readDrawing } from "../shape.ts";
+import { tableBlockNames } from "../table-walks.ts";
 import { layerKey } from "../layers.ts";
 import { isString } from "../guards.ts";
 import { drawingImages, imageDefinitions, writtenImagePath } from "../images.ts";
@@ -292,6 +293,8 @@ function used(
     pending.push(b?.entities ?? []);
   };
 
+  const cellsOf = tableBlockNames(block);
+
   const walkAll = (list: readonly Entity[]): void => {
     walk(list);
 
@@ -320,6 +323,7 @@ function used(
           break;
         case "table":
           want.tableStyles.add(layerKey(e.style));
+          cellsOf(e);
           break;
         case "linear-dimension":
         case "aligned-dimension":
