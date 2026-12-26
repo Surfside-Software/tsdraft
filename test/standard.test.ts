@@ -11,6 +11,7 @@ import {
   lint,
   type Drawing,
   type DrawingBuilder,
+  type LinetypeMark,
   type Standard,
   type StandardDocument,
   type StandardOptions,
@@ -949,6 +950,34 @@ test("a title block's names are one definition each in a drawing", () => {
   );
 });
 
+test("a title block cannot lose a linetype's marks when placed", () => {
+  const border = (marks: readonly LinetypeMark[]) => {
+    const block = fragment((d) => {
+      d.linetype({ name: "DASHED", ...BUILT_IN_STANDARD.linetypes.DASHED, marks });
+      d.block("B", {}, () => d.line([0, 0], [6, 0], { linetype: "DASHED" }));
+    });
+
+    const title = {
+      paper: "ARCH D",
+      layer: "G-ANNO-TTLB",
+      drawingArea: [1, 1, 35, 23],
+      block,
+      blockName: "B",
+    } as const;
+
+    return problems({ ...base, titleBlocks: { title } });
+  };
+
+  const issue = /title block's linetype "DASHED" draws text or shapes/;
+
+  assert.deepEqual(border([]), []);
+  assert.match(border([{ after: 1, text: "W", height: 0.1 }]).join("\n"), issue);
+  assert.match(
+    border([{ after: 1, glyph: 133, file: "shapes.shx", scale: 0.1 }]).join("\n"),
+    issue,
+  );
+});
+
 test("boxes lie inside the boxes that hold them, and the leading CAD app's names of dimension styles are distinct", () => {
   const area = {
     paper: "ARCH D",
@@ -1000,6 +1029,27 @@ test("boxes lie inside the boxes that hold them, and the leading CAD app's names
     problems(twins)[0]!,
     /The dimension style "a-b" at the scale "c" and the dimension style "a" at the scale "b-c" have names that the leading CAD app takes for one dimension style/,
   );
+});
+
+test("leader style names stay distinct on a layout and at every scale", () => {
+  const style = { role: "note", arrowSize: 1, landing: 1, gap: 0.1 };
+  const first = { ...style, styleName: "S" };
+  const second = { ...style, arrowSize: 2, styleName: "s" };
+
+  for (const leaderStyles of [
+    { first, second },
+    { second, first },
+  ]) {
+    assert.match(problems({ ...base, leaderStyles }).join("\n"), /one leader style/);
+  }
+
+  const scaled = { ...style, styleName: "s-1IN-10FT" };
+
+  assert.match(
+    problems({ ...base, leaderStyles: { first, scaled } }).join("\n"),
+    /"scaled" and the leader style "first" at the scale "1in-10ft"/,
+  );
+  assert.deepEqual(problems({ ...base, leaderStyles: { first, "first-1in-10ft": style } }), []);
 });
 
 test("the hash is what the merged document states for a check", () => {
