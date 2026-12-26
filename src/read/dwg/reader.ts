@@ -47,6 +47,7 @@ import {
 import { OUTSIDE_THE_READ, ownBlocks, partFilter, workedKind, type PartFilter } from "../part.ts";
 import { OlePictures } from "../ole-picture.ts";
 import { ReadError } from "../groups.ts";
+import { appendBytes } from "../stream.ts";
 import { type Point } from "../../drawing.ts";
 import { STANDARD_TABLE_STYLE_SIZES } from "../../tables.ts";
 import { MARK_APP, markOf, recordAdditions } from "../mark.ts";
@@ -252,26 +253,20 @@ export function readDWGBytes(
 const MOST_STREAMED = 2 ** 30;
 
 async function whole(chunks: AsyncIterable<Uint8Array>): Promise<Uint8Array> {
-  const parts: Uint8Array[] = [];
+  let file: Uint8Array = new Uint8Array(0);
   let length = 0;
 
   for await (const chunk of chunks) {
-    length += chunk.length;
+    const end = length + chunk.length;
 
-    if (length > MOST_STREAMED)
+    if (end > MOST_STREAMED)
       throw new ReadError("the file is larger than 1 GB, which no read takes");
-    parts.push(chunk);
+
+    file = appendBytes(file, length, chunk, MOST_STREAMED);
+    length = end;
   }
 
-  const out = new Uint8Array(length);
-  let at = 0;
-
-  for (const part of parts) {
-    out.set(part, at);
-    at += part.length;
-  }
-
-  return out;
+  return file.subarray(0, length);
 }
 
 /** A read of a DWG and its document. */
