@@ -427,8 +427,6 @@ class Builds {
   async #render(file: string, input: RenderInput, running: Running): Promise<Rendered> {
     const options = { ...input, signal: running.stop.signal };
 
-    // A view is drawn by a builder of its own, as `render --view` draws it.
-    if (input.view) return commandRender(file, options);
     const common = buildOptions(input);
     const key = JSON.stringify(common);
 

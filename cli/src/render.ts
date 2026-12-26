@@ -31,7 +31,7 @@ export interface RenderOptions {
   readonly skipRenderer?: boolean;
   /** The command prints PNG failures as they happen. */
   readonly warn?: (message: string) => void;
-  /** Builds the file. It must have been made with `view` when `view` is given. */
+  /** Builds the file. */
   readonly builder: Builder;
   /** Ends the builder once the drawing is built, before the pictures are written. */
   readonly closeBuilder: boolean;
@@ -57,6 +57,8 @@ export interface RenderOptions {
   readonly interrupt?: AbortSignal;
   /** The one rectangle to draw, as x0, y0, x1, y1. */
   readonly view?: readonly [number, number, number, number];
+  /** The layout the rectangle is on, or model space when absent. */
+  readonly layout?: string;
   /**
    * How many PNGs to draw, in the order a brief lists the pictures: the view, an edit's pictures
    * of changes, each layout's sheet, then model space. Every one when it is not given. A picture
@@ -159,7 +161,7 @@ async function rendered(
   options: RenderOptions,
   stopCheck: AbortSignal,
 ): Promise<Rendered> {
-  const { builder, width, view } = options;
+  const { builder, width, view, layout } = options;
   let pngFailure: { kind: "png-unavailable" | "png-failed"; message: string } | undefined;
 
   const warn = (kind: "png-unavailable" | "png-failed", message: string) => {
@@ -182,7 +184,14 @@ async function rendered(
 
   let pngMs: number | undefined;
   const root = projectRoot(file);
-  const building = builder.build(file, root, width);
+
+  const building = builder.build(
+    file,
+    root,
+    width,
+    view && { box: view, ...(layout !== undefined && { layout }) },
+  );
+
   // The machine's fonts are looked for while the drawing is built.
   faces();
   const outcome = await building;

@@ -171,6 +171,32 @@ test("a build after another reads the drawing's files alone, and answers as the 
   assert.deepEqual(answer(warm!), answer(cold!));
 });
 
+test("a waiting builder takes the view from each request", async () => {
+  const file = join(root, "../examples/site-plan.ts");
+  const builder = new Builder(WAITING);
+
+  try {
+    const full = await builder.build(file, root);
+    await settled(builder);
+    const sheet = await builder.build(file, root, 500, { box: [1, 2, 9, 6], layout: "C-101" });
+    assert.ok(sheet?.modules.ahead);
+    assert.equal(sheet.view?.layout, "C-101");
+    assert.match(sheet.view.svg, /viewBox="1 -6 8 4"/);
+    assert.equal(sheet.layouts.length, 0);
+    await settled(builder);
+    const model = await builder.build(file, root, 500, { box: [0, 0, 50, 30] });
+    assert.ok(model?.modules.ahead);
+    assert.equal(model.view?.layout, null);
+    assert.match(model.view.svg, /viewBox="0 -30 50 30"/);
+    await settled(builder);
+    const again = await builder.build(file, root);
+    assert.ok(full?.ok && again?.ok);
+    assert.deepEqual(answer(again), answer(full));
+  } finally {
+    builder.close();
+  }
+});
+
 test("the worker's own modules belong to neither the drawing nor the library loaded ahead", () =>
   inScratch(async (dir) => {
     const own = await ownCommand(dir);
