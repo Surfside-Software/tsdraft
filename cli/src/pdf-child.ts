@@ -1,6 +1,5 @@
-// The process that plots pictures of layouts to one PDF for the command. `pdf.ts` starts one
-// for each plot and ends it once it has answered, or at its deadline, so a plot too large for
-// its time or for the machine's memory ends this process alone.
+// The command sends one plot at a time. Each request brings its own pictures and font paths,
+// so a sheet and the set can use the same process without sharing font files or page state.
 import { readFileSync, writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { svgToPDF } from "tsdraft";
@@ -26,10 +25,10 @@ try {
   // Not Linux, or not allowed: the heap's cap and the library's byte caps still hold.
 }
 
-// The command ends this process once it has the answer; it ends itself if the command goes.
+// The command ends this process after the last plot. End it too if the command goes away.
 process.once("disconnect", () => process.exit(0));
 
-process.once("message", ({ pictures, fonts }: PdfRequest) => {
+process.on("message", ({ pictures, fonts }: PdfRequest) => {
   let answer: PdfAnswer;
 
   try {
@@ -55,5 +54,5 @@ process.once("message", ({ pictures, fonts }: PdfRequest) => {
     answer = { error: (error as Error).message };
   }
 
-  process.send!(answer);
+  process.send?.(answer);
 });

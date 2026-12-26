@@ -171,6 +171,74 @@ test("a drawing without layouts fails only the requested PDF", () =>
     }
   }));
 
+const twoSheets = plan.replace(
+  "export default",
+  'd.layout("B", { paper: "ANSI B" }, () => d.text([1, 4], "Sheet B 漢", { height: 0.2 }));\nexport default',
+);
+
+test("a render plots both sheets and the set in one process and ends it even on a failed write", () =>
+  inScratch(async (dir) => {
+    writeFileSync(join(dir, "plan.ts"), twoSheets);
+    const session = createSession(dir);
+    const children: ChildProcess[] = [];
+    const stop = onChild("pdf-child.ts", (child) => children.push(child));
+    const options = { pdf: true, pngs: 0 };
+
+    try {
+      const result = await session.render("plan.ts", options);
+      assert.equal(result.kind, "ok");
+      assert.equal(children.length, 1);
+      assert.ok(children[0]?.signalCode || children[0]?.exitCode === 0);
+      const { pdf, layouts } = result.state.outputs;
+      assert.ok(pdf);
+      assert.deepEqual(
+        layouts.map((sheet) => sheet.pdfMissing),
+        ["", "漢"],
+      );
+
+      mkdirSync(join(dir, "blocked", "plan.layout-A.pdf"), { recursive: true });
+      const failed = await session.render("plan.ts", { ...options, out: "blocked" });
+      assert.equal(failed.kind, "output-failed");
+      assert.equal(children.length, 2);
+      assert.ok(children[1]?.signalCode || children[1]?.exitCode === 0);
+      const pictures = layouts.map((sheet) => readFileSync(sheet.svg, "utf8"));
+      assert.deepEqual(new Uint8Array(readFileSync(pdf)), (await plot(pictures)).pdf);
+
+      for (const sheet of layouts) {
+        assert.ok(sheet.pdf);
+        const alone = await plot([readFileSync(sheet.svg, "utf8")]);
+        assert.deepEqual(new Uint8Array(readFileSync(sheet.pdf)), alone.pdf);
+      }
+    } finally {
+      stop();
+      await session.close();
+    }
+  }));
+
+test("losing the plotter after a sheet gives the next a fresh process", () =>
+  inScratch(async (dir) => {
+    writeFileSync(join(dir, "plan.ts"), twoSheets);
+    const session = createSession(dir);
+    const children: ChildProcess[] = [];
+
+    const stop = onChild("pdf-child.ts", (child) => {
+      children.push(child);
+
+      if (children.length === 1) child.once("message", () => child.kill("SIGKILL"));
+    });
+
+    try {
+      const result = await session.render("plan.ts", { pdf: true, pngs: 0 });
+      assert.equal(result.kind, "ok");
+      assert.ok(result.state.outputs.pdf);
+      assert.equal(children.length, 2);
+      assert.ok(children.every((child) => child.signalCode !== null || child.exitCode !== null));
+    } finally {
+      stop();
+      await session.close();
+    }
+  }));
+
 test("a render writes each sheet and the set, and keeps the report when an output fails", () =>
   inScratch(async (dir) => {
     writeFileSync(join(dir, "plan.ts"), plan);
