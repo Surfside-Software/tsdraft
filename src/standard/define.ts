@@ -7,7 +7,7 @@ import { layerAuditKey, layerKey } from "../layers.ts";
 import { DrawingError, type Diagnostic } from "../lint.ts";
 import { paperInfo } from "../papers.ts";
 import { written } from "../format.ts";
-import { idKey, layerTwinProblem, shown } from "../rules.ts";
+import { idKey, isStandardLeaderStyle, layerTwinProblem, shown } from "../rules.ts";
 import { PLAIN_OBJECT } from "../shape.ts";
 import { sha256Text } from "../sha256.ts";
 import { BUILT_IN_DOCUMENT, BUILT_IN_SPECIFIER } from "./default.ts";
@@ -501,7 +501,7 @@ function resolve<F extends Readonly<Record<string, unknown>>>(
 
   // A dimension style's name in the leading CAD app is its id in capitals on a layout, and with a
   // scale's id after it in model space. No two of those names may be one to that app. A leader
-  // style's are made the same way, among the leader styles.
+  // style uses its firm's name in place of the id when it has one.
   const dimensionStyles = each<StandardDimensionStyle>("dimensionStyles");
   const scaleIds = [...merged.scales.values()].map(([name]) => name);
 
@@ -528,7 +528,7 @@ function resolve<F extends Readonly<Record<string, unknown>>>(
   const named = ([style, scale]: StyleName): boolean => ownNames[style]!.has(scale);
 
   const shared = sharedStyleNames(
-    dimensionStyles.map(([id]) => id),
+    dimensionStyles.map(([id]) => capitals(id)),
     scaleIds,
     named,
   );
@@ -583,25 +583,32 @@ function resolve<F extends Readonly<Record<string, unknown>>>(
       }
     }
   });
-  const leaderStyles = each<StandardLeaderStyle>("leaderStyles");
+  const leaders = each<StandardLeaderStyle>("leaderStyles");
+
+  for (const [, style, path] of leaders) {
+    references("leaderStyles", style, path);
+    byDiscipline("leaderStyles", style, path);
+  }
+
+  // Only an edit can use Standard, and then it uses the file's one style at every scale.
+  const leaderStyles = leaders.filter(
+    ([, style]) => style.styleName === undefined || !isStandardLeaderStyle(style.styleName),
+  );
 
   const leaderStyleName = ([style, scale]: StyleName): string =>
     `the leader style ${shown(leaderStyles[style]![0])}${scale < 0 ? "" : ` at the scale ${shown(scaleIds[scale])}`}`;
 
   const sharedLeaderNames = sharedStyleNames(
-    leaderStyles.map(([id]) => id),
+    leaderStyles.map(([id, style]) => style.styleName ?? capitals(id)),
     scaleIds,
     () => false,
   );
 
-  leaderStyles.forEach(([, style, path], i) => {
-    references("leaderStyles", style, path);
-    byDiscipline("leaderStyles", style, path);
-
+  leaderStyles.forEach(([, , path], i) => {
     for (const [name, other] of sharedLeaderNames.get(i) ?? []) {
       add(
         path,
-        `${capital(leaderStyleName(name))} and ${leaderStyleName(other)} have names that the leading CAD app takes for one leader style. Rename the style or the scale`,
+        `${capital(leaderStyleName(name))} and ${leaderStyleName(other)} have names that the leading CAD app takes for one leader style. Use a different styleName for one of them`,
       );
     }
   });
@@ -1077,6 +1084,11 @@ function titleBlockDrawing(
         path,
         `The title block's drawing defines the linetype ${shown(linetype.name)} otherwise than the standard does`,
       );
+    } else if (linetype.marks?.length) {
+      add(
+        path,
+        `The title block's linetype ${shown(linetype.name)} draws text or shapes. A standard's linetypes cannot have marks`,
+      );
     }
   }
 
@@ -1160,24 +1172,26 @@ const capital = (what: string): string => what.charAt(0).toUpperCase() + what.sl
 type StyleName = readonly [style: number, scale: number];
 
 /**
- * Each name of a dimension style that AUDIT takes for one met before it, when the styles are met
+ * Each name of a style that AUDIT takes for one met before it, when the styles are met
  * in order and each style's name on a layout before its names at the scales in order: by its
  * style's index, the name and the earlier one. A place `renamed` gives another name has none here.
  *
- * Ids are ASCII, which `layerAuditKey` only lower-cases, so a name's key is its style's key, `-`
- * and its scale's, and ids of one section have different keys. Two names are then one only when
- * a style's key is another's, `-` and a scale's, or is another's, `-` and a part `w`, while a
- * scale's key is `w`, `-` and another scale's. So every such name is found from the places `-`
- * splits a key, in time linear in the ids and in the names found, not in styles times scales.
+ * Check duplicate base names once. Among distinct names a layout name can be another style's
+ * name with a scale after it. Two scaled names can agree when a suffix of one style, with a
+ * hyphen, is a prefix of the other's scale. Split at hyphens to avoid trying every style at
+ * every scale.
  */
 function sharedStyleNames(
   styles: readonly string[],
   scales: readonly string[],
   renamed: (name: StyleName) => boolean,
 ): ReadonlyMap<number, readonly (readonly [name: StyleName, earlier: StyleName])[]> {
-  const styleKeys = styles.map((id) => layerAuditKey(capitals(id)));
+  const layoutKeys = styles.map(layerAuditKey);
+  // A soft hyphen at the end of a name counts there but not before a scale's hyphen.
+  const styleKeys = styles.map((name) => layerAuditKey(`${name}-`).slice(0, -1));
   const scaleKeys = scales.map((id) => layerAuditKey(id));
-  const styleAt = new Map(styleKeys.map((key, i) => [key, i]));
+  const layoutAt = new Map<string, number>();
+  const styleAt = new Map<string, number>();
   const scaleAt = new Map(scaleKeys.map((key, i) => [key, i]));
 
   const splits = function* (key: string): Generator<readonly [string, string]> {
@@ -1186,16 +1200,30 @@ function sharedStyleNames(
     }
   };
 
-  /** Every name that is one with another name. */
   const names: StyleName[] = [];
+  layoutKeys.forEach((key, i) => {
+    const earlier = layoutAt.get(key);
+
+    if (earlier === undefined) layoutAt.set(key, i);
+    else names.push([earlier, -1], [i, -1]);
+  });
   styleKeys.forEach((key, i) => {
+    const earlier = styleAt.get(key);
+
+    if (earlier === undefined) styleAt.set(key, i);
+    else if (scales.length > 0 && layoutKeys[i] !== layoutKeys[earlier])
+      names.push([earlier, 0], [i, 0]);
+  });
+
+  for (const [key, i] of layoutAt) {
     for (const [head, tail] of splits(key)) {
       const style = styleAt.get(head);
       const scale = scaleAt.get(tail);
 
       if (style !== undefined && scale !== undefined) names.push([i, -1], [style, scale]);
     }
-  });
+  }
+
   const byPart = new Map<string, [scale: number, rest: number][]>();
   scaleKeys.forEach((key, i) => {
     for (const [head, tail] of splits(key)) {
@@ -1208,7 +1236,8 @@ function sharedStyleNames(
       else byPart.set(head, [[i, rest]]);
     }
   });
-  styleKeys.forEach((key, i) => {
+
+  for (const [key, i] of styleAt) {
     for (const [head, part] of splits(key)) {
       const style = styleAt.get(head);
 
@@ -1216,7 +1245,7 @@ function sharedStyleNames(
 
       for (const [scale, rest] of byPart.get(part) ?? []) names.push([style, scale], [i, rest]);
     }
-  });
+  }
 
   names.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const first = new Map<string, StyleName>();
@@ -1229,7 +1258,9 @@ function sharedStyleNames(
     // A place the standard gives another name has no name from the ids.
     if (renamed(name)) return;
     const [style, scale] = name;
-    const key = scale < 0 ? styleKeys[style]! : `${styleKeys[style]}-${scaleKeys[scale]}`;
+    const key = scale < 0 ? layoutKeys[style] : `${styleKeys[style]}-${scaleKeys[scale]}`;
+
+    if (key === undefined) return;
     const earlier = first.get(key);
 
     if (earlier === undefined) first.set(key, name);
