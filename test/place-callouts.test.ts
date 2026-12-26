@@ -2114,6 +2114,38 @@ test("a new drawing's label keeps clear of the drawing's text on a layer the fil
   );
 });
 
+test("a label keeps clear of a table's block even when the file has a block of its name", async () => {
+  const f = createDrawing({ units: "ft" });
+  f.block("MH", {}, () => f.line([0, 0], [0.1, 0]));
+  f.insert("MH", [300, 300]);
+  const read = await readDXF(toDXF(f.build()), { geometry: true });
+  const cell = { block: "MH", blockScale: 1 };
+
+  const label = {
+    kind: "label",
+    id: "pipe",
+    text: "8 IN PVC",
+    textHeight: 1.875,
+    near: [30, 8],
+    within: 0,
+  } as const;
+
+  for (const cells of [
+    { title: cell, rows: [] },
+    { header: [cell], rows: [] },
+    { rows: [[cell]] },
+  ]) {
+    const d = createDrawing({ units: "ft" });
+    d.block("MH", {}, () => d.text([0, 0], "WIDE BLOCK TEXT HERE", { height: 1.875 }));
+    d.tableStyle({ name: "SCHED", textHeight: 1.875 });
+    d.table({ style: "SCHED", at: [0, 10], columns: [60], ...cells });
+
+    const [result] = drawCallouts(d, read, [label], { ratio: RATIO });
+    assert.ok(result && !result.placed && result.code === "no-room", JSON.stringify(result));
+    toDXF(d.build());
+  }
+});
+
 test('as: "lines" gives no two callouts one tip, which the checks would read as one leader', async () => {
   const read = await textsFile([{ at: [80, 80], value: "X" }]);
 
