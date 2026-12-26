@@ -16,7 +16,6 @@ interface CommandOptions extends Omit<
 > {
   readonly timeout: number;
   readonly drawNoPlot: boolean;
-  readonly layout?: string;
   readonly textCheck?: TextCheck;
 }
 
@@ -39,16 +38,7 @@ export async function commandRender(
   waiting?: Builder,
 ): Promise<Rendered> {
   const cwd = process.cwd();
-  const { view, layout } = options;
-
-  const builder =
-    waiting ??
-    new Builder({
-      ...buildOptions(options),
-      cwd,
-      warm: false,
-      ...(view && { view: { box: view, ...(layout !== undefined && { layout }) } }),
-    });
+  const builder = waiting ?? new Builder({ ...buildOptions(options), cwd, warm: false });
 
   const session = openSession(cwd, {
     ...options,

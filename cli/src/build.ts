@@ -146,7 +146,6 @@ export class Builder {
    * nothing, so that a build the first must not run has a child that has started.
    */
   readonly #spares: Child[] = [];
-  readonly #view: BuildRequest["view"];
   readonly #drawingJson: boolean;
   readonly #calls: boolean;
   readonly #dxf: boolean;
@@ -194,8 +193,6 @@ export class Builder {
     drawNoPlot?: boolean;
     /** How long a spare may take to warm up. */
     warmDeadline?: number;
-    /** The one picture to draw, in place of the pictures of every space. */
-    view?: BuildRequest["view"];
     /** The package that reads a DWG, by its name in the project or its folder. */
     reader?: string;
     /** Writes the drawing of a drawing file as `toJSON` gives it, with each build. */
@@ -213,7 +210,6 @@ export class Builder {
     this.#reader = options.reader;
     this.#changesLater = options.changesLater === true;
     this.#drawNoPlot = options.drawNoPlot === true;
-    this.#view = options.view;
     this.#drawingJson = options.drawingJson === true;
     this.#calls = options.calls === true;
     this.#dxf = options.dxf === true;
@@ -225,10 +221,15 @@ export class Builder {
   }
 
   /**
-   * Builds a file, whose PNGs are drawn `width` pixels wide when given. Resolves `undefined` when
-   * `cancel()` stopped it.
+   * Builds a file, whose PNGs are drawn `width` pixels wide when given. A view draws just
+   * that rectangle for this request. Resolves `undefined` when `cancel()` stopped it.
    */
-  async build(file: string, root: string, width?: number): Promise<Outcome | undefined> {
+  async build(
+    file: string,
+    root: string,
+    width?: number,
+    view?: BuildRequest["view"],
+  ): Promise<Outcome | undefined> {
     const started = now();
     this.#lateUntilBuild = false;
     // A spare that died while it waited is replaced; so is any child the request cannot reach.
@@ -262,7 +263,7 @@ export class Builder {
             file,
             root,
             drawNoPlot: this.#drawNoPlot,
-            view: this.#view,
+            view,
             ...(width !== undefined && { width }),
             ...(this.#drawingJson && { drawingJson: true }),
             ...(this.#calls && { calls: true }),
@@ -288,7 +289,7 @@ export class Builder {
 
         if (isObject(outcome) && outcome.plan) {
           const cancels = this.#cancels;
-          const drawn = await this.#preview(outcome, outcome.plan, started, width);
+          const drawn = await this.#preview(outcome, outcome.plan, started, width, view);
 
           if (cancels !== this.#cancels) return undefined;
           outcome = drawn;
@@ -432,6 +433,7 @@ export class Builder {
     plan: EditPlan,
     started: number,
     width: number | undefined,
+    view: BuildRequest["view"],
   ): Promise<Outcome> {
     let child = this.#previewer;
 
@@ -456,7 +458,7 @@ export class Builder {
       id,
       plan,
       drawNoPlot: this.#drawNoPlot,
-      view: this.#view,
+      view,
       ...(width !== undefined && { width }),
       changes: !this.#changesLater,
       ...(this.#reader !== undefined && { reader: this.#reader }),
