@@ -2,6 +2,7 @@
 // code, then a value. Text is UTF-8 from the R2007 format, AC1021, on, and in the code page
 // `$DWGCODEPAGE` names before it, so the bytes wait until the header has said which.
 import { Sha256 } from "../sha256.ts";
+import { appendBytes } from "./stream.ts";
 
 /** Thrown for a file the reader cannot read at all, such as a binary DXF. */
 export class ReadError extends Error {
@@ -121,7 +122,7 @@ export class GroupReader {
   readonly #group: (code: number, value: string) => void;
   readonly #hash = new Sha256();
   #bytes = 0;
-  #waiting: Uint8Array[] | undefined = [];
+  #waiting: Uint8Array | undefined = new Uint8Array(0);
   #starts = "";
   #scanCarry = "";
   #scanLines = 0;
@@ -146,11 +147,11 @@ export class GroupReader {
   }
 
   push(chunk: Uint8Array): void {
+    const start = this.#bytes;
     this.#bytes += chunk.length;
     this.#hash.update(chunk);
 
     if (this.#waiting) {
-      this.#waiting.push(chunk);
       const text = latin1(chunk);
 
       if (this.#starts.length < BINARY.length)
@@ -164,9 +165,16 @@ export class GroupReader {
 
       this.#scanHeader(text);
 
-      if (!this.#headerSaid() && this.#bytes < HEADER_WAIT) return;
-      this.#start();
-    } else if (!this.#ended) this.#text(this.#decoder!.decode(chunk, { stream: true }));
+      if (!this.#headerSaid() && this.#bytes < HEADER_WAIT) {
+        this.#waiting = appendBytes(this.#waiting, start, chunk, HEADER_WAIT);
+
+        return;
+      }
+
+      this.#start(this.#waiting.subarray(0, start));
+    }
+
+    if (this.#decoder && !this.#ended) this.#text(this.#decoder.decode(chunk, { stream: true }));
   }
 
   /** Ends the input. Returns the SHA-256 and the length of what was read. */
@@ -179,7 +187,7 @@ export class GroupReader {
       }
 
       if (this.#scanCarry !== "") this.#scanLine(this.#scanCarry);
-      this.#start();
+      this.#start(this.#waiting.subarray(0, this.#bytes));
     }
 
     this.#text(this.#decoder!.decode());
@@ -265,17 +273,21 @@ export class GroupReader {
     return (this.version !== undefined && this.codepage !== undefined) || this.#headerEnded;
   }
 
-  #start(): void {
+  #start(waiting: Uint8Array): void {
     this.encoding = this.#text8 ? "utf-8" : encodingOf(this.version, this.codepage);
     this.#decoder = decoderOf(this.encoding);
-    const waiting = this.#waiting!;
     this.#waiting = undefined;
     this.#scanCarry = "";
     this.#scanLines = 0;
     this.#scanCode = undefined;
     this.#scanAfter = undefined;
 
-    for (const chunk of waiting) this.#text(this.#decoder.decode(chunk, { stream: true }));
+    // Feed the header in pieces, as for the rest of the file, to bound the list of lines.
+    const step = 64 * 1024;
+
+    for (let i = 0; i < waiting.length; i += step) {
+      this.#text(this.#decoder.decode(waiting.subarray(i, i + step), { stream: true }));
+    }
   }
 
   #tooLong(line: number): never {

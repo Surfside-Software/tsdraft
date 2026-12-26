@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   checkDrawingRead,
   createDrawing,
   OUTSIDE_THE_READ,
   partFilter,
+  readDWG,
   readDXF,
   ReadError,
   toDXF,
@@ -291,26 +293,46 @@ test("a read by layout keeps a slanted text and an arrowhead that reach into a w
   assert.equal(read.model.entities!.length, 2);
 });
 
-test("a read by layout of a stream holds a copy of each piece, and refuses a bad stream as it arrives", async () => {
+/** A stream that fills the same view again as soon as the reader asks for more. */
+async function* reused(bytes: Uint8Array, view: Uint8Array): AsyncGenerator<Uint8Array> {
+  for (let at = 0; at < bytes.length; at += view.length) {
+    const part = bytes.subarray(at, at + view.length);
+    view.set(part);
+    yield view.subarray(0, part.length);
+  }
+}
+
+test("readDWG keeps the bytes when a stream refills the same view", async () => {
+  const bytes = readFileSync(new URL("workshop.dwg", import.meta.url));
+  const options = { geometry: true, only: { layouts: ["A-101"] } };
+  const expected = await readDWG(bytes, options);
+
+  for (const view of [new Uint8Array(1024), Buffer.alloc(1024)])
+    assert.deepEqual(await readDWG(reused(bytes, view), options), expected);
+});
+
+test("both DXF reads keep the bytes when a stream refills the same view", async () => {
   const text = toDXF(partDrawing());
   const bytes = new TextEncoder().encode(text);
-  const only = { layouts: ["A"] };
+  const options = { geometry: true, only: { layouts: ["A"] } };
+  const census = await readDXF(text);
+  const part = await readDXF(text, options);
 
-  // One buffer handed over again and again, as a reader of a socket may.
-  // A Buffer too, whose `slice` shares its memory.
-  for (const buffer of [new Uint8Array(4096), new Uint8Array(64), Buffer.alloc(4096)])
-    assert.deepEqual(
-      await readDXF(reused(buffer), { geometry: true, only }),
-      await readDXF(text, { geometry: true, only }),
-    );
-
-  async function* reused(buffer: Uint8Array): AsyncGenerator<Uint8Array> {
-    for (let i = 0; i < bytes.length; i += buffer.length) {
-      const piece = bytes.subarray(i, i + buffer.length);
-      buffer.set(piece);
-      yield buffer.subarray(0, piece.length);
-    }
+  // A Buffer's slice shares its memory. The short pieces split the header.
+  for (const view of [
+    new Uint8Array(4096),
+    new Uint8Array(64),
+    Buffer.alloc(4096),
+    Buffer.alloc(8),
+  ]) {
+    assert.deepEqual(await readDXF(reused(bytes, view)), census);
+    assert.deepEqual(await readDXF(reused(bytes, view), options), part);
   }
+});
+
+test("a read by layout refuses a bad stream as it arrives", async () => {
+  const text = toDXF(partDrawing());
+  const only = { layouts: ["A"] };
 
   // A group code that is not a number, refused before the stream is pulled again.
   async function* broken(): AsyncGenerator<Uint8Array> {
