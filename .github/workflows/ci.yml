@@ -15,33 +15,119 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  verify:
-    name: Verify (Node ${{ matrix.node }})
+  # Four shards separate the long render, edit and multi-sheet write tests on
+  # Node 22. Three suffice on Node 24. Keep the sweep off the timed test runners.
+  node22:
+    name: ${{ matrix.part }} (Node 22)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      NODE_VERSION: "22"
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24]
-    steps:
+        part: [1/4, 2/4, 3/4, 4/4, sweep, package]
+    steps: &checks
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.node }}
+          node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm fmt:check
-      - run: pnpm lint
-      - run: pnpm check
-      # Hosted runners run every test file at once on a few cores, so the tests' vm time limits
-      # are four times what they are on a faster machine.
-      - run: pnpm test
+      # The matrix ends with the sweep and package. Reject missing or duplicate shards
+      # before a smaller matrix could report success to a required check.
+      - name: Check the test split
         env:
+          INDEX: ${{ strategy.job-index }}
+          JOBS: ${{ strategy.job-total }}
+          PART: ${{ matrix.part }}
+        run: |
+          shards=$((JOBS - 2))
+          ((shards > 0))
+          case "$INDEX" in
+            "$shards") test "$PART" = sweep ;;
+            "$((shards + 1))") test "$PART" = package ;;
+            *) test "$PART" = "$((INDEX + 1))/$shards" ;;
+          esac
+      - run: pnpm install --frozen-lockfile
+      - name: Run the tests
+        if: matrix.part != 'package'
+        env:
+          PART: ${{ matrix.part }}
           TSDRAFT_TIME_LIMIT_SCALE: 4
-      - run: pnpm test:package
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/tsdraft-test
+        shell: bash
+        run: |
+          # Check the split against pnpm test. A new test directory or an empty
+          # pattern must fail here, even though Node accepts an empty suite.
+          reporter=--test-reporter=./scripts/test-reporter.ts
+          expected="pnpm build:lib && node --test $reporter test/*.test.ts cli/test/*.test.ts && node --test $reporter test/shape-sweep/*.test.ts"
+          if [[ "$(node -p 'require("./package.json").scripts.test')" != "$expected" ]]; then
+            echo "::error::Update the CI test split to match pnpm test."
+            exit 1
+          fi
+          export LC_ALL=C
+          shopt -s failglob globstar
+          files=(test/*.test.ts cli/test/*.test.ts)
+          sweep=(test/shape-sweep/*.test.ts)
+          all=(test/**/*.test.ts cli/test/**/*.test.ts)
+          if (( ${#all[@]} != ${#files[@]} + ${#sweep[@]} )); then
+            echo "::error::A test is outside the directories covered by pnpm test."
+            exit 1
+          fi
+
+          pnpm build:lib
+          if [[ "$PART" == sweep ]]; then
+            node --test "$reporter" "${sweep[@]}"
+          else
+            (( ${#files[@]} >= ${PART#*/} ))
+            node --test "$reporter" --test-shard="$PART" "${files[@]}"
+          fi
+      - if: matrix.part == 'package'
+        run: pnpm fmt:check
+      - if: matrix.part == 'package'
+        run: pnpm lint
+      - if: matrix.part == 'package'
+        run: pnpm check
+      - if: matrix.part == 'package'
+        run: pnpm test:package
       # tsrs ports TypeScript 7.1 beta, so it reports only; `pnpm check` is the gate.
       - name: tsrs check (informational)
-        if: matrix.node == 24
+        if: matrix.part == 'package' && env.NODE_VERSION == '24'
         continue-on-error: true
         run: pnpm check:tsrs
+
+  node24:
+    name: ${{ matrix.part }} (Node 24)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NODE_VERSION: "24"
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/3, 2/3, 3/3, sweep, package]
+    steps: *checks
+
+  # Keep both check names. A skipped or cancelled matrix must not turn into a passing check.
+  verify22:
+    name: Verify (Node 22)
+    needs: node22
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.node22.result }}
+
+  verify24:
+    name: Verify (Node 24)
+    needs: node24
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.node24.result }}
