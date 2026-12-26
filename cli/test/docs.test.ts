@@ -7,21 +7,21 @@ import { createDrawing } from "tsdraft";
 import { docs, sizesFromReport } from "../src/docs.ts";
 import { inScratch } from "./scratch.ts";
 
-test("each guide section and every public builder call can be read by name", () => {
-  const all = docs()!;
+test("each guide section and every public builder call can be read by name", async () => {
+  const all = (await docs())!;
   const guide = readFileSync(new URL("../../docs/guide.md", import.meta.url), "utf8");
-  assert.equal(docs("guide"), guide);
+  assert.equal(await docs("guide"), guide);
   const setup = guide.slice(guide.indexOf("## Setup"), guide.indexOf("## A drawing file"));
-  assert.equal(docs("setup"), setup.trimEnd() + "\n");
-  assert.equal(docs("The builder's calls"), docs("the-builders-calls"));
+  assert.equal(await docs("setup"), setup.trimEnd() + "\n");
+  assert.equal(await docs("The builder's calls"), await docs("the-builders-calls"));
   const builder = createDrawing();
 
   for (const key of Object.getOwnPropertyNames(Object.getPrototypeOf(builder))) {
     if (key === "constructor") continue;
     assert.ok(all.includes(`  d.${key}\n`), key);
-    const entry = docs(key);
+    const entry = await docs(key);
     assert.ok(entry?.startsWith(`## d.${key}(`), key);
-    assert.equal(docs("d." + key), entry);
+    assert.equal(await docs("d." + key), entry);
   }
 
   const topics = all
@@ -31,35 +31,35 @@ test("each guide section and every public builder call can be read by name", () 
 
   assert.equal(new Set(topics).size, topics.length);
 
-  for (const topic of topics) assert.ok(docs(topic)?.startsWith("## "), topic);
-  assert.match(docs("line")!, /^## d\.line\(from, to, options\?\)/);
-  assert.match(docs("sheet.titleBlock")!, /\| `title` \| — \| allowed/);
-  assert.match(docs("createDrawing")!, /\| `discipline` \| — \| allowed/);
+  for (const topic of topics) assert.ok((await docs(topic))?.startsWith("## "), topic);
+  assert.match((await docs("line"))!, /^## d\.line\(from, to, options\?\)/);
+  assert.match((await docs("sheet.titleBlock"))!, /\| `title` \| — \| allowed/);
+  assert.match((await docs("createDrawing"))!, /\| `discipline` \| — \| allowed/);
 });
 
-test("the tables include inherited keys, alternatives and the standard's options", () => {
-  const call = docs("linearDimension")!;
+test("the tables include inherited keys, alternatives and the standard's options", async () => {
+  const call = (await docs("linearDimension"))!;
   assert.match(call, /\| `style` \| required \| allowed \| .*defaultDimensionStyle/);
   assert.match(call, /\| `textAt` \| allowed \| allowed \|/);
   assert.match(call, /\| `textPlacement` \| allowed \| allowed \| .*above.*centered/);
   assert.match(call, /\| `scale` \| allowed \| — \|/);
   assert.doesNotMatch(call, /## d\.alignedDimension|this drawing has none|\bnever\b/);
-  const view = docs("viewport")!;
+  const view = (await docs("viewport"))!;
   assert.match(view, /\| `ratio` \| required \| — \|/);
   assert.match(view, /\| `view` \| — \| required \|/);
   assert.ok(view.includes("XREF\\|LAYER"));
-  const hatch = docs("hatch")!;
+  const hatch = (await docs("hatch"))!;
   assert.match(hatch, /\| `pattern` \|/);
   assert.match(hatch, /\| `gradient` \|/);
-  const attribute = docs("attribute")!;
+  const attribute = (await docs("attribute"))!;
   assert.match(attribute, /\| `kind` \|.*"text"/);
   assert.match(attribute, /\| `kind` \|.*"paragraph"/);
-  assert.equal(docs("d.leader")!.match(/\| `to` \|/g)?.length, 1);
+  assert.equal((await docs("d.leader"))!.match(/\| `to` \|/g)?.length, 1);
 });
 
 test("text-sizes prints the model height for a paper note and reads only a render report", () =>
-  inScratch((dir) => {
-    const sizes = docs("text-sizes")!;
+  inScratch(async (dir) => {
+    const sizes = (await docs("text-sizes"))!;
     assert.match(sizes, /\| 48 \| 4\.5 \| 0\.375 \| 114\.3 \|/);
     assert.match(sizes, /\| 240 \| 22\.5 \| 1\.875 \| 571\.5 \|/);
     const file = join(dir, "report.json");
@@ -120,10 +120,10 @@ test("the command reads the installed reference from an empty folder and refuses
 
     const listing = run();
     assert.equal(listing.status, 0, listing.stderr);
-    assert.equal(listing.stdout, docs());
+    assert.equal(listing.stdout, await docs());
     const entry = run("leader");
     assert.equal(entry.status, 0, entry.stderr);
-    assert.equal(entry.stdout, docs("d.leader"));
+    assert.equal(entry.stdout, await docs("d.leader"));
 
     for (const args of [
       ["../package.json"],

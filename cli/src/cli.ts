@@ -4,12 +4,9 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { brief } from "./brief.ts";
 import { endBuildsWithCommand } from "./build.ts";
 import { endChecks } from "./check.ts";
 import { readerGone, TIMER_MAX } from "./guards.ts";
-import { commandRender } from "./command-render.ts";
-import { dxfPathProblem } from "./render.ts";
 import type { TextCheck } from "./worker/protocol.ts";
 import type { WriteOptions } from "./write.ts";
 
@@ -275,7 +272,7 @@ async function main(): Promise<number | undefined> {
 
     const { docs, sizesFromReport } = await import("./docs.ts");
     const file = positionals[2];
-    const answer = file === undefined ? docs(target) : sizesFromReport(file);
+    const answer = file === undefined ? await docs(target) : sizesFromReport(file);
 
     if (file !== undefined && answer === undefined)
       usage(
@@ -504,6 +501,7 @@ async function main(): Promise<number | undefined> {
   const file = realpath(resolve(target));
 
   if (values.dxf !== undefined) {
+    const { dxfPathProblem } = await import("./render.ts");
     const problem = dxfPathProblem(file, values.dxf, values.over);
 
     if (problem !== undefined) usage(`${problem}.`);
@@ -571,6 +569,8 @@ async function main(): Promise<number | undefined> {
       }
     }
 
+    const { commandRender } = await import("./command-render.ts");
+
     const { state, code } = await commandRender(file, {
       timeout,
       ...(textCheck !== undefined && { textCheck }),
@@ -586,7 +586,10 @@ async function main(): Promise<number | undefined> {
       ...(view !== undefined && { view }),
     });
 
-    const printed = values.brief ? brief(state, code, process.cwd()) : state;
+    const printed = values.brief
+      ? (await import("./brief.ts")).brief(state, code, process.cwd())
+      : state;
+
     process.stdout.write(`${JSON.stringify(printed, null, 2)}\n`);
 
     return code;
