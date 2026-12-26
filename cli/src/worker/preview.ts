@@ -51,14 +51,8 @@ interface KeptPreview {
   readonly file: string;
   readonly drawNoPlot: boolean;
   readonly context: ReadContext;
-  /** The picture of model space before the edit, and of each layout, by its name. */
-  readonly model: ReturnType<CoreLibrary["readPicture"]>;
-  readonly layouts: ReadonlyMap<string, ReturnType<CoreLibrary["readPicture"]>>;
-  /**
-   * The fonts of each picture before the edit, model space's by `""`. An added label
-   * can bring a style into view for the first time.
-   */
-  readonly fonts: ReadonlyMap<string, string[]>;
+  /** A view draws directly from the edited read. Only a full preview needs the originals. */
+  pictures?: ReturnType<typeof picturesBefore>;
   /** Each file the context read, with its version: one changed since makes it again. */
   readonly files: readonly FileVersion[];
   /** The sheets the edit names, joined, and what each is drawn with, or why it is not. */
@@ -67,6 +61,21 @@ interface KeptPreview {
 }
 
 let keptPreview: KeptPreview | undefined;
+
+/** Model space and each layout before the edit, with their fonts keyed by layout name. */
+function picturesBefore(library: CoreLibrary, read: DrawingRead, context: ReadContext) {
+  const model = library.readPicture(read, { ...context.options, margin: 0 });
+  const fonts = new Map([["", context.fontsOf(model.svg)]]);
+  const layouts = new Map<string, ReturnType<CoreLibrary["readPicture"]>>();
+
+  for (const layout of pictured(read)) {
+    const picture = library.readPicture(read, { ...context.options, layout });
+    layouts.set(layout, picture);
+    fonts.set(layout, context.fontsOf(picture.svg));
+  }
+
+  return { model, layouts, fonts };
+}
 
 /** A partial edit can add a page from a PDF whose other pages only the sheet sees. */
 function withPages<T>(
@@ -143,48 +152,32 @@ export async function preview({
     const read = readers.measured(got.read);
     let kept = keptPreview;
 
-    const current =
-      kept !== undefined &&
-      kept.read === read &&
-      kept.file === source &&
-      kept.drawNoPlot === drawNoPlot &&
-      kept.sheetsKey === sheetPaths.join("\n") &&
-      kept.files.every(([path, version]) => fileVersion(path) === version);
-
-    if (!current) {
+    if (
+      !kept ||
+      kept.read !== read ||
+      kept.file !== source ||
+      kept.drawNoPlot !== drawNoPlot ||
+      kept.sheetsKey !== sheetPaths.join("\n") ||
+      kept.files.some(([path, version]) => fileVersion(path) !== version)
+    ) {
       keptPreview = undefined;
       const own: FileVersion[] = [];
       collect(own);
       const context = await readContext(library, readers, source, read, drawNoPlot);
-      const model = library.readPicture(read, { ...context.options, margin: 0 });
-
-      const layouts = new Map(
-        pictured(read).map((name) => [
-          name,
-          library.readPicture(read, { ...context.options, layout: name }),
-        ]),
-      );
-
       const sheets = await keptSheets(library, readers, source, read, sheetPaths, drawNoPlot, edit);
       collect(files);
       files.push(...own);
-      const fonts = new Map([["", context.fontsOf(model.svg)]]);
-
-      for (const [name, picture] of layouts) fonts.set(name, context.fontsOf(picture.svg));
       kept = keptPreview = {
         read,
         file: source,
         drawNoPlot,
         context,
-        model,
-        layouts,
-        fonts,
         files: own,
         sheetsKey: sheetPaths.join("\n"),
         sheets,
       };
-    } else files.push(...kept!.files);
-    const { context, model, layouts, fonts, sheets: namedSheets } = kept!;
+    } else files.push(...kept.files);
+    const { context, sheets: namedSheets } = kept;
     timings.load = now() - t;
 
     t = now();
@@ -261,10 +254,6 @@ export async function preview({
     diagnostics.push(...preview.diagnostics);
     const { options, fontsOf } = preview;
 
-    // Past the picture's work on fields, an edit can change which texts it works out: each
-    // picture is then drawn whole, as a render draws it.
-    const whole = shown.whole || (after !== read && fieldsMove(model, read, after));
-
     // The dimensions the edit adds or moves are held against what the file draws after it. The
     // file's own are never judged: a firm's drawing keeps sample dimensions that measure nothing.
     if (applied && shown.edited !== read) {
@@ -335,20 +324,17 @@ export async function preview({
     }
 
     const changed = after !== read;
-
-    const usedFonts = (name: string, picture: string) =>
-      shown.added.size ? fontsOf(picture) : (fonts.get(name) ?? fontsOf(picture));
-
     const change = { erased: shown.erased, changed: shown.moved };
     const marks = { erased: shown.erased, moved: shown.moved, added: shown.added, read };
     let svg: string | null = null;
+    let modelFonts: string[] = [];
     let min: [number, number] = [0, 0];
     let max: [number, number] = [0, 0];
     let viewed: WorkerResult["view"] = null;
     const sheets: { name: string; svg: string; fonts: string[]; file?: string }[] = [];
 
     /** What draws the pictures of changes, from the pictures before the edit and of what it moves. */
-    type Picture = typeof model;
+    type Picture = ReturnType<CoreLibrary["readPicture"]>;
 
     const toDraw: { name: string | null; before: Picture; drawn: Picture | undefined }[] = [];
 
@@ -438,6 +424,15 @@ export async function preview({
       const fontsOfView = sheet === undefined ? fontsOf : sheet.drawn.context.fontsOf;
       viewed = { layout: view.layout ?? null, svg: one, fonts: fontsOfView(one) };
     } else {
+      const { model, layouts, fonts } = (kept.pictures ??= picturesBefore(library, read, context));
+
+      // An added label can bring a style into view for the first time.
+      const usedFonts = (name: string, picture: string) =>
+        shown.added.size ? fontsOf(picture) : (fonts.get(name) ?? fontsOf(picture));
+
+      // Past the picture's work on fields, an edit can change which texts it works out.
+      const whole = shown.whole || (after !== read && fieldsMove(model, read, after));
+
       // Where the fields alone draw the picture after the edit whole, the picture of changes takes
       // what moved and was added from that whole picture, so the two show the same values.
       const wholeModel =
@@ -455,6 +450,7 @@ export async function preview({
           : library.editedPicture(model, { ...change, drawn: drawnModel! });
 
       ({ svg, min, max } = framed(modelSvg));
+      modelFonts = usedFonts("", svg);
       diagnostics.push(...farFromOrigin(min, max, svg, width));
       toDraw.push({ name: null, before: model, drawn: drawnModel });
 
@@ -577,7 +573,7 @@ export async function preview({
       },
       diagnostics,
       svg,
-      fonts: svg === null ? [] : usedFonts("", svg),
+      fonts: modelFonts,
       layouts: sheets,
       view: viewed,
       swatches: {},
