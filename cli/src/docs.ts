@@ -1,7 +1,6 @@
 // The installed guide and the tables this package's build wrote from the builder.
 // A topic selects a heading. It is never a file to open or a module to load.
 import { readFileSync, statSync } from "node:fs";
-import { BUILT_IN_STANDARD, fromPaper } from "tsdraft";
 import { isJsonObject, isNumber, isString, type Json } from "./guards.ts";
 
 const slug = (name: string) =>
@@ -24,7 +23,9 @@ function sections(text: string) {
 const title = "## Text sizes on a full-size sheet";
 
 /** The ordinary note in the built-in standard at each of its scales. */
-function noteSizes(): string {
+async function noteSizes(): Promise<string> {
+  // Other topics read only the installed guide and reference.
+  const { BUILT_IN_STANDARD, fromPaper } = await import("tsdraft");
   const ratios = Object.values(BUILT_IN_STANDARD.scales).map((s) => s.ratio);
 
   return [
@@ -106,7 +107,7 @@ export function sizesFromReport(file: string): string | undefined {
 }
 
 /** A guide section, a builder call or the list of both. An unknown topic has no answer. */
-export function docs(topic?: string): string | undefined {
+export async function docs(topic?: string): Promise<string | undefined> {
   if (topic?.toLowerCase() === "text-sizes") return noteSizes();
 
   if (topic?.toLowerCase() === "command")
