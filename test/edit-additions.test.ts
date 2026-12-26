@@ -500,9 +500,7 @@ test("a text style only a leader names is written with the additions", async () 
 });
 
 test("a text style only a table's cell style names is defined with the additions", async () => {
-  const read = await geometry(firmFile());
-
-  const edit = editDrawing({ file: "firm.dxf", sha256: read.sha256, name: "rev" }, (e) =>
+  const { errors, out } = await edited(firmFile(), "rev", (e) =>
     e.model((m) => {
       m.textStyle({ name: "CELLS", font: "Arial" });
       m.tableStyle({ name: "SCHED", textHeight: 0.1, data: { textStyle: "CELLS" } });
@@ -510,12 +508,14 @@ test("a text style only a table's cell style names is defined with the additions
         m.table({ style: "SCHED", at: [40, 40], columns: [2], rows: [["A"]] }),
       );
     }),
-  ).build(read);
-
-  assert.deepEqual(
-    lintEdit(edit, read).filter((d) => d.severity === "error"),
-    [],
   );
+
+  assert.deepEqual(errors, []);
+  assert.ok(out);
+  const [table] = added(await geometry(out));
+  assert.ok(table?.kind === "table");
+  assert.equal(table.mark?.name, "rev");
+  assert.ok(markUnchanged(table));
 });
 
 test("image and PDF additions share a definition across model and paper, with a link for each use", async () => {

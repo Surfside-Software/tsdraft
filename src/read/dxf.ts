@@ -1169,8 +1169,8 @@ class DxfReader {
 
     const r = this.#rec;
 
-    // A table's own groups are read as they arrive, and its record keeps those before them.
-    if (r?.type === "ACAD_TABLE") {
+    // Stream the cells, but keep the entity's extended data, including any edit mark.
+    if (r?.type === "ACAD_TABLE" && code < 1000) {
       if (this.#inTable) return this.#table?.group(code, value);
 
       if (code === 100 && value.trim() === "AcDbTable") {
