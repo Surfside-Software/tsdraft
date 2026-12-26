@@ -10,6 +10,7 @@ import { CHECK_TIMEOUT, check } from "./check.ts";
 import { faces, projectFaces, pdfFonts, pngFonts } from "./fonts.ts";
 import { editHash } from "./edit-hash.ts";
 import { isString } from "./guards.ts";
+import type { Plotted } from "./pdf.ts";
 import { PngTooLarge, RendererCrashed } from "./png-errors.ts";
 import { pngUnavailable, startRenderer, toPNG } from "./png.ts";
 import type {
@@ -461,12 +462,9 @@ async function rendered(
 
         const cancelled = () => options.signal?.aborted === true;
 
-        if (omitted > 0) {
-          outputs.pdfError =
-            "The build left out what lint refused, which drawing.omitted lists, so its sheets are not plotted";
+        const plotSheets = async () => {
+          let only: Plotted | undefined;
 
-          for (const made of layouts) made.pdfError = outputs.pdfError;
-        } else {
           // A cancel plots nothing after the plot in flight.
           for (const [i, sheet] of sheets.entries()) {
             options.interrupt?.throwIfAborted();
@@ -478,6 +476,8 @@ async function rendered(
             }
 
             const plotted = await plot([sheet.svg], known, options.interrupt);
+
+            if (sheets.length === 1) only = plotted;
             made.pdfError = plotted.error;
 
             if (plotted.pdf) {
@@ -496,11 +496,14 @@ async function rendered(
           } else if (unplotted) {
             outputs.pdfError = `The sheet ${JSON.stringify(unplotted.name)} could not be plotted, so the set is not`;
           } else {
-            const plotted = await plot(
-              sheets.map((sheet) => sheet.svg),
-              known,
-              options.interrupt,
-            );
+            // The set of one sheet has exactly the same picture and fonts as the sheet.
+            const plotted =
+              only ??
+              (await plot(
+                sheets.map((sheet) => sheet.svg),
+                known,
+                options.interrupt,
+              ));
 
             outputs.pdfError = plotted.error;
 
@@ -510,7 +513,15 @@ async function rendered(
               outputs.pdf = path;
             }
           }
-        }
+        };
+
+        if (omitted > 0) {
+          outputs.pdfError =
+            "The build left out what lint refused, which drawing.omitted lists, so its sheets are not plotted";
+
+          for (const made of layouts) made.pdfError = outputs.pdfError;
+        } else if (sheets.length === 1) await plotSheets();
+        else await pdf.withPlotter(plotSheets);
       }
     }
   } catch (error) {

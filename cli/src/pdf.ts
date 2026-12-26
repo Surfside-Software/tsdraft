@@ -1,9 +1,9 @@
 // The plot of a drawing's sheets as a PDF, made from the pictures of its layouts with the
 // command's own copy of tsdraft, so a drawing whose copy is older still plots. It embeds the font
-// files `pdfFiles` finds, as `pdfFonts` reports them. Each plot runs in
-// a process of its own, `pdf-child.ts`, one at a time, with a deadline and a cap on its heap: a
+// files `pdfFiles` finds, as `pdfFonts` reports them. Plots run in
+// a separate process, `pdf-child.ts`, one at a time, with a deadline and a cap on its heap: a
 // plot too large for its time or for the machine's memory costs that plot alone.
-import { fork } from "node:child_process";
+import { fork, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { pdfFiles, type Face } from "./fonts.ts";
 import type { PdfAnswer, PdfRequest } from "./pdf-child.ts";
@@ -33,6 +33,51 @@ export type Plotted =
 /** The plot running, which the next waits for: plots run one at a time. */
 let running: Promise<unknown> = Promise.resolve();
 
+/** A child is available only between answers, never while a plot owns it. */
+let idle: ChildProcess | undefined;
+let batches = 0;
+
+/** Keep the plotter between sheets. Concurrent renders share the queue and plot one job at a time. */
+export async function withPlotter<T>(work: () => Promise<T>): Promise<T> {
+  batches++;
+
+  try {
+    return await work();
+  } finally {
+    if (--batches === 0 && idle) await end(idle);
+  }
+}
+
+function start(): ChildProcess {
+  const child = fork(childPath, [], {
+    serialization: "advanced",
+    stdio: ["ignore", "ignore", "ignore", "ipc"],
+    execArgv: [`--max-old-space-size=${HEAP_MB}`],
+  });
+
+  // A process may die between requests. Keep an error listener even while it is ending.
+  child.on("error", () => {
+    if (idle === child) void end(child);
+  });
+  child.once("exit", () => {
+    if (idle === child) idle = undefined;
+  });
+
+  return child;
+}
+
+/** Wait for the process to leave before releasing its place. A failed fork has no exit. */
+async function end(child: ChildProcess): Promise<void> {
+  if (idle === child) idle = undefined;
+
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+
+  await new Promise<void>((resolve) => {
+    child.once("exit", () => resolve());
+    child.kill("SIGKILL");
+  });
+}
+
 export function plot(
   pictures: readonly string[],
   known?: ReadonlyMap<string, Face>,
@@ -45,37 +90,53 @@ export function plot(
     const cancel = () => reject(signal?.reason);
     signal?.addEventListener("abort", cancel, { once: true });
 
-    const next = running.then(() => {
+    const next = running.then(async () => {
       signal?.removeEventListener("abort", cancel);
       signal?.throwIfAborted();
 
-      return plotNow(pictures, known, signal);
+      const deadline = performance.now() + DEADLINE_MS;
+      const reused = idle !== undefined;
+      const first = await plotNow(pictures, known, signal, deadline);
+
+      if (!("gone" in first)) return first;
+
+      if (!reused) return failed(first.gone);
+
+      // A used child can die between the last answer and this request, or have less room
+      // left than a fresh one. Give this plot one fresh child within its original deadline.
+      signal?.throwIfAborted();
+
+      if (performance.now() >= deadline) return late();
+      const last = await plotNow(pictures, known, signal, deadline);
+
+      return "gone" in last ? failed(last.gone) : last;
     });
 
     running = next.then(resolve, reject);
   });
 }
 
+function failed(why: string): Plotted {
+  return { pdf: null, missing: null, error: `The sheets could not be plotted: ${why}` };
+}
+
+const late = () => failed(`it took longer than ${DEADLINE_MS / 1000} seconds`);
+
+/** Only the loss of the process can merit another try. A refused picture never does. */
+type Attempt = Plotted | { readonly gone: string };
+
 function plotNow(
   pictures: readonly string[],
-  known?: ReadonlyMap<string, Face>,
-  signal?: AbortSignal,
-): Promise<Plotted> {
-  const failed = (why: string): Plotted => ({
-    pdf: null,
-    missing: null,
-    error: `The sheets could not be plotted: ${why}`,
-  });
-
+  known: ReadonlyMap<string, Face> | undefined,
+  signal: AbortSignal | undefined,
+  deadline: number,
+): Promise<Attempt> {
   return new Promise((resolve, reject) => {
-    let child: ReturnType<typeof fork>;
+    let child: ChildProcess;
 
     try {
-      child = fork(childPath, [], {
-        serialization: "advanced",
-        stdio: ["ignore", "ignore", "ignore", "ipc"],
-        execArgv: [`--max-old-space-size=${HEAP_MB}`],
-      });
+      child = idle ?? start();
+      idle = undefined;
     } catch (error) {
       // SAFETY: `fork` fails with an Error of the system.
       resolve(failed((error as Error).message));
@@ -85,59 +146,55 @@ function plotNow(
 
     let settled = false;
 
-    // The process waits once it has answered, so its end before an answer is always a failure.
-    const settle = (plotted: Plotted | undefined): void => {
+    const settle = (result: Attempt | undefined, answered = false): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       signal?.removeEventListener("abort", cancel);
+      child.off("message", answer).off("error", broke).off("exit", left);
 
       const finish = () => {
-        if (plotted) resolve(plotted);
+        if (result) resolve(result);
         else reject(signal?.reason);
       };
 
-      // A session can close even between the reply and its write. Wait for the plotter to
-      // leave before releasing its place in the queue. A failed fork has no exit to wait for.
-      if (
-        signal &&
-        child.pid !== undefined &&
-        child.exitCode === null &&
-        child.signalCode === null
-      ) {
-        child.once("exit", finish);
-        child.kill("SIGKILL");
-
-        return;
-      }
-
-      if (child.exitCode === null) child.kill();
-      finish();
+      if (answered && batches > 0) {
+        idle = child;
+        finish();
+      } else void end(child).then(finish);
     };
 
     const cancel = () => settle(undefined);
-    signal?.addEventListener("abort", cancel, { once: true });
 
-    const timer = setTimeout(
-      () => settle(failed(`it took longer than ${DEADLINE_MS / 1000} seconds`)),
-      DEADLINE_MS,
-    );
-
-    child.once("message", (answer: PdfAnswer) =>
+    const answer = (message: PdfAnswer) =>
       settle(
-        "pdf" in answer
-          ? { pdf: answer.pdf, missing: answer.missing, error: null }
-          : failed(answer.error),
-      ),
-    );
-    child.once("error", (error) => settle(failed(error.message)));
-    child.once("exit", (code, signal) =>
-      settle(failed(`its process ended with ${signal ?? `exit code ${code}`}`)),
-    );
+        "pdf" in message
+          ? { pdf: message.pdf, missing: message.missing, error: null }
+          : failed(message.error),
+        true,
+      );
+
+    const broke = (error: Error) => settle({ gone: error.message });
+
+    const left = (code: number | null, by: NodeJS.Signals | null) =>
+      settle({ gone: `its process ended with ${by ?? `exit code ${code}`}` });
+
+    // Starting a fresh process can use up the last of the original plot's time.
+    const remaining = deadline - performance.now();
+    const timer = remaining > 0 ? setTimeout(() => settle(late()), remaining) : undefined;
+
+    if (signal?.aborted || timer === undefined) {
+      settle(signal?.aborted ? undefined : late());
+
+      return;
+    }
+
+    signal?.addEventListener("abort", cancel, { once: true });
+    child.once("message", answer).once("error", broke).once("exit", left);
 
     try {
       child.send({ pictures, fonts: pdfFiles(known) } satisfies PdfRequest, (error) => {
-        if (error) settle(failed(error.message));
+        if (error) broke(error);
       });
     } catch (error) {
       // SAFETY: `send` throws an Error when the message cannot be sent, as do the fonts' reads.

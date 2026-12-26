@@ -29,7 +29,7 @@ import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { EditCheck, EditDiagnostic, EditSheet } from "tsdraft";
 import { isJsonObject, isString, TIMER_MAX, type Json } from "./guards.ts";
-import { plot } from "./pdf.ts";
+import { plot, withPlotter } from "./pdf.ts";
 import { projectFaces } from "./fonts.ts";
 import { RendererCrashed } from "./png-errors.ts";
 import { pngUnavailable, toPNG } from "./png.ts";
@@ -1348,7 +1348,7 @@ export async function writeEdits(
       for (const p of made)
         if (p.done.workbooks) reviews.add(p.edit, [p.source, ...p.sheets], p.done.workbooks);
 
-      const pictures = await sheetPictures(
+      const drawn =
         drawing.length === 0
           ? []
           : await drawSheets({
@@ -1365,14 +1365,10 @@ export async function writeEdits(
               reader: options.reader,
               cwd: options.cwd ?? process.cwd(),
               timeoutMs: Math.min(limits.timeoutMs * files.length, TIMER_MAX),
-            }),
-        swept,
-        reviews,
-        root,
-        fontRoot,
-        fontFiles,
-        out,
-        record,
+            });
+
+      const pictures = await withPlotter(() =>
+        sheetPictures(drawn, swept, reviews, root, fontRoot, fontFiles, out, record),
       );
 
       const passed: Checked[] = [];

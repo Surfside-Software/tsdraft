@@ -254,8 +254,9 @@ each TrueType file. See [Plotting](plotting.md).
 | `pdfMissing` | Characters the faces lack. They print as `?`.                                                                                                                   |
 | `pdfError`   | Why a sheet's PDF is `null`. If a sheet fails, `render` skips the set and continues with the same exit code.                                                    |
 
-When `drawing.omitted` lists objects rejected by `lint`, `render` skips plotting. Otherwise it plots
-one PDF at a time, each in its own process with a two-minute limit.
+When `drawing.omitted` lists objects rejected by `lint`, `render` skips plotting. Otherwise one
+process plots the sheets and the set in order, with a two-minute limit per plot. A one-sheet set
+uses the sheet's own PDF.
 
 ### Save the drawing as JSON
 

@@ -78,8 +78,10 @@ every change. Paths here are from `cli/`.
   export's own data alone, never runs a getter and never asks a proxy at its top: one that
   loops would end the build.
 - A PDF is made from the pictures of the layouts, with the command's copy of tsdraft's
-  `svgToPDF`, in a process of its own, `src/pdf-child.ts`, which `src/pdf.ts` starts for each
-  plot, one at a time, and ends at its deadline, as the PNG renderer's process is kept apart: `render --pdf` writes the set and
+  `svgToPDF`, in a separate process, `src/pdf-child.ts`. `src/pdf.ts` sends one plot at a time,
+  keeps the process between sheets of a render or write, and ends it after the last job. A plot
+  that loses a reused process gets one fresh process within the same deadline. A timeout ends
+  the process and fails that plot alone. `render --pdf` writes the set and
   each sheet, and `dev` makes one when `/drawing.pdf` is asked for, from the pictures it holds.
   A picture `svgToPDF` refuses, as from a newer copy of tsdraft, gives `pdfError` and never
   fails the build or changes the exit code. Never make a PDF nobody asked for.
