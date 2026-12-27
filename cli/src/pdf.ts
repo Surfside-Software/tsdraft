@@ -7,6 +7,7 @@ import { fork, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { pdfFiles, type Face } from "./fonts.ts";
 import type { PdfAnswer, PdfRequest } from "./pdf-child.ts";
+import { roomFor } from "./render-resources.ts";
 
 const childPath = fileURLToPath(
   new URL(import.meta.url.endsWith(".ts") ? "./pdf-child.ts" : "./pdf-child.js", import.meta.url),
@@ -201,4 +202,77 @@ function plotNow(
       settle(failed((error as Error).message));
     }
   });
+}
+
+/** Require free memory on both the host and the container before starting an early plot. */
+const roomForBoth = () => roomFor(2, 2 * 1024 ** 3);
+
+/** For a larger set, plot only when the writer is ready for the PDF. */
+const MOST_SVG_CHARS = 32 * 1024 ** 2;
+
+/** Stop starting plots once this much PDF data is waiting to be written. */
+const WAITING_BYTES = 16 * 1024 ** 2;
+
+/**
+ * Plot in sheet order while the renderer draws PNGs. The writer takes the answers in order,
+ * then plots the rest itself once it catches up. Only the writer touches the output folder.
+ */
+export function plotAhead(
+  sheets: readonly { readonly svg: string }[],
+  known: ReadonlyMap<string, Face>,
+  cancelled?: AbortSignal,
+  interrupt?: AbortSignal,
+) {
+  if (
+    sheets.length === 0 ||
+    cancelled?.aborted ||
+    interrupt?.aborted ||
+    !roomForBoth() ||
+    sheets.reduce((sum, sheet) => sum + sheet.svg.length, 0) > MOST_SVG_CHARS
+  )
+    return undefined;
+
+  const stop = new AbortController();
+  const signal = interrupt ? AbortSignal.any([interrupt, stop.signal]) : stop.signal;
+  const ready = new Map<number, Promise<Plotted>>();
+  let writing = false;
+
+  const preparing = withPlotter(async () => {
+    let bytes = 0;
+    let complete = true;
+
+    // The set follows the last sheet, unless a sheet failed or is itself the whole set.
+    for (let i = 0; i <= sheets.length; i++) {
+      if (writing || signal.aborted || cancelled?.aborted || bytes >= WAITING_BYTES) return;
+
+      if (i > 0 && !roomForBoth()) return;
+      const sheet = sheets[i];
+
+      if (!sheet && (!complete || sheets.length === 1)) return;
+      const job = plot(sheet ? [sheet.svg] : sheets.map((s) => s.svg), known, signal);
+      ready.set(i, job);
+      const { pdf } = await job;
+
+      if (pdf) bytes += pdf.byteLength;
+      else complete = false;
+    }
+  });
+
+  // An interrupted request can reject before its write, or have no writer after an output failure.
+  const finished = Promise.allSettled([preparing]);
+
+  return {
+    take(i: number) {
+      writing = true;
+      const job = ready.get(i);
+      ready.delete(i);
+
+      return job;
+    },
+    async close() {
+      stop.abort();
+      ready.clear();
+      await finished;
+    },
+  };
 }

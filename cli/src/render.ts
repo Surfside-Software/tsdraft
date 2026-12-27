@@ -335,6 +335,8 @@ async function rendered(
             : null;
   }
 
+  let early: ReturnType<typeof import("./pdf.ts").plotAhead>;
+
   try {
     if (outcome.ok && outcome.view && view) {
       // A view is the one picture of its run.
@@ -371,6 +373,9 @@ async function rendered(
       // Without the optional renderer the drawing still built: the JSON says why no PNG.
       const unavailable = options.skipRenderer ? null : pngUnavailable();
       outputs.pngError = unavailable;
+
+      if (pdf && unavailable === null && drawn.size > 0 && !outcome.drawing?.omitted?.length)
+        early = pdf.plotAhead(outcome.layouts, known, options.signal, options.interrupt);
 
       if (outputs.pngError === null && !drawn.has("model")) {
         outputs.pngError = PNG_SKIPPED;
@@ -475,7 +480,7 @@ async function rendered(
               continue;
             }
 
-            const plotted = await plot([sheet.svg], known, options.interrupt);
+            const plotted = await (early?.take(i) ?? plot([sheet.svg], known, options.interrupt));
 
             if (sheets.length === 1) only = plotted;
             made.pdfError = plotted.error;
@@ -499,11 +504,12 @@ async function rendered(
             // The set of one sheet has exactly the same picture and fonts as the sheet.
             const plotted =
               only ??
-              (await plot(
-                sheets.map((sheet) => sheet.svg),
-                known,
-                options.interrupt,
-              ));
+              (await (early?.take(sheets.length) ??
+                plot(
+                  sheets.map((sheet) => sheet.svg),
+                  known,
+                  options.interrupt,
+                )));
 
             outputs.pdfError = plotted.error;
 
@@ -527,6 +533,8 @@ async function rendered(
   } catch (error) {
     options.interrupt?.throwIfAborted();
     failed = outputError(`Could not write ${path}`, error);
+  } finally {
+    await early?.close();
   }
 
   // With the flag the command owns <name>.drawing.json in any folder: it is this run's or gone.

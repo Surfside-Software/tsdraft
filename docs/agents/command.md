@@ -77,6 +77,11 @@ every change. Paths here are from `cli/`.
   its check refuses a getter at any depth. For `drawing.standard` the worker reads the
   export's own data alone, never runs a getter and never asks a proxy at its top: one that
   loops would end the build.
+- When a render asks for PNGs and PDFs, `src/pdf.ts` can plot sheets while `src/png.ts` draws
+  the PNGs. Only the writer in `src/render.ts` touches the output folder, in the usual order.
+  Check `roomFor` in `src/render-resources.ts` before each early plot. On Linux, Node's counts
+  can miss a limit a parent container sets.
+  If an earlier write fails or the caller stops the render, end and await any unfinished plot.
 - A PDF is made from the pictures of the layouts, with the command's copy of tsdraft's
   `svgToPDF`, in a separate process, `src/pdf-child.ts`. `src/pdf.ts` sends one plot at a time,
   keeps the process between sheets of a render or write, and ends it after the last job. A plot
