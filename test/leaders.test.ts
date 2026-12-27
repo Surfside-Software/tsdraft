@@ -519,6 +519,41 @@ test("a leader style at a height other than its role's is reported once, not for
   );
 });
 
+test("a shared leader block takes its nested outline from the drawing being drawn", () => {
+  const drawing = (radius: number) =>
+    noted((d) => {
+      d.block("INNER", {}, () => d.circle([0, 0], radius));
+      d.block("TAG", {}, () => d.insert("INNER", [0, 0]));
+      d.leader({ block: "TAG" }, { style: "NOTES", at: [10, 10], to: [0, 0] });
+    });
+
+  const small = drawing(2);
+  const large = drawing(5);
+  const tag = small.blocks?.find((b) => b.name === "TAG");
+  assert.ok(tag && large.blocks);
+
+  const shared = {
+    ...large,
+    blocks: large.blocks.map((b) => (b.name === "TAG" ? tag : b)),
+  };
+
+  let current = small;
+  const findBlock = (name: string) => current.blocks?.find((b) => b.name === name);
+
+  for (const [given, x] of [
+    [small, 12.2],
+    [shared, 15.2],
+    [small, 12.2],
+  ] as const) {
+    current = given;
+    const leader = ofKind(given.entities[0], "leader");
+    const style = given.leaderStyles?.[0];
+    assert.ok(style);
+    assert.deepEqual(leaderPicture(leader, style, undefined, findBlock).block?.at, [x, 10]);
+    assert.equal(toSVG(given), toSVG(structuredClone(given)));
+  }
+});
+
 test("a leader in a referenced drawing draws the block in place of its note", () => {
   const source = createDrawing();
   source.leaderStyle({ name: "NOTES", ...STYLE });

@@ -47,6 +47,7 @@ import {
   leaderStyleDictionaryHandle,
   validLeaderStyleHandle,
 } from "./leaders.ts";
+import { leaderBlockLookup } from "./leader-outline.ts";
 import {
   STANDARD_TABLE_STYLE,
   tableMargins,
@@ -7646,8 +7647,11 @@ export class DrawingBuilder<
     const textStyle =
       styleName === undefined ? undefined : this.#textStyles.get(layerKey(styleName));
 
-    const drawn = leaderDrawnProblem(made, style, textStyle, (name) =>
-      this.#blocks.get(layerKey(name)),
+    const drawn = leaderDrawnProblem(
+      made,
+      style,
+      textStyle,
+      leaderBlockLookup(this.#blocks, layerKey),
     );
 
     if (drawn) refuse("leader", drawn);

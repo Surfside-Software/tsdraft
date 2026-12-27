@@ -40,6 +40,7 @@ import type {
 import { layerKey, layerKeys } from "./layers.ts";
 import { hasArcsOrWidths, mayCurve, polylineBox, PolylineMemo } from "./polylines.ts";
 import { leaderPicture } from "./leaders.ts";
+import { leaderBlockLookup } from "./leader-outline.ts";
 import { leaderRepeats } from "./leader-walks.ts";
 import {
   tableBox,
@@ -844,7 +845,7 @@ export function boxer(
     if (style === undefined) return box;
     const named = e.textStyle ?? style.textStyle;
     const textStyle = named === undefined ? undefined : from.textStyles.get(key(named));
-    const picture = leaderPicture(e, style, textStyle, (name) => from.blocks.get(key(name)));
+    const picture = leaderPicture(e, style, textStyle, leaderBlockLookup(from.blocks, key));
 
     for (const shaft of picture.shafts) for (const p of shaft) add(...p);
 

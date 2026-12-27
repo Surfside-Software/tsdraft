@@ -38,6 +38,7 @@ import { pointStyleOf } from "../points.ts";
 import { imageFrame } from "../images.ts";
 import { OLE_PIXELS } from "./ole-picture.ts";
 import { leaderPicture } from "../leaders.ts";
+import { leaderBlockLookup } from "../leader-outline.ts";
 import { layoutParagraph, paragraphInStyle, placer } from "../paragraphs.ts";
 import { MISSING_HEIGHT, missingLines } from "../underlays.ts";
 import { LEADER_ATTACHMENTS, SPLINE_DEGREE_MOST } from "../rules.ts";
@@ -1844,7 +1845,7 @@ function drawingOf(
 
   const allBlocks = new Map([...blocks, ...madeBlocks].map((b) => [nameKey(b.name), b]));
 
-  for (const fit of fitted) fit((name) => allBlocks.get(nameKey(name)));
+  for (const fit of fitted) fit(leaderBlockLookup(allBlocks, nameKey));
 
   const layers: Layer[] = read.layers.map((layer) => ({
     name: drawnName(layer.name),

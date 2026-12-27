@@ -54,6 +54,7 @@ import {
   verticalAttachmentCode,
   STANDARD_LEADER_STYLE_SIZES,
 } from "../../leaders.ts";
+import { leaderBlockLookup } from "../../leader-outline.ts";
 import { leaderPlacesBlock } from "../../leader-walks.ts";
 import {
   layoutParagraph,
@@ -569,7 +570,7 @@ export function drawingExtents(
         if (style === undefined) break;
         const named = e.textStyle ?? style.textStyle;
         const lettered = named === undefined ? undefined : lettering.get(foldDwgName(named));
-        const picture = leaderPicture(e, style, lettered, (name) => byName.get(foldDwgName(name)));
+        const picture = leaderPicture(e, style, lettered, leaderBlockLookup(byName, foldDwgName));
 
         for (const shaft of picture.shafts) for (const p of shaft) add(...p);
 
@@ -2971,7 +2972,7 @@ export function buildDatabase(
     const { style, handle: styleHandle } = leaderStyleOf(e.style);
     const noteStyle = e.textStyle ?? style.textStyle;
     const { handle: textStyle, style: lettered } = textStyleOf(noteStyle);
-    const picture = leaderPicture(e, style, lettered, (name) => blockByName.get(foldDwgName(name)));
+    const picture = leaderPicture(e, style, lettered, leaderBlockLookup(blockByName, foldDwgName));
     const { sizes } = picture;
     const content = picture.block;
     const contentBlock = content && blockByName.get(foldDwgName(content.block));

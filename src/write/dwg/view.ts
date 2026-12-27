@@ -4,6 +4,7 @@
 import { dimensionArcPoints, dimensionPicture, pictureTexts } from "../../dimensions.ts";
 import { measureDimensionText, measureParagraph, paragraphInStyle } from "../../paragraphs.ts";
 import { leaderPicture } from "../../leaders.ts";
+import { leaderBlockLookup } from "../../leader-outline.ts";
 import { imageCorners, imageFrame } from "../../images.ts";
 import { measureText } from "../../measure.ts";
 import { polylineBox } from "../../polylines.ts";
@@ -208,7 +209,7 @@ function roughBox(
         if (style === undefined) break;
         const named = e.textStyle ?? style.textStyle;
         const lettered = named === undefined ? undefined : styles.get(foldDwgName(named));
-        const picture = leaderPicture(e, style, lettered, (name) => byName.get(foldDwgName(name)));
+        const picture = leaderPicture(e, style, lettered, leaderBlockLookup(byName, foldDwgName));
 
         for (const shaft of picture.shafts) for (const p of shaft) add(...p);
 

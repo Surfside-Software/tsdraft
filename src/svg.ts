@@ -138,6 +138,7 @@ import { fifteenDigits, fmt, written } from "./format.ts";
 import { layerKey, layerKeys } from "./layers.ts";
 import { findLayout, validViewportView } from "./layouts.ts";
 import { leaderBlock, leaderPicture, type LeaderPicture } from "./leaders.ts";
+import { leaderBlockLookup } from "./leader-outline.ts";
 import { leaderBlockKeys } from "./leader-walks.ts";
 import { tableCost } from "./table-walks.ts";
 import {
@@ -1026,7 +1027,7 @@ export function svgWithin(
       return known.picture;
     }
 
-    const picture = leaderPicture(e, style, textStyle, (name) => inner.get(key(name)));
+    const picture = leaderPicture(e, style, textStyle, leaderBlockLookup(inner, key));
     pictures.set(e, { style, textStyle, blocks: inner, picture });
 
     return picture;
