@@ -3291,6 +3291,29 @@ test("render checks each underlay's page size against its PDF, and draws no page
   assert.doesNotMatch(readFileSync(state.outputs.svg!, "utf8"), /<use/);
 });
 
+test("render counts a DXF image size error separately from a missing underlay picture", () => {
+  const dir = tempDir();
+  const file = join(dir, "sheet.dxf");
+  const d = createDrawing({ units: "in" });
+  d.image("plan.png", [0, 0], { pixels: [4, 2], width: 1 });
+  d.underlay("arch.pdf", [2, 0], { pageSize: [11, 8.5] });
+  writeFileSync(file, toDXF(d.build()));
+  writeFileSync(join(dir, "plan.png"), grayPng(2, 2));
+  writeFileSync(join(dir, "arch.pdf"), pdfPage(792, 612));
+
+  const { state, status } = render(file, "--width", "240");
+  assert.deepEqual(
+    state.diagnostics.map((d) => [d.rule, d.severity]),
+    [
+      ["image", "error"],
+      ["underlay", "warning"],
+    ],
+  );
+  assert.equal(state.drawing?.counts.errors, 1);
+  assert.equal(state.drawing?.counts.warnings, 1);
+  assert.equal(status, 2);
+});
+
 test("render draws a DXF as the file holds it: model space and each layout as it plots", async () => {
   const out = tempDir();
 

@@ -80,7 +80,7 @@ export interface ReadContext {
   readonly options: Omit<Parameters<CoreLibrary["readPicture"]>[1] & object, "layout" | "view">;
   /** The drawing the picture of the read is made from. */
   readonly shown: Drawing;
-  /** The warnings of the picture, and of the files it could not read. */
+  /** Errors and warnings from the picture and the files it uses. */
   readonly diagnostics: readonly BuildDiagnostic[];
   readonly fontsOf: (svg: string) => string[];
   /** Each xref of the file read, by its name, with the file it was found as, by its path. */
@@ -339,8 +339,10 @@ export function readSummary(
   read: DrawingRead,
   shown: Drawing,
   extents: DrawingSummary["extents"],
-  warnings: number,
+  diagnostics: readonly BuildDiagnostic[],
 ): DrawingSummary {
+  const errors = diagnostics.filter((d) => d.severity === "error").length;
+
   return {
     units: shown.units,
     dxf: shown.dxf,
@@ -352,8 +354,8 @@ export function readSummary(
       blocks: read.blocks.length,
       xrefs: read.xrefs.length,
       layouts: read.layouts.length,
-      errors: 0,
-      warnings,
+      errors,
+      warnings: diagnostics.length - errors,
     },
     layers: layerSummaries(shown),
     blocks: [],
@@ -415,7 +417,7 @@ export function readFailed(
 
 /**
  * The pictures of a drawing file a reader reads: model space and each layout, drawn from the read
- * with geometry by `readPicture`, with what it could not draw as warnings.
+ * with geometry by `readPicture`, with the diagnostics for those pictures.
  */
 export async function buildRead({
   file,
@@ -451,13 +453,12 @@ export async function buildRead({
   t = now();
 
   try {
-    const { options, shown, diagnostics, fontsOf } = await readContext(
-      library,
-      readers,
-      file,
-      read,
-      drawNoPlot === true,
-    );
+    const {
+      options,
+      shown,
+      diagnostics: pictureDiagnostics,
+      fontsOf,
+    } = await readContext(library, readers, file, read, drawNoPlot === true);
 
     let viewed: WorkerResult["view"] = null;
     let svg: string | null = null;
@@ -497,7 +498,7 @@ export async function buildRead({
 
     // Only the dimension crossing check applies to the file as a whole. Its other text
     // warnings are for an edit, which names the handles it adds or moves.
-    const warnings: BuildDiagnostic[] = [...diagnostics, ...far];
+    const diagnostics: BuildDiagnostic[] = [...pictureDiagnostics, ...far];
 
     if (textCheck?.ratio !== undefined) {
       try {
@@ -508,10 +509,10 @@ export async function buildRead({
             (w.layout === undefined && w.rule === "text-over-linework") ||
             w.rule === "text-check-capped"
           )
-            warnings.push(w);
+            diagnostics.push(w);
         }
       } catch (error) {
-        warnings.push({
+        diagnostics.push({
           rule: "text-check-capped",
           severity: "warning",
           message: `Could not check dimension text against lines. ${error instanceof Error ? error.message : String(error)}`,
@@ -523,8 +524,8 @@ export async function buildRead({
       ok: true,
       files: readFiles(file),
       timings,
-      drawing: readSummary(library, read, shown, { min, max }, warnings.length),
-      diagnostics: warnings,
+      drawing: readSummary(library, read, shown, { min, max }, diagnostics),
+      diagnostics,
       svg,
       fonts: svg === null ? [] : fontsOf(svg),
       layouts: sheets,

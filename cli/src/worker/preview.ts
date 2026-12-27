@@ -562,17 +562,11 @@ export async function preview({
       } satisfies EditSummary["statements"][number];
     });
 
-    const errors = diagnostics.filter((d) => d.severity === "error").length;
-    const summary = readSummary(library, after, context.shown, { min, max }, 0);
-
     return {
       ok: true,
       files,
       timings,
-      drawing: {
-        ...summary,
-        counts: { ...summary.counts, errors, warnings: diagnostics.length - errors },
-      },
+      drawing: readSummary(library, after, context.shown, { min, max }, diagnostics),
       diagnostics,
       svg,
       fonts: modelFonts,
