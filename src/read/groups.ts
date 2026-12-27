@@ -115,8 +115,8 @@ export interface ReadEnd {
 
 /**
  * Splits a DXF into groups and hands each to `group`. Feed it the bytes with `push`, then call
- * `end`. It hashes every byte, and holds at most a line of text besides the bytes that wait for
- * the header.
+ * `end`. It hashes every byte. Once the encoding is known, it decodes up to 2 MiB of input at a
+ * time, carrying any unfinished line and pending group code into the next piece.
  */
 export class GroupReader {
   readonly #group: (code: number, value: string) => void;
@@ -152,10 +152,11 @@ export class GroupReader {
     this.#hash.update(chunk);
 
     if (this.#waiting) {
-      const text = latin1(chunk);
-
       if (this.#starts.length < BINARY.length)
-        this.#starts = (this.#starts + text).slice(0, BINARY.length);
+        this.#starts += fromBytes.apply(
+          undefined,
+          chunk.subarray(0, BINARY.length - this.#starts.length),
+        );
 
       if (this.#starts.startsWith(BINARY)) {
         throw new ReadError(
@@ -163,7 +164,9 @@ export class GroupReader {
         );
       }
 
-      this.#scanHeader(text);
+      // An entire file can arrive in one chunk. Only its header needs the first, byte-for-byte pass.
+      for (let i = 0; i < chunk.length && !this.#headerEnded; i += 8192)
+        this.#scanHeader(fromBytes.apply(undefined, chunk.subarray(i, i + 8192)));
 
       if (!this.#headerSaid() && this.#bytes < HEADER_WAIT) {
         this.#waiting = appendBytes(this.#waiting, start, chunk, HEADER_WAIT);
@@ -174,7 +177,7 @@ export class GroupReader {
       this.#start(this.#waiting.subarray(0, start));
     }
 
-    if (this.#decoder && !this.#ended) this.#text(this.#decoder.decode(chunk, { stream: true }));
+    this.#decode(chunk);
   }
 
   /** Ends the input. Returns the SHA-256 and the length of what was read. */
@@ -282,11 +285,24 @@ export class GroupReader {
     this.#scanCode = undefined;
     this.#scanAfter = undefined;
 
-    // Feed the header in pieces, as for the rest of the file, to bound the list of lines.
-    const step = 64 * 1024;
+    if (waiting.length > 0) this.#decode(waiting);
+  }
 
-    for (let i = 0; i < waiting.length; i += step) {
-      this.#text(this.#decoder.decode(waiting.subarray(i, i + step), { stream: true }));
+  /** A whole file can arrive in one chunk. Bound the text made at once, even across a line. */
+  #decode(bytes: Uint8Array): void {
+    const step = 2 * 1024 * 1024;
+    const decoder = this.#decoder;
+
+    if (!decoder || this.#ended) return;
+
+    if (bytes.length <= step) {
+      this.#text(decoder.decode(bytes, { stream: true }));
+
+      return;
+    }
+
+    for (let i = 0; i < bytes.length && !this.#ended; i += step) {
+      this.#text(decoder.decode(bytes.subarray(i, i + step), { stream: true }));
     }
   }
 
@@ -297,19 +313,13 @@ export class GroupReader {
   #text(text: string): void {
     if (this.#ended) return;
 
-    // Text with no line end only grows the line it is in, so the line is split once.
-    if (!text.includes("\n")) {
-      this.#carry += text;
+    let start = 0;
 
-      if (this.#carry.length > MAX_LINE) this.#tooLong(this.#line + 1);
-
-      return;
-    }
-
-    const lines = (this.#carry + text).split("\n");
-    this.#carry = lines.pop()!;
-
-    for (let line of lines) {
+    // Only the first line can continue the previous piece.
+    for (let end = text.indexOf("\n"); end >= 0; end = text.indexOf("\n", start)) {
+      let line = this.#carry + text.slice(start, end);
+      this.#carry = "";
+      start = end + 1;
       this.#line++;
 
       if (line.length > MAX_LINE) this.#tooLong(this.#line);
@@ -339,6 +349,9 @@ export class GroupReader {
       }
     }
 
+    // With no line break the whole piece continues the same line.
+    this.#carry += text.slice(start);
+
     if (this.#carry.length > MAX_LINE) this.#tooLong(this.#line + 1);
   }
 }
@@ -349,16 +362,6 @@ interface FromBytes {
 }
 
 const fromBytes: FromBytes = String.fromCharCode;
-
-function latin1(bytes: Uint8Array): string {
-  let text = "";
-
-  for (let i = 0; i < bytes.length; i += 8192) {
-    text += fromBytes.apply(undefined, bytes.subarray(i, i + 8192));
-  }
-
-  return text;
-}
 
 /**
  * A value with its carets worked out: a caret and a space is a caret, and a caret before a

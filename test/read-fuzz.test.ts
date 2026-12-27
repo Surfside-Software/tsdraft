@@ -277,6 +277,30 @@ test("a multibyte header line under the character cap reads as text, bytes and c
   }
 });
 
+test("one DXF array is decoded in pieces, even across a character", (t) => {
+  const step = 2 * 1024 ** 2;
+  const start = "9\n$ACADVER\n1\nAC1032\n0\nENDSEC\n999\n" + "x".repeat(step / 2) + "\n1\n";
+  const value = "y".repeat(step - start.length - 1) + "界";
+  const bytes = new TextEncoder().encode(start + value + "\r\n0\r\nEOF\r\n");
+  const decode = t.mock.method(TextDecoder.prototype, "decode");
+  let last = "";
+
+  const reader = new GroupReader((code, text) => {
+    if (code === 1) last = text;
+  });
+
+  reader.push(bytes);
+  assert.equal(reader.end().bytes, bytes.length);
+  assert.equal(last, value);
+
+  const sizes = decode.mock.calls.map((call) => call.arguments[0]?.byteLength ?? 0);
+  assert.equal(
+    sizes.reduce((sum, size) => sum + size, 0),
+    bytes.length,
+  );
+  assert.ok(sizes.every((size) => size <= step));
+});
+
 test("a streamed header scan stays linear on one long line", () => {
   const piece = new TextEncoder().encode("x".repeat(16));
   const reader = new GroupReader(() => {});
