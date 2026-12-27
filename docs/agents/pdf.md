@@ -17,6 +17,8 @@ has the rules that hold for every change.
   a layout says its format in `data-picture`, `SHEET_PICTURE` in `src/svg.ts`, and `svgToPDF`
   reads no other: raise it in the pull request that changes what an element or an attribute of
   such a picture means, since the closed list catches a new one and not a changed one.
+- `src/pdf-faces.ts` chooses the face and checks whether a font can be embedded. Keep it
+  independent of the plotter so the command can report fonts without loading `src/pdf.ts`.
 - `src/truetype.ts` reads a TrueType file for `toPDF` and cuts it to a subset. A font file is
   untrusted input: every offset and count is held to the bytes before it is read, each glyph is
   read once when the file is, and a file it does not take is refused with the reason as a
