@@ -186,6 +186,31 @@ test("a paper arrow can reach a nested symbol through a twisted viewport unless 
   assert.deepEqual(miss?.bounds?.min, [3, 4]);
 });
 
+test("a paper arrow sees an attached layer only in the views that show it", () => {
+  const base = createDrawing({ units: "in" });
+  base.layer("StraßeΣ", {}, () => base.line([0, -2], [0, 2]));
+  const d = createDrawing({ units: "in" });
+  d.leaderStyle(paperStyle);
+  d.layer("StraßeΣ");
+  d.xref("Base", "base.dwg").insert("Base", [0, 0], { id: "attached" });
+
+  for (const [name, frozenLayers] of [
+    ["Open", ["StraßeΣ"]],
+    ["Frozen", ["BASE|straßeσ"]],
+  ] as const) {
+    d.layout(name, { paper: "ARCH D" }, (s) => {
+      s.viewport([1, 1], 4, 4, { center: [0, 0], ratio: 12, frozenLayers });
+      d.leader("TAP", { style: "SHEET", at: [8, 7], to: [3, 3], target: "attached" });
+    });
+  }
+
+  const misses = check(d.build(), { xrefs: { Base: base.build() } });
+  assert.deepEqual(
+    misses.map((w) => w.layout),
+    ["Frozen"],
+  );
+});
+
 test("only the visible portion of a line or arc can catch an arrow through a viewport", () => {
   const plan = (x: number) => {
     const d = createDrawing({ units: "in" });

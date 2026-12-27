@@ -1943,6 +1943,7 @@ export function inspectWithin(
             filled(viewports),
             drawing.units,
             tolerance,
+            key,
             spend,
           ),
         );
@@ -3735,6 +3736,7 @@ function checkSheetTips(
   viewports: readonly Viewport[],
   units: Units,
   tolerance: number,
+  key: (name: string) => string,
   spend: (cost: number) => boolean,
 ): void {
   // Search the layout in its own units before projecting the radius into each view.
@@ -3770,8 +3772,10 @@ function checkSheetTips(
       if (!view) continue;
       const frozen = new Set(filled(viewport.frozenLayers).map(layerKey));
 
+      // Reuse each name’s key without keeping every pairing of an attachment and a layer.
       const freezes = (ref: LayerRef) =>
-        frozen.has(layerKey(ref.of ? `${ref.of.name}|${ref.name}` : ref.name));
+        frozen.size > 0 &&
+        frozen.has(ref.of ? `${key(ref.of.name)}|${key(ref.name)}` : key(ref.name));
 
       const queries: TipQuery[] = [];
 
