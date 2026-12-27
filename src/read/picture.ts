@@ -219,17 +219,54 @@ export function readPictureWithin(
   options: ReadSvgOptions,
   most?: number,
 ): ReadPicture {
+  checkRead(read);
+
+  return pictureOf(read, options, most);
+}
+
+function checkRead(read: DrawingRead): void {
   const problems = checkDrawingRead(read);
 
   if (problems.length > 0) {
     throw new RangeError(`The read is not a DrawingRead: ${problems.slice(0, 3).join("; ")}`);
   }
+}
 
+/** Within one render, the file and its attachments stay fixed. */
+interface FixedRead {
+  plain?: PictureDrawing;
+}
+
+/** Draw model space or any layout of this read. Each call gets a new picture budget. */
+export function filePictures(
+  read: DrawingRead,
+  options: Omit<ReadSvgOptions, "layout" | "view">,
+  most?: number,
+): (layout?: string) => ReadPicture {
+  checkRead(read);
+  const fixed: FixedRead = {};
+
+  return (layout) =>
+    pictureOf(
+      read,
+      layout === undefined ? { ...options, margin: 0 } : { ...options, layout },
+      most,
+      fixed,
+    );
+}
+
+function pictureOf(
+  read: DrawingRead,
+  options: ReadSvgOptions,
+  most?: number,
+  fixed?: FixedRead,
+): ReadPicture {
+  const prepared = fixed?.plain;
   const { xrefs: given, pageSizes, file, ...rest } = options;
   // The layout drawn as the read spells it, which its fields show, whatever case it is asked in.
   // Folding keeps a name's length, so only a name of the asked one's length is folded; a picture
   // of model space looks for none.
-  const asked = isString(rest.layout) ? rest.layout : undefined;
+  const asked = !prepared && isString(rest.layout) ? rest.layout : undefined;
   const key = asked === undefined ? undefined : layoutNameKey(asked);
 
   const layout =
@@ -238,12 +275,18 @@ export function readPictureWithin(
       : read.layouts.find((l) => l.name.length === asked.length && layoutNameKey(l.name) === key)
           ?.name;
 
-  const made = pictureDrawing(read, {
-    ...(given !== undefined && { xrefs: given }),
-    ...(pageSizes !== undefined && { pageSizes }),
-    ...(file !== undefined && { file }),
-    ...(layout !== undefined && { layout }),
-  });
+  const made =
+    prepared ??
+    converted(
+      read,
+      {
+        ...(given !== undefined && { xrefs: given }),
+        ...(pageSizes !== undefined && { pageSizes }),
+        ...(file !== undefined && { file }),
+        ...(layout !== undefined && { layout }),
+      },
+      fixed,
+    );
 
   const parts: PictureParts = {};
 
@@ -305,6 +348,14 @@ export function pictureDrawing(
   read: DrawingRead,
   options: PictureDrawingOptions = {},
 ): PictureDrawing {
+  return converted(read, options);
+}
+
+function converted(
+  read: DrawingRead,
+  options: PictureDrawingOptions,
+  fixed?: FixedRead,
+): PictureDrawing {
   const fields = new PictureFields(options.file, options.layout);
 
   const made = drawingOf(read, options, new WeakMap(), {
@@ -321,6 +372,9 @@ export function pictureDrawing(
 
   for (const [what, n] of Object.entries(fields.notes))
     approximate[what] = (approximate[what] ?? 0) + n;
+
+  // Even a field in a nested attachment can show the host layout's name.
+  if (fixed && !fields.hasFields) fixed.plain = made;
 
   return made;
 }

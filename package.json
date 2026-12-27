@@ -37,6 +37,9 @@
   ],
   "type": "module",
   "sideEffects": false,
+  "imports": {
+    "#tsdraft/read/picture": "./dist/read/picture.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

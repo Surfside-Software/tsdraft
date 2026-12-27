@@ -475,13 +475,15 @@ export async function buildRead({
 
       viewed = { layout: view.layout ?? null, svg: one, fonts: fontsOf(one) };
     } else {
-      ({ svg, min, max } = framed(library.readPicture(read, { ...options, margin: 0 }).svg));
+      const { filePictures } = await import("#tsdraft/read/picture");
+      const pictures = filePictures(read, options);
+      ({ svg, min, max } = framed(pictures().svg));
       far = farFromOrigin(min, max, svg, width);
 
       const blank = blankLayouts(read);
 
       for (const name of pictured(read)) {
-        const sheet = library.readPicture(read, { ...options, layout: name }).svg;
+        const sheet = pictures(name).svg;
         sheets.push({
           name,
           svg: sheet,
