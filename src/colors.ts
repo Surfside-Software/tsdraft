@@ -14,8 +14,8 @@ const SHADES = [255, 204, 153, 127, 76] as const;
  * channel the whole part of its exact value; 250 to 255 are grays from a fifth of white to white.
  */
 const MATCHED: readonly Rgb[] = (() => {
+  // The first entry is color 1. Index 0 means ByBlock.
   const out: Rgb[] = [
-    [0, 0, 0],
     [255, 0, 0],
     [255, 255, 0],
     [0, 255, 0],
@@ -65,15 +65,23 @@ const MATCHED: readonly Rgb[] = (() => {
  * of the squares of the channels' differences, the lowest index where two are as near.
  */
 export function matchedIndex(rgb: Rgb): number {
-  const [red, green, blue] = [rgb[0], rgb[1], rgb[2]];
+  const red = rgb[0];
+  const green = rgb[1];
+  const blue = rgb[2];
   let best = 1;
   let nearest = Infinity;
+  let index = 0;
 
-  for (let index = 1; index <= 255; index++) {
-    const [r, g, b] = MATCHED[index]!;
-    const distance = (red - r) ** 2 + (green - g) ** 2 + (blue - b) ** 2;
+  for (const color of MATCHED) {
+    index++;
+    const distance = (red - color[0]) ** 2 + (green - color[1]) ** 2 + (blue - color[2]) ** 2;
 
-    if (distance < nearest) [best, nearest] = [index, distance];
+    if (distance === 0) return index;
+
+    if (distance < nearest) {
+      best = index;
+      nearest = distance;
+    }
   }
 
   return best;
