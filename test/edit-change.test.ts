@@ -12,6 +12,7 @@ import {
   EditError,
   lintEdit,
   measureParagraph,
+  measureText,
   parseParagraph,
   readDXF,
   toDXF,
@@ -649,6 +650,48 @@ test("an aligned or fit text whose two points are one takes no size", () => {
 
     assert.equal(placedText(text, "AB", 1, wrong(styles)), undefined);
     assert.ok(placedText({ ...text, alignAt: [4, 0] }, "AB", 1, wrong(styles)) !== undefined);
+  }
+});
+
+test("a fitted attribute and a fitted text drop an old width factor when the new value fits", async () => {
+  const d = createDrawing({ units: "in" });
+  d.block("TAG", {}, () => d.attribute("NO", [0, 0], { height: 1, value: "A" }));
+  d.insert("TAG", [0, 0]);
+  d.text([0, 0], "A", { height: 1 });
+
+  // Fit both values between the same two points, exactly the width of AA.
+  const width = measureText({ value: "AA", height: 1, font: "txt.shx" }).length;
+
+  const fitted = toDXF(d.build()).replaceAll(
+    "1\r\nA\r\n7\r\nStandard\r\n",
+    `$&41\r\n2.5\r\n72\r\n5\r\n11\r\n${width}\r\n21\r\n0\r\n`,
+  );
+
+  let bytes: Uint8Array = new TextEncoder().encode(fitted);
+
+  for (const value of ["AA", "A"]) {
+    const read = await readDXF(bytes, { geometry: true });
+    const [insert, text] = read.model.entities ?? [];
+    assert.ok(insert?.kind === "insert" && insert.handle && text?.kind === "text" && text.handle);
+
+    const edit = editOf(bytes, [
+      { kind: "change", handle: insert.handle, changes: { attributes: { NO: value } } },
+      { kind: "change", handle: text.handle, changes: { text: value } },
+    ]);
+
+    bytes = editDXF(bytes, edit, read);
+
+    for (const after of [editedRead(read, edit), await readDXF(bytes, { geometry: true })]) {
+      const [block, line] = after.model.entities ?? [];
+      assert.ok(block?.kind === "insert" && line?.kind === "text");
+
+      for (const item of [block.attributes?.[0], line]) {
+        assert.equal(item?.value, value);
+
+        if (value === "AA") assert.equal(item?.widthFactor, undefined);
+        else assert.ok(Math.abs((item?.widthFactor ?? 1) - 2.5) < 1e-9);
+      }
+    }
   }
 });
 
