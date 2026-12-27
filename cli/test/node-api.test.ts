@@ -1,14 +1,23 @@
 import assert from "node:assert/strict";
 import { ChildProcess } from "node:child_process";
 import { type ChannelListener, subscribe, unsubscribe } from "node:diagnostics_channel";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import fs, {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import os, { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { isObject } from "../src/guards.ts";
 import { createSession } from "../src/node-api.ts";
 import { pngUnavailable, toPNG } from "../src/png.ts";
 import { plot } from "../src/pdf.ts";
+import { roomFor } from "../src/render-resources.ts";
 import { inScratch } from "./scratch.ts";
 
 const plan = `import { createDrawing } from "tsdraft";
@@ -238,6 +247,69 @@ test("losing the plotter after a sheet gives the next a fresh process", () =>
       await session.close();
     }
   }));
+
+test("a parent container can limit the processors or memory left for an early plot", (t) => {
+  const gib = 1024 ** 3;
+  const parent = "/sys/fs/cgroup/jobs";
+
+  const files = new Map([
+    ["/proc/self/cgroup", "0::/jobs/render\n"],
+    [`${parent}/cpu.max`, "90000 100000\n"],
+    [`${parent}/memory.max`, String(3 * gib)],
+    [`${parent}/memory.current`, String(gib)],
+  ]);
+
+  try {
+    t.mock.method(os, "platform", () => "linux");
+    t.mock.method(os, "availableParallelism", () => 4);
+    t.mock.method(os, "freemem", () => 4 * gib);
+    t.mock.method(process, "availableMemory", () => 4 * gib);
+    t.mock.method(fs, "readFileSync", (file: string) => files.get(file) ?? "max");
+    syncBuiltinESMExports();
+    assert.equal(roomFor(2, 2 * gib), false);
+    files.set(`${parent}/cpu.max`, "200000 100000\n");
+    assert.equal(roomFor(2, 2 * gib), true);
+    files.set(`${parent}/memory.current`, String(gib + 1));
+    assert.equal(roomFor(2, 2 * gib), false);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
+
+test(
+  "a failed PNG write stops any early plots before the session answers",
+  { skip: pngUnavailable() ?? false },
+  (t) =>
+    inScratch(async (dir) => {
+      writeFileSync(join(dir, "plan.ts"), twoSheets);
+      const out = join(dir, "plots");
+      mkdirSync(join(out, "plan.png"), { recursive: true });
+      writeFileSync(join(out, "plan.pdf"), "keep");
+      const session = createSession(dir);
+      const children: ChildProcess[] = [];
+      const stop = onChild("pdf-child.ts", (child) => children.push(child));
+
+      try {
+        t.mock.method(os, "platform", () => "darwin");
+        t.mock.method(os, "availableParallelism", () => 4);
+        t.mock.method(os, "freemem", () => 4 * 1024 ** 3);
+        t.mock.method(process, "availableMemory", () => 4 * 1024 ** 3);
+        syncBuiltinESMExports();
+        const result = await session.render("plan.ts", { pdf: true, out: "plots" });
+        assert.equal(result.kind, "output-failed");
+        assert.deepEqual(readdirSync(out).sort(), ["plan.pdf", "plan.png", "plan.svg"]);
+        assert.equal(readFileSync(join(out, "plan.pdf"), "utf8"), "keep");
+        assert.equal(children.length, 1);
+        assert.ok(children.every((child) => child.signalCode !== null || child.exitCode !== null));
+      } finally {
+        stop();
+        t.mock.restoreAll();
+        syncBuiltinESMExports();
+        await session.close();
+      }
+    }),
+);
 
 test("a render writes each sheet and the set, and keeps the report when an output fails", () =>
   inScratch(async (dir) => {
