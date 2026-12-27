@@ -60,6 +60,50 @@ test("the example sheet breaks no rule of its standard at either scale, nor from
   assert.deepEqual(lint(fromJSON(toJSON(sheet)), { standard: asData }), []);
 });
 
+test("a firm's text and leader style names apply on a layout and at a view's scale", () => {
+  const { textRoles, leaderStyles } = BUILT_IN_STANDARD;
+  const { role, arrowSize, landing, gap } = leaderStyles.notes;
+
+  const firm = defineStandard({
+    id: "firm",
+    version: "1",
+    extends: BUILT_IN_STANDARD,
+    textRoles: {
+      note: { ...textRoles.note, styleName: "FIRM-NOTE" },
+      dimension: { ...textRoles.dimension, styleName: "FIRM-DIM" },
+    },
+    leaderStyles: { notes: { role, arrowSize, landing, gap, styleName: "FIRM-LEADER" } },
+  });
+
+  const d = createDrawing({ standard: firm, units: "ft" });
+  const view = d.view("plan", { scale: "1in-10ft" });
+  d.layer("C-ANNO-TITL", () => {
+    d.text([0, 0], "PLAN", { role: "note", view });
+    d.linearDimension([0, 0], [20, 0], [0, 3], { view });
+    d.leader("POST", { at: [10, 5], to: [7, 2], view });
+  });
+  d.layout("A-1", (page) => {
+    page.titleBlock({
+      project: "YARD",
+      title: "PLAN",
+      date: "2026-01-01",
+      scale: "AS SHOWN",
+      drawnBy: "AB",
+      checkedBy: "CD",
+    });
+    d.layer("C-ANNO-TITL", () => d.leader("POST", { at: [10, 5], to: [7, 2] }));
+  });
+  const drawing = d.build();
+  assert.deepEqual(rules(drawing, { standard: firm }), []);
+
+  assert.ok(drawing.leaderStyles);
+  const changed = drawing.leaderStyles.map((s) => ({ ...s, textStyle: "FIRM-DIM" }));
+  assert.deepEqual(rules({ ...drawing, leaderStyles: changed }, { standard: firm }), [
+    "leader-style-differs-from-standard",
+    "leader-style-differs-from-standard",
+  ]);
+});
+
 test("a standard given as data is checked again, and one that does not check is one error", () => {
   for (const given of [
     { ...standard, minTextHeight: 0.07 },

@@ -343,6 +343,7 @@ import {
   scaleLacks,
   sheetFormatLacks,
   sheetNumberOfFile,
+  standardInEdit,
   unnamedDisciplineProblem,
   viewNotDeclared,
   writingLacks,
@@ -2011,10 +2012,6 @@ export function createDrawingInFile(
 
   return new DrawingBuilder<"R2018", number, undefined, string, string>(own);
 }
-
-/** A standard's entry named `Standard`, which is a firm's file's own and no new drawing's. */
-const standardInEdit = (what: string, id: string): string =>
-  `The ${what} ${JSON.stringify(id)} is the style Standard, which is a firm's file's own: only an edit of a firm's file draws in it`;
 
 /** True when two layers hold the same properties. */
 function sameLayer(a: Layer, b: Layer): boolean {
