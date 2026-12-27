@@ -77,6 +77,7 @@ import {
   linetypeLacks,
   numberNotLayoutName,
   sheetNumberOfFile,
+  standardInEdit,
   writingLacks,
 } from "./drawn.ts";
 import { adopted } from "./made.ts";
@@ -361,6 +362,24 @@ export function lintStandard(
     }
   }
 
+  /** The text style and height of a dimension or leader style's role in a new drawing. */
+  const styleRole = (id: string, about: Partial<Diagnostic>) => {
+    const found = index.roles.get(idKey(id));
+
+    if (!found) return undefined;
+    const [name, entry] = found;
+    const fields = resolved(entry, `the text role ${shown(name)}`);
+
+    if (!fields) return undefined;
+    const textStyle = entry.styleName ?? capitals(name);
+
+    if (isStandardTextStyle(textStyle)) {
+      error("text-style", standardInEdit("text role", name), about);
+    }
+
+    return { textStyle, height: fields.height };
+  };
+
   // The dimension styles: one of the standard's, on a layout or at one of its scales.
   /**
    * Each dimension style of the standard the drawing has: the ratio it is drawn at, a scale's or
@@ -396,10 +415,9 @@ export function lintStandard(
       reads,
     });
     const fields = resolved(entry, `the dimension style ${shown(id)}`);
-    const roleFound = fields && index.roles.get(idKey(fields.role));
-    const role = roleFound && resolved(roleFound[1], `the text role ${shown(roleFound[0])}`);
+    const role = fields && styleRole(fields.role, about);
 
-    if (!fields || !roleFound || !role) continue;
+    if (!fields || !role) continue;
     const writingUnits = at ? units : standard.paperUnits;
 
     if (writingUnits === undefined) continue;
@@ -411,7 +429,7 @@ export function lintStandard(
     }
 
     const expected: readonly (readonly [string, unknown, unknown])[] = [
-      ["textStyle", style.textStyle ?? "Standard", capitals(roleFound[0])],
+      ["textStyle", style.textStyle ?? "Standard", role.textStyle],
       ["textHeight", style.textHeight, role.height],
       ["arrowhead", style.arrowhead ?? DEFAULT_ARROWHEAD, fields.arrowhead],
       ["arrowSize", style.arrowSize, fields.arrowSize],
@@ -516,15 +534,14 @@ export function lintStandard(
 
     leaderRatio.set(layerKey(style.name), ratio);
     const fields = resolved(entry, `the leader style ${shown(id)}`);
-    const roleFound = fields && index.roles.get(idKey(fields.role));
-    const role = roleFound && resolved(roleFound[1], `the text role ${shown(roleFound[0])}`);
+    const role = fields && styleRole(fields.role, about);
 
-    if (!fields || !roleFound || !role) continue;
+    if (!fields || !role) continue;
 
     if (at && !units) continue;
 
     const expected: readonly (readonly [string, unknown, unknown])[] = [
-      ["textStyle", style.textStyle ?? "Standard", capitals(roleFound[0])],
+      ["textStyle", style.textStyle ?? "Standard", role.textStyle],
       ["textHeight", style.textHeight, role.height],
       ["arrowhead", style.arrowhead ?? DEFAULT_LEADER_ARROWHEAD, fields.arrowhead],
       ["arrowSize", style.arrowSize, fields.arrowSize],
@@ -2314,13 +2331,20 @@ function indexOf(standard: Standard): Index {
     new Map(Object.entries(entries).map(([name, entry]) => [key(name), [name, entry] as const]));
 
   const roles = byKey(standard.textRoles, idKey);
+  const roleStyles = new Map<string, readonly [string, StandardTextRole]>();
+
+  for (const role of roles.values()) {
+    const name = role[1].styleName ?? capitals(role[0]);
+
+    if (!isStandardTextStyle(name)) roleStyles.set(layerKey(name), role);
+  }
+
   const scales = Object.entries<StandardScale>(standard.scales);
   const pens = Object.entries(standard.pens).map(([id, pen]) => `${id} ${pen.lineweight}`);
   // A dimension style's name is its id in capitals on a layout, and with a scale's id after it in
   // model space, unless the standard gives it another. Ids are ASCII, so a name an id gives has
   // its style's key, `-` and its scale's key, and at most one style and scale give it:
-  // defineStandard refuses two names the leading CAD app takes for one. A leader style's name is
-  // made from its id the same way, and the standard gives it no other.
+  // defineStandard refuses two names the leading CAD app takes for one.
   const styles = Object.entries<StandardDimensionStyle>(standard.dimensionStyles);
 
   const styleKeys = new Map(
@@ -2394,9 +2418,14 @@ function indexOf(standard: Standard): Index {
   };
 
   const leaderStyleKeys = new Map(
-    Object.entries<StandardLeaderStyle>(standard.leaderStyles).map(
-      ([id, entry]) => [layerKey(capitals(id)), { id, entry, scale: undefined }] as const,
-    ),
+    Object.entries<StandardLeaderStyle>(standard.leaderStyles)
+      .filter(
+        ([, entry]) => entry.styleName === undefined || !isStandardLeaderStyle(entry.styleName),
+      )
+      .map(
+        ([id, entry]) =>
+          [layerKey(entry.styleName ?? capitals(id)), { id, entry, scale: undefined }] as const,
+      ),
   );
 
   const longestLeaderStyle = longest(leaderStyleKeys.keys());
@@ -2488,7 +2517,7 @@ function indexOf(standard: Standard): Index {
     pens: new Set(Object.values(standard.pens).map((pen) => written(pen.lineweight))),
     pensListed: pens.length === 0 ? undefined : listed(pens),
     roles,
-    roleStyles: new Map([...roles.values()].map((role) => [layerKey(capitals(role[0])), role])),
+    roleStyles,
     scalesByRatio: new Map(scales.map(([, scale]) => [written(scale.ratio), scale])),
     dimensionStyle,
     leaderStyle,

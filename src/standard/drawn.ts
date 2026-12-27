@@ -373,6 +373,10 @@ export function unnamedDisciplineProblem(
   return `${what} ${JSON.stringify(name)} has fields of its own in ${listed} of the standard, so a drawing that uses it names its discipline, as createDrawing({ standard, discipline })`;
 }
 
+/** A standard's entry named `Standard`, which is a firm's file's own and no new drawing's. */
+export const standardInEdit = (what: string, id: string): string =>
+  `The ${what} ${JSON.stringify(id)} is the style Standard, which is a firm's file's own: only an edit of a firm's file draws in it`;
+
 type RoleLacks<
   R extends string,
   Z extends Standard,
