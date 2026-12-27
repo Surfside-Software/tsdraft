@@ -2,7 +2,7 @@
 // their neighbors. Each statement reaches an original entity just once.
 import type { EntityColor, EntityTransparency, Point } from "../drawing.ts";
 import { isNumber, isRecord, isString } from "../guards.ts";
-import { layerKey } from "../layers.ts";
+import { layerKey, layoutNameKey } from "../layers.ts";
 import { measureText } from "../measure.ts";
 import { textFontOf } from "../text-font.ts";
 import { plain, stackEnd } from "../paragraph-codes.ts";
@@ -139,7 +139,8 @@ function spaceOf(read: DrawingRead, layout: string | undefined): readonly ReadEn
   }
 
   if (!isString(layout)) return fail("a layout is named by a string");
-  const found = read.layouts.find((l) => layerKey(l.name) === layerKey(layout));
+  const key = layoutNameKey(layout);
+  const found = read.layouts.find((l) => layoutNameKey(l.name) === key);
 
   if (found === undefined) return fail(`the file has no layout ${JSON.stringify(layout)}`);
 

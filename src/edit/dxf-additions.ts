@@ -14,9 +14,9 @@ import {
 import { groupsOf, shortest, type HeldGroup } from "./dxf-groups.ts";
 import { MARK_FORMAT, markGroups, type Marks } from "./marks.ts";
 import { canonicalHandle, EditError, handleNumber } from "./model.ts";
-import { layerKey } from "../layers.ts";
+import { layerKey, layoutNameKey } from "../layers.ts";
 import { dxfOnce } from "../format.ts";
-import { textOnce } from "../read/groups.ts";
+import { textOnce, unescaped } from "../read/groups.ts";
 import { isStandIn } from "./file-tables.ts";
 
 /** What the additions make of the file: records to put before others, and records changed. */
@@ -65,6 +65,7 @@ export function dxfAdditionsFile(
   const tables = new Map<string, string>();
   const index = new Map<string, number>();
   const layouts = new Map<string, string>();
+  const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
   const classes = new Set<string>();
   let root: string | undefined;
 
@@ -93,18 +94,17 @@ export function dxfAdditionsFile(
         const g = groups(i);
         const at = g.findIndex((x) => x.code === 100 && x.value.trim() === "AcDbLayout");
 
-        const name = g
-          .slice(at + 1)
-          .find((x) => x.code === 1)
-          ?.value.trim();
+        const name = g.slice(at + 1).find((x) => x.code === 1);
 
         const block = g
           .slice(at + 1)
           .find((x) => x.code === 330)
           ?.value.trim();
 
-        if (at >= 0 && name !== undefined && block !== undefined)
-          layouts.set(layerKey(name), block.toUpperCase());
+        if (at >= 0 && name !== undefined && block !== undefined) {
+          const text = utf8.decode(bytes.subarray(name.valueStart, name.valueEnd));
+          layouts.set(layoutNameKey(unescaped(text)), block.toUpperCase());
+        }
       }
     }
   }
@@ -143,7 +143,7 @@ export function dxfAdditionsFile(
     space: (layout) =>
       layout === undefined
         ? records.get("BLOCK_RECORD:*model_space")
-        : layouts.get(layerKey(layout)),
+        : layouts.get(layoutNameKey(layout)),
     root,
     entries(dictionary) {
       const i = index.get(dictionary.toUpperCase());

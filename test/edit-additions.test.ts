@@ -649,6 +649,28 @@ test("image and PDF additions share a definition across model and paper, with a 
   assert.equal(empty.underlays[0]!.underlays, 0);
 });
 
+test("an edit keeps a line on a layout named __proto__ in the plan and the copy", async () => {
+  const d = createDrawing({ units: "in" });
+  d.layout("__proto__", { paper: "ANSI B" }, () => {});
+  const bytes = new TextEncoder().encode(toDXF(d.build()));
+
+  const { edit, errors, out } = await edited(bytes, "rev", (e) =>
+    e.layout("__proto__", (p) => p.line([1, 1], [2, 2])),
+  );
+
+  assert.deepEqual(errors, []);
+  const layouts = edit.additions?.layouts;
+  assert.ok(layouts && out);
+  assert.deepEqual(Object.keys(layouts), ["__proto__"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(layouts)), layouts);
+  const back = await geometry(out);
+  const sheet = back.layouts.find((l) => l.name === "__proto__");
+  assert.deepEqual(
+    sheet?.entities?.map((e) => e.kind),
+    ["line"],
+  );
+});
+
 test("an addition with no id on a layout named layers is erased by an edit of its name that adds nothing", async () => {
   const d = createDrawing({ units: "in" });
   d.layer("A-NOTE", { color: 2 }, () => d.line([0, 0], [100, 0]));

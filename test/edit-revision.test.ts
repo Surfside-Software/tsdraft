@@ -578,6 +578,26 @@ test("a revision row in a grid is added below the last filled row, or written in
   assert.ok(problems.some((p) => /rowAdditions holds an invalid place/.test(p)));
 });
 
+test("layout additions and revision grids use the file's spelling of a folded layout name", async () => {
+  const d = createDrawing({ units: "in" });
+  d.textStyle({ name: "ROMANS", font: "romans.shx" });
+  d.layout("Ÿ", { paper: "ARCH D" }, () => grid(d, true));
+  const where = { layout: "ÿ", window: GRID_WINDOW };
+
+  const { edit, back } = await edited(bytesOf(d), (e) => {
+    e.layout("ÿ", (s) => s.line([1, 1], [2, 2]));
+    e.revision(REV).row({ grid: where });
+  });
+
+  assert.deepEqual(Object.keys(edit.additions?.layouts ?? {}), ["Ÿ"]);
+  assert.deepEqual(
+    readSchedule(back, where)
+      .cells.slice(-4)
+      .map((c) => c.text),
+    [REV.number, REV.date, REV.description, REV.by],
+  );
+});
+
 test("the revision row skips only its own additions, leaving the marks on either side to check", async () => {
   const { edit, read, diagnostics } = await edited(firm({ blankRow: true }), (e) => {
     const rev = e.revision(REV);

@@ -101,6 +101,27 @@ test("lintDWG and toDWG suggest working fixes for missing font widths", () => {
   }
 });
 
+test("a DWG addition stays on its layout when two names have the same lowercase spelling", async () => {
+  const d = createDrawing({ units: "in" });
+  d.layout("ǅ", { paper: "ANSI B" }, () => {});
+  d.layout("ǆ", { paper: "ANSI B" }, () => {});
+  const bytes = toDWG(d.build());
+  const read = await dwgEditor.read(bytes);
+
+  const edit = editDrawing({ file: "plan.dwg", sha256: sha256(bytes), name: "rev" }, (e) =>
+    e.layout("ǅ", (s) => s.line([1, 1], [2, 2])),
+  ).build(read);
+
+  const back = await dwgEditor.read(editDWG(bytes, edit, read));
+  assert.deepEqual(
+    back.layouts.map((l) => [l.name, l.entities?.map((e) => e.kind)]),
+    [
+      ["ǅ", ["line"]],
+      ["ǆ", []],
+    ],
+  );
+});
+
 test("editDWG and dwgEditor make the same edited copy of a DWG, which reads back", async () => {
   const bytes = toDWG(sitePlan);
   const read = await dwgEditor.read(bytes);
