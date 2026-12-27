@@ -99,7 +99,9 @@ function changedAttribute(
       ? { ...a, value, at: a.alignAt, startFrom: "alignment" }
       : { ...a, value };
 
-  return { ...a, value, ...placedFields(placed) };
+  const { widthFactor: _, ...rest } = a;
+
+  return { ...rest, value, ...placedFields(placed) };
 }
 
 /** The fields a placement sets on a text, its start where the read worked one out. */
