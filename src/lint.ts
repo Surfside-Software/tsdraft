@@ -2088,14 +2088,20 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
       add("undefined-table-style", "error", `Table style ${shown(name)} is not defined`);
     }
 
+    const style = isString(name) ? tableStyles.get(layerKey(name)) : undefined;
+    let holdsBlock = false;
+
     const problem = tableProblem(
       table,
-      (block) => blocks.has(layerKey(block)),
-      isString(name) ? tableStyles.get(layerKey(name)) : undefined,
+      (block) => {
+        holdsBlock = true;
+
+        return blocks.has(layerKey(block));
+      },
+      style,
     );
 
     if (problem) add("table", "error", problem);
-    const style = isString(name) ? tableStyles.get(layerKey(name)) : undefined;
 
     if (!problem && style) {
       const narrow = tableColumnsProblem(table.columns, tableMargins(style)[0]);
@@ -2111,7 +2117,7 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
 
       if (lettered) add("table", "error", lettered);
 
-      if (!narrow && !lettered) lintTableBlocks(table, style, add, here);
+      if (holdsBlock && !narrow && !lettered) lintTableBlocks(table, style, add, here);
     }
   };
 
@@ -2122,9 +2128,7 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
     add: (rule: LintRule, severity: Diagnostic["severity"], problem: string) => void,
     here: () => string,
   ): void => {
-    const holds = table.rows.some((row) => row.some((cell) => isRecord(cell) && cell.block));
-
-    if (!holds || !spend(tableCost(table), here)) return;
+    if (!spend(tableCost(table), here)) return;
 
     const styleOf = (name: string | undefined) =>
       name === undefined ? undefined : stylesByKey.get(layerKey(name));
