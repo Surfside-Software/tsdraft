@@ -515,8 +515,9 @@ try {
 A completed call can report errors. Read `state.diagnostics` for lint and
 `check.ok` and `check.diagnostics` for TypeScript.
 
-Calls may overlap. Each build and check has its own process. PNGs run one at a time,
-as do PDF plots. Give concurrent renders separate output folders to avoid overwrites.
+Calls may overlap. Each build and check has its own process. On large sets a render can draw
+[two PNGs at once](docs/command.md#when-the-renderer-stops-on-a-picture). PDF plots run
+one at a time. Give concurrent renders separate output folders to avoid overwrites.
 Pass `signal` to cancel a call or `timeout` in milliseconds to limit the build or compiler.
 `close()` cancels and waits for outstanding calls. Files already written can remain.
 Closing twice is safe. Further calls return `kind: "closed"`.

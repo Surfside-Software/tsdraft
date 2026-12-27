@@ -83,7 +83,8 @@ export type CheckResult =
 
 /**
  * Drawing files and output paths resolve from the session directory. Calls may overlap.
- * Builds and checks start independent processes. PNGs and plots each run one at a time.
+ * Builds and checks start independent processes. A render can draw two PNGs at once on
+ * large sets. PDF plots run one at a time.
  * Use separate output directories for overlapping renders that write the same names.
  */
 export interface Session {

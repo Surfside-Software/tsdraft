@@ -32,6 +32,11 @@ every change. Paths here are from `cli/`.
   is built. A test that makes the renderer abort runs the command under
   `prlimit --core=1:1 --`, which keeps the kernel from writing a core, and is skipped where
   there is no `prlimit`.
+- A large render can draw two PNGs at once. `drawSheets` in `src/render.ts` asks for at most two
+  sheets ahead of the writer. It requests only selected sheets and leaves every write and
+  warning in order. A process that dies while drawing beside another may have run short of
+  memory. Retry that picture alone, once, within the original deadline. A cancellation or
+  a timeout never retries. Keep one idle process for later calls to `toPNG`.
 - `src/fonts.ts` also takes regular TrueType files from the project's `fonts/` folder
   and `TSDRAFT_FONTS`. Resolve them from the project for the edit and every sheet check.
   A drawing can name a style, never a path to open. Attach measurements after a read

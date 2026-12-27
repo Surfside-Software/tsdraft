@@ -437,7 +437,7 @@ export interface Timings {
   /** Checking the drawing against the file's export `intent`, when it has one. */
   readonly intent?: number;
   readonly svg?: number;
-  /** Rasterizing the PNG, when one was asked for. Not counted in `ms`. */
+  /** Time the writer spent waiting for and writing PNGs. Excluded from `ms`. */
   readonly png?: number;
 }
 
