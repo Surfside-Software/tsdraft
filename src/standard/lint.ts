@@ -380,6 +380,9 @@ export function lintStandard(
     return { textStyle, height: fields.height };
   };
 
+  const expectedScale = (scale: StandardScale | undefined) =>
+    scale && units ? modelLength(1, standard.paperUnits, scale.ratio, units) : 1;
+
   // The dimension styles: one of the standard's, on a layout or at one of its scales.
   /**
    * Each dimension style of the standard the drawing has: the ratio it is drawn at, a scale's or
@@ -428,7 +431,7 @@ export function lintStandard(
       continue;
     }
 
-    const expected: readonly (readonly [string, unknown, unknown])[] = [
+    const expected: readonly StyleField[] = [
       ["textStyle", style.textStyle ?? "Standard", role.textStyle],
       ["textHeight", style.textHeight, role.height],
       ["arrowhead", style.arrowhead ?? DEFAULT_ARROWHEAD, fields.arrowhead],
@@ -436,11 +439,7 @@ export function lintStandard(
       ["extensionOffset", style.extensionOffset, fields.extensionOffset],
       ["extensionBeyond", style.extensionBeyond, fields.extensionBeyond],
       ["textGap", style.textGap, fields.textGap],
-      [
-        "scale",
-        style.scale ?? 1,
-        at && units ? modelLength(1, standard.paperUnits, at[1].ratio, units) : 1,
-      ],
+      ["scale", style.scale ?? 1, expectedScale(at?.[1])],
       ["units", style.units ?? "decimal", writing.units],
       ["precision", style.precision, writing.precision],
       ["prefix", style.prefix ?? "", writing.prefix ?? ""],
@@ -476,14 +475,7 @@ export function lintStandard(
     ];
 
     for (const [field, value, own] of expected) {
-      const same =
-        field === "textStyle" && isString(value) && isString(own)
-          ? layerKey(value) === layerKey(own)
-          : isNumber(value) && isNumber(own)
-            ? written(value) === written(own)
-            : value === own;
-
-      if (same) continue;
+      if (sameStyleField(field, value, own)) continue;
       error(
         "dimension-style-differs-from-standard",
         `${label} has ${field} ${shown(value)}, and the standard gives it ${field} ${shown(own)}`,
@@ -540,7 +532,7 @@ export function lintStandard(
 
     if (at && !units) continue;
 
-    const expected: readonly (readonly [string, unknown, unknown])[] = [
+    const expected: readonly StyleField[] = [
       ["textStyle", style.textStyle ?? "Standard", role.textStyle],
       ["textHeight", style.textHeight, role.height],
       ["arrowhead", style.arrowhead ?? DEFAULT_LEADER_ARROWHEAD, fields.arrowhead],
@@ -552,22 +544,11 @@ export function lintStandard(
       ["verticalAttachment", style.verticalAttachment ?? "center", fields.verticalAttachment],
       ["frame", style.frame ?? false, fields.frame],
       ["shaft", style.shaft ?? "straight", fields.shaft],
-      [
-        "scale",
-        style.scale ?? 1,
-        at && units ? modelLength(1, standard.paperUnits, at[1].ratio, units) : 1,
-      ],
+      ["scale", style.scale ?? 1, expectedScale(at?.[1])],
     ];
 
     for (const [field, value, own] of expected) {
-      const same =
-        field === "textStyle" && isString(value) && isString(own)
-          ? layerKey(value) === layerKey(own)
-          : isNumber(value) && isNumber(own)
-            ? written(value) === written(own)
-            : value === own;
-
-      if (same) continue;
+      if (sameStyleField(field, value, own)) continue;
 
       if (field === "textHeight") ratio.offHeight = true;
 
@@ -920,7 +901,7 @@ export function lintStandard(
     return checked ?? undefined;
   };
 
-  /** Each sound viewport of a layout, with its index and what a diagnostic about it carries. */
+  /** Each sound viewport, with its original index in the diagnostic and the name. */
   const viewportsOf = (layout: Layout) =>
     filled(layout.viewports).flatMap((viewport, i) => {
       const checked = checkedViewport(viewport, `viewport #${i} of layout ${shown(layout.name)}`);
@@ -935,7 +916,7 @@ export function lintStandard(
         call,
       );
 
-      return [{ viewport: v, i, about, name: `viewport #${i} of layout ${shown(layout.name)}` }];
+      return [{ viewport: v, about, name: `viewport #${i} of layout ${shown(layout.name)}` }];
     });
 
   /** The lists of viewports and of entities the checks of each layout's sheet have read. */
@@ -1354,6 +1335,29 @@ export function lintStandard(
         texts.push({ ...found, about, label, what });
       };
 
+      const measure = (
+        kind: Measured["kind"],
+        style: { readonly shown: string; readonly scale: StandardScale | null },
+        reads: number,
+      ) => {
+        if (!spend(1 + Math.floor(reads / 32))) throw CAPPED;
+        const box = guarded(() => dimensionBox([entity]));
+
+        if (dimensionBox.capped) throw CAPPED;
+
+        if (box) {
+          dimensions.push({
+            about,
+            label,
+            box,
+            style: style.shown,
+            scale: style.scale,
+            kind,
+            ...(view !== undefined && { view }),
+          });
+        }
+      };
+
       try {
         if (isDimension(entity)) {
           const style = styleRatio.get(walk.key(entity.style));
@@ -1362,22 +1366,7 @@ export function lintStandard(
           // Its box reads its style's name, its own text and what its style gives every label.
           const reads = entity.style.length + (entity.text?.length ?? 0) + style.reads;
 
-          if (!spend(1 + Math.floor(reads / 32))) throw CAPPED;
-          const box = guarded(() => dimensionBox([entity]));
-
-          if (dimensionBox.capped) throw CAPPED;
-
-          if (box) {
-            dimensions.push({
-              about,
-              label,
-              box,
-              style: style.shown,
-              scale: style.scale,
-              kind: "dimension",
-              ...(view !== undefined && { view }),
-            });
-          }
+          measure("dimension", style, reads);
 
           return;
         }
@@ -1396,22 +1385,7 @@ export function lintStandard(
           for (const shaft of filled(entity.shafts))
             reads += 32 * Math.max(1, filled(shaft).length);
 
-          if (!spend(1 + Math.floor(reads / 32))) throw CAPPED;
-          const box = guarded(() => dimensionBox([entity]));
-
-          if (dimensionBox.capped) throw CAPPED;
-
-          if (box) {
-            dimensions.push({
-              about,
-              label,
-              box,
-              style: style.shown,
-              scale: style.scale,
-              kind: "leader",
-              ...(view !== undefined && { view }),
-            });
-          }
+          measure("leader", style, reads);
 
           // Each line of its note is a text in its text style, at the height the leader draws it.
           if (!spend(1 + Math.floor(reads / 32))) throw CAPPED;
@@ -2229,6 +2203,19 @@ function notChecked(problems: readonly Problem[]): string {
       : "";
 
   return `The standard given to lint does not check, so lint held the drawing to none of its rules: ${what}${more}`;
+}
+
+type StyleValue = string | number | boolean | undefined;
+
+type StyleField = readonly [field: string, value: StyleValue, own: StyleValue];
+
+/** Dimension and leader styles compare names as the drawing does and numbers as written. */
+function sameStyleField(field: string, value: StyleValue, own: StyleValue): boolean {
+  if (field === "textStyle" && isString(value) && isString(own)) {
+    return layerKey(value) === layerKey(own);
+  }
+
+  return isNumber(value) && isNumber(own) ? written(value) === written(own) : value === own;
 }
 
 /** A title block of a standard, with the definitions of its closure as the drawing must hold them. */
