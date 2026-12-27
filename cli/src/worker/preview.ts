@@ -493,15 +493,15 @@ export async function preview({
         const { read: sheetRead, context: sheetContext, preview: redraw } = named.drawn;
         let picture: ReturnType<typeof filePictures> | undefined;
 
+        const partial =
+          whole || attachments || (edit.only !== undefined && shown.blocks.size)
+            ? undefined
+            : redraw?.(filePictures, changed ? shown : undefined);
+
         for (const layout of pictured(sheetRead)) {
           try {
-            const partial =
-              whole || attachments || (edit.only !== undefined && shown.blocks.size)
-                ? undefined
-                : redraw?.(layout, changed ? shown : undefined);
-
             const svg =
-              partial ??
+              partial?.(layout) ??
               (picture ??= filePictures(sheetRead, sheetOptions(named.drawn)))(layout).svg;
 
             sheets.push({

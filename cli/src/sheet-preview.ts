@@ -10,11 +10,16 @@ import type {
 import { SPENT_FIELD } from "./fields-preview.ts";
 import { isString } from "./guards.ts";
 
-type Tools = Pick<typeof import("tsdraft"), "readPicture" | "editedPicture" | "layerKey">;
+type Tools = Pick<typeof import("tsdraft"), "editedPicture" | "layerKey">;
 
 type Changes = Pick<EditPreview, "drawn" | "erased" | "moved" | "added">;
 
-export type SheetPreview = (layout: string, change?: Changes) => string | undefined;
+type FilePictures = typeof import("#tsdraft/read/picture").filePictures;
+
+export type SheetPreview = (
+  filePictures: FilePictures,
+  change?: Changes,
+) => (layout: string) => string | undefined;
 
 /** Each placement has its own set of fragments, even in two viewports of one insert. */
 function placements(picture: ReadPicture, name: string): Map<string, PictureRun> {
@@ -35,12 +40,13 @@ function placements(picture: ReadPicture, name: string): Map<string, PictureRun>
 /**
  * A sheet that places one name for the edited file at the top of a space. A nested
  * insert or an array has no separate run for each placement. Draw those sheets whole.
- * The returned function lives with the reads and files that made this sheet.
+ * Keep the original pictures with this sheet. Each edit gets its own conversions, shared
+ * across its layouts and dropped after the last one.
  */
 export function sheetPreview(
   library: Tools,
   read: DrawingRead,
-  options: ReadSvgOptions,
+  options: Omit<ReadSvgOptions, "layout" | "view">,
   names: readonly string[],
 ): SheetPreview | undefined {
   const name = names[0];
@@ -95,30 +101,11 @@ export function sheetPreview(
   if (!usable || !placed) return undefined;
   const kept = new Map<string, ReadPicture>();
 
-  const redraw: SheetPreview = (layout, change) => {
-    let before = kept.get(layout);
-
-    if (!before) {
-      before = library.readPicture(read, { ...options, layout });
-      kept.set(layout, before);
-    }
-
-    if (!change) return before.svg;
-
-    if (Object.hasOwn(before.notes.approximate, SPENT_FIELD)) return undefined;
-
-    const { moved, erased, drawn, added } = change;
-
-    if (!moved.size && !erased.size && !added.size) return before.svg;
-
-    const part = drawn.model.entities?.length
-      ? library.readPicture(host, {
-          ...options,
-          layout,
-          xrefs: { [name]: "read" in given ? { ...given, read: drawn } : drawn },
-        })
-      : undefined;
-
+  const combine = (
+    before: ReadPicture,
+    part: ReadPicture | undefined,
+    { moved, erased }: Changes,
+  ) => {
     // A placement entering a window for the first time has no run to put it in.
     // A changed entity entering a run might belong behind an entity already there.
     const original = placements(before, name);
@@ -154,14 +141,41 @@ export function sheetPreview(
     });
   };
 
-  return (layout, change) => {
-    try {
-      return redraw(layout, change);
-    } catch (error) {
-      // An erasure can bring a sheet that exceeded a drawing limit back under it.
-      // Let a full draw of the edited sheet decide whether to report a problem.
-      if (error instanceof RangeError) return undefined;
-      throw error;
-    }
+  return (filePictures, change) => {
+    let original: ReturnType<FilePictures> | undefined;
+    let changes: ReturnType<FilePictures> | undefined;
+
+    return (layout) => {
+      try {
+        let before = kept.get(layout);
+
+        if (!before) {
+          before = (original ??= filePictures(read, options))(layout);
+          kept.set(layout, before);
+        }
+
+        if (!change) return before.svg;
+
+        if (Object.hasOwn(before.notes.approximate, SPENT_FIELD)) return undefined;
+
+        const { moved, erased, drawn, added } = change;
+
+        if (!moved.size && !erased.size && !added.size) return before.svg;
+
+        if (!drawn.model.entities?.length) return combine(before, undefined, change);
+
+        changes ??= filePictures(host, {
+          ...options,
+          xrefs: { [name]: "read" in given ? { ...given, read: drawn } : drawn },
+        });
+
+        return combine(before, changes(layout), change);
+      } catch (error) {
+        // An erasure can bring a sheet that exceeded a drawing limit back under it.
+        // Let a full draw of the edited sheet decide whether to report a problem.
+        if (error instanceof RangeError) return undefined;
+        throw error;
+      }
+    };
   };
 }
