@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as core from "tsdraft";
-import { type DrawingRead, type EditBuilder, type ReadSvgOptions } from "tsdraft";
+import type { EditBuilder } from "tsdraft";
+import { filePictures } from "#tsdraft/read/picture";
 import { sheetPreview } from "../src/sheet-preview.ts";
 
 async function files() {
@@ -41,20 +42,24 @@ async function files() {
 
 test("repeated named sheet previews redraw only changes and match independent pictures", async () => {
   const { read, source, first, second, change } = await files();
-  const pictures: [number, number][] = [];
+  const pictures: [number, number, string[]][] = [];
 
-  const tools = {
-    ...core,
-    readPicture(sheet: DrawingRead, options?: ReadSvgOptions) {
-      const given = options!.xrefs!.PLAN!;
-      const plan = "read" in given ? given.read : given;
-      pictures.push([sheet.model.entities!.length, plan.model.entities!.length]);
+  const draw: typeof filePictures = (sheet, options) => {
+    const given = options.xrefs!.PLAN!;
+    const plan = "read" in given ? given.read : given;
+    const layouts: string[] = [];
+    pictures.push([sheet.model.entities!.length, plan.model.entities!.length, layouts]);
+    const picture = filePictures(sheet, options);
 
-      return core.readPicture(sheet, options);
-    },
+    return (layout) => {
+      assert.ok(layout);
+      layouts.push(layout);
+
+      return picture(layout);
+    };
   };
 
-  const preview = sheetPreview(tools, read, { xrefs: { PLAN: { read: source } } }, ["PLAN"])!;
+  const preview = sheetPreview(core, read, { xrefs: { PLAN: { read: source } } }, ["PLAN"])!;
   const removed = change((e) => e.erase(first));
   const moved = change((e) => e.move([second], { by: [0, 4] }));
 
@@ -62,32 +67,34 @@ test("repeated named sheet previews redraw only changes and match independent pi
     e.model((m) => m.layer("NOTES", () => m.text([5, 20], "NEW", { height: 2 }))),
   );
 
-  for (const layout of ["Sheet", "Key"]) {
-    pictures.length = 0;
+  const layouts = ["Sheet", "Key"];
 
-    for (const next of [moved, removed, added, undefined, moved]) {
-      const shown = preview(layout, next);
+  for (const next of [moved, removed, added, undefined, moved]) {
+    const render = preview(draw, next);
+
+    for (const layout of layouts) {
+      const shown = render(layout);
       const full = core.readPicture(read, { layout, xrefs: { PLAN: next?.edited ?? source } });
       assert.ok(shown, layout);
       assert.equal(shown, full.svg);
     }
-
-    assert.deepEqual(pictures, [
-      [2, 4],
-      [1, 1],
-      [1, 1],
-      [1, 1],
-    ]);
   }
+
+  assert.deepEqual(pictures, [
+    [2, 4, layouts],
+    [1, 1, layouts],
+    [1, 1, layouts],
+    [1, 1, layouts],
+  ]);
 });
 
 test("a move between windows preserves draw order or asks for a whole sheet", async () => {
   const { read, source, far, change } = await files();
   const preview = sheetPreview(core, read, { xrefs: { PLAN: source } }, ["PLAN"])!;
   const move = change((e) => e.move([far], { by: [-200, 0] }));
-  const shown = preview("Sheet", move);
+  const shown = preview(filePictures, move)("Sheet");
   const full = core.readPicture(read, { layout: "Sheet", xrefs: { PLAN: move.edited } });
-  assert.notEqual(full.svg, preview("Sheet"));
+  assert.notEqual(full.svg, preview(filePictures)("Sheet"));
 
   if (shown !== undefined) assert.equal(shown, full.svg);
 
@@ -105,32 +112,21 @@ test("losing the last visible entity may remove the viewport clip", async () => 
 
   const preview = sheetPreview(core, read, { xrefs: { PLAN: short } }, ["PLAN"])!;
 
-  assert.ok(preview("Sheet")!.includes(">FAR<"));
-  assert.equal(
-    preview(
-      "Sheet",
-      change((e) => e.erase(far)),
-    ),
-    undefined,
-  );
+  assert.ok(preview(filePictures)("Sheet")!.includes(">FAR<"));
+
+  const removed = change((e) => e.erase(far));
+  assert.equal(preview(filePictures, removed)("Sheet"), undefined);
 });
 
 test("a sheet too large before an erasure still gets a full draw after it", async () => {
   const { read, source, first, change } = await files();
 
-  const tools = {
-    ...core,
-    readPicture(): never {
-      throw new RangeError("picture limit");
-    },
+  const tooLarge = (): never => {
+    throw new RangeError("picture limit");
   };
 
-  const preview = sheetPreview(tools, read, { xrefs: { PLAN: source } }, ["PLAN"])!;
-  assert.equal(
-    preview(
-      "Sheet",
-      change((e) => e.erase(first)),
-    ),
-    undefined,
-  );
+  const preview = sheetPreview(core, read, { xrefs: { PLAN: source } }, ["PLAN"])!;
+  const removed = change((e) => e.erase(first));
+  assert.equal(preview(tooLarge, removed)("Sheet"), undefined);
+  assert.equal(preview(() => tooLarge, removed)("Sheet"), undefined);
 });
