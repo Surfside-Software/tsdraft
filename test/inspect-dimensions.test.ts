@@ -4,6 +4,7 @@ import {
   createDrawing,
   inspectDimensions,
   inspectReadDimensions,
+  lint,
   readDXF,
   toDXF,
   type Drawing,
@@ -173,6 +174,49 @@ test("an xref no drawing is given for leaves its space unjudged from inside a bl
 
   assert.deepEqual(found(drawing), [["dimension-not-judged", null, undefined, undefined]]);
 });
+
+for (const previous of ["line", "nested insert"] as const) {
+  test(`an insert base keeps its own viewport visibility after an unrelated ${previous}`, () => {
+    for (const before of [true, false]) {
+      for (const frozen of [true, false]) {
+        const d = createDrawing({ units: "in" });
+        d.dimensionStyle({ ...DIMS, scale: 1 });
+        d.layer("WALLS", { color: 7 });
+        d.layer("VISIBLE", { color: 3 });
+        d.block("PIN", {}, () => d.line([1000, 1000], [1001, 1000]));
+        d.block("LEAF", {}, () => d.layer("VISIBLE", () => d.line([0, 0], [1, 0])));
+        d.block("BEFORE", {}, () => d.layer("WALLS", () => d.insert("LEAF", [0, 0])));
+        d.line([240, 0], [240, 144]);
+
+        const unrelated = () => {
+          if (previous === "line") d.layer("WALLS", () => d.line([1000, 1000], [1001, 1000]));
+          else d.insert("BEFORE", [1000, 1000]);
+        };
+
+        if (before) unrelated();
+        d.layer(frozen ? "WALLS" : "VISIBLE", () => d.insert("PIN", [0, 0]));
+
+        if (!before) unrelated();
+        d.layout("A-101", { paper: "ARCH D" }, (sheet) => {
+          sheet.viewport([1, 1], 20, 12, {
+            center: [192, 96],
+            ratio: 48,
+            frozenLayers: ["WALLS"],
+          });
+          d.linearDimension([7, 5], [12, 5], [7, 6], { style: "DIMS" });
+        });
+
+        const drawing = d.build();
+        assert.deepEqual(lint(drawing), []);
+        assert.deepEqual(
+          found(drawing),
+          frozen ? [["dimension-off-geometry", "A-101", 0, "from"]] : [],
+          JSON.stringify({ before, frozen }),
+        );
+      }
+    }
+  });
+}
 
 test("a dimension of one point may stop only the gap short, having no other to go by", () => {
   const drawing = room((d) => {

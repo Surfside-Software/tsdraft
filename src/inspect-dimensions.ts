@@ -462,11 +462,11 @@ export function inspectDimensionsWithin(
 
       const layer = isString(entity.layer) ? key(entity.layer) : "";
 
-      if (entity.kind !== "insert") {
-        drawnOn.layer = layer;
-        drawnOn.insert = "";
-        drawnOn.chain = undefined;
+      drawnOn.layer = layer;
+      drawnOn.insert = "";
+      drawnOn.chain = undefined;
 
+      if (entity.kind !== "insert") {
         if (!hidden({ name: entity.layer })) pieces(entity, undefined);
         continue;
       }
