@@ -41,7 +41,8 @@
     "#tsdraft/read/picture": "./dist/read/picture.js",
     "#tsdraft/fonts": "./dist/fonts.js",
     "#tsdraft/pdf-faces": "./dist/pdf-faces.js",
-    "#tsdraft/text-font": "./dist/text-font.js"
+    "#tsdraft/text-font": "./dist/text-font.js",
+    "#tsdraft/svg": "./dist/svg.js"
   },
   "exports": {
     ".": {

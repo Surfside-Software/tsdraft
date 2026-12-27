@@ -197,8 +197,8 @@ every change. Paths here are from `cli/`.
   build at once. A busy machine is slower: give its load beside any number. Never rasterize a
   PNG nobody asked for.
 - The command imports the library by its package name, `tsdraft`, apart from the private
-  imports for fonts and file pictures. Both routes use `../dist` in a checkout and in an
-  install, so `check` and `test` build the library first. The worker
+  imports for fonts, file pictures and the PNG writer. Both routes use `../dist` in a
+  checkout and in an install, so `check` and `test` build the library first. The worker
   never loads it for itself when the drawing loaded a copy: the drawing file's own import
   decides which copy checks and draws it, and [docs/command.md](../command.md) gives the
   order after that. For a DXF or DWG read by the command itself, the worker can also use
@@ -244,8 +244,11 @@ every change. Paths here are from `cli/`.
 - `tsdraft/node` installs no process or signal handlers, including at import time. Only the
   command ends builds and checks on exit and on signals. Library callers close their sessions.
 - `src/png-api.ts` is `tsdraft/png`, the library's PNG writer for Node: `toSVG`'s picture drawn
-  by `toPNG` in `src/png.ts`, so its bytes are the command's. A consumer type-checks its
-  declarations without Node's types, so it and `src/png-errors.ts` export none. The build ships
+  by `toPNG` in `src/png.ts`, so its bytes are the command's. It imports `toSVG` directly
+  through `#tsdraft/svg` to avoid loading the other writers. The static import lets `toPNG`
+  read the drawing before it returns its promise, even on the first call.
+  A consumer type-checks its declarations without Node's types, so it and
+  `src/png-errors.ts` export none. The build ships
   only the `.d.ts` files of the public entries and what they import: these two, and
   `node-api.d.ts`, `node-types.d.ts` and `state.d.ts` for `tsdraft/node`.
 - `@resvg/resvg-js` is an optional dependency. Only `src/png.ts` and `src/png-child.ts` load

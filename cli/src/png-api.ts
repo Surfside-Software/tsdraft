@@ -1,6 +1,7 @@
 // `tsdraft/png`, the library's PNG writer. The library itself runs in a browser and so draws no
 // PNG; this entry runs on Node and draws `toSVG`'s picture as `tsdraft render` does.
-import { toSVG, type Drawing, type SvgOptions } from "tsdraft";
+import type { Drawing, SvgOptions } from "tsdraft";
+import { toSVG } from "#tsdraft/svg";
 import { framed } from "./framed.ts";
 import { toPNG as rasterize } from "./png.ts";
 
