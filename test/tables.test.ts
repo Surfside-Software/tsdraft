@@ -125,15 +125,25 @@ test("the extents box a table's blocks once, however many places draw the table"
   );
 });
 
-test("lint refuses a cell's block that its fit would write at a scale of 0", () => {
-  const d = createDrawing({ units: "in" });
-  d.block("ROAD", {}, () => d.line([0, 0], [1e8, 0]));
-  d.tableStyle({ name: "S", textHeight: 1 });
-  d.table({ style: "S", at: [0, 0], columns: [4], rows: [[{ block: "ROAD" }]] });
-  const found = lint(d.build()).filter((x) => x.rule === "table");
-  assert.equal(found.length, 1);
-  assert.match(found[0]!.message, /ROAD.*scale cannot be 0/);
-});
+const road = { block: "ROAD" };
+
+for (const [where, cells] of Object.entries({
+  title: { title: road, rows: [] },
+  header: { header: [road], rows: [] },
+  data: { rows: [[road]] },
+})) {
+  test(`lint refuses a block in a ${where} cell that would fit at a scale of 0`, () => {
+    const d = createDrawing({ units: "in" });
+    d.block("ROAD", {}, () => d.line([0, 0], [1e8, 0]));
+    d.tableStyle({ name: "S", textHeight: 1 });
+    d.table({ style: "S", at: [0, 0], columns: [4], ...cells });
+    const drawing = d.build();
+    const found = lint(drawing).filter((x) => x.rule === "table");
+    assert.equal(found.length, 1);
+    assert.match(found[0]!.message, /ROAD.*scale cannot be 0/);
+    assert.throws(() => toDXF(drawing), /ROAD.*scale cannot be 0/);
+  });
+}
 
 test("a table of no columns costs nothing to read, however many rows it has", () => {
   const table: Table = {
