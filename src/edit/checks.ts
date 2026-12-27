@@ -6,7 +6,7 @@
 import { isKeyed, isNumber, isString, type Json } from "../guards.ts";
 import type { DrawingRead, ReadPart, ReadXref } from "../read/model.ts";
 import { DxfDocumentReader, type DxfDocument } from "../read/document.ts";
-import { readDXFDocument } from "../read/dxf.ts";
+import { readDXF } from "../read/dxf.ts";
 import { MOST_OWN_BLOCKS } from "../read/part.ts";
 import { editDXF } from "./dxf.ts";
 import type { Edit } from "./model.ts";
@@ -174,50 +174,24 @@ function keysOf(document: DxfDocument, bytes: Uint8Array): string[] {
   return keys;
 }
 
-/** The editor of the 2018 format's DXF, in the core. */
-export const dxfEditor: FileEditor = {
-  read: async (bytes, only, blocks, fieldText) =>
-    (
-      await readDXFDocument(bytes, {
-        geometry: true,
-        ...(only !== undefined && { only }),
-        ...(blocks !== undefined && { blocks }),
-        ...(fieldText !== undefined && { fieldText }),
-      })
-    ).read,
-  edit: editDXF,
-  structure: dxfStructure,
-  headerWithoutSeed(bytes, visretain = false) {
+/** The record offsets and keys of the bytes in one check. A later check reads even the same array afresh. */
+class DxfIndex {
+  readonly document: DxfDocument;
+  readonly bytes: Uint8Array;
+  readonly keys: readonly string[];
+
+  constructor(bytes: Uint8Array) {
     const reader = new DxfDocumentReader();
     reader.push(bytes);
-    const document = reader.end();
+    this.document = reader.end();
+    this.bytes = bytes;
+    this.keys = keysOf(this.document, bytes);
+  }
 
-    for (let i = 0; i < document.count; i++) {
-      const start = document.starts[i]!;
-
-      const text = new TextDecoder("latin1").decode(
-        bytes.subarray(start, start + document.length(i)),
-      );
-
-      if (/^\s*0\r?\n\s*SECTION\r?\n\s*2\r?\n\s*HEADER\r?\n/.test(text)) {
-        const seedless = text.replace(/(\n\s*9\r?\n\$HANDSEED\r?\n\s*5\r?\n)[^\r\n]*/, "$1");
-
-        return visretain
-          ? seedless.replace(/(\$VISRETAIN\r?\n\s*70\r?\n)[^\r\n]*/, "$1")
-          : seedless;
-      }
-    }
-
-    return "";
-  },
-  xrefPathsWritten: xrefPathsSpliced,
-  records(bytes) {
+  records(): ReadonlyMap<string, Uint8Array> {
     // A record keyed by its handle, or by its place among the records with none.
     const out = new Map<string, Uint8Array>();
-    const reader = new DxfDocumentReader();
-    reader.push(bytes);
-    const document = reader.end();
-    const keys = keysOf(document, bytes);
+    const { document, bytes, keys } = this;
 
     for (let i = 0; i < document.count; i++) {
       const start = document.starts[i]!;
@@ -225,13 +199,11 @@ export const dxfEditor: FileEditor = {
     }
 
     return out;
-  },
-  links(bytes) {
+  }
+
+  links(): ReadonlyMap<string, RecordLinks> {
     const out = new Map<string, RecordLinks>();
-    const reader = new DxfDocumentReader();
-    reader.push(bytes);
-    const document = reader.end();
-    const keys = keysOf(document, bytes);
+    const { document, bytes, keys } = this;
 
     const names = dictionaryNames(bytes, document);
 
@@ -247,8 +219,78 @@ export const dxfEditor: FileEditor = {
     }
 
     return out;
+  }
+}
+
+/** A HEADER record with the values an edit can change left out. */
+function headerOf(record: Uint8Array, visretain: boolean): string | undefined {
+  const text = new TextDecoder("latin1").decode(record);
+
+  if (!/^\s*0\r?\n\s*SECTION\r?\n\s*2\r?\n\s*HEADER\r?\n/.test(text)) return undefined;
+  const seedless = text.replace(/(\n\s*9\r?\n\$HANDSEED\r?\n\s*5\r?\n)[^\r\n]*/, "$1");
+
+  return visretain ? seedless.replace(/(\$VISRETAIN\r?\n\s*70\r?\n)[^\r\n]*/, "$1") : seedless;
+}
+
+/** The editor of the 2018 format's DXF, in the core. */
+export const dxfEditor: FileEditor = {
+  // Keep the await here. A caller can change the bytes before a check resumes after read-back.
+  read: async (bytes, only, blocks, fieldText) =>
+    await readDXF(bytes, {
+      geometry: true,
+      ...(only !== undefined && { only }),
+      ...(blocks !== undefined && { blocks }),
+      ...(fieldText !== undefined && { fieldText }),
+    }),
+  edit: editDXF,
+  structure: dxfStructure,
+  headerWithoutSeed(bytes, visretain = false) {
+    // A getter can change the bytes after the records are indexed. Read the header afresh.
+    // It usually comes first, so stop once we know where the next record starts.
+    const reader = new DxfDocumentReader();
+    let at = 0;
+
+    while (reader.firstEnd === undefined && at < bytes.length) {
+      const part = bytes.subarray(at, at + 8192);
+      reader.push(part);
+      at += part.length;
+    }
+
+    const end = reader.firstEnd;
+
+    if (end !== undefined) {
+      const header = headerOf(bytes.subarray(0, end), visretain);
+
+      if (header !== undefined) return header;
+    }
+
+    reader.push(bytes.subarray(at));
+    const document = reader.end();
+
+    for (let i = end === undefined ? 0 : 1; i < document.count; i++) {
+      const start = document.starts[i]!;
+      const header = headerOf(bytes.subarray(start, start + document.length(i)), visretain);
+
+      if (header !== undefined) return header;
+    }
+
+    return "";
   },
+  xrefPathsWritten: xrefPathsSpliced,
+  records: (bytes) => new DxfIndex(bytes).records(),
+  links: (bytes) => new DxfIndex(bytes).links(),
 };
+
+const builtIn = { ...dxfEditor };
+
+/** Reuse only the built-in methods. Leave custom methods and getters to the editor. */
+function usesDXFIndex(editor: FileEditor): boolean {
+  return (
+    editor === dxfEditor &&
+    Object.getOwnPropertyDescriptor(editor, "records")?.value === builtIn.records &&
+    Object.getOwnPropertyDescriptor(editor, "links")?.value === builtIn.links
+  );
+}
 
 /** Each dictionary's entries, each name's handle, by the record's place. */
 function dictionaryNames(
@@ -697,10 +739,13 @@ export async function checkEditedCopy(
   add("structure", added, before.count);
 
   const problems: string[] = [];
-  const was = editor.records(source);
-  const now = editor.records(written);
-  const wasLinks = editor.links(source);
-  const nowLinks = editor.links(written);
+  const indexed = usesDXFIndex(editor);
+  const original = indexed ? new DxfIndex(source) : undefined;
+  const was = original?.records() ?? editor.records(source);
+  const copyIndex = indexed ? new DxfIndex(written) : undefined;
+  const now = copyIndex?.records() ?? editor.records(written);
+  const wasLinks = original?.links() ?? editor.links(source);
+  const nowLinks = copyIndex?.links() ?? editor.links(written);
   // A later edit of the same name erases the earlier additions it replaces or drops, and writes
   // each it replaces again under its handle.
   // An edit that gives an xref a new path holds nothing else, and its copy differs from the source

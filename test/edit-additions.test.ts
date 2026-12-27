@@ -23,6 +23,7 @@ import {
   type DrawingRead,
   type EditBuilder,
 } from "../src/index.ts";
+import { DxfDocumentReader } from "../src/read/document.ts";
 
 /** A firm's file: a layer, a text style and a line of its own. */
 function firmFile(): Uint8Array {
@@ -58,6 +59,35 @@ async function edited(bytes: Uint8Array, name: string, draw: (e: EditBuilder) =>
 
 const added = (read: DrawingRead) =>
   (read.model.entities ?? []).filter((e) => e.mark !== undefined);
+
+test("checking an addition indexes each DXF once and sees a changed handle in the same buffer", async (t) => {
+  const bytes = firmFile();
+  const read = await geometry(bytes);
+
+  const edit = editDrawing({ file: "firm.dxf", sha256: read.sha256, name: "rev-1" }, (e) =>
+    e.model((d) => d.layer("A-NOTE", () => d.line([1, 2], [3, 4]))),
+  ).build(read);
+
+  const copy = editDXF(bytes, edit, read);
+  const index = t.mock.method(DxfDocumentReader.prototype, "end");
+  const check = () => checkEditedCopy(dxfEditor, bytes, read, edit, copy);
+  assert.deepEqual(
+    (await check()).filter((c) => !c.passed),
+    [],
+  );
+  assert.equal(index.mock.callCount(), 2, "one index for the source and one for the copy");
+
+  const handle = read.model.entities?.[0]?.handle;
+  assert.ok(handle);
+  const prefix = "LINE\r\n5\r\n";
+  const at = new TextDecoder("latin1").decode(copy).indexOf(prefix + handle + "\r\n");
+  assert.ok(at >= 0);
+  const last = at + prefix.length + handle.length - 1;
+  const pending = check();
+  copy[last] = (handle.endsWith("0") ? "1" : "0").charCodeAt(0);
+  const after = (await pending).find((c) => c.check === "before-after");
+  assert.ok(after?.problems.some((p) => p.includes("the record " + handle + " is gone")));
+});
 
 test("an addition names a linetype of the file by its literal name", async () => {
   const d = createDrawing({ units: "in" });

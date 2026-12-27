@@ -2701,6 +2701,21 @@ test("readDXF keeps what the spaces draw within GEOMETRY_ITEMS and counts the re
   assert.ok(blocked.blocks.some((b) => (b.other["past the limit"] ?? 0) > 0));
 });
 
+test("a DXF record keeps its handle and owner across a long value in small chunks", async () => {
+  const start = "\uFEFF0\r\nSECTION\r\n2\r\nENTITIES\r\n";
+  const line = `  0\nLINE\n999\n${"x".repeat(90)}\n000005\r\nA\r\n330\nBC\n`;
+  const bytes = encoder.encode(`${start}${line}0\nENDSEC\n0\nEOF\n0\nLINE\n5\nDE\n`);
+
+  for (const size of [1, 64, bytes.length]) {
+    const { document } = await readDXFDocument(chunks(bytes, size));
+    assert.equal(document.count, 4);
+    assert.equal(document.starts[1], encoder.encode(start).length);
+    assert.equal(document.handle(1), "A");
+    assert.equal(document.owner(1), "BC");
+    assert.equal(document.starts[3]! + document.length(3), bytes.length);
+  }
+});
+
 test("A DXF comes back byte for byte from its document", async () => {
   const r12 = createDrawing({ units: "ft" });
   r12.layer("C-PROP", { color: 3 }, () => r12.text([0, 0], "A", { height: 1 }));

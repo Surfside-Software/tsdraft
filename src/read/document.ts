@@ -82,7 +82,8 @@ export class DxfDocumentReader {
   #bytes = 0;
   /** The current line: where it starts, its first bytes, and whether it holds a value. */
   #lineStart = 0;
-  #head: number[] = [];
+  readonly #head = new Uint8Array(HEAD);
+  #length = 0;
   #value = false;
   #code = Number.NaN;
   #codeStart = 0;
@@ -110,19 +111,30 @@ export class DxfDocumentReader {
   #sectionNext = false;
   #inGroup = false;
 
+  /** Where the first record ends, once the next one has begun. */
+  get firstEnd(): number | undefined {
+    return this.#count > 1 ? this.#starts[1] : undefined;
+  }
+
   /** Reads more of the file. */
   push(chunk: Uint8Array): void {
     let at = 0;
 
-    while (at < chunk.length) {
-      const end = chunk.indexOf(10, at);
-      const stop = end < 0 ? chunk.length : end;
+    while (at < chunk.length && !this.#ended && !this.#capped) {
+      while (at < chunk.length && this.#length < HEAD && chunk[at] !== 10) {
+        this.#head[this.#length++] = chunk[at++]!;
+      }
 
-      for (let i = at; i < stop && this.#head.length < HEAD; i++) this.#head.push(chunk[i]!);
+      if (at === chunk.length) break;
 
-      if (end < 0) break;
-      this.#line(this.#bytes + end + 1);
-      at = end + 1;
+      if (chunk[at] !== 10) {
+        at = chunk.indexOf(10, at);
+
+        if (at < 0) break;
+      }
+
+      at++;
+      this.#line(this.#bytes + at);
     }
 
     this.#bytes += chunk.length;
@@ -130,7 +142,7 @@ export class DxfDocumentReader {
 
   /** Ends the file and gives its document. */
   end(): DxfDocument {
-    if (this.#head.length > 0) this.#line(this.#bytes);
+    if (this.#length > 0) this.#line(this.#bytes);
 
     if (this.#count === 0) this.#record(0, "");
     this.#closeVariable(this.#bytes);
@@ -172,30 +184,52 @@ export class DxfDocumentReader {
 
   /** A line ends before `next`, where the next line starts. */
   #line(next: number): void {
-    const head = this.#head;
-    const start = this.#lineStart;
-    this.#head = [];
-    this.#lineStart = next;
-
-    if (this.#ended || this.#capped) return;
-    // A byte order mark at the start of the file is no part of its first group code.
-    const from = start === 0 && head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf ? 3 : 0;
-    let text = "";
-
-    for (let i = from; i < head.length; i++) text += String.fromCharCode(head[i]!);
-
-    if (text.endsWith("\r")) text = text.slice(0, -1);
-
-    if (!this.#value) {
-      this.#code = /^\s*-?\d{1,6}\s*$/.test(text) ? Number(text) : Number.NaN;
-      this.#codeStart = start;
-      this.#value = true;
-
-      return;
+    if (this.#value) {
+      this.#group(this.#code, this.#codeStart);
+    } else {
+      this.#code = this.#groupCode();
+      this.#codeStart = this.#lineStart;
     }
 
-    this.#value = false;
-    this.#group(this.#code, text, this.#codeStart);
+    this.#value = !this.#value;
+    this.#lineStart = next;
+    this.#length = 0;
+  }
+
+  /** Most codes are just digits and the line ending. */
+  #groupCode(): number {
+    const end = this.#head[this.#length - 1] === 13 ? this.#length - 1 : this.#length;
+
+    if (end >= 1 && end <= 6) {
+      let code = 0;
+
+      for (let i = 0; i < end; i++) {
+        const digit = this.#head[i]! - 48;
+
+        if (digit < 0 || digit > 9) break;
+        code = 10 * code + digit;
+
+        if (i === end - 1) return code;
+      }
+    }
+
+    const text = this.#lineText(this.#lineStart === 0);
+
+    return /^\s*-?\d{1,6}\s*$/.test(text) ? Number(text) : Number.NaN;
+  }
+
+  /** The first bytes of a line without the carriage return or a byte order mark at the start. */
+  #lineText(first = false): string {
+    const head = this.#head;
+
+    const bom =
+      first && this.#length >= 3 && head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf;
+
+    let text = "";
+
+    for (let i = bom ? 3 : 0; i < this.#length; i++) text += String.fromCharCode(head[i]!);
+
+    return text.endsWith("\r") ? text.slice(0, -1) : text;
   }
 
   #name(value: string): number {
@@ -249,10 +283,11 @@ export class DxfDocumentReader {
     if (last && last.length < 0) last.length = end - last.start;
   }
 
-  #group(code: number, value: string, start: number): void {
-    const trimmed = value.trim();
-
+  /** Most group values play no part in the index. Read just the ones that do. */
+  #group(code: number, start: number): void {
     if (code === 0) {
+      const value = this.#lineText();
+
       // Bytes before the first group 0 are a record of their own.
       if (this.#count === 0 && start > 0) this.#record(0, "");
 
@@ -261,7 +296,7 @@ export class DxfDocumentReader {
 
       if (value === "SECTION") this.#sectionNext = true;
       else if (value === "ENDSEC") this.#section = this.#name("");
-      else if (trimmed === "EOF") this.#ended = true;
+      else if (value.trim() === "EOF") this.#ended = true;
 
       return;
     }
@@ -271,7 +306,7 @@ export class DxfDocumentReader {
 
     if (this.#sectionNext && code === 2) {
       this.#sectionNext = false;
-      this.#section = this.#name(trimmed.toUpperCase());
+      this.#section = this.#name(this.#lineText().trim().toUpperCase());
       this.#sections[i] = this.#section;
 
       return;
@@ -283,13 +318,13 @@ export class DxfDocumentReader {
       this.#closeVariable(start);
 
       if (this.#header.length >= MOST_NAMES) this.#capped = true;
-      else this.#header.push({ name: trimmed, start, length: -1 });
+      else this.#header.push({ name: this.#lineText().trim(), start, length: -1 });
 
       return;
     }
 
     if (code === 102) {
-      this.#inGroup = trimmed.startsWith("{");
+      this.#inGroup = this.#lineText().trim().startsWith("{");
 
       return;
     }
@@ -298,7 +333,7 @@ export class DxfDocumentReader {
     const own = !header && (kind === "DIMSTYLE" ? code === 105 : code === 5);
 
     if (own && (this.#has[i]! & 1) === 0) {
-      const parts = halves(trimmed);
+      const parts = halves(this.#lineText().trim());
 
       if (parts) {
         this.#has[i] = this.#has[i]! | 1;
@@ -309,7 +344,7 @@ export class DxfDocumentReader {
     }
 
     if (!refersBy(code)) return;
-    const handle = handleText(value);
+    const handle = handleText(this.#lineText());
     const parts = handle === undefined ? undefined : halves(handle);
 
     if (!parts) return;
