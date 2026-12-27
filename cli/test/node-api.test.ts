@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { ChildProcess } from "node:child_process";
 import { type ChannelListener, subscribe, unsubscribe } from "node:diagnostics_channel";
+import { once } from "node:events";
 import fs, {
   mkdirSync,
   mkdtempSync,
@@ -12,10 +13,10 @@ import fs, {
 import { syncBuiltinESMExports } from "node:module";
 import os, { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { isObject } from "../src/guards.ts";
 import { createSession } from "../src/node-api.ts";
-import { pngUnavailable, toPNG } from "../src/png.ts";
+import { drawTogether, pngUnavailable, toPNG } from "../src/png.ts";
 import { plot } from "../src/pdf.ts";
 import { roomFor } from "../src/render-resources.ts";
 import { inScratch } from "./scratch.ts";
@@ -42,6 +43,76 @@ function onChild(name: string, use: (child: ChildProcess) => void): () => void {
 
   return () => unsubscribe("child_process", observe);
 }
+
+// Exercise the parallel path even on a runner with little room to spare.
+function allowParallel(t: TestContext): void {
+  t.mock.method(os, "platform", () => "darwin");
+  t.mock.method(os, "availableParallelism", () => 4);
+  t.mock.method(os, "freemem", () => 4 * 1024 ** 3);
+  t.mock.method(process, "availableMemory", () => 4 * 1024 ** 3);
+  syncBuiltinESMExports();
+
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+}
+
+test(
+  "a render retries lost PNGs one at a time and writes only the selected sheets",
+  { skip: pngUnavailable() ?? false },
+  (t) =>
+    inScratch(async (dir) => {
+      writeFileSync(
+        join(dir, "plan.ts"),
+        plan.replace(
+          "export default",
+          `for (let i = 1; i <= 6; i++)
+            d.layout("S-" + i, { paper: "ANSI A" }, () => d.line([1, 1], [i, 4]));
+          export default`,
+        ),
+      );
+      allowParallel(t);
+      const session = createSession(dir);
+      const children: ChildProcess[] = [];
+
+      const stop = onChild("png-child.ts", (child) => {
+        children.push(child);
+
+        // Both pictures were sent. Lose both before either answers.
+        if (children.length === 2) for (const started of children) started.kill("SIGKILL");
+      });
+
+      try {
+        const result = await session.render("plan.ts", { pngs: 6, width: 320 });
+        assert.equal(result.kind, "ok");
+        assert.equal(children.length, 3);
+        const { png, layouts } = result.state.outputs;
+        assert.equal(png, null);
+        assert.equal(layouts.length, 7);
+        assert.equal(layouts[6]?.png, null);
+
+        for (const sheet of layouts.slice(0, 6)) {
+          assert.ok(sheet.png);
+          const one = await toPNG(readFileSync(sheet.svg, "utf8"), 320, new Map(), true);
+          assert.deepEqual(readFileSync(sheet.png), one.png);
+          assert.deepEqual(sheet.coverage, one.coverage);
+        }
+      } finally {
+        stop();
+        await session.close();
+
+        // Leave no warm renderer for the next test of process startup.
+        for (const child of children) {
+          if (child.exitCode !== null || child.signalCode !== null) continue;
+          child.ref();
+          const closed = once(child, "exit");
+          child.kill("SIGKILL");
+          await closed;
+        }
+      }
+    }),
+);
 
 for (const name of ["tsc", "pdf-child.ts", "png-child.ts"]) {
   test(
@@ -291,11 +362,7 @@ test(
       const stop = onChild("pdf-child.ts", (child) => children.push(child));
 
       try {
-        t.mock.method(os, "platform", () => "darwin");
-        t.mock.method(os, "availableParallelism", () => 4);
-        t.mock.method(os, "freemem", () => 4 * 1024 ** 3);
-        t.mock.method(process, "availableMemory", () => 4 * 1024 ** 3);
-        syncBuiltinESMExports();
+        allowParallel(t);
         const result = await session.render("plan.ts", { pdf: true, out: "plots" });
         assert.equal(result.kind, "output-failed");
         assert.deepEqual(readdirSync(out).sort(), ["plan.pdf", "plan.png", "plan.svg"]);
@@ -304,8 +371,6 @@ test(
         assert.ok(children.every((child) => child.signalCode !== null || child.exitCode !== null));
       } finally {
         stop();
-        t.mock.restoreAll();
-        syncBuiltinESMExports();
         await session.close();
       }
     }),
@@ -486,5 +551,32 @@ test(
     assert.equal(firstDone, "skipped");
     stop.abort();
     await Promise.all([assert.rejects(current), assert.rejects(queued)]);
+  },
+);
+
+test(
+  "a command cancellation lets both active PNGs finish and drops the queued sheet",
+  { skip: pngUnavailable() ?? false },
+  async (t) => {
+    allowParallel(t);
+    const drawing = new AbortController();
+    const command = new AbortController();
+    const release = drawTogether(drawing.signal, command.signal);
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"></svg>';
+    const draw = () => toPNG(svg, 80, undefined, false, drawing.signal);
+
+    try {
+      // Both processes have work, and neither can answer in this turn.
+      const first = draw();
+      const second = draw();
+      const queued = draw();
+      const earliest = Promise.race([first, second, queued]);
+      command.abort();
+      await assert.rejects(earliest, (e) => e === command.signal.reason);
+      await Promise.all([first, second]);
+    } finally {
+      drawing.abort();
+      await release();
+    }
   },
 );

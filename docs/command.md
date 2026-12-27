@@ -1416,10 +1416,17 @@ sets `ok` to false and `error.name` to `Output`. The command exits 1.
 A renderer fault ends only the renderer process. The command starts that process and `tsdraft dev`
 keeps it between pictures.
 
+With six or more sheets, `render` can draw two PNGs at once. Request at least six PNGs of
+the model and sheets, excluding views and change marks. A second renderer needs three
+processors and 2 GiB free to start.
+
+If a process dies while drawing beside another, the command tries that picture once on its
+own within the original deadline.
+
 The renderer has a 4096 MB heap limit and two minutes per picture. A timeout ends the process. On
 Linux, low memory makes the kernel stop the renderer before the command.
 
-| Caller                     | Effect of a stopped renderer                                                                                             |
+| Caller                     | If the picture fails                                                                                                     |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `tsdraft render`           | Sets `png: null` for that picture and keeps the SVG, other pictures, diagnostics and exit code.                          |
 | `tsdraft dev`              | Returns 500 with the reason for that picture's `/drawing.png`. A new process draws the next picture.                     |
@@ -1686,3 +1693,6 @@ a fifth of them texts.
 
 Read `timings` in the JSON for the build breakdown. The `inspect` check of plotted text takes about
 as long as `lint`. With an `intent` export, `intent` gives the time spent checking it.
+
+For `render`, `timings.png` counts time spent waiting for PNGs and writing them. A PNG that is
+ready before its turn adds no waiting time.

@@ -12,7 +12,7 @@ import { editHash } from "./edit-hash.ts";
 import { isString } from "./guards.ts";
 import type { Plotted } from "./pdf.ts";
 import { PngTooLarge, RendererCrashed } from "./png-errors.ts";
-import { pngUnavailable, startRenderer, toPNG } from "./png.ts";
+import { canDrawTogether, drawTogether, pngUnavailable, startRenderer, toPNG } from "./png.ts";
 import type {
   BuildError,
   BuildState,
@@ -219,22 +219,21 @@ async function rendered(
       : [];
 
   // The pictures that get a PNG, in the order a brief lists them.
-  const order = [
-    "view",
+  const priority = [
+    ...(view === undefined ? [] : ["view"]),
     ...(outcome.ok && outcome.changes
       ? [
           ...(outcome.changes.svg === null ? [] : ["changes"]),
           ...outcome.changes.layouts.map((_, i) => `changes ${i}`),
         ]
       : []),
-    ...sheetKeys(false),
-    "model",
-    ...sheetKeys(true),
-  ].filter((key) => key !== "view" || view !== undefined);
+  ];
 
+  const order = [...priority, ...sheetKeys(false), "model", ...sheetKeys(true)];
   const drawn = new Set(options.pngs === undefined ? order : order.slice(0, options.pngs));
 
   const layouts: Mutable<LayoutOutput>[] = [];
+  let drawing: ReturnType<typeof drawSheets> | undefined;
 
   // A picture may have answered just before cancellation, while its write was still pending.
   const writePicture = (path: string, data: string | Uint8Array) => {
@@ -250,7 +249,7 @@ async function rendered(
   const drawPng = async (
     svg: string,
     to: string,
-    sheet?: Mutable<LayoutOutput>,
+    sheet?: { index: number; output: Mutable<LayoutOutput> },
   ): Promise<PngOutput> => {
     // A cancelled render draws no picture after the one in flight.
     if (options.signal?.aborted === true) return { png: null, pngError: PNG_CANCELLED };
@@ -258,17 +257,12 @@ async function rendered(
     const t = performance.now();
 
     try {
-      const { png, coverage } = await toPNG(
-        svg,
-        width,
-        known,
-        sheet !== undefined,
-        options.interrupt,
-      );
+      const { png, coverage } = await (drawing?.take(sheet?.index ?? -1, svg) ??
+        toPNG(svg, width, known, sheet !== undefined, options.interrupt));
 
       writePicture(to, png);
 
-      if (sheet && coverage) sheet.coverage = coverage;
+      if (sheet && coverage) sheet.output.coverage = coverage;
 
       // IHDR records the final dimensions, including the renderer's rounding of the height.
       return {
@@ -278,6 +272,9 @@ async function rendered(
       };
     } catch (error) {
       options.interrupt?.throwIfAborted();
+
+      if (options.signal?.aborted && error === options.signal.reason)
+        return { png: null, pngError: PNG_CANCELLED };
 
       const why =
         error instanceof RendererCrashed
@@ -374,6 +371,21 @@ async function rendered(
       const unavailable = options.skipRenderer ? null : pngUnavailable();
       outputs.pngError = unavailable;
 
+      // Only the model and sheets draw together. The view and change marks draw separately.
+      if (
+        unavailable === null &&
+        drawn.size - priority.length >= 6 &&
+        outcome.layouts.length >= 6 &&
+        canDrawTogether()
+      )
+        drawing = drawSheets(
+          outcome.layouts,
+          drawn,
+          (svg, measure, signal) => toPNG(svg, width, known, measure, signal),
+          options.signal,
+          options.interrupt,
+        );
+
       if (pdf && unavailable === null && drawn.size > 0 && !outcome.drawing?.omitted?.length)
         early = pdf.plotAhead(outcome.layouts, known, options.signal, options.interrupt);
 
@@ -413,11 +425,17 @@ async function rendered(
           made.pngError = PNG_SKIPPED;
         } else if (unavailable === null) {
           path = join(dir, `${stem}.png`);
-          Object.assign(made, await drawPng(sheet.svg, path, made));
+          Object.assign(made, await drawPng(sheet.svg, path, { index: i, output: made }));
         }
 
         layouts.push(made);
         sheets.push({ stem, svg: sheet.svg });
+      }
+
+      if (drawing) {
+        await drawing.close();
+        drawing = undefined;
+        options.interrupt?.throwIfAborted();
       }
 
       // An edit's pictures of what it changes, each beside the picture it marks.
@@ -534,7 +552,7 @@ async function rendered(
     options.interrupt?.throwIfAborted();
     failed = outputError(`Could not write ${path}`, error);
   } finally {
-    await early?.close();
+    await Promise.all([early?.close(), drawing?.close()]);
   }
 
   // With the flag the command owns <name>.drawing.json in any folder: it is this run's or gone.
@@ -683,6 +701,55 @@ async function rendered(
   if (outputs.pdfError) return { kind: "pdf-failed", state: result, message: outputs.pdfError };
 
   return { kind: "ok", state: result };
+}
+
+/**
+ * Start up to two selected sheets while the model or an earlier sheet is drawing.
+ * Only the writer sees the answers or failures, and always in layout order.
+ */
+function drawSheets(
+  layouts: readonly { readonly svg: string }[],
+  drawn: ReadonlySet<string>,
+  draw: (svg: string, measure: boolean, signal: AbortSignal) => ReturnType<typeof toPNG>,
+  cancelled?: AbortSignal,
+  interrupt?: AbortSignal,
+) {
+  const stop = new AbortController();
+  const signal = interrupt ? AbortSignal.any([stop.signal, interrupt]) : stop.signal;
+  const pending = new Map<number, ReturnType<typeof toPNG>>();
+  let next = 0;
+  const release = drawTogether(signal, cancelled);
+
+  return {
+    take(index: number, svg: string) {
+      const answer = pending.get(index) ?? draw(svg, index >= 0, signal);
+      pending.delete(index);
+
+      // A sheet can finish before the one ahead of it. Bound the answers held until their write.
+      const ahead = canDrawTogether() ? 2 : 0;
+      next = Math.max(next, index + 1);
+
+      while (pending.size < ahead && next < layouts.length && !signal.aborted) {
+        const i = next++;
+        const sheet = layouts[i];
+
+        if (!sheet || !drawn.has(`layout ${i}`)) continue;
+        const job = draw(sheet.svg, true, signal);
+
+        // An interruption or failed write can leave this answer without a reader.
+        job.catch(() => {});
+        pending.set(i, job);
+      }
+
+      return answer;
+    },
+    async close() {
+      stop.abort();
+      await Promise.allSettled(pending.values());
+      pending.clear();
+      await release();
+    },
+  };
 }
 
 /**
