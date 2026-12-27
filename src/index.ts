@@ -456,7 +456,9 @@ export {
 
 export { fromPaper, PLOT_RATIOS, type PaperScale, type PaperUnit } from "./paper.ts";
 
-export { boldFontKey, pdfFace, svgToPDF, toPDF, type PdfOptions, type PdfSheet } from "./pdf.ts";
+export { boldFontKey, pdfFace } from "./pdf-faces.ts";
+
+export { svgToPDF, toPDF, type PdfOptions, type PdfSheet } from "./pdf.ts";
 
 export {
   PAPERS,

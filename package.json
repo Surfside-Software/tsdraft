@@ -38,7 +38,10 @@
   "type": "module",
   "sideEffects": false,
   "imports": {
-    "#tsdraft/read/picture": "./dist/read/picture.js"
+    "#tsdraft/read/picture": "./dist/read/picture.js",
+    "#tsdraft/fonts": "./dist/fonts.js",
+    "#tsdraft/pdf-faces": "./dist/pdf-faces.js",
+    "#tsdraft/text-font": "./dist/text-font.js"
   },
   "exports": {
     ".": {

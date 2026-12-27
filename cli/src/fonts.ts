@@ -8,7 +8,9 @@ import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { boldFontKey, capHeightOf, FONTS, pdfFace, readTextFont, type TextFont } from "tsdraft";
+import { capHeightOf, FONTS } from "#tsdraft/fonts";
+import { boldFontKey, pdfFace } from "#tsdraft/pdf-faces";
+import { readTextFont, type TextFont } from "#tsdraft/text-font";
 import { projectFontPath } from "./font-files.ts";
 import type { PngFont } from "./state.ts";
 

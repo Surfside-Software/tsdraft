@@ -1,6 +1,7 @@
 // Copied into each npm installation by package-smoke.ts. This process must exit on its own.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { join } from "node:path";
 
 const events = ["exit", "SIGINT", "SIGTERM", "SIGHUP"];
@@ -9,6 +10,25 @@ const added = [];
 
 process.on("newListener", (event) => {
   if (events.includes(event)) added.push(event);
+});
+
+// The worker builds the drawing. Looking up fonts here must not pull in the builder or plotter.
+const entry = import.meta.resolve("tsdraft");
+
+const drawingModules = new Set([
+  entry,
+  new URL("./drawing.js", entry).href,
+  new URL("./lint.js", entry).href,
+  new URL("./pdf.js", entry).href,
+  new URL("./svg.js", entry).href,
+]);
+
+const watch = registerHooks({
+  load(url, context, next) {
+    assert.ok(!drawingModules.has(url), `the parent loaded ${url}`);
+
+    return next(url, context);
+  },
 });
 
 const { createSession } = await import("tsdraft/node");
@@ -51,7 +71,7 @@ try {
   assert.equal(result.check.ok, true, JSON.stringify(result.check.diagnostics));
   assert.deepEqual(result.check.diagnostics, []);
 } finally {
-  await session.close();
+  await session.close().finally(() => watch.deregister());
 }
 
 assert.deepEqual(added, []);

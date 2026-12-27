@@ -37,6 +37,9 @@ every change. Paths here are from `cli/`.
   warning in order. A process that dies while drawing beside another may have run short of
   memory. Retry that picture alone, once, within the original deadline. A cancellation or
   a timeout never retries. Keep one idle process for later calls to `toPNG`.
+- In `src/fonts.ts`, load only the font tables, metrics and PDF face rules through the
+  package's private imports. Starting a session and looking up fonts in the parent must not
+  load the whole library. The drawing runs in the worker.
 - `src/fonts.ts` also takes regular TrueType files from the project's `fonts/` folder
   and `TSDRAFT_FONTS`. Resolve them from the project for the edit and every sheet check.
   A drawing can name a style, never a path to open. Attach measurements after a read
@@ -193,8 +196,9 @@ every change. Paths here are from `cli/`.
   the saves some time apart, and under 150 ms back to back, when each save follows the last
   build at once. A busy machine is slower: give its load beside any number. Never rasterize a
   PNG nobody asked for.
-- The command imports the library by its package name, `tsdraft`, which resolves to `../dist`
-  in a checkout and in an install, so `check` and `test` build the library first. The worker
+- The command imports the library by its package name, `tsdraft`, apart from the private
+  imports for fonts and file pictures. Both routes use `../dist` in a checkout and in an
+  install, so `check` and `test` build the library first. The worker
   never loads it for itself when the drawing loaded a copy: the drawing file's own import
   decides which copy checks and draws it, and [docs/command.md](../command.md) gives the
   order after that. For a DXF or DWG read by the command itself, the worker can also use
