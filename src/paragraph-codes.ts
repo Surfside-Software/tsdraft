@@ -1255,10 +1255,14 @@ export function paragraphFormat(properties: Omit<ParagraphProperties, "heights">
   }
 
   if (properties.justification) options.push(`q${JUSTIFICATION_LETTERS[properties.justification]}`);
+
+  if (properties.reset?.includes("justification")) options.push("q*");
   add("b", properties.before);
   add("a", properties.after);
 
   if (properties.spacing) add(`s${properties.spacing.style}`, properties.spacing.value);
+
+  if (properties.reset?.includes("spacing")) options.push("s*");
 
   return `\\px${options.join(",")};`;
 }
