@@ -12,25 +12,22 @@ process.on("newListener", (event) => {
   if (events.includes(event)) added.push(event);
 });
 
+// Neither Node entry needs the whole library. Check the other modules each can leave out.
+function watchImports(...unused) {
+  const entry = import.meta.resolve("tsdraft");
+  const modules = new Set([entry, ...unused.map((file) => new URL(file, entry).href)]);
+
+  return registerHooks({
+    load(url, context, next) {
+      assert.ok(!modules.has(url), `the parent loaded ${url}`);
+
+      return next(url, context);
+    },
+  });
+}
+
 // The worker builds the drawing. Looking up fonts here must not pull in the builder or plotter.
-const entry = import.meta.resolve("tsdraft");
-
-const drawingModules = new Set([
-  entry,
-  new URL("./drawing.js", entry).href,
-  new URL("./lint.js", entry).href,
-  new URL("./pdf.js", entry).href,
-  new URL("./svg.js", entry).href,
-]);
-
-const watch = registerHooks({
-  load(url, context, next) {
-    assert.ok(!drawingModules.has(url), `the parent loaded ${url}`);
-
-    return next(url, context);
-  },
-});
-
+const watch = watchImports("drawing.js", "lint.js", "pdf.js", "svg.js");
 const { createSession } = await import("tsdraft/node");
 const session = createSession(import.meta.dirname);
 const renderer = process.argv[2] === "true";
@@ -73,6 +70,11 @@ try {
 } finally {
   await session.close().finally(() => watch.deregister());
 }
+
+// The PNG entry needs the SVG writer but neither the PDF nor the DXF writer.
+const watchPng = watchImports("pdf.js", "dxf-r2018.js");
+
+await import("tsdraft/png").finally(() => watchPng.deregister());
 
 assert.deepEqual(added, []);
 

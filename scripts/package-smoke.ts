@@ -470,14 +470,18 @@ try {
     "the skill is the installed guide",
   );
 
-  // The library's PNG of the same drawing is the command's, and the script ends by itself.
+  // The first call reads the drawing before the caller can change it. Its PNG is the
+  // command's, and the script ends by itself.
   writeFileSync(
     join(full.dir, "picture.ts"),
     [
       `import { writeFileSync } from "node:fs";`,
       `import { toPNG } from "tsdraft/png";`,
       `import drawing from "./plan.ts";`,
-      `writeFileSync("picture.png", await toPNG(drawing, { width: 800 }));`,
+      `const plan = { ...drawing };`,
+      `const picture = toPNG(plan, { width: 800 });`,
+      `plan.entities = [];`,
+      `writeFileSync("picture.png", await picture);`,
       ``,
     ].join("\n"),
   );
