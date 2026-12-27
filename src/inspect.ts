@@ -16,7 +16,7 @@ import { callOf, type CallSite } from "./callsite.ts";
 import { boxOf, type Box } from "./box.ts";
 import { dimensionPicture, pictureTexts, isDimension } from "./dimensions.ts";
 import { leaderBlock, leaderPicture } from "./leaders.ts";
-import { outlineWithin } from "./leader-outline.ts";
+import { leaderBlockLookup, outlineWithin } from "./leader-outline.ts";
 import { leaderRepeats } from "./leader-walks.ts";
 import { boxer, type Boxer } from "./extents.ts";
 import { ellipsePoint, fitSpline, splinePolyline } from "./curves.ts";
@@ -1023,7 +1023,7 @@ export function inspectWithin(
       return known;
     }
 
-    const findBlock = (name: string) => inner.get(key(name));
+    const findBlock = leaderBlockLookup(inner, key);
     // A leader that shares its shafts or its note with another is read again, and paid for.
     const again = repeats(leader);
     const content = leaderBlock(leader, style);

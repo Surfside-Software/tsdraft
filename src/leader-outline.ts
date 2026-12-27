@@ -13,7 +13,28 @@ interface Outline {
   readonly crossing: readonly [number, number] | undefined;
 }
 
-const outlines = new WeakMap<object, Outline>();
+type FindBlock = (name: string) => Block | undefined;
+
+type NameKey = (name: string) => string;
+
+const lookups = new WeakMap<ReadonlyMap<string, Block>, { key: NameKey; find: FindBlock }>();
+const outlines = new WeakMap<FindBlock, WeakMap<Block, Outline>>();
+
+/**
+ * One lookup and its outlines for the blocks of a drawing or xref. The same block in another
+ * drawing may insert different blocks. A caller's own lookup may change even between calls to
+ * `leaderPicture`, so only lookups made here keep outlines.
+ */
+export function leaderBlockLookup(blocks: ReadonlyMap<string, Block>, key: NameKey): FindBlock {
+  const known = lookups.get(blocks);
+
+  if (known?.key === key) return known.find;
+  const find = (name: string) => blocks.get(key(name));
+  lookups.set(blocks, { key, find });
+  outlines.set(find, new WeakMap());
+
+  return find;
+}
 
 /** An affine map of a point, `[a, b, c, d, e, f]`: x' = a x + c y + e, y' = b x + d y + f. */
 type Affine = readonly [number, number, number, number, number, number];
@@ -58,28 +79,29 @@ function leading<T>(
 
 /**
  * The outline of a block's lines, polylines, circles and arcs, and of the blocks it inserts, up to
- * `OUTLINE_DEPTH` deep, worked out once for each block: their box, and where they cross
+ * `OUTLINE_DEPTH` deep. It gives their box and where they cross
  * the level line through the base point. Text takes no part, nor anything past the first
  * `OUTLINE_ITEMS` read at any depth.
  */
-export function outlineOf(block: Block, findBlock?: (name: string) => Block | undefined): Outline {
+export function outlineOf(block: Block, findBlock?: FindBlock): Outline {
   // SAFETY: with nothing to pay, the outline is never cut short.
   return outlineWithin(block, findBlock)!;
 }
 
 /**
- * `outlineOf`, paying `spend` a unit for each item of a list it reads, an entity, a point or a
- * bulge, before it reads it, when it works the outline out; a block worked out before costs nothing. Undefined, and
- * nothing kept, when `spend` says there is no room left.
+ * Pays `spend` for each entity, point or bulge before reading it. An outline already found
+ * through the same `leaderBlockLookup` costs nothing. If the work exceeds the limit, returns
+ * undefined and keeps nothing.
  */
 export function outlineWithin(
   block: Block,
-  findBlock?: (name: string) => Block | undefined,
+  findBlock?: FindBlock,
   spend?: (cost: number) => boolean,
 ): Outline | undefined {
   // A block made by hand may give entities of any type.
   if (!isObjectOrArray(block.entities)) return { box: undefined, crossing: undefined };
-  const known = outlines.get(block);
+  const cache = findBlock && outlines.get(findBlock);
+  const known = cache?.get(block);
 
   if (known) return known;
   let stopped = false;
@@ -266,7 +288,7 @@ export function outlineWithin(
 
   if (stopped) return undefined;
   const outline = { box, crossing };
-  outlines.set(block, outline);
+  cache?.set(block, outline);
 
   return outline;
 }

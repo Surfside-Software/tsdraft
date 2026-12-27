@@ -71,6 +71,7 @@ import {
   leaderStyleDictionaryHandle,
   validLeaderStyleHandle,
 } from "./leaders.ts";
+import { leaderBlockLookup } from "./leader-outline.ts";
 import { leaderPlacesBlock, leaderRepeats } from "./leader-walks.ts";
 import { paperInfo, type PaperInfo } from "./papers.ts";
 import { isUnits } from "./units.ts";
@@ -2289,8 +2290,11 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
       textStyle = stylesByKey.get(layerKey(style.textStyle));
     }
 
-    const problem = leaderDrawnProblem(leader, style, textStyle, (name) =>
-      blocks.get(layerKey(name)),
+    const problem = leaderDrawnProblem(
+      leader,
+      style,
+      textStyle,
+      leaderBlockLookup(blocks, layerKey),
     );
 
     if (problem) add("leader", "error", problem);

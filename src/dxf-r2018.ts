@@ -199,6 +199,7 @@ import {
   validLeaderStyleHandle,
   heldByBlock,
 } from "./leaders.ts";
+import { leaderBlockLookup } from "./leader-outline.ts";
 import { leaderPlacesBlock } from "./leader-walks.ts";
 import { entityLinetype, layerLinetype, lineweightCode, patternLength } from "./linetypes.ts";
 import { idKey, isStandardTextStyle, shown, TEXT_ALIGNS, TEXT_VERTICAL_ALIGNS } from "./rules.ts";
@@ -829,7 +830,7 @@ export function toDXFR2018(
           handle: own,
           owner,
           paper,
-          findBlock: (name) => blocksByName.get(layerKey(name)),
+          findBlock: leaderBlockLookup(blocksByName, layerKey),
           textStyle: styleOf(named),
           textStyleHandle:
             textStyleHandles.get(layerKey(named ?? STANDARD_TEXT_STYLE)) ?? standardStyle,
