@@ -194,6 +194,48 @@ const near = (a: readonly unknown[], b: readonly unknown[], within = 1e-4): bool
 /** Fields of a paragraph to lay out. */
 type MoreFields = Partial<Parameters<typeof layoutParagraph>[0]>;
 
+test("paragraphFormat writes requested resets, alone and with other properties", () => {
+  for (const [reset, expected] of [
+    [["justification"], "\\pxq*;"],
+    [["spacing"], "\\pxs*;"],
+    [["justification", "spacing"], "\\pxq*,s*;"],
+  ] as const) {
+    const code = paragraphFormat({ reset });
+    assert.equal(code, expected);
+    const piece = parseParagraph(`${code}H`).pieces[0];
+    assert.ok(piece?.kind === "properties");
+    assert.deepEqual(piece.properties.reset, [...reset]);
+  }
+
+  assert.equal(
+    paragraphFormat({ left: 2, reset: ["justification"], spacing: { style: "m", value: 1.2 } }),
+    "\\pxl2,q*,sm1.2;",
+  );
+  assert.equal(
+    paragraphFormat({ tabs: [], justification: "right", before: 0.5, reset: ["spacing"] }),
+    "\\pxtz,qr,b0.5,s*;",
+  );
+  assert.equal(paragraphFormat({}), "\\px;");
+});
+
+test("paragraphFormat resets the following text's alignment and line spacing", () => {
+  const start = paragraphFormat({ justification: "center", spacing: { style: "m", value: 2 } });
+
+  for (const [reset, raw, baseline] of [
+    [["justification"], "q*", -23 / 3],
+    [["spacing"], "s*", -6],
+    [["justification", "spacing"], "q*,s*", -6],
+  ] as const) {
+    const format = paragraphFormat({ reset });
+    const actual = runs({ value: `${start}H\\P${format}H\\PH`, width: 10, font: "Arial" });
+    const expected = runs({ value: `${start}H\\P\\px${raw};H\\PH`, width: 10, font: "Arial" });
+    assert.ok(near(actual, expected), raw);
+    const [, , third] = actual;
+    assert.ok(third !== undefined);
+    assert.ok(near([third[2]], [baseline]), raw);
+  }
+});
+
 test("a notes stack can start its next paragraph below the lowest ink, including after a turn", () => {
   for (const rotation of [0, 30, 90, 180, 270]) {
     const p = measureParagraph({
