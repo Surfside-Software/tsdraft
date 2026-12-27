@@ -14,7 +14,7 @@ import {
   type ViewportOptions,
 } from "../drawing.ts";
 import { isFunction, isNumber, isRecord, isString } from "../guards.ts";
-import { layerKey } from "../layers.ts";
+import { layerKey, layoutNameKey } from "../layers.ts";
 import { plotRatioProblem } from "../paper.ts";
 import { canonicalHandle, type DrawingRead, type ReadPart } from "../read/model.ts";
 import type { XrefReads } from "../read/picture.ts";
@@ -449,7 +449,7 @@ export function editDrawing(
 
       /** The builder of a space, model space by `undefined`, made when first drawn in. */
       const drawing = (layout: string | undefined): EditDrawing => {
-        const key = layout === undefined ? "" : layoutKey(layout);
+        const key = layout === undefined ? "" : layoutNameKey(layout);
         const held = spaces.get(key);
 
         if (held) return held.d;
@@ -458,7 +458,7 @@ export function editDrawing(
 
         if (layout === undefined) units = unitsOf(r, source.units, fail);
         else {
-          const found = r.layouts.find((l) => layoutKey(l.name) === key);
+          const found = r.layouts.find((l) => layoutNameKey(l.name) === key);
 
           if (found === undefined)
             return fail(
@@ -492,7 +492,7 @@ export function editDrawing(
           name:
             layout === undefined
               ? ""
-              : (r.layouts.find((l) => layoutKey(l.name) === key)?.name ?? layout),
+              : (r.layouts.find((l) => layoutNameKey(l.name) === key)?.name ?? layout),
           d,
         });
 
@@ -725,9 +725,6 @@ export function editDrawing(
   };
 }
 
-/** How the leading CAD app compares layout names: as layer names, without regard to case. */
-const layoutKey = (name: string): string => layerKey(name);
-
 /** The units of model space, from `$INSUNITS`, or the edit's for a file of none. */
 function unitsOf(read: DrawingRead, given: Units | undefined, fail: (m: string) => never): Units {
   const insunits = read.header.insunits ?? 0;
@@ -801,14 +798,14 @@ export function additionsOf(
   };
 
   let model: readonly Entity[] = [];
-  const layouts: Record<string, readonly Entity[]> = {};
+  const layouts: [string, readonly Entity[]][] = [];
   const definitions: Record<string, { readonly name: string }[]> = {};
   // Each definition made, as JSON, by its table and name: the spaces share one of a name.
   const defined = new Map<string, string>();
 
   for (const { key, name, built } of spaces) {
     if (key === "") model = built.entities.map(named);
-    else layouts[name] = built.entities.map(named);
+    else layouts.push([name, built.entities.map(named)]);
 
     for (const table of DEFINITIONS)
       for (const item of built[table] ?? []) {
@@ -830,7 +827,11 @@ export function additionsOf(
   }
 
   // SAFETY: each list holds the builder's own definitions of its table.
-  return { model, layouts, definitions: definitions as EditDefinitions };
+  return {
+    model,
+    layouts: Object.fromEntries(layouts),
+    definitions: definitions as EditDefinitions,
+  };
 }
 
 /** The calls that made each edit's statements, by its `statements` array. */

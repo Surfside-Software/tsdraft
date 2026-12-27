@@ -11,6 +11,7 @@ import { addedOf } from "../../edit/added.ts";
 import { EditError, type Edit } from "../../edit/model.ts";
 import { MARK_FORMAT } from "../../edit/marks.ts";
 import { planRecord, type AdditionsFile } from "../../edit/additions.ts";
+import { layoutNameKey } from "../../layers.ts";
 import type { DrawingRead, ReadMark } from "../../read/model.ts";
 import { isRecord, isString } from "./guards.ts";
 import { Records, type Decoded } from "./edit-records.ts";
@@ -273,7 +274,7 @@ export function dwgAdditionsFile(
         if (isHandle(block)) {
           const k = absolute(block.code, block.value, doc.handles[i]!);
 
-          if (k !== undefined && k !== 0) layouts.set(name.toLowerCase(), hexOf(k));
+          if (k !== undefined && k !== 0) layouts.set(layoutNameKey(name), hexOf(k));
         }
 
         continue;
@@ -323,7 +324,7 @@ export function dwgAdditionsFile(
 
       return found;
     },
-    space: (layout) => (layout === undefined ? modelSpace : layouts.get(layout.toLowerCase())),
+    space: (layout) => (layout === undefined ? modelSpace : layouts.get(layoutNameKey(layout))),
     root: root === undefined ? undefined : hexOf(root),
     entries(dictionary) {
       const i = records.indexOfHex(dictionary);
