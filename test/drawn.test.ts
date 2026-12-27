@@ -968,6 +968,97 @@ test("a layout is on a sheet format of the standard, laid out by its zones", () 
   plain.layout("STRASSE", { paper: "ARCH D" }, () => {});
 });
 
+test("adding layouts under a standard does not read every earlier name again", () => {
+  const d = createDrawing({ standard });
+  d.layout("Straße", () => {});
+  const first = d.build().layouts?.[0];
+  assert.ok(first);
+  const name = first.name;
+  let reads = 0;
+
+  Object.defineProperty(first, "name", {
+    get: () => {
+      reads++;
+
+      return name;
+    },
+  });
+
+  for (let i = 1; i <= 32; i++) d.layout(`C-${i}`, () => {});
+  assert.equal(reads, 0);
+  // A direct duplicate reads the original spelling. Check that the counter can see it.
+  refused(
+    () => d.layout("straße", () => {}),
+    "duplicate-layout",
+    /already has a layout of this name, as "Straße"/,
+  );
+  assert.ok(reads > 0);
+});
+
+test("an unfinished layout leaves its AUDIT name free", () => {
+  const d = createDrawing({ standard });
+  assert.throws(
+    () =>
+      d.layout("Straße", () => {
+        throw new Error("Layout unfinished");
+      }),
+    /Layout unfinished/,
+  );
+  d.layout("STRASSE", () => {});
+  refused(
+    () => d.layout("strasse", () => {}),
+    "duplicate-layout",
+    /already has a layout of this name, as "STRASSE"/,
+  );
+  refused(
+    () => d.layout("Straße", () => {}),
+    "duplicate-layout",
+    /AUDIT takes this name and that of the layout "STRASSE" for one/,
+  );
+});
+
+test("a layout drawn while reading sheet options keeps its AUDIT name until replaced", () => {
+  // Layout lookup folds the Georgian capital to its small letter. AUDIT
+  // keeps them apart, but takes the sharp s and ss for one.
+  for (const outcome of ["refused", "interrupted", "finished"]) {
+    const d = createDrawing({ standard });
+
+    // Only AUDIT ignores the soft hyphen. The later name with ss stays free for its own check.
+    if (outcome === "refused") d.layout("\u2d00s\u00ads", () => {});
+
+    const options = {
+      get sheetFormat(): "arch-d" {
+        if (!d.build().layouts?.some((sheet) => sheet.name === "\u10a0ß")) {
+          d.layout("\u10a0ß", () => {});
+        }
+
+        return "arch-d";
+      },
+    };
+
+    const draw = () =>
+      d.layout("\u2d00ß", options, () => {
+        if (outcome === "interrupted") throw new Error("Layout unfinished");
+      });
+
+    if (outcome === "refused") {
+      refused(draw, "duplicate-layout", /AUDIT takes/);
+      refused(() => d.layout("\u10a0ss", () => {}), "duplicate-layout", /AUDIT takes/);
+
+      continue;
+    }
+
+    if (outcome === "interrupted") assert.throws(draw, /Layout unfinished/);
+    else draw();
+
+    d.layout("\u10a0ss", () => {});
+    assert.deepEqual(
+      d.build().layouts?.map((sheet) => sheet.name),
+      outcome === "interrupted" ? ["\u10a0ss"] : ["\u2d00ß", "\u10a0ss"],
+    );
+  }
+});
+
 test("a failed layout releases only the view ids its viewports took", () => {
   const d = createDrawing({ units: "ft", standard });
   const plan = d.view("plan", { scale: "1in-10ft" });
