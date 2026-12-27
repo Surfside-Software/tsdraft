@@ -119,6 +119,9 @@ type Decision =
  * for each text, shared by the host and every xref it converts.
  */
 export class PictureFields {
+  /** A text in this picture or one of its attachments could show a layout's own value. */
+  hasFields = false;
+
   readonly #file: string | undefined;
   readonly #layout: string | undefined;
   /**
@@ -146,6 +149,7 @@ export class PictureFields {
     const held: unknown = e.fieldText;
 
     if (held === undefined) return e.value;
+    this.hasFields = true;
     const decided = this.#decided[host ? 0 : 1]!;
     let decision = decided.get(e);
 

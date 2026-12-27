@@ -197,7 +197,11 @@ every change. Paths here are from `cli/`.
   in a checkout and in an install, so `check` and `test` build the library first. The worker
   never loads it for itself when the drawing loaded a copy: the drawing file's own import
   decides which copy checks and draws it, and [docs/command.md](../command.md) gives the
-  order after that.
+  order after that. For a DXF or DWG read by the command itself, the worker can also use
+  `#tsdraft/read/picture`, a private import of the same built package. Give `filePictures`
+  one fixed read and its attachments for one render. An edit, another read or a picture of
+  another file gets its own conversion. Calling the returned function without a layout
+  draws model space with zero margin. A named layout keeps the margin in the options.
 - `../src` never imports from `cli/`. The command is compiled to `dist/` here, and
   `assets/` holds every file it reads at run time, found with a path from `import.meta.url`
   that is the same from `src/` and from `dist/`.

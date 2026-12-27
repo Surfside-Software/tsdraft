@@ -50,6 +50,7 @@ export async function drawSheets({
 }: SheetsRequest): Promise<DrawnSheet[]> {
   // SAFETY: the command's own copy of tsdraft has each function Library names.
   const library = (await import("tsdraft")) as CoreLibrary;
+  const { filePictures } = await import("#tsdraft/read/picture");
   // A file is known by its real path, so a reference in another case or through a link finds it.
   const copies = new Map(Object.entries(given).map(([path, copy]) => [realPath(path), copy]));
   const fileFor = (path: string): string => copies.get(realPath(path))?.copy ?? path;
@@ -157,9 +158,13 @@ export async function drawSheets({
             });
       }
 
+      // The source and the copy can show different inserts even under the same file name.
+      let picture: ReturnType<typeof filePictures> | undefined;
+
       for (const layout of pictured(read)) {
         try {
-          const svg = library.readPicture(read, { ...context.options, layout }).svg;
+          picture ??= filePictures(read, context.options);
+          const svg = picture(layout).svg;
 
           const workbooks = review
             ? workbookViews(file, context.found, library.sheetShows(read, layout, context.options))

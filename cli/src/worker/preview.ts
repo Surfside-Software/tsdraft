@@ -1,7 +1,7 @@
 // Keeps a source's read and pictures across edits and draws the last preview's changes
 // on request.
 import { extname } from "node:path";
-import type { DrawingRead } from "tsdraft";
+import type { DrawingRead, ReadPicture } from "tsdraft";
 import type { BuildDiagnostic, EditSummary } from "../state.ts";
 import { framed } from "../framed.ts";
 import { fileVersion } from "../version.ts";
@@ -63,13 +63,17 @@ interface KeptPreview {
 let keptPreview: KeptPreview | undefined;
 
 /** Model space and each layout before the edit, with their fonts keyed by layout name. */
-function picturesBefore(library: CoreLibrary, read: DrawingRead, context: ReadContext) {
-  const model = library.readPicture(read, { ...context.options, margin: 0 });
+function picturesBefore(
+  read: DrawingRead,
+  context: ReadContext,
+  draw: (layout?: string) => ReadPicture,
+) {
+  const model = draw();
   const fonts = new Map([["", context.fontsOf(model.svg)]]);
-  const layouts = new Map<string, ReturnType<CoreLibrary["readPicture"]>>();
+  const layouts = new Map<string, ReadPicture>();
 
   for (const layout of pictured(read)) {
-    const picture = library.readPicture(read, { ...context.options, layout });
+    const picture = draw(layout);
     layouts.set(layout, picture);
     fonts.set(layout, context.fontsOf(picture.svg));
   }
@@ -424,7 +428,13 @@ export async function preview({
       const fontsOfView = sheet === undefined ? fontsOf : sheet.drawn.context.fontsOf;
       viewed = { layout: view.layout ?? null, svg: one, fonts: fontsOfView(one) };
     } else {
-      const { model, layouts, fonts } = (kept.pictures ??= picturesBefore(library, read, context));
+      const { filePictures } = await import("#tsdraft/read/picture");
+
+      const { model, layouts, fonts } = (kept.pictures ??= picturesBefore(
+        read,
+        context,
+        filePictures(read, context.options),
+      ));
 
       // An added label can bring a style into view for the first time.
       const usedFonts = (name: string, picture: string) =>
@@ -435,13 +445,11 @@ export async function preview({
 
       // Where the fields alone draw the picture after the edit whole, the picture of changes takes
       // what moved and was added from that whole picture, so the two show the same values.
-      const wholeModel =
-        changed && whole ? library.readPicture(after, { ...options, margin: 0 }) : undefined;
-
-      const drawnModel =
-        changed && !shown.whole
-          ? (wholeModel ?? library.readPicture(shown.drawn, { ...options, margin: 0 }))
-          : undefined;
+      // Whole sheets and the changed fragments have different sets of inserts.
+      let complete = changed && whole ? filePictures(after, options) : undefined;
+      const moved = changed && !whole ? filePictures(shown.drawn, options) : undefined;
+      const wholeModel = complete?.();
+      const drawnModel = shown.whole ? undefined : (wholeModel ?? moved?.());
 
       const modelSvg = !changed
         ? model.svg
@@ -459,14 +467,11 @@ export async function preview({
 
         const wholeSheet =
           changed && (whole || redrawn)
-            ? library.readPicture(after, { ...options, layout: name })
+            ? (complete ??= filePictures(after, options))(name)
             : undefined;
 
         // As for model space: the whole picture where the fields alone make it whole.
-        const drawn =
-          changed && !redrawn
-            ? (wholeSheet ?? library.readPicture(shown.drawn, { ...options, layout: name }))
-            : undefined;
+        const drawn = redrawn ? undefined : (wholeSheet ?? moved?.(name));
 
         const sheet = !changed
           ? before.svg
@@ -486,7 +491,7 @@ export async function preview({
         }
 
         const { read: sheetRead, context: sheetContext, preview: redraw } = named.drawn;
-        let sheetOwn: ReturnType<typeof sheetOptions> | undefined;
+        let picture: ReturnType<typeof filePictures> | undefined;
 
         for (const layout of pictured(sheetRead)) {
           try {
@@ -497,10 +502,7 @@ export async function preview({
 
             const svg =
               partial ??
-              library.readPicture(sheetRead, {
-                ...(sheetOwn ??= sheetOptions(named.drawn)),
-                layout,
-              }).svg;
+              (picture ??= filePictures(sheetRead, sheetOptions(named.drawn)))(layout).svg;
 
             sheets.push({
               name: `${named.label}/${layout}`,

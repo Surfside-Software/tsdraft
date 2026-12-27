@@ -17,6 +17,7 @@ import {
   type ReadEntity,
   type ReadMtext,
 } from "../src/index.ts";
+import { filePictures } from "../src/read/picture.ts";
 import { readDXFNow } from "../src/read/dxf.ts";
 import { fieldReachOf, partFilter } from "../src/read/part.ts";
 import { FIELD_SAVED, FIELD_SPENT, PictureFields } from "../src/read/fields.ts";
@@ -246,6 +247,27 @@ test("checkDrawingRead takes fieldText and refuses its wrong types and 65 fields
   assert.match(problems[0]!, /at most 64/);
 });
 
+test("a file converts plain model text once and gives each sheet its own picture limit", async (t) => {
+  const d = createDrawing();
+  d.paragraph("Notes", { at: [1, 1], height: 0.2 });
+
+  d.layout("Dense", { paper: "ANSI A" }, () => {
+    for (let i = 0; i < 80; i++) d.line([1, 3], [i / 20, 5]);
+  });
+
+  d.layout("Key", { paper: "ANSI A" }, () => d.line([0, 1], [2, 3]));
+  const read = await readDXF(toDXF(d.build()), { geometry: true });
+  const expected = readPicture(read, { layout: "Key" }).svg;
+  const shown = t.mock.method(PictureFields.prototype, "shown");
+  const pictures = filePictures(read, {}, 16);
+  assert.ok(pictures().svg.includes("Notes"));
+  const calls = shown.mock.callCount();
+  assert.ok(calls > 0);
+  assert.throws(() => pictures("Dense"), /longer than toSVG writes/);
+  assert.equal(pictures("Key").svg, expected);
+  assert.equal(shown.mock.callCount(), calls);
+});
+
 test("each sheet shows its own file name and layout through its title block's xref", async () => {
   const tb = await readDXF(titleBlock(), { geometry: true });
   const sheets = await host();
@@ -316,15 +338,20 @@ test("an xref of an xref and a viewport onto model space show the top host's nam
   const top = await readDXF(toDXF(d.build()), { geometry: true });
   const xrefs = { MID: { read: mid, xrefs: { TB: tb } } };
 
-  for (const layout of ["Nested Sheet", "Viewport Sheet"]) {
-    const texts = textsOf(readPicture(top, { file: "b9.dxf", layout, xrefs }).svg);
-    assert.ok(texts.includes("B9") && texts.includes(`A ${layout}`), JSON.stringify(texts));
-  }
+  const pictures = filePictures(top, { file: "b9.dxf", xrefs });
 
-  // A picture of model space draws the saved values, and counts nothing for it.
-  const model = readPicture(top, { file: "b9.dxf", xrefs });
+  // The command draws model space first. Its saved values must not carry over to a sheet.
+  const model = readPicture(top, { file: "b9.dxf", xrefs, margin: 0 });
+  assert.equal(pictures().svg, model.svg);
   assert.ok(textsOf(model.svg).includes("A Model"));
   assert.deepEqual({ ...model.notes.approximate }, {});
+
+  for (const layout of ["Nested Sheet", "Viewport Sheet"]) {
+    const picture = readPicture(top, { file: "b9.dxf", layout, xrefs });
+    assert.equal(pictures(layout).svg, picture.svg);
+    const texts = textsOf(picture.svg);
+    assert.ok(texts.includes("B9") && texts.includes(`A ${layout}`), JSON.stringify(texts));
+  }
 });
 
 test("an unknown code, other options and a host's own field draw as saved, counted; a date is exact", async () => {
