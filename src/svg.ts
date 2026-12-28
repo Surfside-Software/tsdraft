@@ -1,3 +1,5 @@
+import { mapBox, polygonMeetsBox, polygonHoldsBox } from "./polygons.ts";
+import { boxOf, type Box } from "./box.ts";
 import { alphaOf, entityTransparencyProblem } from "./transparency.ts";
 import { TRUE_COLOR } from "./paragraph-codes.ts";
 import { isRgb } from "./colors.ts";
@@ -66,7 +68,6 @@ import {
   patternSizes,
   type PatternSizes,
   writtenPoint,
-  type Mask,
 } from "./fills.ts";
 import { patternPieces } from "./patterns.ts";
 import { pointFigure, pointReach, pointStyleProblems } from "./points.ts";
@@ -730,6 +731,15 @@ function ellipseToSvg(d: DrawnEllipse, matrix: Placing | undefined, s: string): 
   return `<path d="M ${start} A ${fmt(round.rx)} ${fmt(round.ry)} ${fmt(round.turn)} ${large} ${round.sweep} ${end}" ${s}/>`;
 }
 
+/** Writes a point as path data holds it, where `matrix` puts it. */
+const pathPoint =
+  (matrix: Placing | undefined) =>
+  (p: Point): string => {
+    const [x, y] = placePoint(matrix, p);
+
+    return `${fmt(x)} ${fmt(y)}`;
+  };
+
 /**
  * A spline as path data, where `matrix` puts it. One of degree 1 to 3 that is not rational is
  * drawn exactly, as lines or cubic Bézier pieces, a quadratic piece raised to a cubic; any other
@@ -738,11 +748,7 @@ function ellipseToSvg(d: DrawnEllipse, matrix: Placing | undefined, s: string): 
 function splinePath(curve: Curve, matrix: Placing | undefined): string {
   const spline = curve.spline!;
 
-  const place = ([x, y]: Point): string => {
-    const [px, py] = placePoint(matrix, [x, y]);
-
-    return `${fmt(px)} ${fmt(py)}`;
-  };
+  const place = pathPoint(matrix);
 
   const parts: string[] = [];
 
@@ -897,17 +903,7 @@ export function toSVG(
   }
 
   // SAFETY: as above: what is not a read is a drawing, given a drawing's options.
-  return svgWithin(drawing, options as SvgOptions, MAX_WALKED);
-}
-
-/** A picture of a drawing `toSVG` draws in full, with its pieces kept in `parts`. */
-export function drawnPicture(
-  drawing: Drawing,
-  options: SvgOptions,
-  parts: PictureParts,
-  most = MAX_WALKED,
-): string {
-  return svgWithin(drawing, options, most, parts);
+  return svgWithin(drawing, options as SvgOptions);
 }
 
 /** True for a read, which a `Drawing` is not: it holds the SHA-256 of its file, and no `entities`. */
@@ -919,11 +915,14 @@ function isDrawingRead(value: Drawing | DrawingRead): value is DrawingRead {
   );
 }
 
-/** `toSVG` with `most` entities walked, and `most` times `CHARACTERS` characters written. */
+/**
+ * `toSVG` with `most` entities walked, and `most` times `CHARACTERS` characters written, with its
+ * pieces kept in `collected`.
+ */
 export function svgWithin(
   drawing: Drawing,
   options: SvgOptions,
-  most: number,
+  most = MAX_WALKED,
   collected?: PictureParts,
 ): string {
   const xrefs = referencedByKey(drawing, options.xrefs);
@@ -1033,7 +1032,6 @@ export function svgWithin(
     return picture;
   };
 
-  /** The picture of each table, worked out once for the picture. */
   /**
    * The box of each block a table's cell holds, by its drawing: of every entity of the block,
    * hidden or not, as the writers box it, so a cell's block takes the scale the file holds.
@@ -1191,10 +1189,6 @@ export function svgWithin(
   /** The layout of each paragraph, a long value laid out once for the picture. */
   const paragraphs = paragraphMeasurer();
 
-  /**
-   * Each raster file the picture holds, by the files it was given in and the path it was given
-   * by: the drawing's own, or a referenced drawing's, whose paths start from its own folder.
-   */
   /** A file the picture can hold, and the id of each of its two pictures once written. */
   interface Raster {
     readonly bytes: Uint8Array;
@@ -1208,14 +1202,18 @@ export function svgWithin(
     opaque?: string | null;
   }
 
-  // Keyed exactly, since a path may be long.
+  /**
+   * Each raster file the picture holds, by the files it was given in and the path it was given
+   * by: the drawing's own, or a referenced drawing's, whose paths start from its own folder. Keyed exactly,
+   * since a path may be long.
+   */
   const rasters = new WeakMap<object, Map<string, Raster | null>>();
   let rastersHeld = 0;
   /** Whether each clip an image gives can be drawn, read once however many images share it. */
   const clipsChecked = new WeakMap<object, boolean>();
   const defs: string[] = [];
-  /** The id of each of `defs`. */
-  const defIds: string[] = [];
+  /** The last definition of each id. An object of no prototype, so an id is a key like any other. */
+  const held: Record<string, string> = Object.create(null);
   let clips = 0;
   let gradients = 0;
 
@@ -1234,7 +1232,7 @@ export function svgWithin(
 
   const define = (id: string, def: string): void => {
     defs.push(def);
-    defIds.push(id);
+    held[id] = def;
   };
 
   /** The id of a file's picture, from what it is and the files it was given in. */
@@ -1375,6 +1373,53 @@ export function svgWithin(
     return id;
   };
 
+  /** A closed outline, back to its first point, as a path of moves and lines. */
+  const ringPath = (points: readonly Point[], matrix: Placing | undefined): string =>
+    [...points, points[0]!]
+      .map((p) => rebased(matrix, inDrawingPoint(matrix, p), preciseValue))
+      .map(([x, y], i) => `${i === 0 ? "M" : "L"} ${precise(x)} ${precise(y)}`)
+      .join(" ");
+
+  /**
+   * The picture `shown` names, its unit square onto `corners` with its top row first, cut to
+   * `frame` where `of` is clipped. It fades in a group of its own, outside any clip, as an
+   * entity's transparency does, which the plot draws too.
+   */
+  const placedPicture = (
+    shown: string,
+    corners: readonly [Point, Point, Point, Point],
+    frame: readonly Point[],
+    of: Image | Underlay,
+    matrix: Placing | undefined,
+    { mark = "", alpha = 255 } = {},
+  ): string[] => {
+    const [c0, c1, , c3] = corners;
+
+    const [p0, p1, p3] = [
+      inDrawingPoint(matrix, c0),
+      inDrawingPoint(matrix, c1),
+      inDrawingPoint(matrix, c3),
+    ];
+
+    const place = [p1[0] - p0[0], p1[1] - p0[1], p0[0] - p3[0], p0[1] - p3[1]]
+      .concat(rebased(matrix, p3, preciseValue))
+      .map(precise)
+      .join(" ");
+
+    const use = `<use href="#${shown}" transform="matrix(${place})"${mark}/>`;
+
+    if (of.clip === undefined) return [fadedGroup(use, alpha)];
+    const id = `tsdraft-image-clip-${scope}${clips++}`;
+    const outline = ringPath(frame, matrix);
+    const d = of.invertClip ? `${ringPath(corners, matrix)} ${outline}` : outline;
+    const rule = of.invertClip ? ` clip-rule="evenodd"` : "";
+
+    return [
+      `<clipPath id="${id}"><path d="${d}"${rule}/></clipPath>`,
+      fadedGroup(`<g clip-path="url(#${id})">${use}</g>`, alpha),
+    ];
+  };
+
   /**
    * An image: its file mapped onto its corners and cut to its clip, then its frame in its pen.
    * One whose file is not given, or is not one the picture can hold, is its frame with its path
@@ -1396,51 +1441,22 @@ export function svgWithin(
 
     const parts: string[] = [];
 
-    // A closed outline, back to its first point, as a path of moves and lines.
-    const ring = (points: readonly Point[]) =>
-      [...points, points[0]!]
-        .map((p) => rebased(matrix, inDrawingPoint(matrix, p), preciseValue))
-        .map(([x, y], i) => `${i === 0 ? "M" : "L"} ${precise(x)} ${precise(y)}`)
-        .join(" ");
-
     if (shown !== null) {
-      const [c0, c1, , c3] = imageCorners(e);
-
-      const [p0, p1, p3] = [
-        inDrawingPoint(matrix, c0),
-        inDrawingPoint(matrix, c1),
-        inDrawingPoint(matrix, c3),
-      ];
-
-      // The unit square of the picture's image, its top row first, onto the image's corners.
-      const place = [p1[0] - p0[0], p1[1] - p0[1], p0[0] - p3[0], p0[1] - p3[1]]
-        .concat(rebased(matrix, p3, preciseValue))
-        .map(precise)
-        .join(" ");
-
       // A file too large to hold again is the file, which the plot shows opaque.
       const marked = e.transparent !== true && markedOpaque(raster!.info);
       // A read file's image fades toward the background as the leading CAD app fades it.
       // SAFETY: only the picture of a read sets `IMAGE_FADE`, as a number; no caller can name it.
       const fade = (e as { readonly [IMAGE_FADE]?: number })[IMAGE_FADE];
-      const use = `<use href="#${shown}" transform="matrix(${place})"${marked ? ` data-opaque=""` : ""}/>`;
 
-      // Faded in a group of its own, outside any clip, as an entity's transparency is, which the
-      // plot draws too.
       const alpha =
         isNumber(fade) && fade > 0 && fade <= 100 ? Math.round(255 * (1 - fade / 100)) : 255;
 
-      if (e.clip === undefined) parts.push(fadedGroup(use, alpha));
-      else {
-        const id = `tsdraft-image-clip-${scope}${clips++}`;
-        const outline = ring(imageFrame(e));
-        const d = e.invertClip ? `${ring(imageCorners(e))} ${outline}` : outline;
-        const rule = e.invertClip ? ` clip-rule="evenodd"` : "";
-        parts.push(
-          `<clipPath id="${id}"><path d="${d}"${rule}/></clipPath>`,
-          fadedGroup(`<g clip-path="url(#${id})">${use}</g>`, alpha),
-        );
-      }
+      parts.push(
+        ...placedPicture(shown, imageCorners(e), imageFrame(e), e, matrix, {
+          mark: marked ? ` data-opaque=""` : "",
+          alpha,
+        }),
+      );
     } else {
       // The path as the file holds it, centered, as high as the image is wide over its letters.
       const value = writtenImagePath(e.path);
@@ -1467,7 +1483,7 @@ export function svgWithin(
 
     if (drawing.imageFrame !== false) {
       parts.push(
-        `<path d="${ring(imageFrame(e))}" stroke="${pen.color}"${look.stroke(pen.lineweight)}/>`,
+        `<path d="${ringPath(imageFrame(e), matrix)}" stroke="${pen.color}"${look.stroke(pen.lineweight)}/>`,
       );
     }
 
@@ -1599,43 +1615,12 @@ export function svgWithin(
     matrix: Placing | undefined,
     room: number,
   ): string => {
-    const ring = (points: readonly Point[]) =>
-      [...points, points[0]!]
-        .map((p) => rebased(matrix, inDrawingPoint(matrix, p), preciseValue))
-        .map(([x, y], i) => `${i === 0 ? "M" : "L"} ${precise(x)} ${precise(y)}`)
-        .join(" ");
-
     const parts: string[] = [];
     const on = e.on !== false;
     const shown = on ? pageId(e, from) : null;
 
     if (shown !== null) {
-      const [c0, c1, , c3] = underlayCorners(e);
-
-      const [p0, p1, p3] = [
-        inDrawingPoint(matrix, c0),
-        inDrawingPoint(matrix, c1),
-        inDrawingPoint(matrix, c3),
-      ];
-
-      const place = [p1[0] - p0[0], p1[1] - p0[1], p0[0] - p3[0], p0[1] - p3[1]]
-        .concat(rebased(matrix, p3, preciseValue))
-        .map(precise)
-        .join(" ");
-
-      const use = `<use href="#${shown}" transform="matrix(${place})"/>`;
-
-      if (e.clip === undefined) parts.push(use);
-      else {
-        const id = `tsdraft-image-clip-${scope}${clips++}`;
-        const outline = ring(underlayFrame(e));
-        const d = e.invertClip ? `${ring(underlayCorners(e))} ${outline}` : outline;
-        const rule = e.invertClip ? ` clip-rule="evenodd"` : "";
-        parts.push(
-          `<clipPath id="${id}"><path d="${d}"${rule}/></clipPath>`,
-          `<g clip-path="url(#${id})">${use}</g>`,
-        );
-      }
+      parts.push(...placedPicture(shown, underlayCorners(e), underlayFrame(e), e, matrix));
     } else if (on) {
       const { at: corner, u, v } = underlayPlacement(e);
       const scale = Math.hypot(u[0], u[1]);
@@ -1656,7 +1641,7 @@ export function svgWithin(
 
     if ((shown !== null || !on) && (drawing.underlayFrame ?? true) === true) {
       parts.push(
-        `<path d="${ring(underlayFrame(e))}" stroke="${pen.color}"${look.stroke(pen.lineweight)}/>`,
+        `<path d="${ringPath(underlayFrame(e), matrix)}" stroke="${pen.color}"${look.stroke(pen.lineweight)}/>`,
       );
     }
 
@@ -1850,12 +1835,6 @@ export function svgWithin(
 
     return isNumber(own) && entityTransparencyProblem(own) === undefined ? alphaOf(own) : 255;
   };
-
-  /**
-   * An entity's element at its opacity: in a group, so that where its parts overlap it is no
-   * darker, as CAD programs compose a transparent entity before they fade it.
-   */
-  const faded = (element: string, alpha: number): string => fadedGroup(element, alpha);
 
   /** The pen of an entity at `alpha`: a dimension and a leader fade their own pictures. */
   const fadedPen = (e: Entity, pen: Pen, alpha: number): Pen =>
@@ -2175,7 +2154,7 @@ export function svgWithin(
 
         const alpha = alphaFor(e.transparency, undefined, e.kind);
         const own = fadedPen(e, pen(look, styled(e), { name: e.layer }, where), alpha);
-        const element = faded(drawn(e, marks(e, i), own, look), groupAlpha(e, alpha));
+        const element = fadedGroup(drawn(e, marks(e, i), own, look), groupAlpha(e, alpha));
 
         if (!write(element.length + line)) refuse(where());
 
@@ -2196,11 +2175,10 @@ export function svgWithin(
               if (item.kind === "insert" && environmentHasUnderlay(at.inside)) return true;
 
               if (
-                item.kind !== "insert" &&
-                (item.kind === "table" ||
-                  item.kind === "leader" ||
-                  isDimension(item) ||
-                  item.kind === "underlay")
+                item.kind === "table" ||
+                item.kind === "leader" ||
+                isDimension(item) ||
+                item.kind === "underlay"
               ) {
                 return true;
               }
@@ -2333,7 +2311,7 @@ export function svgWithin(
             if (boxes.capped) refuse(where(), true);
 
             if (own === undefined) return;
-            const box = clipMapBox(at.matrix, own);
+            const box = mapBox(at.matrix, own);
 
             const lettered = held.kind === "text" || held.kind === "paragraph";
 
@@ -2344,20 +2322,15 @@ export function svgWithin(
             const slack =
               stroke + point + (lettered ? Math.max(box[2] - box[0], box[3] - box[1]) : 0);
 
-            const reached: ClipBox = [
-              box[0] - slack,
-              box[1] - slack,
-              box[2] + slack,
-              box[3] + slack,
-            ];
+            const reached: Box = [box[0] - slack, box[1] - slack, box[2] + slack, box[3] + slack];
 
             for (const clip of clipping) {
               if (clip.inverted) {
-                if (clipPolygonHoldsBox(clip.outline, reached)) return;
+                if (polygonHoldsBox(clip.outline, reached)) return;
                 continue;
               }
 
-              if (!clipPolygonMeetsBox(clip.outline, reached)) return;
+              if (!polygonMeetsBox(clip.outline, reached)) return;
               const clipBox = clip.box;
 
               if (
@@ -2370,7 +2343,7 @@ export function svgWithin(
             }
           }
 
-          const part = faded(
+          const part = fadedGroup(
             drawn(held, mark, fadedPen(held, heldPen, alpha), look, at.from, at.matrix),
             groupAlpha(held, alpha),
           );
@@ -2481,7 +2454,7 @@ export function svgWithin(
       }[]
     | undefined;
 
-  const figures = figureReaches(drawing);
+  const figures = figureReaches(blocks, key);
   /** How many times model space has been looked through. */
   let views = 0;
 
@@ -2550,29 +2523,22 @@ export function svgWithin(
       ? drawing.pointStyle
       : { figure: "dot" };
 
-  /** The runs of fragments of a read's picture, in the order they are drawn. */
-  const runs: MutableRun[] = [];
-
-  const newRun = (space: "paper" | "model", sources: readonly ReadSource[], viewport?: number) => {
-    const run: MutableRun = {
-      kind: "fragments",
-      space,
-      ...(viewport !== undefined && { viewport }),
-      sources,
-      open: "",
-      between: "\n        ",
-      close: "",
-      empty: "",
-      fragments: [],
-    };
-
-    runs.push(run);
-
-    return run;
-  };
-
-  const modelRun = (viewport: number): MutableRun | undefined =>
-    reading === undefined ? undefined : newRun("model", reading.model, viewport);
+  /** A run of fragments of a read's picture. */
+  const newRun = (
+    space: "paper" | "model",
+    sources: readonly ReadSource[],
+    viewport?: number,
+  ): MutableRun => ({
+    kind: "fragments",
+    space,
+    ...(viewport !== undefined && { viewport }),
+    sources,
+    open: "",
+    between: "\n        ",
+    close: "",
+    empty: "",
+    fragments: [],
+  });
 
   /** Where the definitions go: written out, or for a read, worked out from its fragments. */
   const defsPiece = (): PicturePiece =>
@@ -2585,15 +2551,11 @@ export function svgWithin(
   const finish = (pieces: PicturePiece[]): string => {
     const plain = pieces.map((piece): PicturePiece => {
       if (isString(piece) || piece.kind !== "fragments") return piece;
-      // SAFETY: each run among the pieces is one of `runs`, which `newRun` made with its sources.
+      // SAFETY: `newRun` made each run among the pieces, with its sources.
       const { sources: _sources, ...rest } = piece as MutableRun;
 
       return rest;
     });
-
-    // An object of no prototype, so a definition's id is a key like any other.
-    const held: Record<string, string> = Object.create(null);
-    defIds.forEach((id, i) => (held[id] = defs[i]!));
 
     if (collected !== undefined) {
       collected.pieces = plain;
@@ -2800,6 +2762,8 @@ export function svgWithin(
       const reached = visible ? reaching(shows, widest, at, view.height / view.scale) : [];
       const near = frozenHere ? reached.filter(([, e]) => !frozenHere({ name: e.layer })) : reached;
 
+      const shownRun = reading && newRun("model", reading.model, index);
+
       const inside = elements(
         near,
         plotted(
@@ -2816,7 +2780,7 @@ export function svgWithin(
         ),
         `model space in ${at}`,
         frozenHere,
-        modelRun(index),
+        shownRun,
         {
           rect: shows,
           pen: widest,
@@ -2825,8 +2789,6 @@ export function svgWithin(
           height: view.height / view.scale,
         },
       );
-
-      const shownRun = runs.at(-1);
 
       if (inside.length === 0 && (shownRun === undefined || !visible)) {
         // Nothing of the view can be seen, so there is nothing to clip.
@@ -3192,36 +3154,6 @@ export function visibility(drawing: Drawing, drawNoPlot: boolean | undefined) {
   return { tablesOf, layerOf, hidden, frozen, styleOf, key, styleCopies };
 }
 
-type ClipBox = readonly [minX: number, minY: number, maxX: number, maxY: number];
-
-function clipBoxOfPoints(points: readonly Point[]): ClipBox {
-  let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
-
-  for (const [x, y] of points) {
-    if (x < minX) minX = x;
-
-    if (y < minY) minY = y;
-
-    if (x > maxX) maxX = x;
-
-    if (y > maxY) maxY = y;
-  }
-
-  return [minX, minY, maxX, maxY];
-}
-
-function clipMapBox(m: Matrix | undefined, box: ClipBox): ClipBox {
-  if (m === undefined) return box;
-  const [x0, y0, x1, y1] = box;
-
-  return clipBoxOfPoints([
-    mapPoint(m, [x0, y0]),
-    mapPoint(m, [x1, y0]),
-    mapPoint(m, [x1, y1]),
-    mapPoint(m, [x0, y1]),
-  ]);
-}
-
 /**
  * The clip the picture of a read gives an insert, in the drawing's coordinates, when it has three
  * points or more and no more than `room`. One past `room` is not used, which culls less.
@@ -3233,90 +3165,7 @@ function insertClip(insert: Entity, matrix: Matrix, room: number): WalkClip | un
   if (clip === undefined || clip.outline.length < 3 || clip.outline.length > room) return undefined;
   const outline = clip.outline.map((point) => mapPoint(matrix, point));
 
-  return { outline, box: clipBoxOfPoints(outline), inverted: clip.inverted === true };
-}
-
-/** True when a point lies inside a polygon. */
-function clipInside(polygon: readonly Point[], [x, y]: Point): boolean {
-  let within = false;
-
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const [xi, yi] = polygon[i]!;
-    const [xj, yj] = polygon[j]!;
-
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) within = !within;
-  }
-
-  return within;
-}
-
-/** True when two segments cross or touch. */
-function clipCross(p: Point, q: Point, r: Point, s: Point): boolean {
-  const side = (a: Point, b: Point, c: Point) =>
-    Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
-
-  const [d1, d2, d3, d4] = [side(r, s, p), side(r, s, q), side(p, q, r), side(p, q, s)];
-
-  if (d1 !== d2 && d3 !== d4) return true;
-
-  const on = (a: Point, b: Point, c: Point) =>
-    Math.min(a[0], b[0]) <= c[0] &&
-    c[0] <= Math.max(a[0], b[0]) &&
-    Math.min(a[1], b[1]) <= c[1] &&
-    c[1] <= Math.max(a[1], b[1]);
-
-  return (
-    (d1 === 0 && on(r, s, p)) ||
-    (d2 === 0 && on(r, s, q)) ||
-    (d3 === 0 && on(p, q, r)) ||
-    (d4 === 0 && on(p, q, s))
-  );
-}
-
-const clipBoxesMeet = (a: ClipBox, b: ClipBox): boolean =>
-  a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
-
-const clipCorners = ([x0, y0, x1, y1]: ClipBox): Point[] => [
-  [x0, y0],
-  [x1, y0],
-  [x1, y1],
-  [x0, y1],
-];
-
-/** True when a box and a polygon share a point. */
-function clipPolygonMeetsBox(polygon: readonly Point[], box: ClipBox): boolean {
-  if (polygon.length < 3 || !clipBoxesMeet(clipBoxOfPoints(polygon), box)) return false;
-  const [x0, y0, x1, y1] = box;
-
-  if (clipInside(polygon, [x0, y0])) return true;
-
-  for (const [x, y] of polygon) if (x >= x0 && x <= x1 && y >= y0 && y <= y1) return true;
-  const corners = clipCorners(box);
-
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    for (let k = 0; k < 4; k++) {
-      if (clipCross(polygon[j]!, polygon[i]!, corners[k]!, corners[(k + 1) % 4]!)) return true;
-    }
-  }
-
-  return false;
-}
-
-/** True when a box lies wholly inside a polygon, apart from its outline. */
-function clipPolygonHoldsBox(polygon: readonly Point[], box: ClipBox): boolean {
-  if (polygon.length < 3 || !clipCorners(box).every((corner) => clipInside(polygon, corner))) {
-    return false;
-  }
-
-  const corners = clipCorners(box);
-
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    for (let k = 0; k < 4; k++) {
-      if (clipCross(polygon[j]!, polygon[i]!, corners[k]!, corners[(k + 1) % 4]!)) return false;
-    }
-  }
-
-  return true;
+  return { outline, box: boxOf(outline), inverted: clip.inverted === true };
 }
 
 /** A view as given, checked: its corners as written, with a width and a height. */
@@ -3398,17 +3247,8 @@ function leaderToSvg(
 
   // A mask hides what is drawn before the leader, and none of the leader's own parts.
   if (picture.mask) {
-    const color = picture.mask.color;
-
-    const fill =
-      color === undefined ? look.background : color === 256 ? pen.byLayer : look.color(color);
-    // One in the drawing's background is marked, for a viewer whose background is not white.
-
-    const background = color === undefined ? ` data-mask="background"` : "";
-    add(
-      () =>
-        `<polygon points="${points(picture.mask!.corners)}" fill="${fill}" stroke="none"${background} data-part="mask"/>`,
-    );
+    const { color, corners } = picture.mask;
+    add(() => maskToSvg(corners.map(at), color, pen, look));
   }
 
   for (const shaft of picture.shafts) {
@@ -3797,11 +3637,7 @@ function patternToSvg(
   room: number,
   step: (cost: number) => boolean,
 ): string {
-  const place = ([x, y]: Point): string => {
-    const [px, py] = placePoint(matrix, [x, y]);
-
-    return `${fmt(px)} ${fmt(py)}`;
-  };
+  const place = pathPoint(matrix);
 
   // The loops and the lines as the file holds them: points with 6 decimals, lines with 15 digits.
   const rings = drawnLoops(e.loops).map(loopSides);
@@ -3897,14 +3733,7 @@ function dimensionToSvg(
   const dimension = weighed(picture.lineweights.dimension);
   const thin = arrowheadInfo(style.arrowhead ?? DEFAULT_ARROWHEAD)?.stroke?.width === 0;
   // A style's mask is drawn behind each text, as its picture's paragraph holds it.
-  const masked = dimensionMask(style);
-
-  let mask: Mask | undefined;
-
-  if (masked !== undefined) {
-    const { color, offsetFactor } = masked;
-    mask = color === undefined ? { offsetFactor } : { color, offsetFactor };
-  }
+  const mask = dimensionMask(style);
 
   const parts = [
     ...picture.extensionLines.map((ends) => line("extension-line", ends, extension)),
@@ -4019,10 +3848,11 @@ interface FigureReach {
   readonly relative: number;
 }
 
-function figureReaches(drawing: Drawing): (e: Entity) => FigureReach {
+function figureReaches(
+  blocks: ReturnType<typeof blocksByKey>,
+  key: (name: string) => string,
+): (e: Entity) => FigureReach {
   const NONE: FigureReach = { absolute: 0, relative: 0 };
-  const blocks = blocksByKey(drawing.blocks);
-  const key = layerKeys();
   // By each block's list of entities, so that blocks sharing one walk it once.
   const known = new Map<unknown, FigureReach>();
 
@@ -4438,11 +4268,7 @@ function roundToSvg(center: Point, round: ReturnType<typeof rounded>, s: string)
  * or dot, or with no length, and the caller then draws the entity solid.
  */
 /** True for a mark whose fields a text or a shape can be drawn from, as `lint` holds them. */
-function drawable(mark: unknown): mark is LinetypeMark {
-  if (!isObjectOrArray(mark)) return false;
-  // An array is a mark of no field, which neither of the two kinds below is.
-  const m: unknown = mark;
-
+function drawable(m: unknown): m is LinetypeMark {
   if (!isRecord(m)) return false;
   const finite = (v: unknown): v is number => isNumber(v) && Number.isFinite(v);
   const offset = m.offset;
@@ -4544,7 +4370,7 @@ function alternating(pattern: readonly number[]): { runs: number[]; trail: numbe
  * for the sides it draws: one with no length draws nothing.
  */
 function dashedPath(
-  e: Exclude<Figure, { kind: "text" }>,
+  e: Exclude<Figure, { kind: "text" | "point" }>,
   pattern: Dashes,
   matrix: Placing | undefined,
   room: number,
@@ -4558,11 +4384,8 @@ function dashedPath(
   // Dashes that add up to no length would never reach the end of a stretch.
   if (!(total > 0)) return undefined;
 
-  const place = (px: number, py: number): string => {
-    const [mx, my] = placePoint(matrix, [px, py]);
-
-    return `${fmt(mx)} ${fmt(my)}`;
-  };
+  const point = pathPoint(matrix);
+  const place = (x: number, y: number): string => point([x, y]);
 
   let out: string[] = [];
   let size = 0;
@@ -4934,8 +4757,6 @@ function dashedPath(
       break;
     }
 
-    case "point":
-      return undefined;
     case "circle": {
       // A circle holds the whole number of patterns nearest its length, each stretched or
       // shrunk alike to go round it exactly, from a dash at its angle 0. One shorter than its
@@ -4961,12 +4782,11 @@ function dashedPath(
       const closed = flat.closed;
       // Under an insert the pattern runs along the curve as it plots, so the curve is placed first
       // and measured there, in the block's units the pattern is shrunk to.
-      const grown = matrix ? Math.sqrt(Math.abs(matrix[0] * matrix[3] - matrix[1] * matrix[2])) : 1;
       // A matrix that turns, mirrors and scales alike keeps the curve's lengths in the block's
       // units, so only the points a dash writes are placed. Any other places the whole curve,
       // which a curve drawn again pays for.
       const [a, b, c, d] = matrix ?? [1, 0, 0, 1];
-      const alike = (x: number, y: number) => Math.abs(x - y) <= 1e-12 * grown;
+      const alike = (x: number, y: number) => Math.abs(x - y) <= 1e-12 * shrink;
       const similar = (alike(a, d) && alike(b, -c)) || (alike(a, -d) && alike(b, c));
       let points: readonly Point[] = flat.points;
       let lengths: readonly number[] = flat.lengths;
@@ -4978,7 +4798,7 @@ function dashedPath(
 
         for (let i = 1; i < placed.length; i++) {
           const [p, q] = [placed[i - 1]!, placed[i]!];
-          measured.push(measured[i - 1]! + Math.hypot(q[0] - p[0], q[1] - p[1]) / grown);
+          measured.push(measured[i - 1]! + Math.hypot(q[0] - p[0], q[1] - p[1]) / shrink);
         }
 
         [points, lengths] = [placed, measured];
@@ -5024,7 +4844,7 @@ function dashedPath(
         return drawn.join(" ");
       };
 
-      if (!(length > 0) || !(grown > 0)) return undefined;
+      if (!(length > 0) || !(shrink > 0)) return undefined;
 
       if (!closed) ok = cut(length, along, true);
       else {
@@ -5264,6 +5084,47 @@ function pieceTrace(
 }
 
 /**
+ * Where a mark of a linetype is drawn at a point of its line where the line runs along `t`, the
+ * way the line runs there as placed, and whether an upright mark turns half a turn. Undefined
+ * where the line has no way.
+ */
+function markPlace(
+  { mark, size }: ScaledMark,
+  p: Point,
+  t: Point,
+  matrix: Placing | undefined,
+):
+  | {
+      readonly x: number;
+      readonly y: number;
+      readonly tx: number;
+      readonly ty: number;
+      readonly flipped: boolean;
+    }
+  | undefined {
+  const [px, py] = inDrawingPoint(matrix, p);
+
+  let [tx, ty] = matrix
+    ? [matrix[0] * t[0] + matrix[2] * t[1], matrix[1] * t[0] + matrix[3] * t[1]]
+    : t;
+
+  const along = Math.hypot(tx, ty);
+
+  if (!(along > 0)) return undefined;
+  [tx, ty] = [tx / along, ty / along];
+  const [ox, oy] = mark.offset ?? [0, 0];
+  const local = ((degrees(Math.atan2(t[1], t[0])) % 360) + 360) % 360;
+
+  return {
+    x: px + (ox * tx - oy * ty) * size,
+    y: py + (ox * ty + oy * tx) * size,
+    tx,
+    ty,
+    flipped: mark.orient === "upright" && local > 90 + 1e-9 && local < 270 - 1e-9,
+  };
+}
+
+/**
  * A linetype's text at a point of its line where the line runs along `t`, both in the entity's
  * own coordinates, drawn where `matrix` puts it. Its offset is along the line and to its left as
  * the line is drawn, and an upright text turns half a turn about the middle of its box where the
@@ -5279,42 +5140,32 @@ function letterAt(
 ): string | undefined {
   const mark = m.mark;
 
-  if (m.glyph !== undefined && "glyph" in mark) return glyphAt(m, m.glyph, p, t, matrix, letters);
+  if (m.glyph !== undefined && "glyph" in mark) {
+    return glyphAt(m, mark, m.glyph, p, t, matrix, letters);
+  }
 
   if (!("text" in mark) || !isString(mark.text)) return undefined;
   // Placed in the drawing's coordinates: `letters.text` writes the text from the picture's origin.
-  const [px, py] = inDrawingPoint(matrix, p);
+  const placed = markPlace(m, p, t, matrix);
 
-  let [tx, ty] = matrix
-    ? [matrix[0] * t[0] + matrix[2] * t[1], matrix[1] * t[0] + matrix[3] * t[1]]
-    : t;
+  if (placed === undefined) return undefined;
+  const { tx, ty, flipped } = placed;
+  let { x, y } = placed;
+  const height = mark.height * m.size;
 
-  const along = Math.hypot(tx, ty);
+  let rotation =
+    (mark.orient === "absolute" ? 0 : degrees(Math.atan2(ty, tx))) + (mark.rotation ?? 0);
 
-  if (!(along > 0)) return undefined;
-  [tx, ty] = [tx / along, ty / along];
-  const offset = mark.offset;
-  const [ox, oy] = offset === undefined ? [0, 0] : [offset[0], offset[1]];
-  const k = m.size;
-  let x = px + (ox * tx - oy * ty) * k;
-  let y = py + (ox * ty + oy * tx) * k;
-  const height = mark.height * k;
-  const orient = mark.orient ?? "relative";
-  let rotation = (orient === "absolute" ? 0 : degrees(Math.atan2(ty, tx))) + (mark.rotation ?? 0);
   const text: Text = { kind: "text", layer: "0", at: [x, y], height, value: mark.text, rotation };
 
-  if (orient === "upright") {
-    const local = ((degrees(Math.atan2(t[1], t[0])) % 360) + 360) % 360;
-
-    if (local > 90 + 1e-9 && local < 270 - 1e-9) {
-      const laid = layoutText(inStyle(text, m.style));
-      const trueType = fontInfo(m.style?.font ?? STANDARD_FONT)?.pitchAndFamily !== undefined;
-      const w = trueType ? laid.advances : laid.end - laid.start;
-      const r = rad(rotation);
-      x += w * Math.cos(r) - height * Math.sin(r);
-      y += w * Math.sin(r) + height * Math.cos(r);
-      rotation += 180;
-    }
+  if (flipped) {
+    const laid = layoutText(inStyle(text, m.style));
+    const trueType = fontInfo(m.style?.font ?? STANDARD_FONT)?.pitchAndFamily !== undefined;
+    const w = trueType ? laid.advances : laid.end - laid.start;
+    const r = rad(rotation);
+    x += w * Math.cos(r) - height * Math.sin(r);
+    y += w * Math.sin(r) + height * Math.cos(r);
+    rotation += 180;
   }
 
   return letters.text({ ...text, at: [x, y], rotation }, m.style);
@@ -5323,42 +5174,24 @@ function letterAt(
 /** A linetype's shape at a point of its line, as `letterAt` places a text, as one path. */
 function glyphAt(
   m: ScaledMark,
+  mark: Extract<ScaledMark["mark"], { readonly glyph: unknown }>,
   glyph: ShxGlyph,
   p: Point,
   t: Point,
   matrix: Placing | undefined,
   letters: Letters,
 ): string | undefined {
-  const mark = m.mark;
-
-  // Only a shape's mark is drawn here.
-  if (!("glyph" in mark)) return undefined;
-
   if (glyph.outlines.length === 0) return undefined;
-  const [px, py] = inDrawingPoint(matrix, p);
+  const placed = markPlace(m, p, t, matrix);
 
-  let [tx, ty] = matrix
-    ? [matrix[0] * t[0] + matrix[2] * t[1], matrix[1] * t[0] + matrix[3] * t[1]]
-    : t;
+  if (placed === undefined) return undefined;
+  const { x, y, tx, ty, flipped } = placed;
 
-  const along = Math.hypot(tx, ty);
+  let rotation = (mark.orient === "absolute" ? 0 : Math.atan2(ty, tx)) + rad(mark.rotation ?? 0);
 
-  if (!(along > 0)) return undefined;
-  [tx, ty] = [tx / along, ty / along];
-  const [ox, oy] = mark.offset === undefined ? [0, 0] : [mark.offset[0], mark.offset[1]];
-  const k = m.size;
-  const x = px + (ox * tx - oy * ty) * k;
-  const y = py + (ox * ty + oy * tx) * k;
-  const orient = mark.orient ?? "relative";
-  let rotation = (orient === "absolute" ? 0 : Math.atan2(ty, tx)) + rad(mark.rotation ?? 0);
+  if (flipped) rotation += Math.PI;
 
-  if (orient === "upright") {
-    const local = ((degrees(Math.atan2(t[1], t[0])) % 360) + 360) % 360;
-
-    if (local > 90 + 1e-9 && local < 270 - 1e-9) rotation += Math.PI;
-  }
-
-  const size = mark.scale * k;
+  const size = mark.scale * m.size;
   const [c, s] = [Math.cos(rotation) * size, Math.sin(rotation) * size];
 
   const place = ([u, v]: Point): string => {
@@ -5481,11 +5314,8 @@ function polylineToSvg(
   room: number,
   known: Known,
 ): string {
-  const place = (px: number, py: number): string => {
-    const [mx, my] = placePoint(matrix, [px, py]);
-
-    return `${fmt(mx)} ${fmt(my)}`;
-  };
+  const point = pathPoint(matrix);
+  const place = (x: number, y: number): string => point([x, y]);
 
   const stroked = `stroke="${pen.color}"${look.stroke(pen.lineweight)}`;
   const fill = `fill="${pen.color}" stroke="none"`;

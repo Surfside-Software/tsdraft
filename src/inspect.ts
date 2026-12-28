@@ -1,6 +1,7 @@
 // What a reader of the plot would call a mistake in its text, which no rule of a file forbids:
 // a text over another, a text that runs out of the outline it starts in, a text off the paper.
 // `lint` holds the rules a file must meet. These are warnings about the picture.
+import { UNITS_BY_CODE } from "./units.ts";
 import {
   blocksByKey,
   eachDrawn,
@@ -61,7 +62,7 @@ import { paperInfo } from "./papers.ts";
 import { arcPoint, polylineBands, polylineSides } from "./polylines.ts";
 import { READ_PAPER, READ_PLOT_SCALE, type ReadPaperLayout } from "./picture-marks.ts";
 import type { DrawingRead, ReadEntity } from "./read/model.ts";
-import { layoutPaper, pictureDrawing, UNITS } from "./read/picture.ts";
+import { layoutPaper, pictureDrawing } from "./read/picture.ts";
 import { idKey, shown, tableProblem, turning, viewportProblem } from "./rules.ts";
 import { filled, isFinitePair, Strings } from "./shape.ts";
 import { visibility } from "./svg.ts";
@@ -431,7 +432,7 @@ export function inspectOverWithin(
   over: OverFile,
   limit: number,
 ): TextWarning[] {
-  const units = UNITS.get(over.read.header.insunits ?? 0);
+  const units = UNITS_BY_CODE.get(over.read.header.insunits ?? 0);
 
   if (units !== undefined && isString(drawing.units) && units !== drawing.units) {
     throw new RangeError(
@@ -4027,7 +4028,7 @@ export function grown(box: Box, by: number): Box {
 }
 
 /** The distance from a point to the segment from `a` to `b`. */
-function pointToSegment(p: Point, a: Point, b: Point): number {
+export function pointToSegment(p: Point, a: Point, b: Point): number {
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
   const square = dx * dx + dy * dy;

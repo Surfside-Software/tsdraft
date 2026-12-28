@@ -2,6 +2,7 @@
 // out is left out, not decoded; every reference to it from a record that stays must be one this
 // module has a rule for, in a list of that record's own, and the record must encode back through
 // its schema.
+import { hasPicture } from "../../edit/record-kinds.ts";
 import { EditError } from "../../edit/model.ts";
 import { isObjectOrArray, isString } from "./guards.ts";
 import { fieldOf, isHandle, type Rec, type Value } from "../../read/dwg/schema.ts";
@@ -22,14 +23,6 @@ const CONTROLS: ReadonlySet<number> = new Set([
   TYPE.VPORT_CONTROL,
   TYPE.APPID_CONTROL,
   TYPE.DIMSTYLE_CONTROL,
-]);
-
-/** The kinds whose picture is a block of their own, which goes with them. */
-const PICTURED: ReadonlySet<string> = new Set([
-  "DIMENSION",
-  "LARGE_RADIAL_DIMENSION",
-  "ARC_DIMENSION",
-  "ACAD_TABLE",
 ]);
 
 /** A list field of a record and the count before it, and the lists kept beside it by place. */
@@ -152,7 +145,7 @@ export function erasure(
 
     for (const c of records.children(i)) take(c, s);
 
-    if (PICTURED.has(records.kind(i))) {
+    if (hasPicture(records.kind(i))) {
       const d = records.decoded(i);
       const block = isString(d) ? undefined : records.key(i, d.rec.block);
       const b = block === undefined ? undefined : records.index(block);

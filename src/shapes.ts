@@ -181,10 +181,9 @@ function parseBytes(bytes: Uint8Array, budget: Budget): ShxFile {
 
   const glyphs: ShxGlyph[] = [];
 
-  for (const { number } of index) {
+  for (const [number, { name }] of raw) {
     // Shape 0 of a font holds its sizes, not an outline.
     if (number === 0) continue;
-    const { name } = raw.get(number)!;
     glyphs.push({ number, name, ...draw(number, raw, budget) });
   }
 
@@ -207,7 +206,6 @@ export function glyphFinder(
 ): (file: string, number: number) => GlyphFound {
   const given = givenShxFiles(files);
   const read = shxReader();
-  const found = new Map<string, ReadonlyMap<number, ShxGlyph> | undefined>();
   // Each file read has one table of its shapes, however many names give it.
   const tables = new Map<ShxFile, ReadonlyMap<number, ShxGlyph>>();
 
@@ -216,22 +214,13 @@ export function glyphFinder(
 
     if (!given.has(key)) return { missing: "file" };
 
-    if (!found.has(key)) {
-      const shxFile = read(given.get(key));
+    const shxFile = read(given.get(key));
 
-      if (shxFile instanceof RangeError) found.set(key, undefined);
-      else {
-        let table = tables.get(shxFile);
+    if (shxFile instanceof RangeError) return { missing: "unread" };
+    let glyphs = tables.get(shxFile);
 
-        if (table === undefined)
-          tables.set(shxFile, (table = new Map(shxFile.glyphs.map((d) => [d.number, d]))));
-        found.set(key, table);
-      }
-    }
-
-    const glyphs = found.get(key);
-
-    if (glyphs === undefined) return { missing: "unread" };
+    if (glyphs === undefined)
+      tables.set(shxFile, (glyphs = new Map(shxFile.glyphs.map((d) => [d.number, d]))));
     const glyph = glyphs.get(number);
 
     return glyph === undefined ? { missing: "glyph" } : { glyph };
@@ -305,7 +294,7 @@ function draw(
   const drawing: number[] = [];
 
   const close = () => {
-    if (open !== undefined && open.points.length > 1) outlines.push(open);
+    if (open !== undefined) outlines.push(open);
     open = undefined;
   };
 
@@ -320,7 +309,8 @@ function draw(
         throw new RangeError(`The file's shapes come to more than ${SHX_POINTS} points`);
       open.points.push([x, y]);
       open.bulges.push(bulge);
-    } else if (!state.down) close();
+    }
+
     state.x = x;
     state.y = y;
   };
@@ -389,8 +379,7 @@ function draw(
       if (code > 0x0f) return;
 
       if (code === 3 || code === 4 || code === 7) i += 1;
-      else if (code === 8) i += 2;
-      else if (code === 10) i += 2;
+      else if (code === 8 || code === 10) i += 2;
       else if (code === 11) i += 5;
       else if (code === 12) i += 3;
       else if (code === 9 || code === 13) {
@@ -404,8 +393,6 @@ function draw(
         }
       } else if (code === 0 || code === 15)
         throw new RangeError(`${label}: code 14 comes before ${code}`);
-
-      if (i > codes.length) throw new RangeError(`${label}: its codes end before a 0`);
     };
 
     for (;;) {

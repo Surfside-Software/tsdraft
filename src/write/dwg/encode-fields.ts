@@ -169,18 +169,12 @@ function encodeScalar(f: Field, type: ScalarType, v: Value, rec: Rec, s: Streams
     case "TS":
       // SAFETY: a "TV" or "TS" field holds a text.
       return s.text.tu(v as string);
-    case "H": {
-      // SAFETY: an "H" field holds a handle.
-      const h = v as Handle;
-
-      return s.handles.handle(h.code, h.value);
-    }
-
+    case "H":
     case "XH": {
-      // SAFETY: an "XH" field holds a handle.
+      // SAFETY: an "H" or an "XH" field holds a handle.
       const h = v as Handle;
 
-      return d.handle(h.code, h.value);
+      return (type === "H" ? s.handles : d).handle(h.code, h.value);
     }
 
     case "OT":

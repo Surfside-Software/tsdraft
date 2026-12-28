@@ -1,3 +1,4 @@
+import { isUnits } from "./units.ts";
 import { isBoolean, isFunction, isKeyed, isNumber, isObjectOrArray, isString } from "./guards.ts";
 import { entityColorProblem } from "./colors.ts";
 import { entityTransparencyProblem } from "./transparency.ts";
@@ -398,8 +399,6 @@ type PointInput = Point | readonly number[];
  * the DXF R12 writer has no field for it, so set units in CAD after opening.
  */
 export type Units = "in" | "ft" | "mm" | "cm" | "m";
-
-const UNITS: readonly string[] = ["in", "ft", "mm", "cm", "m"] satisfies readonly Units[];
 
 /**
  * DXF versions tsdraft writes.
@@ -3946,7 +3945,7 @@ export class DrawingBuilder<
   constructor(options: DrawingOptions<V, S, Z, D> = {}) {
     const units = options.units ?? "in";
 
-    if (!UNITS.includes(units)) throw new Error(`Unknown units: ${JSON.stringify(units)}`);
+    if (!isUnits(units)) throw new Error(`Unknown units: ${JSON.stringify(units)}`);
     const dxf: string = options.dxf ?? "R2018";
 
     if (!DXF_VERSIONS.includes(dxf)) {

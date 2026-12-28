@@ -12,6 +12,8 @@
 // `idHandle` gives the id, far above the others, and keeps it when the drawing around it changes.
 // A block's own objects, its attribute definitions and the attributes of an insert that has an id
 // take the handles tsdraft gives them from their names, in the same range.
+import { pointMode, pointSize } from "../../points.ts";
+import { INSUNITS } from "../../units.ts";
 import {
   ARROWHEADS,
   DEFAULT_LEADER_ARROWHEAD,
@@ -29,7 +31,6 @@ import {
   dimensionMeasure,
   dimensionTextMove,
   arcLengthArc,
-  dimensionArcPoints,
   dimensionPicture,
   dimensionPictureHandles,
   dimensionStyleHandle,
@@ -37,6 +38,10 @@ import {
   mtextOfLabel,
   type DimensionLabel,
   type DimensionPicture,
+  dimensionLinePoints,
+  isDimension as isCoreDimension,
+  isRadial,
+  type Dimension,
 } from "../../dimensions.ts";
 import {
   attachmentCode,
@@ -53,6 +58,7 @@ import {
   noteAttachmentPoint,
   verticalAttachmentCode,
   STANDARD_LEADER_STYLE_SIZES,
+  leaderShaftPoints,
 } from "../../leaders.ts";
 import { leaderBlockLookup } from "../../leader-outline.ts";
 import { leaderPlacesBlock } from "../../leader-walks.ts";
@@ -130,13 +136,6 @@ import { heldColor, storedColor } from "../../colors.ts";
 import { storedTransparency } from "../../transparency.ts";
 import { polylineBox, type PolylineBox } from "../../polylines.ts";
 import type {
-  AlignedDimension,
-  DiameterDimension,
-  JoggedRadiusDimension,
-  AngularDimension,
-  ArcLengthDimension,
-  OrdinateDimension,
-  RadiusDimension,
   AttributeDefinition,
   ParagraphAttributeDefinition,
   Block,
@@ -155,7 +154,6 @@ import type {
   Leader,
   Table,
   LeaderStyle,
-  LinearDimension,
   LinetypeMark,
   Paragraph,
   Polyline,
@@ -220,9 +218,6 @@ import { isJustified, startOffset } from "./text-layout.ts";
 import { dwgText } from "./text.ts";
 import { activeView } from "./view.ts";
 
-/** `$INSUNITS` codes (DXF Reference, HEADER section). */
-const INSUNITS: Readonly<Record<Units, number>> = { in: 1, ft: 2, mm: 4, cm: 5, m: 6 };
-
 /**
  * Julian day number of 2000-01-01. Dates the leading CAD app would take from the clock are fixed.
  */
@@ -281,17 +276,35 @@ export interface Extents {
   max: [number, number, number];
 }
 
+/** The objects the dimension variables name: a text style, the block of a tick, and no other. */
+const dimensionPointers = (textStyle: number, tick = NO_HARD_POINTER): Rec => ({
+  DIMTXSTY: hardPointer(textStyle),
+  DIMLDRBLK: NO_HARD_POINTER,
+  DIMBLK: tick,
+  DIMBLK1: NO_HARD_POINTER,
+  DIMBLK2: NO_HARD_POINTER,
+  DIMLTYPE: NO_HARD_POINTER,
+  DIMLTEX1: NO_HARD_POINTER,
+  DIMLTEX2: NO_HARD_POINTER,
+});
+
+/** A point of the plane as a record holds it. */
+const xyz = (p: readonly [number, number]): number[] => [dxfDouble(p[0]), dxfDouble(p[1]), 0];
+
+/** What a LINE record holds of a line of the plane, beside its layer, color and weight. */
+const flatLine = (from: Point, to: Point): Rec => ({
+  zIsZero: 1,
+  startX: dxfDouble(from[0]),
+  endX: dxfDouble(to[0]),
+  startY: dxfDouble(from[1]),
+  endY: dxfDouble(to[1]),
+  thickness: 0,
+  extrusion: [0, 0, 1],
+});
+
 /** The header's PDMODE and PDSIZE for a point style, as the core's DXF writes them. */
 function pointHeader(style: PointStyle): Rec {
-  const figure = ["dot", "none", "plus", "cross", "tick"].indexOf(style.figure);
-
-  const size =
-    style.size === undefined ? 0 : isNumber(style.size) ? style.size : -style.size.percent;
-
-  return {
-    PDMODE: figure + (style.circle ? 32 : 0) + (style.square ? 64 : 0),
-    PDSIZE: dxfDouble(size),
-  };
+  return { PDMODE: pointMode(style), PDSIZE: dxfDouble(pointSize(style)) };
 }
 
 /** True for a polyline with a side that is an arc or has a width, as written. */
@@ -331,6 +344,20 @@ const boxCorners = ([x0, y0, x1, y1]: PolylineBox): [number, number][] => [
   [x1, y1],
   [x0, y1],
 ];
+
+/**
+ * The points that bound an image or a page: its corners, then the frame of a clip that reaches
+ * past it, as the core's extents take them: a rectangle's four corners along its sides, or a
+ * polygon's points.
+ */
+function framedPoints(e: Image | Underlay, at: (x: number, y: number) => void): void {
+  const image = e.kind === "image";
+
+  for (const [x, y] of image ? imageCorners(e) : underlayCorners(e)) at(x, y);
+
+  if (e.clip?.length === 2) for (const [x, y] of image ? imageFrame(e) : underlayFrame(e)) at(x, y);
+  else for (const [x, y] of e.clip ?? []) at(dxfDouble(x), dxfDouble(y));
+}
 
 /** The most entities `drawingExtents` places one by one through the drawing's inserts. */
 const MOST_INSERTED = 1_000_000;
@@ -437,18 +464,12 @@ export function drawingExtents(
         const box = boxOf(drawn);
 
         if (!box) for (const p of drawn.points) at(...p);
-        else
-          for (const [x, y] of [
-            [box[0], box[1]],
-            [box[2], box[1]],
-            [box[2], box[3]],
-            [box[0], box[3]],
-          ] as const)
-            at(x, y);
+        else for (const [x, y] of boxCorners(box)) at(x, y);
         break;
       }
 
       case "point":
+      case "text":
         at(...drawn.at);
         break;
       case "circle":
@@ -471,25 +492,12 @@ export function drawingExtents(
         break;
       }
 
-      case "text":
-        at(...drawn.at);
-        break;
       case "paragraph":
         for (const corner of paragraphCorners(drawn)) at(...corner);
         break;
       case "image":
-        // As in model space: the image, and the frame of a clip that reaches past it.
-        for (const [x, y] of imageCorners(drawn)) at(x, y);
-
-        if (drawn.clip?.length === 2) for (const [x, y] of imageFrame(drawn)) at(x, y);
-        else for (const [x, y] of drawn.clip ?? []) at(dxfDouble(x), dxfDouble(y));
-        break;
       case "underlay":
-        // As in model space: the page, and the frame of a clip that reaches past it.
-        for (const [x, y] of underlayCorners(drawn)) at(x, y);
-
-        if (drawn.clip?.length === 2) for (const [x, y] of underlayFrame(drawn)) at(x, y);
-        else for (const [x, y] of drawn.clip ?? []) at(dxfDouble(x), dxfDouble(y));
+        framedPoints(drawn, at);
         break;
       case "hatch":
         hatchPoints(drawn, at, false);
@@ -570,16 +578,7 @@ export function drawingExtents(
         const lettered = named === undefined ? undefined : lettering.get(foldDwgName(named));
         const picture = leaderPicture(e, style, lettered, leaderBlockLookup(byName, foldDwgName));
 
-        for (const shaft of picture.shafts) for (const p of shaft) add(...p);
-
-        for (const arrowhead of picture.arrowheads) {
-          for (const p of [...arrowhead.filled, ...arrowhead.lines.flat()]) add(...p);
-
-          for (const { center, radius } of arrowhead.disks) {
-            add(center[0] - radius, center[1] - radius);
-            add(center[0] + radius, center[1] + radius);
-          }
-        }
+        leaderShaftPoints(picture, add);
 
         for (const p of [...(picture.landing ?? []), ...(picture.farLanding ?? [])]) add(...p);
         add(...picture.location);
@@ -613,18 +612,7 @@ export function drawingExtents(
 
         const picture = dimensionPicture(e, style, font);
 
-        for (const line of [
-          ...picture.extensionLines,
-          ...picture.dimensionLines,
-          ...picture.leader,
-        ]) {
-          add(...line[0]);
-          add(...line[1]);
-        }
-
-        for (const arc of picture.dimensionArcs) for (const p of dimensionArcPoints(arc)) add(...p);
-
-        for (const arrowhead of picture.arrowheads) for (const corner of arrowhead) add(...corner);
+        dimensionLinePoints(picture, add);
         add(...picture.textMiddle);
         break;
       }
@@ -665,6 +653,7 @@ export function drawingExtents(
       }
 
       case "point":
+      case "text":
         add(dxfDouble(e.at[0]), dxfDouble(e.at[1]));
         break;
       case "circle": {
@@ -713,26 +702,12 @@ export function drawingExtents(
         break;
       }
 
-      case "text":
-        add(dxfDouble(e.at[0]), dxfDouble(e.at[1]));
-        break;
       case "paragraph":
         for (const [x, y] of paragraphCorners(e)) add(x, y);
         break;
       case "image":
-        // The image, and the frame of a clip that reaches past it, as the core's extents take them.
-        for (const [x, y] of imageCorners(e)) add(x, y);
-
-        // A rectangle's four corners along the image's sides, or a polygon's points.
-        if (e.clip?.length === 2) for (const [x, y] of imageFrame(e)) add(x, y);
-        else for (const [x, y] of e.clip ?? []) add(dxfDouble(x), dxfDouble(y));
-        break;
       case "underlay":
-        // The page, and the frame of a clip that reaches past it, as the core's extents take them.
-        for (const [x, y] of underlayCorners(e)) add(x, y);
-
-        if (e.clip?.length === 2) for (const [x, y] of underlayFrame(e)) add(x, y);
-        else for (const [x, y] of e.clip ?? []) add(dxfDouble(x), dxfDouble(y));
+        framedPoints(e, add);
         break;
       case "hatch":
         hatchPoints(e, add, true);
@@ -875,33 +850,30 @@ function encodedColor(
   return { raw: 0x8000 | flag | stored.index, rgb: (0xc2000000 | stored.rgb) >>> 0, ...faded };
 }
 
-/** A dimension of any kind. */
-type Dimension =
-  | LinearDimension
-  | AlignedDimension
-  | RadiusDimension
-  | DiameterDimension
-  | JoggedRadiusDimension
-  | AngularDimension
-  | ArcLengthDimension
-  | OrdinateDimension;
+/** What a table of the drawing holds by a name. Throws for a name of a `kind` it lacks. */
+function definedBy<T>(table: ReadonlyMap<string, T>, name: string, kind: string): T {
+  const found = table.get(foldDwgName(name));
 
-const DIMENSION_KINDS: ReadonlySet<string> = new Set([
-  "linear-dimension",
-  "aligned-dimension",
-  "radius-dimension",
-  "diameter-dimension",
-  "jogged-radius-dimension",
-  "angular-dimension",
-  "arc-length-dimension",
-  "ordinate-dimension",
-]);
+  if (found === undefined) throw new RangeError(`${kind} ${name} is not defined`);
+
+  return found;
+}
+
+/** Lists a soft pointer to an object under a key, after those the key has. */
+function pointTo<K>(lists: Map<K, Handle[]>, key: K, handle: number): void {
+  const list = lists.get(key);
+
+  if (list) list.push(softPointer(handle));
+  else lists.set(key, [softPointer(handle)]);
+}
 
 /** Whether an entity is a dimension. */
 export function isDimension<E extends { readonly kind: string }>(
   entity: E,
 ): entity is Extract<E, Dimension> {
-  return DIMENSION_KINDS.has(entity.kind);
+  const { kind } = entity;
+
+  return isCoreDimension({ kind });
 }
 
 /** The lineweight a DWG stores for ByBlock. */
@@ -912,11 +884,7 @@ const LINEWEIGHT_BY_BLOCK = 30;
  * dimension reads and the direction of its text. The DXF writes no exponent, which JavaScript
  * writes for a number under a millionth.
  */
-function readFifteenDigits(value: number): number {
-  const kept = Number(value.toPrecision(15));
-
-  return dxfNumber(Math.abs(kept) < 1e-6 ? kept.toFixed(20) : String(kept));
-}
+const readFifteenDigits = (value: number): number => dxfNumber(fifteenDigits(value));
 
 /**
  * The direction of the text of a dimension's picture as the leading CAD app holds it once it reads
@@ -1202,13 +1170,7 @@ function entityRecord(
         S.LINE_FIELDS,
         {
           ...head,
-          zIsZero: 1,
-          startX: dxfDouble(e.from[0]),
-          endX: dxfDouble(e.to[0]),
-          startY: dxfDouble(e.from[1]),
-          endY: dxfDouble(e.to[1]),
-          thickness: 0,
-          extrusion: [0, 0, 1],
+          ...flatLine(e.from, e.to),
         },
       ];
     case "point": {
@@ -1319,7 +1281,6 @@ function entityRecord(
  */
 function hatchData(e: Hatch, patternOf: (name: string) => HatchPattern | undefined): Rec {
   const pattern = hatchLines(e, patternOf);
-  const digits = (value: number) => dxfNumber(fifteenDigits(value));
   const gradient = gradientWritten(e.gradient);
 
   return {
@@ -1338,7 +1299,7 @@ function hatchData(e: Hatch, patternOf: (name: string) => HatchPattern | undefin
       : {
           gradient: 1,
           gradientReserved: 0,
-          gradientAngle: digits(gradient.angle),
+          gradientAngle: readFifteenDigits(gradient.angle),
           gradientShift: gradient.centered ? 0 : 1,
           gradientSingleColor: gradient.single ? 1 : 0,
           // Group 462 as single precision holds it.
@@ -1381,11 +1342,11 @@ function hatchData(e: Hatch, patternOf: (name: string) => HatchPattern | undefin
       patternDouble: pattern.crossed ? 1 : 0,
       patternLineCount: pattern.lines.length,
       patternLines: pattern.lines.map((line) => ({
-        angle: digits(line.angle) / (180 / Math.PI),
-        through: [digits(line.base[0]), digits(line.base[1])],
-        offset: [digits(line.offset[0]), digits(line.offset[1])],
+        angle: readFifteenDigits(line.angle) / (180 / Math.PI),
+        through: [readFifteenDigits(line.base[0]), readFifteenDigits(line.base[1])],
+        offset: [readFifteenDigits(line.offset[0]), readFifteenDigits(line.offset[1])],
         dashCount: line.dashes.length,
-        dashes: line.dashes.map(digits),
+        dashes: line.dashes.map(readFifteenDigits),
       })),
     }),
     seedCount: 1,
@@ -1718,11 +1679,7 @@ export function buildDatabase(
   );
 
   const dimensionStyleOf = (name: string): { style: DimensionStyle; handle: number } => {
-    const found = dimensionStyleByName.get(foldDwgName(name));
-
-    if (found === undefined) throw new RangeError(`dimension style ${name} is not defined`);
-
-    return found;
+    return definedBy(dimensionStyleByName, name, "dimension style");
   };
 
   const arrowheadOf = (style: DimensionStyle): Arrowhead => {
@@ -1763,11 +1720,7 @@ export function buildDatabase(
   );
 
   const leaderStyleOf = (name: string): { style: LeaderStyle; handle: number } => {
-    const found = leaderStyleByName.get(foldDwgName(name));
-
-    if (found === undefined) throw new RangeError(`leader style ${name} is not defined`);
-
-    return found;
+    return definedBy(leaderStyleByName, name, "leader style");
   };
 
   const standardLeaderStyle = named(leaderStyleHandle(STANDARD_LEADER_STYLE_SIZES.name));
@@ -1932,18 +1885,38 @@ export function buildDatabase(
     ]),
   );
 
-  // The text style of each dimension style's text, which sets out the picture's text.
-  const fonts = new Map(textStyles.map((style) => [foldDwgName(style.name), style]));
+  // Text style names are taken as layer names are.
+  const textStyleByName = new Map<string, TextStyleRef>([
+    [foldDwgName("Standard"), { handle: standardStyle }],
+    ...textStyles.map((style, i): [string, TextStyleRef] => [
+      foldDwgName(style.name),
+      { handle: textStyleHandles[i]!, style },
+    ]),
+  ]);
 
+  /** The text style of a dimension style's text, which sets out the picture's text. */
   const letteringOf = (style: DimensionStyle): TextStyle | undefined =>
-    style.textStyle === undefined ? undefined : fonts.get(foldDwgName(style.textStyle));
+    style.textStyle === undefined
+      ? undefined
+      : textStyleByName.get(foldDwgName(style.textStyle))?.style;
+
+  // Model space, then each sheet: its entities and their handles.
+  const spaces: readonly (readonly [readonly Entity[], readonly Slot[]])[] = [
+    [drawing.entities, entitySlots],
+    ...sheets.map((sheet) => [sheet.layout.entities, sheet.slots] as const),
+  ];
 
   // The block of each dimension's picture, by the dimension's space and place, with the handles
   // tsdraft's DXF gives it.
   const pictures = new Map<string, PictureBlock>();
-  [drawing.entities, ...sheets.map((sheet) => sheet.layout.entities)].forEach((entities, space) => {
+  let joggedCount = 0;
+  let arcLengthCount = 0;
+  spaces.forEach(([entities], space) => {
     entities.forEach((e, index) => {
       if (!isDimension(e)) return;
+
+      if (e.kind === "jogged-radius-dimension") joggedCount++;
+      else if (e.kind === "arc-length-dimension") arcLengthCount++;
       const found = dimensionStyleByName.get(foldDwgName(e.style));
 
       if (found === undefined) return;
@@ -1984,13 +1957,12 @@ export function buildDatabase(
   });
   // The record of each table's picture lists the table as its insert, and a block in a cell lists
   // the insert of it there.
-  const spaceSlots = [entitySlots, ...sheets.map((sheet) => sheet.slots)];
   const tablesHeld = new Map<string, TableHeld>();
 
   for (const drawn of drawnTables) {
     const { place, space, index, picture } = drawn;
     const record = named(tablePictureHandle(place, "record"));
-    const handle = spaceSlots[space]![index]!.handle;
+    const handle = spaces[space]![1][index]!.handle;
     const part = (name: string) => named(tablePictureHandle(place, name));
 
     const held: TableHeld = {
@@ -2012,19 +1984,10 @@ export function buildDatabase(
     });
   }
 
-  const containers: [readonly Entity[], readonly Slot[]][] = [
-    ...blocks.map((block, at): [readonly Entity[], readonly Slot[]] => [
-      block.entities,
-      blockSlots[at]!,
-    ]),
-    [drawing.entities, entitySlots],
-    ...sheets.map((sheet): [readonly Entity[], readonly Slot[]] => [
-      sheet.layout.entities,
-      sheet.slots,
-    ]),
-  ];
-
-  for (const [entities, taken] of containers) {
+  for (const [entities, taken] of [
+    ...blocks.map((block, at) => [block.entities, blockSlots[at]!] as const),
+    ...spaces,
+  ]) {
     entities.forEach((e, i) => {
       if (e.kind === "insert") insertsOf.get(recordOf(e))!.push(taken[i]!.handle);
     });
@@ -2037,11 +2000,7 @@ export function buildDatabase(
   if (layerZero === undefined) throw new RangeError('layer "0" is missing');
 
   const layerOf = (name: string): number => {
-    const h = layerByName.get(foldDwgName(name));
-
-    if (h === undefined) throw new RangeError(`layer ${name} is not defined`);
-
-    return h;
+    return definedBy(layerByName, name, "layer");
   };
 
   // The leading CAD app takes linetype names as it takes layer names.
@@ -2053,11 +2012,7 @@ export function buildDatabase(
   ]);
 
   const linetypeHandle = (name: string): number => {
-    const h = linetypeByName.get(foldDwgName(name));
-
-    if (h === undefined) throw new RangeError(`linetype ${name} is not defined`);
-
-    return h;
+    return definedBy(linetypeByName, name, "linetype");
   };
 
   /** An entity's linetype as its head stores it: by flags for the three built in. */
@@ -2073,24 +2028,10 @@ export function buildDatabase(
     return { flags: 3, handle: h };
   };
 
-  // Text style names are taken as layer names are.
-  const textStyleByName = new Map<string, TextStyleRef>([
-    [foldDwgName("Standard"), { handle: standardStyle }],
-    ...textStyles.map((style, i): [string, TextStyleRef] => [
-      foldDwgName(style.name),
-      { handle: textStyleHandles[i]!, style },
-    ]),
-  ]);
-
   const patternOf = patternFinder(drawing.patterns);
 
   const textStyleOf = (style: string | undefined): TextStyleRef => {
-    const name = style ?? "Standard";
-    const ref = textStyleByName.get(foldDwgName(name));
-
-    if (ref === undefined) throw new RangeError(`text style ${name} is not defined`);
-
-    return ref;
+    return definedBy(textStyleByName, style ?? "Standard", "text style");
   };
 
   const extents = drawingExtents(
@@ -2132,6 +2073,20 @@ export function buildDatabase(
     entries: entries.map(([, entry]) => softOwner(entry)),
   });
 
+  /** Writes a dictionary the named object dictionary holds. */
+  const addDictionary = (
+    handle: number,
+    entries: readonly (readonly [name: string, handle: number])[],
+  ): void => {
+    const root = softPointer(rootDictionary);
+    out.add(
+      handle,
+      S.TYPE.DICTIONARY,
+      S.DICTIONARY_FIELDS,
+      dictionary(handle, root, [softPointer(rootDictionary)], entries),
+    );
+  };
+
   out.add(
     rootDictionary,
     S.TYPE.DICTIONARY,
@@ -2158,30 +2113,15 @@ export function buildDatabase(
   );
 
   if (sheets.length > 0) {
-    out.add(
-      layoutDictionary,
-      S.TYPE.DICTIONARY,
-      S.DICTIONARY_FIELDS,
-      dictionary(
-        layoutDictionary,
-        softPointer(rootDictionary),
-        [softPointer(rootDictionary)],
-        [["Model", modelLayout], ...sheets.map((s): [string, number] => [s.layout.name, s.object])],
-      ),
-    );
+    addDictionary(layoutDictionary, [
+      ["Model", modelLayout],
+      ...sheets.map((s): [string, number] => [s.layout.name, s.object]),
+    ]);
   }
 
   // The images' objects: the dictionary of their definitions, a definition for each file, which
   // lists the dictionary and the reactor of each image of it as its reactors, and RASTERVARIABLES,
   // which says whether their frames show.
-  const countOf = (kind: Entity["kind"]): number =>
-    [drawing.entities, ...sheets.map((sheet) => sheet.layout.entities)]
-      .flat()
-      .filter((e) => e.kind === kind).length;
-
-  const joggedCount = countOf("jogged-radius-dimension");
-  const arcLengthCount = countOf("arc-length-dimension");
-
   const classNumbers = classNumbersOf({
     leaders: leaderStyles.length > 0,
     images: placedImages.length > 0,
@@ -2189,36 +2129,23 @@ export function buildDatabase(
     wipeouts: wipeouts > 0,
     arcLength: arcLengthCount > 0,
     tables: tableStyles.length > 0,
-    underlays: placedUnderlays.length > 0,
-    variables: hasVariables,
   });
 
   if (placedImages.length > 0) {
     const reactorsOf = new Map<number, Handle[]>();
 
     for (const { image, slot } of placedImages) {
-      const definition = named(imageDefinitionHandle(image.path));
-      let reactors = reactorsOf.get(definition);
-
-      if (!reactors) reactorsOf.set(definition, (reactors = []));
-      reactors.push(softPointer(slot.reactor!));
+      pointTo(reactorsOf, named(imageDefinitionHandle(image.path)), slot.reactor!);
     }
 
-    out.add(
+    addDictionary(
       imageDictionary,
-      S.TYPE.DICTIONARY,
-      S.DICTIONARY_FIELDS,
-      dictionary(
-        imageDictionary,
-        softPointer(rootDictionary),
-        [softPointer(rootDictionary)],
-        // In the order the leading CAD app saves them: by the name in lower case, a character's
-        // code at a time.
-        imageFiles
-          .map((file) => ({ key: foldDwgName(file.name), file }))
-          .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
-          .map(({ file }): [string, number] => [file.name, named(file.handle)]),
-      ),
+      // In the order the leading CAD app saves them: by the name in lower case, a character's
+      // code at a time.
+      imageFiles
+        .map((file) => ({ key: foldDwgName(file.name), file }))
+        .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+        .map(({ file }): [string, number] => [file.name, named(file.handle)]),
     );
 
     for (const file of imageFiles) {
@@ -2268,25 +2195,15 @@ export function buildDatabase(
 
     for (const { underlay, slot } of placedUnderlays) {
       const definition = named(underlayDefinitionHandle(underlay.path, pageOf(underlay)));
-      let users = usersOf.get(definition);
-
-      if (!users) usersOf.set(definition, (users = []));
-      users.push(softPointer(slot.handle));
+      pointTo(usersOf, definition, slot.handle);
     }
 
-    out.add(
+    addDictionary(
       underlayDictionary,
-      S.TYPE.DICTIONARY,
-      S.DICTIONARY_FIELDS,
-      dictionary(
-        underlayDictionary,
-        softPointer(rootDictionary),
-        [softPointer(rootDictionary)],
-        underlayPages
-          .map((page) => ({ key: foldDwgName(page.name), page }))
-          .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
-          .map(({ page }): [string, number] => [page.name, named(page.handle)]),
-      ),
+      underlayPages
+        .map((page) => ({ key: foldDwgName(page.name), page }))
+        .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+        .map(({ page }): [string, number] => [page.name, named(page.handle)]),
     );
 
     for (const page of underlayPages) {
@@ -2311,16 +2228,9 @@ export function buildDatabase(
 
     if (wipeouts > 0) variables.push(["WIPEOUTFRAME", frameVariable, wipeoutFrame]);
 
-    out.add(
+    addDictionary(
       variableDictionary,
-      S.TYPE.DICTIONARY,
-      S.DICTIONARY_FIELDS,
-      dictionary(
-        variableDictionary,
-        softPointer(rootDictionary),
-        [softPointer(rootDictionary)],
-        variables.map(([name, handle]): [string, number] => [name, handle]),
-      ),
+      variables.map(([name, handle]): [string, number] => [name, handle]),
     );
 
     for (const [, handle, value] of variables) {
@@ -2688,17 +2598,10 @@ export function buildDatabase(
   // file does: read from a DXF, the leading CAD app adds them itself.
   const dimensionsOf = new Map<number, Handle[]>();
 
-  for (const [entities, taken] of [
-    [drawing.entities, entitySlots] as const,
-    ...sheets.map((sheet) => [sheet.layout.entities, sheet.slots] as const),
-  ]) {
+  for (const [entities, taken] of spaces) {
     entities.forEach((e, i) => {
       if (!isDimension(e)) return;
-      const { handle } = dimensionStyleOf(e.style);
-      let dimensions = dimensionsOf.get(handle);
-
-      if (!dimensions) dimensionsOf.set(handle, (dimensions = []));
-      dimensions.push(softPointer(taken[i]!.handle));
+      pointTo(dimensionsOf, dimensionStyleOf(e.style).handle, taken[i]!.handle);
     });
   }
 
@@ -2764,14 +2667,7 @@ export function buildDatabase(
       ...dimensionMaskVariables(style),
       unknownBit: 0,
       xrefBlock: NO_HARD_POINTER,
-      DIMTXSTY: hardPointer(textStyleOf(style.textStyle).handle),
-      DIMLDRBLK: NO_HARD_POINTER,
-      DIMBLK: hardPointer(tick),
-      DIMBLK1: NO_HARD_POINTER,
-      DIMBLK2: NO_HARD_POINTER,
-      DIMLTYPE: NO_HARD_POINTER,
-      DIMLTEX1: NO_HARD_POINTER,
-      DIMLTEX2: NO_HARD_POINTER,
+      ...dimensionPointers(textStyleOf(style.textStyle).handle, hardPointer(tick)),
     });
   }
 
@@ -2784,14 +2680,7 @@ export function buildDatabase(
       ...Object.fromEntries(S.DIMSTYLE_VARIABLES.map((name) => [name, HEADER_DEFAULTS[name]!])),
       unknownBit: 0,
       xrefBlock: NO_HARD_POINTER,
-      DIMTXSTY: hardPointer(standardStyle),
-      DIMLDRBLK: NO_HARD_POINTER,
-      DIMBLK: NO_HARD_POINTER,
-      DIMBLK1: NO_HARD_POINTER,
-      DIMBLK2: NO_HARD_POINTER,
-      DIMLTYPE: NO_HARD_POINTER,
-      DIMLTEX1: NO_HARD_POINTER,
-      DIMLTEX2: NO_HARD_POINTER,
+      ...dimensionPointers(standardStyle),
     });
   }
 
@@ -2805,17 +2694,10 @@ export function buildDatabase(
   // that uses it as a reactor, as the leading CAD app's own file does.
   const leadersOf = new Map<number, Handle[]>();
 
-  for (const [entities, taken] of [
-    [drawing.entities, entitySlots] as const,
-    ...sheets.map((sheet) => [sheet.layout.entities, sheet.slots] as const),
-  ]) {
+  for (const [entities, taken] of spaces) {
     entities.forEach((e, i) => {
       if (e.kind !== "leader") return;
-      const { handle } = leaderStyleOf(e.style);
-      let leaders = leadersOf.get(handle);
-
-      if (!leaders) leadersOf.set(handle, (leaders = []));
-      leaders.push(softPointer(taken[i]!.handle));
+      pointTo(leadersOf, leaderStyleOf(e.style).handle, taken[i]!.handle);
     });
   }
 
@@ -2825,16 +2707,9 @@ export function buildDatabase(
       ...leaderStyleByName.values(),
     ];
 
-    out.add(
+    addDictionary(
       leaderDictionary,
-      S.TYPE.DICTIONARY,
-      S.DICTIONARY_FIELDS,
-      dictionary(
-        leaderDictionary,
-        softPointer(rootDictionary),
-        [softPointer(rootDictionary)],
-        styles.map(({ style, handle }): [string, number] => [style.name, handle]),
-      ),
+      styles.map(({ style, handle }): [string, number] => [style.name, handle]),
     );
 
     for (const { style, handle } of styles) {
@@ -2912,26 +2787,15 @@ export function buildDatabase(
     const tablesOf = new Map<string, Handle[]>();
 
     for (const { style, handle } of tablesHeld.values()) {
-      const key = foldDwgName(style.name);
-      let tables = tablesOf.get(key);
-
-      if (!tables) tablesOf.set(key, (tables = []));
-      tables.push(softPointer(handle));
+      pointTo(tablesOf, foldDwgName(style.name), handle);
     }
 
-    out.add(
+    addDictionary(
       tableDictionary,
-      S.TYPE.DICTIONARY,
-      S.DICTIONARY_FIELDS,
-      dictionary(
-        tableDictionary,
-        softPointer(rootDictionary),
-        [softPointer(rootDictionary)],
-        styles.map((style): [string, number] => [
-          style.name,
-          named(validTableStyleHandle(style.name)),
-        ]),
-      ),
+      styles.map((style): [string, number] => [
+        style.name,
+        named(validTableStyleHandle(style.name)),
+      ]),
     );
 
     for (const style of styles) {
@@ -2982,8 +2846,42 @@ export function buildDatabase(
     const align = content !== undefined ? 0 : picture.noteAttachment === 2 ? 1 : left ? 2 : 0;
     const mask = picture.mask;
     const maskColor = mask?.color;
-    const xyz = (p: readonly [number, number]): number[] => [dxfDouble(p[0]), dxfDouble(p[1]), 0];
     const arrowhead = hardPointer(leaderArrowheadRecord(style));
+
+    /** A leader root, with a line for each shaft, the first numbered `from`. */
+    const root = (
+      index: number,
+      connection: Point,
+      direction: number,
+      shafts: readonly (readonly Point[])[],
+      from: number,
+    ): Rec => ({
+      contentValid: 1,
+      unknownBit: 1,
+      connection: xyz(connection),
+      direction: [direction, 0, 0],
+      breakCount: 0,
+      breaks: [],
+      index,
+      landing: dxfDouble(sizes.landing),
+      lineCount: shafts.length,
+      // Each line holds properties of its own, which its overrides of 0 leave unused.
+      lines: shafts.map((shaft, i) => ({
+        pointCount: shaft.length,
+        points: shaft.map(xyz),
+        breakCount: 0,
+        breaks: [],
+        index: from + i,
+        leaderType: 1,
+        color: COLOR_BY_BLOCK,
+        linetype: NO_HARD_POINTER,
+        lineweight: LEADER_LINEWEIGHT_BY_BLOCK,
+        arrowSize: 0,
+        arrowhead: NO_HARD_POINTER,
+        overrides: 0,
+      })),
+      attachmentDirection: picture.vertical ? 1 : 0,
+    });
 
     return {
       ...entityHead(
@@ -2999,63 +2897,18 @@ export function buildDatabase(
       context: {
         rootCount: picture.farConnection === undefined ? 1 : 2,
         roots: [
-          {
-            contentValid: 1,
-            unknownBit: 1,
-            connection: xyz(picture.connection),
-            direction: [picture.direction, 0, 0],
-            breakCount: 0,
-            breaks: [],
-            index: 0,
-            landing: dxfDouble(sizes.landing),
-            lineCount: e.shafts.length,
-            // Each line holds properties of its own, which its overrides of 0 leave unused.
-            lines: e.shafts.map((shaft, i) => ({
-              pointCount: shaft.length,
-              points: shaft.map(xyz),
-              breakCount: 0,
-              breaks: [],
-              index: i,
-              leaderType: 1,
-              color: COLOR_BY_BLOCK,
-              linetype: NO_HARD_POINTER,
-              lineweight: LEADER_LINEWEIGHT_BY_BLOCK,
-              arrowSize: 0,
-              arrowhead: NO_HARD_POINTER,
-              overrides: 0,
-            })),
-            attachmentDirection: picture.vertical ? 1 : 0,
-          },
+          root(0, picture.connection, picture.direction, e.shafts, 0),
           // A second root on the note's far side, its lines numbered on from the first root's.
           ...(picture.farConnection === undefined
             ? []
             : [
-                {
-                  contentValid: 1,
-                  unknownBit: 1,
-                  connection: xyz(picture.farConnection),
-                  direction: [picture.farDirection ?? -picture.direction, 0, 0],
-                  breakCount: 0,
-                  breaks: [],
-                  index: 1,
-                  landing: dxfDouble(sizes.landing),
-                  lineCount: (e.farShafts ?? []).length,
-                  lines: (e.farShafts ?? []).map((shaft, j) => ({
-                    pointCount: shaft.length,
-                    points: shaft.map(xyz),
-                    breakCount: 0,
-                    breaks: [],
-                    index: e.shafts.length + j,
-                    leaderType: 1,
-                    color: COLOR_BY_BLOCK,
-                    linetype: NO_HARD_POINTER,
-                    lineweight: LEADER_LINEWEIGHT_BY_BLOCK,
-                    arrowSize: 0,
-                    arrowhead: NO_HARD_POINTER,
-                    overrides: 0,
-                  })),
-                  attachmentDirection: picture.vertical ? 1 : 0,
-                },
+                root(
+                  1,
+                  picture.farConnection,
+                  picture.farDirection ?? -picture.direction,
+                  e.farShafts ?? [],
+                  e.shafts.length,
+                ),
               ]),
         ],
         scale: 1,
@@ -3457,12 +3310,6 @@ export function buildDatabase(
         const picture = dimensionPicture(e, style, letteringOf(style));
         const block = space === undefined ? undefined : pictures.get(`${space}/${i}`);
 
-        const point3 = (p: readonly [number, number]): number[] => [
-          dxfDouble(p[0]),
-          dxfDouble(p[1]),
-          0,
-        ];
-
         const rec: Rec = {
           ...entityHead(
             slot.handle,
@@ -3497,11 +3344,11 @@ export function buildDatabase(
           flipArrow2: 0,
           blockInsertion: [0, 0],
           ...(!(
-            isRadialDimension(e) ||
+            isRadial(e) ||
             e.kind === "arc-length-dimension" ||
             e.kind === "ordinate-dimension"
-          ) && { firstPoint: point3(e.from), secondPoint: point3(e.to) }),
-          definitionPoint: point3(picture.definitionPoint),
+          ) && { firstPoint: xyz(e.from), secondPoint: xyz(e.to) }),
+          definitionPoint: xyz(picture.definitionPoint),
           extensionLineRotation: 0,
           style: hardPointer(styleHandle),
           block: block === undefined ? NO_HARD_POINTER : hardPointer(block.record),
@@ -3517,11 +3364,7 @@ export function buildDatabase(
         if ("textMove" in e && e.textMove !== undefined)
           own.push([279, DIMENSION_TEXT_MOVES.indexOf(e.textMove)]);
 
-        if (
-          e.kind === "radius-dimension" ||
-          e.kind === "diameter-dimension" ||
-          e.kind === "jogged-radius-dimension"
-        ) {
+        if (isRadial(e)) {
           // A jog angle other than the leading CAD app's own, and a level text, are the dimension's
           // overrides.
           const jog = style.jogAngle;
@@ -3546,15 +3389,15 @@ export function buildDatabase(
           const { center, first, second, start, sweep } = arcLengthArc(e);
           delete rec.extensionLineRotation;
           Object.assign(rec, {
-            firstPoint: point3(first),
-            secondPoint: point3(second),
-            center: point3(center),
+            firstPoint: xyz(first),
+            secondPoint: xyz(second),
+            center: xyz(center),
             partial: 0,
             startAngle: readFifteenDigits((start * Math.PI) / 180),
             endAngle: readFifteenDigits((((start + sweep) % 360) * Math.PI) / 180),
             hasLeader: 0,
-            leaderStart: point3(first),
-            leaderEnd: point3(second),
+            leaderStart: xyz(first),
+            leaderEnd: xyz(second),
           });
           out.add(slot.handle, classNumbers.ARC_DIMENSION, S.ARC_DIMENSION_FIELDS, rec);
         } else if (e.kind === "ordinate-dimension") {
@@ -3562,9 +3405,9 @@ export function buildDatabase(
           delete rec.definitionPoint;
           delete rec.extensionLineRotation;
           Object.assign(rec, {
-            origin: point3(e.origin),
-            feature: point3(e.feature),
-            leaderEnd: point3(picture.ordinateEnd ?? e.leaderEnd),
+            origin: xyz(e.origin),
+            feature: xyz(e.feature),
+            leaderEnd: xyz(picture.ordinateEnd ?? e.leaderEnd),
             flags2: e.axis === "x" ? 1 : 0,
           });
           out.add(slot.handle, S.TYPE.DIMENSION_ORDINATE, S.DIMENSION_ORDINATE_FIELDS, rec);
@@ -3572,24 +3415,22 @@ export function buildDatabase(
           // A point of its arc, a point of each line and the vertex (spec 20.4.26).
           delete rec.definitionPoint;
           delete rec.extensionLineRotation;
-          rec.arcPoint = point3(e.at);
-          rec.vertex = point3(e.vertex);
+          rec.arcPoint = xyz(e.at);
+          rec.vertex = xyz(e.vertex);
           out.add(slot.handle, S.TYPE.DIMENSION_ANG3PT, S.DIMENSION_ANG3PT_FIELDS, rec);
         } else {
           // A radial dimension holds its center, or a diameter its far point, and its circle's
           // point, and no leader length (spec 20.4.28 to 20.4.30).
-          delete rec.firstPoint;
-          delete rec.secondPoint;
           delete rec.extensionLineRotation;
-          rec.chordPoint = point3(e.point);
+          rec.chordPoint = xyz(e.point);
           rec.leaderLength = 0;
 
           // Bit 0 off: the text stands where the dimension places it.
           if ("textFromCenter" in e && e.textFromCenter !== undefined) rec.flags = 2 | 8;
 
           if (e.kind === "jogged-radius-dimension") {
-            rec.start = point3(e.start);
-            rec.jog = point3(e.jog);
+            rec.start = xyz(e.start);
+            rec.jog = xyz(e.jog);
             out.add(
               slot.handle,
               classNumbers.LARGE_RADIAL_DIMENSION,
@@ -3830,13 +3671,7 @@ export function buildDatabase(
       out.add(entity, S.TYPE.LINE, S.LINE_FIELDS, {
         ...entityHead(entity, layerZero, { flags: 1 }, LINEWEIGHT_BY_BLOCK, record),
         color: { raw: 0 }, // by block
-        zIsZero: 1,
-        startX: dxfDouble(stroke.from[0]),
-        endX: dxfDouble(stroke.to[0]),
-        startY: dxfDouble(stroke.from[1]),
-        endY: dxfDouble(stroke.to[1]),
-        thickness: 0,
-        extrusion: [0, 0, 1],
+        ...flatLine(stroke.from, stroke.to),
       });
       continue;
     }
@@ -3873,13 +3708,7 @@ export function buildDatabase(
         out.add(handle, S.TYPE.LINE, S.LINE_FIELDS, {
           ...entityHead(handle, layerZero, { flags: 1 }, LINEWEIGHT_BY_BLOCK, record),
           color: { raw: 0 }, // by block
-          zIsZero: 1,
-          startX: dxfDouble(stroke.from[0]),
-          endX: dxfDouble(stroke.to[0]),
-          startY: dxfDouble(stroke.from[1]),
-          endY: dxfDouble(stroke.to[1]),
-          thickness: 0,
-          extrusion: [0, 0, 1],
+          ...flatLine(stroke.from, stroke.to),
         });
 
         return;
@@ -3944,13 +3773,7 @@ export function buildDatabase(
     lines.forEach(([[from, to], lineweight], n) => {
       out.add(block.lines[n]!, S.TYPE.LINE, S.LINE_FIELDS, {
         ...head(block.lines[n]!, weight(lineweight)),
-        zIsZero: 1,
-        startX: dxfDouble(from[0]),
-        endX: dxfDouble(to[0]),
-        startY: dxfDouble(from[1]),
-        endY: dxfDouble(to[1]),
-        thickness: 0,
-        extrusion: [0, 0, 1],
+        ...flatLine(from, to),
       });
     });
     picture.dimensionArcs.forEach((arc, n) => {
@@ -4364,14 +4187,7 @@ export function buildDatabase(
     UCSBASE: NO_HARD_POINTER,
     EXTMIN: extents.min,
     EXTMAX: extents.max,
-    DIMTXSTY: hardPointer(standardStyle),
-    DIMLDRBLK: NO_HARD_POINTER,
-    DIMBLK: NO_HARD_POINTER,
-    DIMBLK1: NO_HARD_POINTER,
-    DIMBLK2: NO_HARD_POINTER,
-    DIMLTYPE: NO_HARD_POINTER,
-    DIMLTEX1: NO_HARD_POINTER,
-    DIMLTEX2: NO_HARD_POINTER,
+    ...dimensionPointers(standardStyle),
     blockControl: hardOwner(blockTable),
     layerControl: hardOwner(layerTable),
     styleControl: hardOwner(styleTable),
@@ -4459,41 +4275,63 @@ const COLOR_BY_BLOCK = { index: 0, rgb: 0xc1000000, flags: 0 };
 /** The lineweight ByBlock, as a multileader and its style hold it. */
 const LEADER_LINEWEIGHT_BY_BLOCK = -2;
 
+/** The classes of entities; the rest are of objects. */
+const ENTITY_CLASSES: ReadonlySet<string> = new Set([
+  "MULTILEADER",
+  "PDFUNDERLAY",
+  "IMAGE",
+  "ARC_DIMENSION",
+  "LARGE_RADIAL_DIMENSION",
+  "WIPEOUT",
+  "ACAD_TABLE",
+]);
+
+/** A class of the class list (spec 10.2), with how many objects of it the drawing holds. */
+const classRecord = (
+  classNumber: number,
+  appName: string,
+  cppName: string,
+  dxfName: string,
+  [proxyFlags, dwgVersion, maintenanceVersion]: readonly [number, number, number],
+  instanceCount: number,
+): Rec => ({
+  classNumber,
+  proxyFlags,
+  appName,
+  cppName,
+  dxfName,
+  wasZombie: 0,
+  itemClassId: ENTITY_CLASSES.has(dxfName) ? 0x1f2 : 0x1f3,
+  instanceCount,
+  dwgVersion,
+  maintenanceVersion,
+  unknown1: 0,
+  unknown2: 0,
+});
+
 /**
  * The class list of a drawing with leader styles (spec 10.2): the class of a multileader style and
  * that of a multileader, with how many objects of each the drawing holds and the versions the
  * leading CAD app gives each class.
  */
 function leaderClasses(styles: number, leaders: number): Rec[] {
-  const common = {
-    wasZombie: 0,
-    dwgVersion: 33,
-    maintenanceVersion: 329,
-    unknown1: 0,
-    unknown2: 0,
-  };
-
   return [
-    {
-      classNumber: LEADER_CLASS.MLEADERSTYLE,
-      proxyFlags: 4095,
-      appName: "ACDB_MLEADERSTYLE_CLASS",
-      cppName: "AcDbMLeaderStyle",
-      dxfName: "MLEADERSTYLE",
-      itemClassId: 0x1f3, // a class of objects
-      instanceCount: styles,
-      ...common,
-    },
-    {
-      classNumber: LEADER_CLASS.MULTILEADER,
-      proxyFlags: 1025,
-      appName: "ACDB_MLEADER_CLASS",
-      cppName: "AcDbMLeader",
-      dxfName: "MULTILEADER",
-      itemClassId: 0x1f2, // a class of entities
-      instanceCount: leaders,
-      ...common,
-    },
+    classRecord(
+      LEADER_CLASS.MLEADERSTYLE,
+      "ACDB_MLEADERSTYLE_CLASS",
+      "AcDbMLeaderStyle",
+      "MLEADERSTYLE",
+      [4095, 33, 329],
+      styles,
+    ),
+    classRecord(
+      LEADER_CLASS.MULTILEADER,
+      "ACDB_MLEADER_CLASS",
+      "AcDbMLeader",
+      "MULTILEADER",
+      [1025, 33, 329],
+      leaders,
+    ),
   ];
 }
 
@@ -4532,8 +4370,6 @@ function classNumbersOf(has: {
   readonly wipeouts: boolean;
   readonly arcLength: boolean;
   readonly tables: boolean;
-  readonly underlays: boolean;
-  readonly variables: boolean;
 }): ClassNumbers {
   let next: number = LEADER_CLASS.MLEADERSTYLE;
 
@@ -4551,7 +4387,7 @@ function classNumbersOf(has: {
   const wipeout = take(has.wipeouts, 3);
   const arcLength = take(has.arcLength, 1);
   const table = take(has.tables, 2);
-  const underlay = take(has.underlays, has.wipeouts || !has.variables ? 2 : 3);
+  const underlay = next;
 
   return {
     ...LEADER_CLASS,
@@ -4582,30 +4418,35 @@ function underlayClasses(
   underlays: number,
   { variable }: { readonly variable: boolean },
 ): Rec[] {
-  const entry = (
-    dxfName: "PDFDEFINITION" | "PDFUNDERLAY" | "DICTIONARYVAR",
-    cppName: string,
-    [proxyFlags, dwgVersion]: readonly [number, number],
-    instanceCount: number,
-  ): Rec => ({
-    classNumber: numbers[dxfName],
-    proxyFlags,
-    appName: "ObjectDBX Classes",
-    cppName,
-    dxfName,
-    wasZombie: 0,
-    itemClassId: dxfName === "PDFUNDERLAY" ? 0x1f2 : 0x1f3,
-    instanceCount,
-    dwgVersion,
-    maintenanceVersion: 0,
-    unknown1: 0,
-    unknown2: 0,
-  });
-
   return [
-    entry("PDFDEFINITION", "AcDbPdfDefinition", [1153, 26], definitions),
-    entry("PDFUNDERLAY", "AcDbPdfReference", [4095, 26], underlays),
-    ...(variable ? [entry("DICTIONARYVAR", "AcDbDictionaryVar", [0, 20], 1)] : []),
+    classRecord(
+      numbers.PDFDEFINITION,
+      "ObjectDBX Classes",
+      "AcDbPdfDefinition",
+      "PDFDEFINITION",
+      [1153, 26, 0],
+      definitions,
+    ),
+    classRecord(
+      numbers.PDFUNDERLAY,
+      "ObjectDBX Classes",
+      "AcDbPdfReference",
+      "PDFUNDERLAY",
+      [4095, 26, 0],
+      underlays,
+    ),
+    ...(variable
+      ? [
+          classRecord(
+            numbers.DICTIONARYVAR,
+            "ObjectDBX Classes",
+            "AcDbDictionaryVar",
+            "DICTIONARYVAR",
+            [0, 20, 0],
+            1,
+          ),
+        ]
+      : []),
   ];
 }
 
@@ -4623,31 +4464,25 @@ const IMAGE_UNITS: Readonly<Record<Units, number>> = { mm: 1, cm: 2, m: 3, in: 5
  * draws nothing of an image whose class counts no instances.
  */
 function imageClasses(numbers: ClassNumbers, definitions: number, images: number): Rec[] {
-  const entry = (
-    dxfName: "IMAGEDEF" | "RASTERVARIABLES" | "IMAGEDEF_REACTOR" | "IMAGE",
-    cppName: string,
-    proxyFlags: number,
-    instanceCount: number,
-  ): Rec => ({
-    classNumber: numbers[dxfName],
-    proxyFlags,
-    appName: "ISM",
-    cppName,
-    dxfName,
-    wasZombie: 0,
-    itemClassId: dxfName === "IMAGE" ? 0x1f2 : 0x1f3,
-    instanceCount,
-    dwgVersion: 20,
-    maintenanceVersion: 0,
-    unknown1: 0,
-    unknown2: 0,
-  });
-
   return [
-    entry("IMAGEDEF", "AcDbRasterImageDef", 0, definitions),
-    entry("RASTERVARIABLES", "AcDbRasterVariables", 0, 1),
-    entry("IMAGEDEF_REACTOR", "AcDbRasterImageDefReactor", 1, images),
-    entry("IMAGE", "AcDbRasterImage", 2175, images),
+    classRecord(numbers.IMAGEDEF, "ISM", "AcDbRasterImageDef", "IMAGEDEF", [0, 20, 0], definitions),
+    classRecord(
+      numbers.RASTERVARIABLES,
+      "ISM",
+      "AcDbRasterVariables",
+      "RASTERVARIABLES",
+      [0, 20, 0],
+      1,
+    ),
+    classRecord(
+      numbers.IMAGEDEF_REACTOR,
+      "ISM",
+      "AcDbRasterImageDefReactor",
+      "IMAGEDEF_REACTOR",
+      [1, 20, 0],
+      images,
+    ),
+    classRecord(numbers.IMAGE, "ISM", "AcDbRasterImage", "IMAGE", [2175, 20, 0], images),
   ];
 }
 
@@ -4656,30 +4491,13 @@ function imageClasses(numbers: ClassNumbers, definitions: number, images: number
  * many the drawing holds.
  */
 function arcLengthClass(numbers: ClassNumbers, count: number): Rec {
-  return {
-    classNumber: numbers.ARC_DIMENSION,
-    proxyFlags: 1025,
-    appName: "ObjectDBX Classes",
-    cppName: "AcDbArcDimension",
-    dxfName: "ARC_DIMENSION",
-    itemClassId: 0x1f2, // a class of entities
-    instanceCount: count,
-    wasZombie: 0,
-    dwgVersion: 25,
-    maintenanceVersion: 20,
-    unknown1: 0,
-    unknown2: 0,
-  };
-}
-
-/** Whether a dimension measures a circle or an arc. */
-function isRadialDimension(
-  e: Dimension,
-): e is RadiusDimension | DiameterDimension | JoggedRadiusDimension {
-  return (
-    e.kind === "radius-dimension" ||
-    e.kind === "diameter-dimension" ||
-    e.kind === "jogged-radius-dimension"
+  return classRecord(
+    numbers.ARC_DIMENSION,
+    "ObjectDBX Classes",
+    "AcDbArcDimension",
+    "ARC_DIMENSION",
+    [1025, 25, 20],
+    count,
   );
 }
 
@@ -4688,20 +4506,14 @@ function isRadialDimension(
  * many the drawing holds.
  */
 function radialClass(numbers: ClassNumbers, count: number): Rec {
-  return {
-    classNumber: numbers.LARGE_RADIAL_DIMENSION,
-    proxyFlags: 1025,
-    appName: "ObjectDBX Classes",
-    cppName: "AcDbRadialDimensionLarge",
-    dxfName: "LARGE_RADIAL_DIMENSION",
-    itemClassId: 0x1f2, // a class of entities
-    instanceCount: count,
-    wasZombie: 0,
-    dwgVersion: 33,
-    maintenanceVersion: 329,
-    unknown1: 0,
-    unknown2: 0,
-  };
+  return classRecord(
+    numbers.LARGE_RADIAL_DIMENSION,
+    "ObjectDBX Classes",
+    "AcDbRadialDimensionLarge",
+    "LARGE_RADIAL_DIMENSION",
+    [1025, 33, 329],
+    count,
+  );
 }
 
 /**
@@ -4711,31 +4523,31 @@ function radialClass(numbers: ClassNumbers, count: number): Rec {
  * CAD app takes.
  */
 function wipeoutClasses(numbers: ClassNumbers, wipeouts: number, variables: number): Rec[] {
-  const entry = (
-    dxfName: "WIPEOUT" | "WIPEOUTVARIABLES" | "DICTIONARYVAR",
-    cppName: string,
-    appName: string,
-    [proxyFlags, dwgVersion, maintenanceVersion]: readonly [number, number, number],
-    instanceCount: number,
-  ): Rec => ({
-    classNumber: numbers[dxfName],
-    proxyFlags,
-    appName,
-    cppName,
-    dxfName,
-    wasZombie: 0,
-    itemClassId: dxfName === "WIPEOUT" ? 0x1f2 : 0x1f3,
-    instanceCount,
-    dwgVersion,
-    maintenanceVersion,
-    unknown1: 0,
-    unknown2: 0,
-  });
-
   return [
-    entry("WIPEOUT", "AcDbWipeout", WIPEOUT_APPLICATION, [2175, 33, 329], wipeouts),
-    entry("WIPEOUTVARIABLES", "AcDbWipeoutVariables", WIPEOUT_APPLICATION, [0, 25, 0], 1),
-    entry("DICTIONARYVAR", "AcDbDictionaryVar", "ObjectDBX Classes", [0, 20, 0], variables),
+    classRecord(
+      numbers.WIPEOUT,
+      WIPEOUT_APPLICATION,
+      "AcDbWipeout",
+      "WIPEOUT",
+      [2175, 33, 329],
+      wipeouts,
+    ),
+    classRecord(
+      numbers.WIPEOUTVARIABLES,
+      WIPEOUT_APPLICATION,
+      "AcDbWipeoutVariables",
+      "WIPEOUTVARIABLES",
+      [0, 25, 0],
+      1,
+    ),
+    classRecord(
+      numbers.DICTIONARYVAR,
+      "ObjectDBX Classes",
+      "AcDbDictionaryVar",
+      "DICTIONARYVAR",
+      [0, 20, 0],
+      variables,
+    ),
   ];
 }
 
@@ -5052,28 +4864,22 @@ function tableStyleData(style: TableStyle, textStyle: (name: string | undefined)
  * with how many the drawing holds.
  */
 function tableClasses(numbers: ClassNumbers, styles: number, tables: number): Rec[] {
-  const entry = (
-    dxfName: "TABLESTYLE" | "ACAD_TABLE",
-    cppName: string,
-    proxyFlags: number,
-    instanceCount: number,
-  ): Rec => ({
-    classNumber: numbers[dxfName],
-    proxyFlags,
-    appName: "ObjectDBX Classes",
-    cppName,
-    dxfName,
-    wasZombie: 0,
-    itemClassId: dxfName === "ACAD_TABLE" ? 0x1f2 : 0x1f3,
-    instanceCount,
-    dwgVersion: 25,
-    maintenanceVersion: 20,
-    unknown1: 0,
-    unknown2: 0,
-  });
-
   return [
-    entry("TABLESTYLE", "AcDbTableStyle", 4095, styles),
-    entry("ACAD_TABLE", "AcDbTable", 1025, tables),
+    classRecord(
+      numbers.TABLESTYLE,
+      "ObjectDBX Classes",
+      "AcDbTableStyle",
+      "TABLESTYLE",
+      [4095, 25, 20],
+      styles,
+    ),
+    classRecord(
+      numbers.ACAD_TABLE,
+      "ObjectDBX Classes",
+      "AcDbTable",
+      "ACAD_TABLE",
+      [1025, 25, 20],
+      tables,
+    ),
   ];
 }

@@ -226,6 +226,39 @@ function setParagraph(
 const OWN_TEXT_HEIGHT = 1 << 16;
 
 /**
+ * The context of a multileader's note, or an `EditError` for one that is annotative, holds no note
+ * or holds it in columns. `part` is what the edit changes, and `made` what is not made of columns.
+ */
+function noteContext(
+  records: Records,
+  i: number,
+  rec: Rec,
+  what: string,
+  statement: number,
+  part: "note" | "note box",
+  made: string,
+): Rec {
+  const context = fieldOf.record(rec, "context");
+
+  if (records.kind(i) !== "MULTILEADER" || context === undefined)
+    throw new EditError(`${what} holds no ${part}`, statement);
+
+  if (
+    fieldOf.number(rec, "annotative") === 1 ||
+    extensionEntry(records, i, rec, "AcDbContextDataManager") !== undefined
+  )
+    throw new EditError(`${what} is annotative, with a ${part} for each scale`, statement);
+
+  if (fieldOf.number(context, "hasText") !== 1)
+    throw new EditError(`${what} holds no ${part}`, statement);
+
+  if ((fieldOf.number(context, "columnType") ?? 0) !== 0)
+    throw new EditError(`${what}: its note is in columns, ${made} is not made for`, statement);
+
+  return context;
+}
+
+/**
  * Sets a multileader's note in its decoded record, from the read after the change: its value, its
  * text height, which it then holds as its own, its width, its place and its content base, moved as
  * `notePlacement` says, and its box, fitted to its text. The picture the leading CAD app saved with
@@ -242,25 +275,7 @@ function setNote(
   what: string,
   statement: number,
 ): void {
-  const context = fieldOf.record(rec, "context");
-
-  if (records.kind(i) !== "MULTILEADER" || context === undefined)
-    throw new EditError(`${what} holds no note`, statement);
-
-  if (
-    fieldOf.number(rec, "annotative") === 1 ||
-    extensionEntry(records, i, rec, "AcDbContextDataManager") !== undefined
-  )
-    throw new EditError(`${what} is annotative, with a note for each scale`, statement);
-
-  if (fieldOf.number(context, "hasText") !== 1)
-    throw new EditError(`${what} holds no note`, statement);
-
-  if ((fieldOf.number(context, "columnType") ?? 0) !== 0)
-    throw new EditError(
-      `${what}: its note is in columns, which a change of it is not made for`,
-      statement,
-    );
+  const context = noteContext(records, i, rec, what, statement, "note", "which a change of it");
   const direction = fieldOf.numbers(context, "direction") ?? [];
 
   if (!((direction[0] ?? 0) > 0) || Math.abs(direction[1] ?? 0) > 1e-9)
@@ -331,10 +346,6 @@ export function extensionEntry(
   return x === undefined ? undefined : dictionaryEntry(records, x, name);
 }
 
-/** The dictionary of a text's fields, its extension dictionary's `ACAD_FIELD`, or undefined. */
-const fieldsOf = (records: Records, i: number, rec: Rec): number | undefined =>
-  extensionEntry(records, i, rec, "ACAD_FIELD");
-
 /**
  * The records the edit's whole values take out with their fields, by the statement, for the
  * erasure; a replacement in a text that shows a field is refused.
@@ -352,7 +363,7 @@ export function fieldErasures(
     const d = records.decoded(i);
 
     if (isString(d)) return;
-    const f = fieldsOf(records, i, d.rec);
+    const f = extensionEntry(records, i, d.rec, "ACAD_FIELD");
 
     if (f === undefined) return;
 
@@ -575,25 +586,16 @@ export function changes(
 
       // A note box fitted to its text, as the leading CAD app writes a new note that does not wrap.
       if (c.boxHeight !== undefined) {
-        const context = fieldOf.record(rec, "context");
+        const context = noteContext(
+          records,
+          i,
+          rec,
+          h,
+          statement,
+          "note box",
+          "whose box a fit to the text",
+        );
 
-        if (records.kind(i) !== "MULTILEADER" || context === undefined)
-          throw new EditError(`${h} holds no note box`, statement);
-
-        if (
-          fieldOf.number(rec, "annotative") === 1 ||
-          extensionEntry(records, i, rec, "AcDbContextDataManager") !== undefined
-        )
-          throw new EditError(`${h} is annotative, with a note box for each scale`, statement);
-
-        if (fieldOf.number(context, "hasText") !== 1)
-          throw new EditError(`${h} holds no note box`, statement);
-
-        if ((fieldOf.number(context, "columnType") ?? 0) !== 0)
-          throw new EditError(
-            `${h}: its note is in columns, whose box a fit to the text is not made for`,
-            statement,
-          );
         context.boundaryHeight = 0;
       }
 

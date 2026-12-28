@@ -1,6 +1,7 @@
 // The records an edit of a DXF reaches: what an erasure takes with it, by ownership and by the
 // records that follow an insert or a polyline, and each reference to what it takes, made by the
 // rules of the erasure's table or refused; and what a move takes with it.
+import { hasPicture, isDimensionRecord } from "./record-kinds.ts";
 import { isString } from "../guards.ts";
 import { layerKey } from "../layers.ts";
 import type { DxfDocument } from "../read/document.ts";
@@ -147,9 +148,6 @@ function blockRecords(r: Records): Map<string, number> {
   return out;
 }
 
-/** The kinds of record whose group 2 names the block of its picture. */
-const PICTURED = new Set(["DIMENSION", "ARC_DIMENSION", "LARGE_RADIAL_DIMENSION", "ACAD_TABLE"]);
-
 /** How the file names its blocks, by the block's name as the leading CAD app compares names. */
 interface BlockUses {
   /**
@@ -168,7 +166,7 @@ function blockUses(r: Records): BlockUses {
   for (let i = 0; i < r.doc.count; i++) {
     const kind = r.kind(i);
 
-    if (kind !== "INSERT" && !PICTURED.has(kind)) continue;
+    if (kind !== "INSERT" && !hasPicture(kind)) continue;
     const groups = r.groups(i);
     const name = firstOf(groups, 2);
 
@@ -197,7 +195,7 @@ function pictureOf(
   blocks: () => Map<string, number>,
   uses: () => BlockUses,
 ): { readonly record: number; readonly shared: boolean } | undefined {
-  if (!PICTURED.has(r.kind(i))) return undefined;
+  if (!hasPicture(r.kind(i))) return undefined;
   const name = firstOf(r.groups(i), 2);
 
   if (name === undefined || !/^\*[DT]/i.test(name)) return undefined;
@@ -704,7 +702,7 @@ function associations(
     }
   }
 
-  if (["DIMENSION", "ARC_DIMENSION", "LARGE_RADIAL_DIMENSION"].includes(kind)) {
+  if (isDimensionRecord(kind)) {
     const xdict = groups.findIndex((g) => g.code === 102 && g.value.trim() === "{ACAD_XDICTIONARY");
     const h = xdict >= 0 ? groups[xdict + 1]?.value.trim() : undefined;
     const d = h === undefined ? undefined : r.byHandle.get(canonicalHandle(h));

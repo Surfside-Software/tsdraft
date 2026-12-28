@@ -77,7 +77,7 @@ export function storeSection(
 
   for (let at = 0; at < input.data.length; at += input.pageSize) {
     const page = new Uint8Array(input.pageSize);
-    page.set(input.data.subarray(at, Math.min(input.data.length, at + input.pageSize)));
+    page.set(input.data.subarray(at, at + input.pageSize));
     pages.push({
       stored: input.compressed ? compressPage(page, input, at) : page,
       startOffset: at,
@@ -184,7 +184,6 @@ export function layoutFile(
   const pageMap: { number: number; size: number }[] = [];
   const pageNumbers = new Map<StoredSection, number[]>();
   const firstPageAddress = new Map<string, number>();
-  let pageNumber = 0;
 
   for (const s of sections) {
     const numbers: number[] = [];
@@ -213,13 +212,13 @@ export function layoutFile(
       out.put(head);
       out.put(p.stored);
       out.pad();
-      pageNumber++;
+      const pageNumber = pageMap.length + 1;
       numbers.push(pageNumber);
       pageMap.push({ number: pageNumber, size: physical });
     }
   }
 
-  const dataPages = pageNumber;
+  const dataPages = pageMap.length;
   // The leading CAD app leaves two page numbers unused before the two map pages.
   const sectionMapId = dataPages + 3;
   const pageMapId = dataPages + 4;

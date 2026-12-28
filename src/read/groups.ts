@@ -1,6 +1,7 @@
 // The groups of an ASCII DXF, from its bytes as they arrive. A group is two lines: an integer
 // code, then a value. Text is UTF-8 from the R2007 format, AC1021, on, and in the code page
 // `$DWGCODEPAGE` names before it, so the bytes wait until the header has said which.
+import { multibyteCharacters } from "./multibyte.ts";
 import { Sha256 } from "../sha256.ts";
 import { appendBytes } from "./stream.ts";
 
@@ -183,12 +184,6 @@ export class GroupReader {
   /** Ends the input. Returns the SHA-256 and the length of what was read. */
   end(): ReadEnd {
     if (this.#waiting) {
-      if (this.#starts.startsWith(BINARY)) {
-        throw new ReadError(
-          "This is a binary DXF, which tsdraft does not read. Save it as an ASCII DXF",
-        );
-      }
-
       if (this.#scanCarry !== "") this.#scanLine(this.#scanCarry);
       this.#start(this.#waiting.subarray(0, this.#bytes));
     }
@@ -363,6 +358,9 @@ interface FromBytes {
 
 const fromBytes: FromBytes = String.fromCharCode;
 
+/** The character `\M+NXXXX` stands for in a DXF. */
+const multibyte = multibyteCharacters();
+
 /**
  * A value with its carets worked out: a caret and a space is a caret, and a caret before a
  * character from `@` on is the control character 64 below it, so `^J` is a line feed.
@@ -376,43 +374,6 @@ export function carets(value: string): string {
 
     return code >= 0x40 && code < 0x80 ? String.fromCharCode(code - 0x40) : whole;
   });
-}
-
-/** The decoder of each code page `\M+NXXXX` names by its digit N, or none where there is none. */
-const MULTIBYTE: Record<string, Decoder | null | undefined> = {};
-const MULTIBYTE_LABELS = ["", "shift_jis", "big5", "euc-kr", "", "gbk"];
-
-/** The character `\M+NXXXX` stands for, or undefined when it stands for none. */
-function multibyte(page: number, hex: string): string | undefined {
-  const code = Number.parseInt(hex, 16);
-  const [high, low] = [code >> 8, code & 0xff];
-
-  if (code === 0) return undefined;
-
-  if (high === 0 && low < 0x80) return String.fromCharCode(low);
-  let decoder = MULTIBYTE[page];
-
-  if (decoder === undefined) {
-    try {
-      decoder = MULTIBYTE_LABELS[page]
-        ? new TextDecoder(MULTIBYTE_LABELS[page], { fatal: true })
-        : null;
-    } catch {
-      decoder = null;
-    }
-
-    MULTIBYTE[page] = decoder;
-  }
-
-  if (decoder === null) return undefined;
-
-  try {
-    const text = decoder.decode(new Uint8Array(high === 0 ? [low] : [high, low]));
-
-    return [...text].length === 1 ? text : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /**

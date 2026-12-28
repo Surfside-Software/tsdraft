@@ -7,18 +7,13 @@
 // hatch whose boundaries are not all copied becomes one of none, which a boundary's copy no longer
 // names, a DIMASSOC is left out of the copy's extension dictionary, and an addition's
 // mark is left out.
+import { isDimensionRecord } from "../../edit/record-kinds.ts";
+import { recordChanges } from "../../edit/record-changes.ts";
 import { copyKey, isContext, Refusals, type CopyPlan } from "../../edit/copy.ts";
 import { EditError } from "../../edit/model.ts";
 import { MARK_APP } from "../../read/mark.ts";
 import type { Applied } from "../../edit/transform.ts";
-import {
-  fieldOf,
-  isHandle,
-  num,
-  type Handle,
-  type Rec,
-  type Value,
-} from "../../read/dwg/schema.ts";
+import { fieldOf, isHandle, num, type Value } from "../../read/dwg/schema.ts";
 import { isString } from "./guards.ts";
 import type { Decoded, Records } from "./edit-records.ts";
 import { newSeed, remapped } from "./edit-add.ts";
@@ -36,12 +31,6 @@ export interface CopiedDwg {
 }
 
 const keyOfHex = (h: string): number => keyOf(BigInt(`0x${h}`));
-
-const DIMENSIONS: ReadonlySet<string> = new Set([
-  "DIMENSION",
-  "LARGE_RADIAL_DIMENSION",
-  "ARC_DIMENSION",
-]);
 
 /** The records one copy takes, by their places in the document, in its order. */
 interface Taken {
@@ -116,13 +105,15 @@ export function copyDwg(
     const kind = records.kind(i);
     const queue = [i];
 
-    if (kind === "INSERT") {
-      queue.push(...handles(records, i, rec, "attributes"));
-      const end = one(records, i, rec, "sequenceEnd");
+    const parts =
+      kind === "INSERT"
+        ? "attributes"
+        : doc.types[i] === EXTRA_TYPE.POLYLINE_2D || doc.types[i] === EXTRA_TYPE.POLYLINE_3D
+          ? "vertices"
+          : undefined;
 
-      if (end !== undefined) queue.push(end);
-    } else if (doc.types[i] === EXTRA_TYPE.POLYLINE_2D || doc.types[i] === EXTRA_TYPE.POLYLINE_3D) {
-      queue.push(...handles(records, i, rec, "vertices"));
+    if (parts !== undefined) {
+      queue.push(...handles(records, i, rec, parts));
       const end = one(records, i, rec, "sequenceEnd");
 
       if (end !== undefined) queue.push(end);
@@ -148,7 +139,7 @@ export function copyDwg(
       into.push(...handles(records, b, block, "ownedEntities"));
     };
 
-    if (c.picture !== undefined && DIMENSIONS.has(kind)) {
+    if (c.picture !== undefined && isDimensionRecord(kind)) {
       picture = one(records, i, rec, "block");
 
       if (picture === undefined)
@@ -370,44 +361,7 @@ export function copyDwg(
 
   const out: { key: number; bytes: Uint8Array }[] = [];
 
-  /** A record of the file to change, as decoded and changed so far. */
-  const change = (i: number, why: string): Rec => {
-    let d = changed.get(i);
-
-    if (d === undefined) {
-      const was = records.changeable(i, why, undefined);
-      d = { rec: structuredClone(was.rec), pad: was.pad };
-      changed.set(i, d);
-    }
-
-    return d.rec;
-  };
-
-  // The lists this copy has copied once and grows in place: a list copied for each item it takes
-  // costs the square of its length.
-  const grown = new WeakSet<Value[]>();
-
-  const growing = <T extends Value>(
-    rec: Rec,
-    list: string,
-    read: (r: Rec, name: string) => T[] | undefined,
-  ): T[] => {
-    const held = read(rec, list);
-
-    if (held !== undefined && grown.has(held)) return held;
-    const copy = [...(held ?? [])];
-    grown.add(copy);
-    rec[list] = copy;
-
-    return copy;
-  };
-
-  const push = (rec: Rec, list: string, count: string | undefined, item: Handle): void => {
-    const held = growing(rec, list, fieldOf.handles);
-    held.push(item);
-
-    if (count !== undefined) rec[count] = held.length;
-  };
+  const { change, push, listInsert } = recordChanges(records, changed);
 
   for (const t of taken) {
     const statement = t.statement;
@@ -611,9 +565,7 @@ export function copyDwg(
       const block = one(records, k, decoded(k, statement).rec, "block");
 
       if (block === undefined || t.records.includes(block)) continue;
-      const rec = change(block, "An insert's copy");
-      growing(rec, "insertMarks", fieldOf.numbers).push(1);
-      push(rec, "inserts", undefined, { code: 4, value: keyOfSource(doc.handles[k]!)! });
+      listInsert(change(block, "An insert's copy"), keyOfSource(doc.handles[k]!)!);
     }
 
     // Each block's record it copies joins the block table.

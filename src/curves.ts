@@ -362,6 +362,46 @@ export function fitSpline(
   };
 }
 
+/** How close a curve's box keeps to it, from how far its points lie from 0. */
+export function boxTolerance(points: readonly (readonly number[])[]): number {
+  let reach = 0;
+
+  for (const [x, y] of points) reach = Math.max(reach, Math.abs(x!), Math.abs(y!));
+
+  return 1e-7 + reach * 2 ** -44;
+}
+
+/** Inserts the knot `u` into a B-spline in homogeneous coordinates `times` times (Boehm). */
+export function insertKnot(
+  degree: number,
+  knots: number[],
+  points: number[][],
+  u: number,
+  times = 1,
+): void {
+  for (let r = 0; r < times; r++) {
+    let k = degree;
+
+    while (k + 1 < knots.length - degree - 1 && knots[k + 1]! <= u) k++;
+    const next: number[][] = [];
+
+    for (let i = 0; i <= points.length; i++) {
+      if (i <= k - degree) next.push(points[i]!);
+      else if (i > k) next.push(points[i - 1]!);
+      else {
+        const a = (u - knots[i]!) / (knots[i + degree]! - knots[i]!);
+        next.push(points[i]!.map((c, d) => (1 - a) * points[i - 1]![d]! + a * c));
+      }
+    }
+
+    knots.splice(k + 1, 0, u);
+    // Filled by a loop, as a spline may have more points than a call takes arguments.
+    points.length = 0;
+
+    for (const q of next) points.push(q);
+  }
+}
+
 /** A point in homogeneous coordinates: x and y times the weight, and the weight. */
 export type Weighted = readonly [number, number, number];
 

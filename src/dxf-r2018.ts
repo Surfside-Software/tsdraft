@@ -140,7 +140,7 @@ import {
   type TablePicture,
   type TablePlace,
 } from "./tables.ts";
-import { isUnits } from "./units.ts";
+import { isUnits, INSUNITS } from "./units.ts";
 import { checksLimit, DrawingError } from "./lint.ts";
 import {
   drawingLayers,
@@ -204,9 +204,6 @@ import { idKey, isStandardTextStyle, shown, TEXT_ALIGNS, TEXT_VERTICAL_ALIGNS } 
 import { pointMode, pointSize } from "./points.ts";
 import { shxFileKey } from "./shapes.ts";
 import { isNumber } from "./guards.ts";
-
-/** `$INSUNITS` codes from the DXF Reference. */
-const INSUNITS: Record<Units, number> = { in: 1, ft: 2, mm: 4, cm: 5, m: 6 };
 
 type Group = (code: number, value: string | number) => void;
 

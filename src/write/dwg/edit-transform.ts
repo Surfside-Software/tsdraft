@@ -3,6 +3,7 @@
 // core's `applied`, so both writers agree where they can. An entity whose extrusion is (0, 0, -1)
 // holds its points and angles in its own coordinates, where the arbitrary-axis algorithm of the DXF
 // Reference turns the world's X into -X: the transform is taken there, mirrored.
+import { degrees360 } from "../../edit/moved.ts";
 import { seenFromBelow, type Applied } from "../../edit/transform.ts";
 import { mirrorRecord } from "./edit-mirror.ts";
 import { isNumber } from "./guards.ts";
@@ -11,13 +12,7 @@ import { facing } from "../../read/dwg/entities.ts";
 import type { Facing } from "../../read/records.ts";
 import { OLE_MOST } from "../../read/dwg/schemas.ts";
 
-/** An angle in degrees from 0 up to 360, as the core's `degrees360` gives it. */
-export function degrees360(a: number): number {
-  if (a >= 0 && a < 360) return a;
-  const r = a % 360;
-
-  return r < 0 ? r + 360 : r === 0 ? 0 : r;
-}
+export { degrees360 };
 
 /** The transform in the coordinates of an entity that faces `face`. */
 export function inFrame(t: Applied, face: Facing): Applied {
@@ -228,13 +223,10 @@ function dimension(rec: Rec, t: Applied, kind: string, type: number): void {
 
       return;
     case 0x15:
-      points(rec, t, "firstPoint", "secondPoint", "definitionPoint");
-      angles(rec, t.rotate, "rotation");
-      ownAngles(rec, t.rotate, "extensionLineRotation");
-
-      return;
     case 0x16:
       points(rec, t, "firstPoint", "secondPoint", "definitionPoint");
+
+      if (type === 0x15) angles(rec, t.rotate, "rotation");
       ownAngles(rec, t.rotate, "extensionLineRotation");
 
       return;
@@ -453,12 +445,10 @@ export function transformRecord(
 
       return undefined;
     case "INSERT":
-      insert(rec, t);
-
-      return undefined;
     case "ACAD_TABLE":
       insert(rec, t);
-      directions(rec, t, "direction");
+
+      if (kind === "ACAD_TABLE") directions(rec, t, "direction");
 
       return undefined;
     case "DIMENSION":

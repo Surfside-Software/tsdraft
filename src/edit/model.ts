@@ -1,6 +1,7 @@
 // The edit of a firm's drawing: the file it names by path and hash, and what it changes. An
 // `Edit` round-trips through JSON as a `Drawing` does, so a worker of its own, or a service,
 // can take one with the file's bytes.
+import { UNITS_BY_CODE } from "../units.ts";
 import { canonical } from "../json.ts";
 import { MOST_TRANSFORM } from "./bound.ts";
 import { holdCall, readCall, type CallSite, type HeldCall } from "../callsite.ts";
@@ -712,7 +713,7 @@ export function editDrawing(
 /** The units of model space, from `$INSUNITS`, or the edit's for a file of none. */
 function unitsOf(read: DrawingRead, given: Units | undefined, fail: (m: string) => never): Units {
   const insunits = read.header.insunits ?? 0;
-  const file = INSUNITS.get(insunits);
+  const file = UNITS_BY_CODE.get(insunits);
 
   if (insunits === 0) {
     if (given === undefined)
@@ -729,15 +730,6 @@ function unitsOf(read: DrawingRead, given: Units | undefined, fail: (m: string) 
 
   return file;
 }
-
-/** The units of `$INSUNITS` tsdraft draws in. */
-const INSUNITS = new Map<number, Units>([
-  [1, "in"],
-  [2, "ft"],
-  [4, "mm"],
-  [5, "cm"],
-  [6, "m"],
-]);
 
 /** The definition lists of `EditDefinitions`, and the table of the file each is held in. */
 const DEFINITIONS = [

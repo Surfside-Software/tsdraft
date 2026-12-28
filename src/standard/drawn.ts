@@ -11,227 +11,142 @@ type Of<Z extends Standard> = `the standard "${Z["id"]}" version ${Z["version"]}
 const of = (standard: Standard): string =>
   `the standard ${JSON.stringify(standard.id)} version ${standard.version}`;
 
-const STANDARD_R12 =
-  "Under a standard a drawing is R2018: a standard gives its layers linetypes and pens, which R12 cannot hold";
-
-const STANDARD_LINETYPE_SCALE =
-  "Under a standard the linetype scale is the standard's. Leave linetypeScale out, or set it in the standard";
-
-const DISCIPLINE_WITHOUT_STANDARD =
-  "discipline names a discipline of the drawing's standard, and this drawing has none";
-
-const DISCIPLINE_ONE_DRAWING =
-  'Under sheetFiles "one-drawing" a drawing names no discipline: the model and every sheet are one drawing, where a layer has one set of properties';
-
-const LAYER_ZERO =
-  'Layer "0" is in every drawing and in no standard. Draw on a layer of the standard: in a block, what is drawn outside any layer() is on layer "0" already, and draws on the layer of its insert';
-
-const LAYER_PROPERTIES =
-  "Under a standard a layer's color, linetype, lineweight and plot flag are the standard's. Give layer() only off, frozen or locked, or change the layer in the standard";
-
-const LINETYPE_DEFINED =
-  "Under a standard the linetypes are the standard's, and a drawing defines none of its own. Add the linetype to the standard's linetypes in defineStandard, and name it";
-
 const PEN_LINEWEIGHT =
   'Under a standard an entity\'s lineweight comes from a pen of the standard: give it pen, or lineweight "ByLayer" or "ByBlock"';
-
-const PEN_WITHOUT_STANDARD =
-  "pen names a pen of the drawing's standard, and this drawing has none. Draw to a standard with createDrawing({ standard }), or give the entity a lineweight";
-
-const PEN_AND_LINEWEIGHT = "An entity takes a pen or a lineweight, not both";
-
-const NOT_A_STANDARD =
-  "standard must be a Standard that defineStandard made, unchanged, and this one does not check";
-
-const ROLE_WITHOUT_STANDARD =
-  "role names a text role of the drawing's standard, and this drawing has none. Draw to a standard with createDrawing({ standard }), or give the text a height";
-
-const ROLE_AND_HEIGHT =
-  "A text with a role plots at the role's height. Leave height out, or change the role in the standard";
-
-const ROLE_AND_STYLE =
-  "A text with a role is in the role's text style. Leave style out, or change the role in the standard";
-
-const ROLE_WITHOUT_VIEW =
-  "A text of model space with a role names the view it is read in, which sizes it to plot at the role's height: give it view, which view() returns";
-
-const ROLE_VIEW_ON_PAPER =
-  "A text in a block or on a layout is drawn in paper units, at its role's height, and names no view. Leave view out";
-
-const VIEW_WITHOUT_ROLE =
-  "A text names a view to plot at its role's height. Give it a role too, or leave view out";
-
-const VIEW_WITHOUT_STANDARD =
-  "view names a view that view() declares in a drawing drawn to a standard, and this drawing has none. Draw to a standard with createDrawing({ standard })";
-
-const SCALE_WITHOUT_STANDARD =
-  "view() declares a view at a scale of the drawing's standard, and this drawing has none. Draw to a standard with createDrawing({ standard }), or give a viewport its ratio";
-
-const INSERT_VIEW_AND_SCALE =
-  "An insert with a view is scaled by the view, to plot its block at the block's size in paper units. Leave scale out, or leave view out for a block drawn at its size in the model";
-
-const INSERT_VIEW_ON_PAPER =
-  "An insert in a block or on a layout is in paper units, and names no view. Leave view out";
-
-const VIEWPORT_RATIO =
-  "Under a standard a viewport shows a view, whose scale gives its ratio. Give it view, which view() returns, in place of ratio";
-
-const DIMENSION_STYLE_DEFINED =
-  "Under a standard the dimension styles are the standard's, and a drawing defines none of its own. Add the style to the standard's dimensionStyles in defineStandard, and name it by its id";
-
-const DIMENSION_WITHOUT_VIEW =
-  "A dimension of model space under a standard names the view it is read in, whose scale sizes its style: give it view, which view() returns";
-
-const DIMENSION_VIEW_ON_PAPER =
-  "A dimension on a layout is drawn in paper units, and names no view. Leave view out";
-
-const LEADER_STYLE_DEFINED =
-  "Under a standard the leader styles are the standard's, and a drawing defines none of its own. Add the style to the standard's leaderStyles in defineStandard, and name it by its id";
-
-const LEADER_WITHOUT_VIEW =
-  "A leader of model space under a standard names the view it is read in, whose scale sizes its style: give it view, which view() returns";
-
-const LEADER_VIEW_ON_PAPER =
-  "A leader on a layout is drawn in paper units, and names no view. Leave view out";
-
-const LEADER_ROLE_AND_TEXT =
-  "Under a standard a leader's note takes its text style and height from a role: give it role, in place of textStyle and textHeight";
 
 const LAYOUT_PAPER_UNITS =
   "a sheet of a standard is in the standard's paper units, which its text roles and dimension styles are sized in";
 
-const TEXT_STYLE_DEFINED =
-  "Under a standard a text's style comes from its role, and a drawing defines no text style of its own. Add a role to the standard's textRoles in defineStandard, and name it";
+export type StandardR12 = (typeof DRAWN)["r12"];
 
-const TEXT_WITHOUT_ROLE =
-  "Under a standard a text names a role of the standard, which gives its text style and the height it plots at. Give it role, in place of height and style";
+export type StandardLinetypeScale = (typeof DRAWN)["linetypeScale"];
 
-const LAYOUT_PAPER =
-  "Under a standard a layout's paper and plot style table come from its sheet format. Give it sheetFormat, a sheet format of the standard, or leave it out for the standard's defaultSheetFormat";
+export type DisciplineWithoutStandard = (typeof DRAWN)["disciplineWithoutStandard"];
 
-const SHEET_FORMAT_WITHOUT_STANDARD =
-  "sheetFormat names a sheet format of the drawing's standard, and this drawing has none. Draw to a standard with createDrawing({ standard }), or give the layout its paper";
+export type LayerProperties = (typeof DRAWN)["layerProperties"];
 
-const LAYOUT_WITHOUT_PAPER =
-  "A layout of a drawing without a standard names its paper, as layout(name, { paper }, draw)";
+export type LinetypeDefined = (typeof DRAWN)["linetypeDefined"];
 
-const LAYOUT_DRAW =
-  "layout() takes the function that draws the sheet last, and nothing after it: layout(name, { paper }, draw), or under a standard layout(name, { sheetFormat }, draw) or layout(name, draw)";
+export type PenWithoutStandard = (typeof DRAWN)["penWithoutStandard"];
 
-const TITLE_BLOCK_WITHOUT_STANDARD =
-  "titleBlock() places the title block of the layout's sheet format, and this drawing has no standard. Draw to a standard with createDrawing({ standard }), or insert a block of your own";
+export type RoleWithoutStandard = (typeof DRAWN)["roleWithoutStandard"];
 
-const TITLE_BLOCK_TWICE =
-  "A layout has one title block, and titleBlock() has placed this layout's already";
+export type RoleAndHeight = (typeof DRAWN)["roleAndHeight"];
 
-const TITLE_BLOCK_CLOSED =
-  "A title block is placed while its layout is drawn. Call titleBlock() inside the draw of layout()";
+export type RoleAndStyle = (typeof DRAWN)["roleAndStyle"];
 
-const ZONE_WITHOUT_STANDARD =
-  "A zone is a part of the layout's sheet format, and this drawing has no standard. Lay the sheet out from its width and height";
+export type ViewWithoutStandard = (typeof DRAWN)["viewWithoutStandard"];
 
-const FIELDS_WITHOUT_STANDARD =
-  "fields fills the title blocks of the drawing's standard, and this drawing has none. Draw to a standard with createDrawing({ standard }), or give an insert its attributes";
+export type ScaleWithoutStandard = (typeof DRAWN)["scaleWithoutStandard"];
 
-const NUMBER_ONE_DRAWING =
-  "Under sheetFiles \"one-drawing\" a sheet's number is its layout's name, which the builder writes in the title block, so createDrawing's fields give no number: one would stamp every sheet with it. Leave number out";
+export type InsertViewAndScale = (typeof DRAWN)["insertViewAndScale"];
 
-const SECOND_LAYOUT =
-  'Under sheetFiles "sheet-per-file" a drawing is one sheet, with one layout, or a model drawing, with none. Draw each other sheet in a drawing of its own';
+export type ViewportRatio = (typeof DRAWN)["viewportRatio"];
 
-const SHEET_WITHOUT_NUMBER =
-  'Under sheetFiles "sheet-per-file" a sheet has a number, which names its file. Give number in createDrawing\'s fields or in titleBlock()';
+export type DimensionStyleDefined = (typeof DRAWN)["dimensionStyleDefined"];
 
-export type StandardR12 = typeof STANDARD_R12;
+export type LeaderStyleDefined = (typeof DRAWN)["leaderStyleDefined"];
 
-export type StandardLinetypeScale = typeof STANDARD_LINETYPE_SCALE;
+export type LeaderRoleAndText = (typeof DRAWN)["leaderRoleAndText"];
 
-export type DisciplineWithoutStandard = typeof DISCIPLINE_WITHOUT_STANDARD;
+export type TextStyleDefined = (typeof DRAWN)["textStyleDefined"];
 
-export type LayerProperties = typeof LAYER_PROPERTIES;
+export type TextWithoutRole = (typeof DRAWN)["textWithoutRole"];
 
-export type LinetypeDefined = typeof LINETYPE_DEFINED;
+export type LayoutPaper = (typeof DRAWN)["layoutPaper"];
 
-export type PenWithoutStandard = typeof PEN_WITHOUT_STANDARD;
+export type SheetFormatWithoutStandard = (typeof DRAWN)["sheetFormatWithoutStandard"];
 
-export type RoleWithoutStandard = typeof ROLE_WITHOUT_STANDARD;
+export type TitleBlockWithoutStandard = (typeof DRAWN)["titleBlockWithoutStandard"];
 
-export type RoleAndHeight = typeof ROLE_AND_HEIGHT;
+export type ZoneWithoutStandard = (typeof DRAWN)["zoneWithoutStandard"];
 
-export type RoleAndStyle = typeof ROLE_AND_STYLE;
-
-export type ViewWithoutStandard = typeof VIEW_WITHOUT_STANDARD;
-
-export type ScaleWithoutStandard = typeof SCALE_WITHOUT_STANDARD;
-
-export type InsertViewAndScale = typeof INSERT_VIEW_AND_SCALE;
-
-export type ViewportRatio = typeof VIEWPORT_RATIO;
-
-export type DimensionStyleDefined = typeof DIMENSION_STYLE_DEFINED;
-
-export type LeaderStyleDefined = typeof LEADER_STYLE_DEFINED;
-
-export type LeaderRoleAndText = typeof LEADER_ROLE_AND_TEXT;
-
-export type TextStyleDefined = typeof TEXT_STYLE_DEFINED;
-
-export type TextWithoutRole = typeof TEXT_WITHOUT_ROLE;
-
-export type LayoutPaper = typeof LAYOUT_PAPER;
-
-export type SheetFormatWithoutStandard = typeof SHEET_FORMAT_WITHOUT_STANDARD;
-
-export type TitleBlockWithoutStandard = typeof TITLE_BLOCK_WITHOUT_STANDARD;
-
-export type ZoneWithoutStandard = typeof ZONE_WITHOUT_STANDARD;
-
-export type FieldsWithoutStandard = typeof FIELDS_WITHOUT_STANDARD;
+export type FieldsWithoutStandard = (typeof DRAWN)["fieldsWithoutStandard"];
 
 /** The message for each rule of this file that has no name in it, for the builder. */
 export const DRAWN = {
-  r12: STANDARD_R12,
-  linetypeScale: STANDARD_LINETYPE_SCALE,
-  disciplineWithoutStandard: DISCIPLINE_WITHOUT_STANDARD,
-  disciplineOneDrawing: DISCIPLINE_ONE_DRAWING,
-  layerZero: LAYER_ZERO,
-  layerProperties: LAYER_PROPERTIES,
-  linetypeDefined: LINETYPE_DEFINED,
-  penWithoutStandard: PEN_WITHOUT_STANDARD,
-  penAndLineweight: PEN_AND_LINEWEIGHT,
-  notAStandard: NOT_A_STANDARD,
-  roleWithoutStandard: ROLE_WITHOUT_STANDARD,
-  roleAndHeight: ROLE_AND_HEIGHT,
-  roleAndStyle: ROLE_AND_STYLE,
-  roleWithoutView: ROLE_WITHOUT_VIEW,
-  roleViewOnPaper: ROLE_VIEW_ON_PAPER,
-  viewWithoutRole: VIEW_WITHOUT_ROLE,
-  viewWithoutStandard: VIEW_WITHOUT_STANDARD,
-  scaleWithoutStandard: SCALE_WITHOUT_STANDARD,
-  insertViewAndScale: INSERT_VIEW_AND_SCALE,
-  insertViewOnPaper: INSERT_VIEW_ON_PAPER,
-  viewportRatio: VIEWPORT_RATIO,
-  dimensionStyleDefined: DIMENSION_STYLE_DEFINED,
-  dimensionWithoutView: DIMENSION_WITHOUT_VIEW,
-  dimensionViewOnPaper: DIMENSION_VIEW_ON_PAPER,
-  leaderStyleDefined: LEADER_STYLE_DEFINED,
-  leaderWithoutView: LEADER_WITHOUT_VIEW,
-  leaderViewOnPaper: LEADER_VIEW_ON_PAPER,
-  leaderRoleAndText: LEADER_ROLE_AND_TEXT,
-  textStyleDefined: TEXT_STYLE_DEFINED,
-  textWithoutRole: TEXT_WITHOUT_ROLE,
-  layoutPaper: LAYOUT_PAPER,
-  sheetFormatWithoutStandard: SHEET_FORMAT_WITHOUT_STANDARD,
-  layoutWithoutPaper: LAYOUT_WITHOUT_PAPER,
-  layoutDraw: LAYOUT_DRAW,
-  titleBlockWithoutStandard: TITLE_BLOCK_WITHOUT_STANDARD,
-  titleBlockTwice: TITLE_BLOCK_TWICE,
-  titleBlockClosed: TITLE_BLOCK_CLOSED,
-  zoneWithoutStandard: ZONE_WITHOUT_STANDARD,
-  fieldsWithoutStandard: FIELDS_WITHOUT_STANDARD,
-  numberOneDrawing: NUMBER_ONE_DRAWING,
-  secondLayout: SECOND_LAYOUT,
-  sheetWithoutNumber: SHEET_WITHOUT_NUMBER,
+  r12: "Under a standard a drawing is R2018: a standard gives its layers linetypes and pens, which R12 cannot hold",
+  linetypeScale:
+    "Under a standard the linetype scale is the standard's. Leave linetypeScale out, or set it in the standard",
+  disciplineWithoutStandard:
+    "discipline names a discipline of the drawing's standard, and this drawing has none",
+  disciplineOneDrawing:
+    'Under sheetFiles "one-drawing" a drawing names no discipline: the model and every sheet are one drawing, where a layer has one set of properties',
+  layerZero:
+    'Layer "0" is in every drawing and in no standard. Draw on a layer of the standard: in a block, what is drawn outside any layer() is on layer "0" already, and draws on the layer of its insert',
+  layerProperties:
+    "Under a standard a layer's color, linetype, lineweight and plot flag are the standard's. Give layer() only off, frozen or locked, or change the layer in the standard",
+  linetypeDefined:
+    "Under a standard the linetypes are the standard's, and a drawing defines none of its own. Add the linetype to the standard's linetypes in defineStandard, and name it",
+  penWithoutStandard:
+    "pen names a pen of the drawing's standard, and this drawing has none. Draw to a standard with createDrawing({ standard }), or give the entity a lineweight",
+  penAndLineweight: "An entity takes a pen or a lineweight, not both",
+  notAStandard:
+    "standard must be a Standard that defineStandard made, unchanged, and this one does not check",
+  roleWithoutStandard:
+    "role names a text role of the drawing's standard, and this drawing has none. Draw to a standard with createDrawing({ standard }), or give the text a height",
+  roleAndHeight:
+    "A text with a role plots at the role's height. Leave height out, or change the role in the standard",
+  roleAndStyle:
+    "A text with a role is in the role's text style. Leave style out, or change the role in the standard",
+  roleWithoutView:
+    "A text of model space with a role names the view it is read in, which sizes it to plot at the role's height: give it view, which view() returns",
+  roleViewOnPaper:
+    "A text in a block or on a layout is drawn in paper units, at its role's height, and names no view. Leave view out",
+  viewWithoutRole:
+    "A text names a view to plot at its role's height. Give it a role too, or leave view out",
+  viewWithoutStandard:
+    "view names a view that view() declares in a drawing drawn to a standard, and this drawing has none. Draw to a standard with createDrawing({ standard })",
+  scaleWithoutStandard:
+    "view() declares a view at a scale of the drawing's standard, and this drawing has none. Draw to a standard with createDrawing({ standard }), or give a viewport its ratio",
+  insertViewAndScale:
+    "An insert with a view is scaled by the view, to plot its block at the block's size in paper units. Leave scale out, or leave view out for a block drawn at its size in the model",
+  insertViewOnPaper:
+    "An insert in a block or on a layout is in paper units, and names no view. Leave view out",
+  viewportRatio:
+    "Under a standard a viewport shows a view, whose scale gives its ratio. Give it view, which view() returns, in place of ratio",
+  dimensionStyleDefined:
+    "Under a standard the dimension styles are the standard's, and a drawing defines none of its own. Add the style to the standard's dimensionStyles in defineStandard, and name it by its id",
+  dimensionWithoutView:
+    "A dimension of model space under a standard names the view it is read in, whose scale sizes its style: give it view, which view() returns",
+  dimensionViewOnPaper:
+    "A dimension on a layout is drawn in paper units, and names no view. Leave view out",
+  leaderStyleDefined:
+    "Under a standard the leader styles are the standard's, and a drawing defines none of its own. Add the style to the standard's leaderStyles in defineStandard, and name it by its id",
+  leaderWithoutView:
+    "A leader of model space under a standard names the view it is read in, whose scale sizes its style: give it view, which view() returns",
+  leaderViewOnPaper:
+    "A leader on a layout is drawn in paper units, and names no view. Leave view out",
+  leaderRoleAndText:
+    "Under a standard a leader's note takes its text style and height from a role: give it role, in place of textStyle and textHeight",
+  textStyleDefined:
+    "Under a standard a text's style comes from its role, and a drawing defines no text style of its own. Add a role to the standard's textRoles in defineStandard, and name it",
+  textWithoutRole:
+    "Under a standard a text names a role of the standard, which gives its text style and the height it plots at. Give it role, in place of height and style",
+  layoutPaper:
+    "Under a standard a layout's paper and plot style table come from its sheet format. Give it sheetFormat, a sheet format of the standard, or leave it out for the standard's defaultSheetFormat",
+  sheetFormatWithoutStandard:
+    "sheetFormat names a sheet format of the drawing's standard, and this drawing has none. Draw to a standard with createDrawing({ standard }), or give the layout its paper",
+  layoutWithoutPaper:
+    "A layout of a drawing without a standard names its paper, as layout(name, { paper }, draw)",
+  layoutDraw:
+    "layout() takes the function that draws the sheet last, and nothing after it: layout(name, { paper }, draw), or under a standard layout(name, { sheetFormat }, draw) or layout(name, draw)",
+  titleBlockWithoutStandard:
+    "titleBlock() places the title block of the layout's sheet format, and this drawing has no standard. Draw to a standard with createDrawing({ standard }), or insert a block of your own",
+  titleBlockTwice:
+    "A layout has one title block, and titleBlock() has placed this layout's already",
+  titleBlockClosed:
+    "A title block is placed while its layout is drawn. Call titleBlock() inside the draw of layout()",
+  zoneWithoutStandard:
+    "A zone is a part of the layout's sheet format, and this drawing has no standard. Lay the sheet out from its width and height",
+  fieldsWithoutStandard:
+    "fields fills the title blocks of the drawing's standard, and this drawing has none. Draw to a standard with createDrawing({ standard }), or give an insert its attributes",
+  numberOneDrawing:
+    "Under sheetFiles \"one-drawing\" a sheet's number is its layout's name, which the builder writes in the title block, so createDrawing's fields give no number: one would stamp every sheet with it. Leave number out",
+  secondLayout:
+    'Under sheetFiles "sheet-per-file" a drawing is one sheet, with one layout, or a model drawing, with none. Draw each other sheet in a drawing of its own',
+  sheetWithoutNumber:
+    'Under sheetFiles "sheet-per-file" a sheet has a number, which names its file. Give number in createDrawing\'s fields or in titleBlock()',
 } as const;
 
 type LayerLacks<
@@ -253,7 +168,7 @@ export type LayerOfStandard<N extends string, Z extends Standard> = string exten
     ? N
     : [LayerName<N, "R2018">] extends [N]
       ? N extends "0"
-        ? typeof LAYER_ZERO
+        ? (typeof DRAWN)["layerZero"]
         : LayerLacks<N, Z>
       : LayerName<N, "R2018">;
 

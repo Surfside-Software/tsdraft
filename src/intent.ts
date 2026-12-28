@@ -531,15 +531,15 @@ function outlineOf(entity: Entity, index: number, spend: (cost: number) => boole
   const same = (p: Point, q: Point): boolean => p[0] === q[0] && p[1] === q[1];
   const corners: Point[] = [];
 
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i]!;
+  for (const p of points) {
     const last = corners.at(-1);
 
     if (!last || !same(p, last)) corners.push(p);
   }
 
-  while (corners.length > 1 && same(corners[0]!, corners.at(-1)!)) corners.pop();
   const first = corners[0];
+
+  if (first && same(first, corners.at(-1)!)) corners.pop();
 
   if (!first || corners.length < 3) return { why: ", which has no area" };
   const local = corners.map(([x, y]): Point => [x - first[0], y - first[1]]);
@@ -585,8 +585,6 @@ function isSimple(points: readonly Point[], spend: (cost: number) => boolean): b
 
   for (let i = 0; i < n; i++) {
     const [a, b] = ends(i);
-
-    if (a[0] === b[0] && a[1] === b[1]) return false;
     boxes.push([
       Math.min(a[0], b[0]),
       Math.min(a[1], b[1]),
@@ -717,8 +715,6 @@ function exactTurn(a: Point, b: Point, c: Point): number {
 
   for (const [mantissa, exponent] of parts) if (mantissa !== 0n && exponent < low) low = exponent;
 
-  if (low === Infinity) return 0;
-
   const scaled = ([mantissa, exponent]: readonly [bigint, number]): bigint =>
     mantissa === 0n ? 0n : mantissa << BigInt(exponent - low);
 
@@ -786,13 +782,11 @@ function shownPoint(p: Point): string {
 }
 
 /** The box around points taken from `origin`, larger on every side by `grow`, as written. */
-/** A box by its corners. */
-interface Bounds {
-  readonly min: Point;
-  readonly max: Point;
-}
-
-function boxOf(points: readonly Point[], origin: Point, grow: number): Bounds {
+function boxOf(
+  points: readonly Point[],
+  origin: Point,
+  grow: number,
+): NonNullable<IntentWarning["bounds"]> {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;

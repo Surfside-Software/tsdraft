@@ -135,7 +135,8 @@ export function fromJSON(json: unknown): Drawing {
 
   if (isString(json)) {
     try {
-      value = parseJson(json);
+      const parsed: Json = JSON.parse(json);
+      value = parsed;
     } catch (thrown) {
       refuse([
         `The JSON cannot be parsed: ${thrown instanceof Error ? thrown.message : String(thrown)}`,
@@ -159,11 +160,6 @@ export function fromJSON(json: unknown): Drawing {
   if (errors.length > 0) throw new DrawingError(errors);
 
   return value;
-}
-
-/** The value `JSON.parse` gives for a string, which is JSON. */
-function parseJson(text: string): Json {
-  return JSON.parse(text);
 }
 
 /** True for a plain object in which `readDrawing` finds no problem, so it holds a drawing's fields. */

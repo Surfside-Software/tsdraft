@@ -6,26 +6,21 @@ import { isObjectOrArray, isRecord, isString } from "./guards.ts";
 import { layerKey } from "./layers.ts";
 import { filled, Strings } from "./shape.ts";
 
-/** The shortest line of a note that `leaderRepeats` tells apart by its value. */
+/** The shortest line that is told apart by its value. */
 const LONG = 256;
 
-/**
- * For the leaders of one call, what reading a leader again costs when it shares its list of
- * shafts, a shaft, its note, its block's values or a line of `LONG` characters or more with a
- * leader read before, as a drawing made in code may: a unit for each shaft, each point, each line,
- * tag and value, and one for each 32 characters a line, tag or value holds. 0 for a leader that shares none, whose lists the drawing holds.
- */
-export function leaderRepeats(): (leader: Leader) => number {
-  const lists = new WeakMap<object, { readonly cost: number; readonly shares: boolean }>();
-  const shafts = new WeakSet<object>();
-  const lines = new Strings<true>();
+/** What reading a value costs, and whether it was read before or shares what was. */
+export type Share = [cost: number, shares: boolean];
 
-  /** What a list costs, worked out once, and whether it was read before or shares an item. */
-  const read = (list: unknown, item: (value: unknown) => [number, boolean]): [number, boolean] => {
+/** Reads lists by `item`: what each costs, worked out once, and whether it shares anything. */
+export function listShares(): (list: unknown, item: (value: unknown) => Share) => Share {
+  const costs = new WeakMap<object, number>();
+
+  return (list, item) => {
     if (!isObjectOrArray(list)) return [0, false];
-    const known = lists.get(list);
+    const known = costs.get(list);
 
-    if (known) return [known.cost, true];
+    if (known !== undefined) return [known, true];
     let cost = 0;
     let shares = false;
 
@@ -35,20 +30,17 @@ export function leaderRepeats(): (leader: Leader) => number {
       shares ||= again;
     }
 
-    lists.set(list, { cost, shares });
+    costs.set(list, cost);
 
     return [cost, shares];
   };
+}
 
-  const shaft = (value: unknown): [number, boolean] => {
-    if (!isObjectOrArray(value)) return [1, false];
-    const again = shafts.has(value);
-    shafts.add(value);
+/** Reads lines: a unit for each, and one for each 32 characters. A long one read before is shared. */
+export function lineShares(): (value: unknown) => Share {
+  const lines = new Strings<true>();
 
-    return [1 + (Array.isArray(value) ? value.length : 0), again];
-  };
-
-  const line = (value: unknown): [number, boolean] => {
+  return (value) => {
     if (!isString(value)) return [1, false];
     // A line that took the place of another of its length counts as read before.
     const long = value.length >= LONG;
@@ -58,16 +50,36 @@ export function leaderRepeats(): (leader: Leader) => number {
 
     return [1 + Math.floor(value.length / 32), again];
   };
+}
+
+/**
+ * For the leaders of one call, what reading a leader again costs when it shares its list of
+ * shafts, a shaft, its note, its block's values or a line of 256 characters or more with a
+ * leader read before, as a drawing made in code may: a unit for each shaft, each point, each line,
+ * tag and value, and one for each 32 characters a line, tag or value holds. 0 for a leader that shares none, whose lists the drawing holds.
+ */
+export function leaderRepeats(): (leader: Leader) => number {
+  const read = listShares();
+  const line = lineShares();
+  const shafts = new WeakSet<object>();
+
+  const shaft = (value: unknown): Share => {
+    if (!isObjectOrArray(value)) return [1, false];
+    const again = shafts.has(value);
+    shafts.add(value);
+
+    return [1 + (Array.isArray(value) ? value.length : 0), again];
+  };
 
   // The values of a block in place of the note, by their tags, read once for each object: each
   // tag and value costs as a line does.
-  const sets = new WeakMap<object, { readonly cost: number; readonly shares: boolean }>();
+  const sets = new WeakMap<object, number>();
 
-  const valuesOf = (set: unknown): [number, boolean] => {
+  const valuesOf = (set: unknown): Share => {
     if (!isObjectOrArray(set)) return [0, false];
     const known = sets.get(set);
 
-    if (known) return [known.cost, true];
+    if (known !== undefined) return [known, true];
     let cost = 0;
     let shares = false;
 
@@ -78,7 +90,7 @@ export function leaderRepeats(): (leader: Leader) => number {
       shares ||= sharedTag || sharedValue;
     }
 
-    sets.set(set, { cost, shares });
+    sets.set(set, cost);
 
     return [cost, shares];
   };

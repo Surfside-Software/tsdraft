@@ -182,12 +182,8 @@ const plainDrawing = (): Drawing => (plain ??= remember(frozen(plainTitleBlock()
  */
 const BUILT_IN_HASH = "b797794ab9138e045620cc25078a99017b81ad5369bba21f46d1d37fc476759f";
 
-let builtIn: Standard | undefined;
-
-/** The built-in standard, made once. */
+/** Makes the built-in standard, for `BUILT_IN_STANDARD`. */
 function builtInStandard(): Standard {
-  if (builtIn) return builtIn;
-
   // SAFETY: the built-in document passes `readDocument`, as test/standard.test.ts holds, so with
   // its defaults it has its id, its version and each section.
   const { id, version, ...rest } = withDefaults(DOCUMENT, BUILT_IN_DOCUMENT, plainDrawing, "") as {
@@ -204,7 +200,7 @@ function builtInStandard(): Standard {
 
   // SAFETY: the sections hold the built-in document's entries with their defaults, which are a
   // standard's, as test/standard.test.ts holds.
-  builtIn = Object.freeze({
+  const builtIn = Object.freeze({
     id,
     version,
     title: id,
@@ -213,6 +209,7 @@ function builtInStandard(): Standard {
     hash: BUILT_IN_HASH,
     chain: Object.freeze([]),
   }) as Standard;
+
   MADE.add(builtIn);
 
   return builtIn;
@@ -925,7 +922,7 @@ function parentOf<F extends Readonly<Record<string, unknown>>>(
   let given: unknown = value;
 
   if (isString(value)) {
-    if (value === BUILT_IN_SPECIFIER) return builtInStandard();
+    if (value === BUILT_IN_SPECIFIER) return BUILT_IN_STANDARD;
 
     if (!Object.hasOwn(files, value)) {
       add(

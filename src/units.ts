@@ -12,6 +12,18 @@ const SIZES = {
   m: ["metric", 1000],
 } as const satisfies Record<Units, readonly [string, number]>;
 
+/** The `$INSUNITS` code of each of a drawing's units (DXF Reference, HEADER section). */
+export const INSUNITS: Readonly<Record<Units, number>> = { in: 1, ft: 2, mm: 4, cm: 5, m: 6 };
+
+/** The units of each `$INSUNITS` code tsdraft draws in. */
+export const UNITS_BY_CODE: ReadonlyMap<number, Units> = new Map<number, Units>([
+  [1, "in"],
+  [2, "ft"],
+  [4, "mm"],
+  [5, "cm"],
+  [6, "m"],
+]);
+
 const MM_PER_INCH = 25.4;
 
 /** True for a string that names a drawing's units. */

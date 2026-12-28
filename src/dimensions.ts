@@ -605,6 +605,21 @@ export function dimensionArcPoints(arc: DimensionArc): Point[] {
   return out;
 }
 
+/** Gives `add` each point of a dimension's picture but its text's: lines, arcs, then arrowheads. */
+export function dimensionLinePoints(
+  picture: DimensionPicture,
+  add: (x: number, y: number) => void,
+): void {
+  for (const line of [...picture.extensionLines, ...picture.dimensionLines, ...picture.leader]) {
+    add(...line[0]);
+    add(...line[1]);
+  }
+
+  for (const arc of picture.dimensionArcs) for (const p of dimensionArcPoints(arc)) add(...p);
+
+  for (const arrowhead of picture.arrowheads) for (const corner of arrowhead) add(...corner);
+}
+
 /** A style's lineweight as group 370 holds it: ByBlock where it gives none. */
 function lineweightCode(weight: number | undefined): number {
   if (weight === undefined) return -2;

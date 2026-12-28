@@ -111,7 +111,7 @@ const baseName = (file: string): string => {
 
 /** What each kind of field shows, from the host's file name and the layout drawn. */
 const SHOWN: Readonly<Record<Span["kind"], (file: string, layout: string) => string>> = {
-  file: (file) => baseName(file),
+  file: baseName,
   // `%tc1` puts its ASCII letters in capitals.
   capitals: (file) => baseName(file).replace(/[a-z]+/g, (w) => w.toUpperCase()),
   layout: (_, layout) => layout,
@@ -150,10 +150,9 @@ export class PictureFields {
   readonly notes: Record<string, number> = Object.create(null);
 
   /** `file` as `fieldFile` takes it; `layout` the name of the layout drawn, as the read spells it. */
-  constructor(file: string | undefined, layout: string | undefined, most = FIELD_DRAWN) {
+  constructor(file: string | undefined, layout: string | undefined) {
     this.#file = fieldFile(file);
     this.#layout = layout;
-    this.#left = most;
   }
 
   /**
@@ -204,11 +203,6 @@ export class PictureFields {
     }
 
     return built;
-  }
-
-  /** True once the picture's work on fields ran out. */
-  get spent(): boolean {
-    return (this.notes[FIELD_SPENT] ?? 0) > 0;
   }
 
   #decide(e: ReadMtext, host: boolean): Decision {

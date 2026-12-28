@@ -33,16 +33,17 @@ export function sameWritten(a: Point, b: Point): boolean {
 const PRINTED = /^(-?)(\d+)(?:\.(\d+))?(?:e\+(\d+))?$/;
 
 /**
- * The double the leading CAD app holds for a number as the writers print it, which is not always
- * the nearest double to the decimal: it sums the digits, without the point, as a whole number one
- * digit at a time, then applies the power of ten left over a bit at a time, lowest first, each
- * power the square of the one before, and reads only two digits of an exponent. About one 6-decimal
- * value in six comes out one unit in the last place from the nearest double.
+ * The double the leading CAD app makes of a decimal in a DXF file, or undefined for a text that is
+ * none. It is not always the nearest double to the decimal: the app sums the digits, without the
+ * point, as a whole number one digit at a time, then applies the power of ten left over a bit at a
+ * time, lowest first, each power the square of the one before, and reads only two digits of an
+ * exponent, so `1e+100` is `1e+10`. About one 6-decimal value in six comes out one unit in the
+ * last place from the nearest double.
  */
-export function heldNumber(value: number): number {
-  const match = PRINTED.exec(fmt(value));
+export function readDecimal(text: string): number | undefined {
+  const match = PRINTED.exec(text);
 
-  if (!match) return written(value);
+  if (!match) return undefined;
   const [, sign, whole = "", fraction = "", exponent = ""] = match;
   let held = 0;
 
@@ -56,6 +57,11 @@ export function heldNumber(value: number): number {
   }
 
   return sign ? -held : held;
+}
+
+/** The double the leading CAD app holds for a number as the writers print it. */
+export function heldNumber(value: number): number {
+  return readDecimal(fmt(value)) ?? written(value);
 }
 
 /**

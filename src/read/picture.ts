@@ -4,8 +4,10 @@
 // does: a dimension and a table their picture's block, a text from where that app starts it, an
 // insert's attributes where the file places them. What a read counts and does not keep draws
 // nothing, and the notes count it.
+import { type Insert } from "../drawing.ts";
+import { add, map } from "./records.ts";
 import type { XrefDrawing, XrefDrawings } from "../blocks.ts";
-import { drawnPicture, type PictureParts, type SvgOptions } from "../svg.ts";
+import { svgWithin, type PictureParts, type SvgOptions } from "../svg.ts";
 import { checkDrawingRead } from "./check.ts";
 import type {
   AttributeDefinition,
@@ -60,7 +62,7 @@ import {
   type ReadSource,
   type ReadSources,
 } from "../picture-marks.ts";
-import { modelLength } from "../units.ts";
+import { modelLength, UNITS_BY_CODE } from "../units.ts";
 import type {
   DrawingRead,
   ReadAttribute,
@@ -293,24 +295,43 @@ function pictureOf(
 
   // SAFETY: `pictureDrawing` gives the xrefs as drawings that `SvgOptions` takes, and the sources
   // under a key only `svgWithin` reads.
-  const svg = drawnPicture(
+  const svg = svgWithin(
     made.drawing,
     { ...rest, xrefs: made.xrefs, [READ_SOURCES]: made.sources } as SvgOptions,
-    parts,
     most,
+    parts,
   );
 
   return { svg, notes: made.notes, pieces: parts.pieces ?? [], defs: parts.defs ?? {} };
 }
 
-/** The units of each `$INSUNITS` a picture is drawn in; any other is drawn in inches. */
-export const UNITS: ReadonlyMap<number, Units> = new Map<number, Units>([
-  [1, "in"],
-  [2, "ft"],
-  [4, "mm"],
-  [5, "cm"],
-  [6, "m"],
-]);
+/**
+ * The indexes of a list of entities in the order the leading CAD app draws them: those `order`
+ * names first, each once, by the first entity of a handle, and then the rest as they are.
+ */
+function drawIndexes(list: readonly ReadEntity[], order: readonly string[] | undefined): number[] {
+  const indexes = list.map((_, i) => i);
+
+  if (order === undefined || order.length === 0) return indexes;
+  const at = new Map<string, number>();
+
+  for (const i of indexes) {
+    const key = handleKey(list[i]!.handle);
+
+    if (key !== undefined && !at.has(key)) at.set(key, i);
+  }
+
+  const placed = new Set<number>();
+
+  for (const handle of order) {
+    const key = handleKey(handle);
+    const i = key === undefined ? undefined : at.get(key);
+
+    if (i !== undefined) placed.add(i);
+  }
+
+  return [...placed, ...indexes.filter((i) => !placed.has(i))];
+}
 
 /** A name no file's name can be, to tell the styles and patterns the picture makes apart. */
 const MADE = "\u0001";
@@ -337,9 +358,6 @@ const nameKey = (name: string): string =>
 
 /** A name as the picture's drawing holds it: as the file does, or a key for one too long. */
 export const drawnName = (name: string): string => (name.length > NAME_MOST ? nameKey(name) : name);
-
-/** A counter of names, with no prototype, so any name is a key. */
-const counter = (): Record<string, number> => Object.create(null);
 
 /**
  * The read as a `Drawing` that `toSVG` draws as the leading CAD app shows the file, with the
@@ -412,14 +430,10 @@ function drawingOf(
     return made;
   };
 
-  const notDrawn = counter();
-  const approximate = counter();
+  const notDrawn = map<number>();
+  const approximate = map<number>();
 
-  const count = (to: Record<string, number>, what: string, n = 1): void => {
-    to[what] = (to[what] ?? 0) + n;
-  };
-
-  for (const [kind, n] of Object.entries(read.unread.entities)) count(notDrawn, kind, n);
+  for (const [kind, n] of Object.entries(read.unread.entities)) add(notDrawn, kind, n);
 
   // The text styles, each in the font of `FONTS` nearest its own.
   const fonts: { style: string; font: string; drawnIn: string }[] = [];
@@ -553,6 +567,29 @@ function drawingOf(
     return made.content;
   };
 
+  /** `entities` in a block of their own, and the insert that places it, on the layer of `base`. */
+  const inOwnBlock = (
+    how: "mirrored" | "stretched",
+    entities: readonly Entity[],
+    base: ReadEntityBase,
+    id: string | undefined,
+    place: Pick<Insert, "at" | "scale"> & Partial<Pick<Insert, "rotation">>,
+  ): Insert => {
+    const block = `${MADE}${how} ${madeBlocks.length}`;
+    madeBlocks.push({ name: block, entities });
+    const { color, transparency } = penOf(base);
+
+    return {
+      kind: "insert",
+      layer: base.layer,
+      ...(color !== undefined && { color }),
+      ...(transparency !== undefined && { transparency }),
+      ...(id !== undefined && { id }),
+      block,
+      ...place,
+    };
+  };
+
   /** What fits a multileader's block to the file once the blocks are made. */
   const fitted: ((findBlock: (name: string) => Block | undefined) => void)[] = [];
   const leaderStyles: LeaderStyle[] = [];
@@ -563,12 +600,23 @@ function drawingOf(
     t: ReadTextPlacement & ReadEntityBase,
     value: string,
     id: string | undefined,
-  ): Text | undefined => {
+  ): Text => {
     const pen = penOf(t);
     let height = t.height;
     let widthFactor = t.widthFactor ?? 1;
     let rotation = t.rotation;
     const fileFont = textFontOf(readStyles.get(nameKey(t.style)));
+
+    const placed = (at: Point, style: string) => ({
+      kind: "text" as const,
+      ...pen,
+      ...(id !== undefined && { id }),
+      at,
+      height,
+      value,
+      rotation,
+      style,
+    });
 
     if ((t.align === "fit" || t.align === "aligned") && t.alignAt !== undefined) {
       // Fitted between its two points: wider for `fit`, taller too for `aligned`.
@@ -591,16 +639,7 @@ function drawingOf(
         else height *= span / natural;
       }
 
-      return {
-        kind: "text",
-        ...pen,
-        ...(id !== undefined && { id }),
-        at: t.stored,
-        height,
-        value,
-        rotation,
-        style: styleFor(t.style, widthFactor, t.oblique ?? 0),
-      };
+      return placed(t.stored, styleFor(t.style, widthFactor, t.oblique ?? 0));
     }
 
     const style = styleFor(t.style, widthFactor, t.oblique ?? 0);
@@ -608,14 +647,7 @@ function drawingOf(
     if (t.startFrom === "alignment" && t.alignAt !== undefined) {
       if (fileFont && !t.backward && !t.upsideDown && t.align !== "fit" && t.align !== "aligned") {
         const label = {
-          kind: "text" as const,
-          ...pen,
-          ...(id !== undefined && { id }),
-          at: t.alignAt,
-          height,
-          value,
-          rotation,
-          style,
+          ...placed(t.alignAt, style),
           ...(t.align && { align: t.align }),
           ...(t.valign && { valign: t.valign }),
         };
@@ -623,44 +655,26 @@ function drawingOf(
         if (!measureText({ ...label, widthFactor, fileFont }).approximate) {
           // The glyph box in the file can differ from the plotted ink by a few
           // design units. A start stored separately in the drawing always wins.
-          count(approximate, "a justified label placed from a supplied TrueType file");
+          add(approximate, "a justified label placed from a supplied TrueType file");
 
           return label;
         }
       }
 
       // Its start is not known: it is justified to its alignment point.
-      count(approximate, "a text justified to its alignment point");
+      add(approximate, "a text justified to its alignment point");
       const middle = t.align === "middle";
 
       return {
-        kind: "text",
-        ...pen,
-        ...(id !== undefined && { id }),
-        at: t.alignAt,
-        height,
-        value,
-        rotation,
-        style,
-        ...(t.align !== undefined && {
-          align: middle ? "center" : t.align === "right" ? "right" : "center",
-        }),
+        ...placed(t.alignAt, style),
+        ...(t.align !== undefined && { align: t.align === "right" ? "right" : "center" }),
         ...(middle
           ? { valign: "middle" as const }
           : t.valign !== undefined && { valign: t.valign }),
       };
     }
 
-    return {
-      kind: "text",
-      ...pen,
-      ...(id !== undefined && { id }),
-      at: t.at,
-      height,
-      value,
-      rotation,
-      style,
-    };
+    return placed(t.at, style);
   };
 
   /**
@@ -671,7 +685,7 @@ function drawingOf(
     t: ReadTextPlacement & ReadEntityBase,
     value: string,
     id: string | undefined,
-  ): Entity | undefined => {
+  ): Text | Insert => {
     if (!t.backward && !t.upsideDown) return textOf(t, value, id);
     // A text fitted between two points spans them: upright along X from 0 to their distance, its
     // insert turned to them, at the first point, or at the second when it runs backward.
@@ -701,38 +715,16 @@ function drawingOf(
       undefined,
     );
 
-    if (upright === undefined) return undefined;
-    const name = `${MADE}mirrored ${madeBlocks.length}`;
-    madeBlocks.push({ name, entities: [upright] });
-    const pen = penOf(t);
-
-    return {
-      kind: "insert",
-      layer: t.layer,
-      ...(pen.color !== undefined && { color: pen.color }),
-      ...(pen.transparency !== undefined && { transparency: pen.transparency }),
-      ...(id !== undefined && { id }),
-      block: name,
+    return inOwnBlock("mirrored", [upright], t, id, {
       at: placed.at,
       scale: [t.backward ? -1 : 1, t.upsideDown ? -1 : 1],
       rotation: placed.rotation,
-    };
+    });
   };
 
   /** Paragraph text, from the point of its box its attachment names. */
   const paragraphOf = (
-    p: Pick<
-      ReadAttributeParagraph,
-      | "at"
-      | "height"
-      | "width"
-      | "attachment"
-      | "rotation"
-      | "style"
-      | "lineSpacing"
-      | "lineSpacingStyle"
-      | "mirrored"
-    >,
+    p: ReadAttributeParagraph,
     base: ReadEntityBase,
     value: string,
     id: string | undefined,
@@ -741,8 +733,6 @@ function drawingOf(
     if (p.mirrored) {
       // Seen from below, as a mirrored insert holds it: the paragraph upright in a block of its
       // own, placed mirrored, its lines along `rotation` with their tops to their right.
-      const name = `${MADE}mirrored ${madeBlocks.length}`;
-
       const upright = paragraphOf(
         { ...p, at: [0, 0], rotation: 0, mirrored: false },
         base,
@@ -751,24 +741,15 @@ function drawingOf(
         extra,
       );
 
-      madeBlocks.push({ name, entities: [upright] });
-      const pen = penOf(base);
-
-      return {
-        kind: "insert",
-        layer: base.layer,
-        ...(pen.color !== undefined && { color: pen.color }),
-        ...(pen.transparency !== undefined && { transparency: pen.transparency }),
-        ...(id !== undefined && { id }),
-        block: name,
+      return inOwnBlock("mirrored", [upright], base, id, {
         at: p.at,
         scale: [-1, 1],
         rotation: p.rotation - 180,
-      };
+      });
     }
 
     if (textFontOf(readStyles.get(nameKey(p.style))))
-      count(approximate, "a paragraph measured from a supplied TrueType file");
+      add(approximate, "a paragraph measured from a supplied TrueType file");
     const a = p.attachment >= 1 && p.attachment <= 9 ? p.attachment - 1 : 0;
     const align = (["left", "center", "right"] as const)[a % 3]!;
     const valign = (["top", "middle", "bottom"] as const)[Math.floor(a / 3)]!;
@@ -825,7 +806,7 @@ function drawingOf(
       } else {
         const text = drawnText(a, a.value, undefined);
 
-        if (text) out.push(mark(text, a.handle));
+        out.push(mark(text, a.handle));
       }
     }
 
@@ -864,7 +845,7 @@ function drawingOf(
     }
 
     if (e.text === "") {
-      count(notDrawn, "a multileader with no root");
+      add(notDrawn, "a multileader with no root");
 
       return [];
     }
@@ -896,7 +877,7 @@ function drawingOf(
     const place = placer(note);
     const gap = Math.max(0, e.landingGap ?? 0);
 
-    if (e.landingGap === undefined) count(approximate, "a multileader's frame with no gap given");
+    if (e.landingGap === undefined) add(approximate, "a multileader's frame with no gap given");
 
     // Draw above the note's mask, including when it extends past the frame.
     return [
@@ -923,7 +904,7 @@ function drawingOf(
     if (first === undefined) return contentAlone(e, id);
 
     if (e.block === undefined && e.text && textFontOf(readStyles.get(nameKey(e.textStyle))))
-      count(approximate, "a multileader measured from a supplied TrueType file");
+      add(approximate, "a multileader measured from a supplied TrueType file");
 
     const vertical = e.vertical === true;
     const [dx, dy] = first.direction;
@@ -959,7 +940,7 @@ function drawingOf(
     };
 
     if (e.block !== undefined && e.block.rotation !== 0)
-      count(approximate, "a multileader's block turned");
+      add(approximate, "a multileader's block turned");
     const second = e.roots[1];
     const target = leaderTargets.get(e);
 
@@ -1026,8 +1007,8 @@ function drawingOf(
   };
 
   /** Each entity of the kinds of a `Drawing` that draws a read entity, or none, with its handle. */
-  const entitiesOf = (e: ReadEntity, id: string | undefined, top: boolean): Entity[] => {
-    const made = madeOf(e, id, top).map((m) => {
+  const entitiesOf = (e: ReadEntity, id: string | undefined): Entity[] => {
+    const made = madeOf(e, id).map((m) => {
       // A name longer than a reader makes is drawn by a short one of the picture's.
       const { layer } = m;
       const linetype = "linetype" in m ? m.linetype : undefined;
@@ -1051,7 +1032,7 @@ function drawingOf(
     return made;
   };
 
-  const madeOf = (e: ReadEntity, id: string | undefined, top: boolean): Entity[] => {
+  const madeOf = (e: ReadEntity, id: string | undefined): Entity[] => {
     const pen = penOf(e);
 
     const own = (x: Entity): Entity =>
@@ -1066,7 +1047,7 @@ function drawingOf(
         return [own({ kind: "line", ...pen, ...named, from: e.from, to: e.to })];
       case "ray":
         // A ray has no end to draw to, and the leading CAD app leaves it out of the extents.
-        count(notDrawn, e.both ? "XLINE" : "RAY");
+        add(notDrawn, e.both ? "XLINE" : "RAY");
 
         return [];
       case "mline":
@@ -1144,7 +1125,7 @@ function drawingOf(
         }
 
         if (e.fitPoints === undefined || e.fitPoints.length < 2) {
-          count(notDrawn, "a spline with no points");
+          add(notDrawn, "a spline with no points");
 
           return [];
         }
@@ -1163,11 +1144,8 @@ function drawingOf(
                 }),
           }),
         ];
-      case "text": {
-        const text = drawnText(e, e.value, id);
-
-        return text ? [own(text)] : [];
-      }
+      case "text":
+        return [own(drawnText(e, e.value, id))];
 
       case "mtext":
         return [
@@ -1214,7 +1192,7 @@ function drawingOf(
         if (!(columns >= 1 && rows >= 1)) return [];
 
         if (columns * rows > ARRAY_MOST) {
-          count(notDrawn, `INSERT with more than ${ARRAY_MOST} columns and rows`);
+          add(notDrawn, `INSERT with more than ${ARRAY_MOST} columns and rows`);
 
           return [];
         }
@@ -1245,7 +1223,7 @@ function drawingOf(
       case "table": {
         // Drawn as the leading CAD app shows it: the block of its picture.
         if (e.block === undefined) {
-          count(notDrawn, `a ${e.kind} with no block of its picture`);
+          add(notDrawn, `a ${e.kind} with no block of its picture`);
 
           return [];
         }
@@ -1270,7 +1248,7 @@ function drawingOf(
 
       case "leader": {
         if (e.points.length < 2) {
-          count(notDrawn, "a leader of fewer than two points");
+          add(notDrawn, "a leader of fewer than two points");
 
           return [];
         }
@@ -1330,7 +1308,7 @@ function drawingOf(
         const up = Math.hypot(v[0], v[1]);
 
         if (!(across > 0 && up > 0)) {
-          count(notDrawn, "an image of no size");
+          add(notDrawn, "an image of no size");
 
           return [];
         }
@@ -1340,10 +1318,10 @@ function drawingOf(
         const cross = (u[0] * v[1] - u[1] * v[0]) / (across * up);
         const mirrored = cross < 0;
 
-        if (Math.abs(Math.abs(cross) - 1) > 1e-9) count(approximate, "an image slanted");
+        if (Math.abs(Math.abs(cross) - 1) > 1e-9) add(approximate, "an image slanted");
 
         if ((e.brightness ?? 50) !== 50 || (e.contrast ?? 50) !== 50)
-          count(approximate, "an image's brightness or contrast");
+          add(approximate, "an image's brightness or contrast");
         const turn = Math.atan2(u[1], u[0]);
         const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
 
@@ -1389,21 +1367,13 @@ function drawingOf(
             : image;
 
         if (!mirrored) return [shown];
-        const name = `${MADE}mirrored ${madeBlocks.length}`;
-        madeBlocks.push({ name, entities: [shown] });
 
         return [
-          {
-            kind: "insert",
-            layer: e.layer,
-            ...(pen.color !== undefined && { color: pen.color }),
-            ...(pen.transparency !== undefined && { transparency: pen.transparency }),
-            ...named,
-            block: name,
+          inOwnBlock("mirrored", [shown], e, id, {
             at: e.at,
             scale: [1, -1],
             ...(rotation !== 0 && { rotation }),
-          },
+          }),
         ];
       }
 
@@ -1420,6 +1390,12 @@ function drawingOf(
         const stretched = sx !== sy && sx !== 0 && Number.isFinite(sy / sx);
         const turn = (e.rotation * Math.PI) / 180;
         const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+
+        const stretch = {
+          at: e.at,
+          scale: [1, sy / sx] satisfies [number, number],
+          ...(e.rotation !== 0 && { rotation: e.rotation }),
+        };
 
         // A page whose size is not given draws as a missing file, whose lines start at the
         // insertion point and need no page's corners. Make those lines itself rather than give
@@ -1447,32 +1423,16 @@ function drawingOf(
             );
           }
 
-          const name = `${MADE}stretched ${madeBlocks.length}`;
-          madeBlocks.push({
-            name,
-            entities: missingLines(e).map((line) => ({
-              kind: "text",
-              ...pen,
-              at: [line.at[0] * sx, line.at[1] * sx],
-              height: MISSING_HEIGHT * Math.abs(sx),
-              rotation: 0,
-              value: line.value,
-            })),
-          });
+          const lines = missingLines(e).map((line) => ({
+            kind: "text" as const,
+            ...pen,
+            at: [line.at[0] * sx, line.at[1] * sx] satisfies Point,
+            height: MISSING_HEIGHT * Math.abs(sx),
+            rotation: 0,
+            value: line.value,
+          }));
 
-          return [
-            {
-              kind: "insert",
-              layer: e.layer,
-              ...(pen.color !== undefined && { color: pen.color }),
-              ...(pen.transparency !== undefined && { transparency: pen.transparency }),
-              ...named,
-              block: name,
-              at: e.at,
-              scale: [1, sy / sx],
-              ...(e.rotation !== 0 && { rotation: e.rotation }),
-            },
-          ];
+          return [inOwnBlock("stretched", lines, e, id, stretch)];
         }
 
         const inBlock = (p: Point): Point => {
@@ -1501,22 +1461,8 @@ function drawingOf(
         };
 
         if (!stretched) return [underlay];
-        const name = `${MADE}stretched ${madeBlocks.length}`;
-        madeBlocks.push({ name, entities: [underlay] });
 
-        return [
-          {
-            kind: "insert",
-            layer: e.layer,
-            ...(pen.color !== undefined && { color: pen.color }),
-            ...(pen.transparency !== undefined && { transparency: pen.transparency }),
-            ...named,
-            block: name,
-            at: e.at,
-            scale: [1, sy / sx],
-            ...(e.rotation !== 0 && { rotation: e.rotation }),
-          },
-        ];
+        return [inOwnBlock("stretched", [underlay], e, id, stretch)];
       }
 
       case "hatch":
@@ -1557,7 +1503,7 @@ function drawingOf(
           }
         }
 
-        count(approximate, "an OLE frame, drawn as its outline");
+        add(approximate, "an OLE frame, drawn as its outline");
 
         return [
           own({
@@ -1580,16 +1526,16 @@ function drawingOf(
       case "3dsolid":
       case "region":
       case "body":
-        if (e.dataUnread) count(notDrawn, `a ${e.kind} whose data is not read`);
+        if (e.dataUnread) add(notDrawn, `a ${e.kind} whose data is not read`);
         else if (e.edgesUnread)
-          count(approximate, `the edges of a ${e.kind} not read`, e.edgesUnread);
+          add(approximate, `the edges of a ${e.kind} not read`, e.edgesUnread);
 
         for (const edge of e.edges) {
           if (edge.kind === "spline" && edge.degree > SPLINE_DEGREE_MOST)
-            count(notDrawn, `a spline edge of a degree over ${SPLINE_DEGREE_MOST}`);
+            add(notDrawn, `a spline edge of a degree over ${SPLINE_DEGREE_MOST}`);
         }
 
-        return edgesInPlan(e).map((edge) => (id === undefined || !top ? edge : { ...edge, id }));
+        return edgesInPlan(e).map((edge) => (id === undefined ? edge : { ...edge, id }));
     }
   };
 
@@ -1617,7 +1563,7 @@ function drawingOf(
       const known = kinds.find((k) => k === bare);
       const kind = known ?? "linear";
 
-      if (known === undefined) count(approximate, "a gradient of a name tsdraft does not know");
+      if (known === undefined) add(approximate, "a gradient of a name tsdraft does not know");
       const rgb = (n: number) => [(n >> 16) & 255, (n >> 8) & 255, n & 255] as const;
       const [a = 0x0000ff, b = 0xffffff] = e.gradient.colors;
 
@@ -1664,42 +1610,18 @@ function drawingOf(
     order: readonly string[] | undefined,
     other: Readonly<Record<string, number>> | undefined,
   ): SpaceMade => {
-    for (const [kind, n] of Object.entries(other ?? {})) count(notDrawn, kind, n);
+    for (const [kind, n] of Object.entries(other ?? {})) add(notDrawn, kind, n);
     const list = entities ?? [];
-    let indexes = list.map((_, i) => i);
-
-    if (order !== undefined && order.length > 0) {
-      const at = new Map<string, number>();
-      list.forEach((e, i) => {
-        const key = handleKey(e.handle);
-
-        if (key !== undefined && !at.has(key)) at.set(key, i);
-      });
-      const placed = new Set<number>();
-      const sorted: number[] = [];
-
-      for (const handle of order) {
-        const key = handleKey(handle);
-        const i = key === undefined ? undefined : at.get(key);
-
-        if (i !== undefined && !placed.has(i)) {
-          placed.add(i);
-          sorted.push(i);
-        }
-      }
-
-      indexes = [...sorted, ...indexes.filter((i) => !placed.has(i))];
-    }
 
     const out: Entity[] = [];
     const sources: ReadSource[] = [];
 
-    for (const i of indexes) {
+    for (const i of drawIndexes(list, order)) {
       const e = list[i]!;
       const source: ReadSource = { index: i, ...(e.handle !== undefined && { handle: e.handle }) };
       const id = handleOf(e.handle);
 
-      for (const made of entitiesOf(e, id, true)) {
+      for (const made of entitiesOf(e, id)) {
         out.push(made);
         sources.push(source);
       }
@@ -1724,42 +1646,18 @@ function drawingOf(
 
   const blocks: Block[] = read.blocks.map((block) => {
     const entities: Entity[] = [];
-    let order = block.entities.map((_, i) => i);
-
-    if (block.drawOrder !== undefined && block.drawOrder.length > 0) {
-      const at = new Map<string, number>();
-      block.entities.forEach((e, i) => {
-        const key = handleKey(e.handle);
-
-        if (key !== undefined && !at.has(key)) at.set(key, i);
-      });
-      const seen = new Set<number>();
-      const sorted: number[] = [];
-
-      for (const h of block.drawOrder) {
-        const key = handleKey(h);
-        const i = key === undefined ? undefined : at.get(key);
-
-        if (i !== undefined && !seen.has(i)) {
-          seen.add(i);
-          sorted.push(i);
-        }
-      }
-
-      order = [...sorted, ...order.filter((i) => !seen.has(i))];
-    }
 
     const cells = cellBlocks.has(ownBlockOf(block));
 
-    for (const i of order) {
-      for (const made of entitiesOf(block.entities[i]!, undefined, false)) {
+    for (const i of drawIndexes(block.entities, block.drawOrder)) {
+      for (const made of entitiesOf(block.entities[i]!, undefined)) {
         entities.push(
           cells && made.kind === "paragraph" ? Object.assign(made, { [CELL_TEXT]: true }) : made,
         );
       }
     }
 
-    for (const [kind, n] of Object.entries(block.other)) count(notDrawn, `${kind} in a block`, n);
+    for (const [kind, n] of Object.entries(block.other)) add(notDrawn, `${kind} in a block`, n);
 
     // A constant attribute draws in every insert; the others draw as each insert places them.
     for (const definition of block.attributeDefinitions) {
@@ -1771,7 +1669,7 @@ function drawingOf(
       } else {
         const text = drawnText(definition, value, undefined);
 
-        if (text) entities.push(text);
+        entities.push(text);
       }
     }
 
@@ -1783,17 +1681,17 @@ function drawingOf(
   });
 
   const model = space(read.model.entities, read.model.drawOrder, read.model.other);
-  const units = UNITS.get(read.header.insunits ?? 1) ?? "in";
+  const units = UNITS_BY_CODE.get(read.header.insunits ?? 1) ?? "in";
   const layoutSources: ReadSource[][] = [];
 
   const layouts: Layout[] = read.layouts.map((layout) => {
     // A layout the read kept nothing of, as a read without geometry or one by other layouts
     // leaves it, is not read, which is not empty.
-    if (layout.entities === undefined) count(notDrawn, "a layout the read did not read");
+    if (layout.entities === undefined) add(notDrawn, "a layout the read did not read");
     const drawn = space(layout.entities, layout.drawOrder, layout.other);
     layoutSources.push(drawn.sources);
 
-    return layoutOf(layout, drawn.entities, units, (what) => count(approximate, what));
+    return layoutOf(layout, drawn.entities, units, (what) => add(approximate, what));
   });
 
   // A multileader's block keeps its attribute definitions, whose values the leader sets.
@@ -1825,7 +1723,7 @@ function drawingOf(
           }
         }
 
-        const t = textOf(d, d.default ?? "", undefined)!;
+        const t = textOf(d, d.default ?? "", undefined);
 
         return {
           tag: d.tag,
@@ -1893,7 +1791,7 @@ function drawingOf(
 
   for (const xref of read.xrefs) {
     if ((!nested || !xref.overlay) && !givenNames.has(nameKey(xref.name))) {
-      count(notDrawn, "an xref whose drawing is not given");
+      add(notDrawn, "an xref whose drawing is not given");
     }
   }
 
@@ -1918,7 +1816,7 @@ function drawingOf(
     // An xref that holds itself draws nothing the second time, as the leading CAD app draws it;
     // one many hold is converted once.
     if (walk.open.has(given)) {
-      count(notDrawn, "an xref that holds itself");
+      add(notDrawn, "an xref that holds itself");
       walk.cuts++;
       continue;
     }
@@ -1927,12 +1825,12 @@ function drawingOf(
 
     if (made === undefined) {
       if (++walk.count > XREFS_MADE) {
-        count(notDrawn, "an xref past the most a picture converts");
+        add(notDrawn, "an xref past the most a picture converts");
         continue;
       }
 
       if (checkDrawingRead(of).length > 0) {
-        count(notDrawn, "an xref whose read is not a DrawingRead");
+        add(notDrawn, "an xref whose read is not a DrawingRead");
         continue;
       }
 
@@ -1956,9 +1854,9 @@ function drawingOf(
     }
 
     // What the xref's picture could not draw is the host's to say.
-    for (const [what, n] of Object.entries(made.notes.notDrawn)) count(notDrawn, what, n);
+    for (const [what, n] of Object.entries(made.notes.notDrawn)) add(notDrawn, what, n);
 
-    for (const [what, n] of Object.entries(made.notes.approximate)) count(approximate, what, n);
+    for (const [what, n] of Object.entries(made.notes.approximate)) add(approximate, what, n);
 
     for (const font of made.notes.fonts) {
       if (!fonts.some((f) => f.style === font.style && f.font === font.font)) fonts.push(font);

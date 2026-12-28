@@ -116,16 +116,7 @@ export function arrayProblem(value: unknown, at: string): string | undefined {
 
 /** A pair of finite coordinates with no extra keys or indexed getters. */
 export function isFinitePoint(value: unknown): value is Point {
-  if (!Array.isArray(value) || value.length !== 2 || Reflect.ownKeys(value).length !== 3)
-    return false;
-
-  for (let i = 0; i < 2; i++) {
-    const item = Object.getOwnPropertyDescriptor(value, i);
-
-    if (!item || !("value" in item) || !Number.isFinite(item.value)) return false;
-  }
-
-  return true;
+  return isFinitePair(value) && Reflect.ownKeys(value).length === 3;
 }
 
 /**
@@ -336,8 +327,7 @@ export function meant(key: string, known: readonly string[]): string | undefined
   // Of fields it shortens, one that begins each of the others is the one meant: `linetype` of
   // `linetype` and `linetypeScale`.
   const shortened = named.flatMap(([name, lower]) => (shortens(typed, lower) ? [name] : []));
-  const root = shortened.find((n) => shortened.every((m) => m.startsWith(n)));
-  const short = root ?? only(shortened);
+  const short = shortened.find((n) => shortened.every((m) => m.startsWith(n)));
 
   if (one !== undefined && short !== undefined && one !== short) return undefined;
 
@@ -431,9 +421,7 @@ function formChecks(all: boolean, typed = all): FormChecks {
   const object = all ? isPlainRecord : isRecord;
   const array = all ? plainArrayProblem : arrayProblem;
 
-  const isNumeric = all
-    ? (value: unknown): boolean => isNumber(value) && Number.isFinite(value)
-    : (value: unknown): boolean => isNumber(value);
+  const isNumeric = all ? Number.isFinite : (value: unknown): boolean => isNumber(value);
 
   const ruled = (check: Check): Check => (typed ? check : LEFT);
 
@@ -621,6 +609,21 @@ function formChecks(all: boolean, typed = all): FormChecks {
 
   const loop = fields<HatchLoop>({ points: list(point) }, { bulges: list(number) });
 
+  const pen = {
+    id: ruled(string),
+    color: ruled(entityColor),
+    transparency: ruled(numberOrName),
+  } as const;
+
+  const dimensionLook = {
+    ...pen,
+    view: string,
+    scale: number,
+    textPlacement: ruled(string),
+  } as const;
+
+  const dimensionText = { text: ruled(string), textBelow: ruled(string) } as const;
+
   const shared = {
     id: ruled(string),
     view: string,
@@ -702,9 +705,7 @@ function formChecks(all: boolean, typed = all): FormChecks {
     insert: fields<Insert>(
       { kind, layer: string, block: ruled(string), at: point },
       {
-        id: ruled(string),
-        color: ruled(entityColor),
-        transparency: ruled(numberOrName),
+        ...pen,
         scale: ruled(scale),
         rotation: number,
         attributes: ruled(map(string)),
@@ -714,73 +715,43 @@ function formChecks(all: boolean, typed = all): FormChecks {
     "linear-dimension": fields<LinearDimension>(
       { kind, layer: string, style: ruled(string), from: point, to: point, line: point },
       {
-        id: ruled(string),
-        color: ruled(entityColor),
-        transparency: ruled(numberOrName),
-        view: string,
-        scale: number,
-        textPlacement: ruled(string),
+        ...dimensionLook,
         angle: number,
         textAt: point,
         textMove: ruled(string),
-        text: ruled(string),
-        textBelow: ruled(string),
+        ...dimensionText,
       },
     ),
     "aligned-dimension": fields<AlignedDimension>(
       { kind, layer: string, style: ruled(string), from: point, to: point, offset: number },
       {
-        id: ruled(string),
-        color: ruled(entityColor),
-        transparency: ruled(numberOrName),
-        view: string,
-        scale: number,
-        textPlacement: ruled(string),
+        ...dimensionLook,
         textAt: point,
         textMove: ruled(string),
-        text: ruled(string),
-        textBelow: ruled(string),
+        ...dimensionText,
       },
     ),
     "radius-dimension": fields<RadiusDimension>(
       { kind, layer: string, style: ruled(string), center: point, point },
       {
-        id: ruled(string),
-        color: ruled(entityColor),
-        transparency: ruled(numberOrName),
-        view: string,
-        scale: number,
-        textPlacement: ruled(string),
-        text: ruled(string),
-        textBelow: ruled(string),
+        ...dimensionLook,
+        ...dimensionText,
         textFromCenter: number,
       },
     ),
     "diameter-dimension": fields<DiameterDimension>(
       { kind, layer: string, style: ruled(string), center: point, point },
       {
-        id: ruled(string),
-        color: ruled(entityColor),
-        transparency: ruled(numberOrName),
-        view: string,
-        scale: number,
-        textPlacement: ruled(string),
-        text: ruled(string),
-        textBelow: ruled(string),
+        ...dimensionLook,
+        ...dimensionText,
         textFromCenter: number,
       },
     ),
     "jogged-radius-dimension": fields<JoggedRadiusDimension>(
       { kind, layer: string, style: ruled(string), center: point, point, start: point, jog: point },
       {
-        id: ruled(string),
-        color: ruled(entityColor),
-        transparency: ruled(numberOrName),
-        view: string,
-        scale: number,
-        textPlacement: ruled(string),
-        text: ruled(string),
-        textBelow: ruled(string),
+        ...dimensionLook,
+        ...dimensionText,
       },
     ),
     "arc-length-dimension": fields<ArcLengthDimension>(
@@ -795,14 +766,8 @@ function formChecks(all: boolean, typed = all): FormChecks {
         at: point,
       },
       {
-        id: ruled(string),
-        color: ruled(entityColor),
-        transparency: ruled(numberOrName),
-        view: string,
-        scale: number,
-        textPlacement: ruled(string),
-        text: ruled(string),
-        textBelow: ruled(string),
+        ...dimensionLook,
+        ...dimensionText,
       },
     ),
     "ordinate-dimension": fields<OrdinateDimension>(
@@ -816,16 +781,10 @@ function formChecks(all: boolean, typed = all): FormChecks {
         leaderEnd: point,
       },
       {
-        id: ruled(string),
-        color: ruled(entityColor),
-        transparency: ruled(numberOrName),
-        view: string,
-        scale: number,
-        textPlacement: ruled(string),
+        ...dimensionLook,
         textAt: point,
         textMove: ruled(string),
-        text: ruled(string),
-        textBelow: ruled(string),
+        ...dimensionText,
       },
     ),
     "angular-dimension": fields<AngularDimension>(
@@ -839,14 +798,8 @@ function formChecks(all: boolean, typed = all): FormChecks {
         at: point,
       },
       {
-        id: ruled(string),
-        color: ruled(entityColor),
-        transparency: ruled(numberOrName),
-        view: string,
-        scale: number,
-        textPlacement: ruled(string),
-        text: ruled(string),
-        textBelow: ruled(string),
+        ...dimensionLook,
+        ...dimensionText,
       },
     ),
     // A rule of `lint` reports the note, the shafts and the leader's own fields, whatever their type.
@@ -860,9 +813,7 @@ function formChecks(all: boolean, typed = all): FormChecks {
       },
       {
         target: ruled(string),
-        id: ruled(string),
-        color: ruled(entityColor),
-        transparency: ruled(numberOrName),
+        ...pen,
         view: string,
         text: ruled(list(string)),
         block: ruled(string),
@@ -935,9 +886,7 @@ function formChecks(all: boolean, typed = all): FormChecks {
     table: fields<Table>(
       { kind, layer: string, style: ruled(string), at: point, columns: LEFT, rows: LEFT },
       {
-        id: ruled(string),
-        color: ruled(entityColor),
-        transparency: ruled(numberOrName),
+        ...pen,
         rotation: number,
         title: LEFT,
         titleHeight: ruled(number),

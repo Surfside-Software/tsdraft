@@ -6,6 +6,7 @@
 // record or object that `toDWG` leaves out of the drawing, as `drawn.ts` says. The file's own
 // records that name the additions take them in their lists: a space's owned entities, a block's
 // inserts, a table's entries, a dictionary's entries and a style's reactors.
+import { recordChanges } from "../../edit/record-changes.ts";
 import type { Drawing } from "../../drawing.ts";
 import { addedOf } from "../../edit/added.ts";
 import { EditError, type Edit } from "../../edit/model.ts";
@@ -183,17 +184,23 @@ export function inPlace(
   return out;
 }
 
+/** Adds a string's length and its UTF-16 units, each in two bytes, the low one first. */
+function pushText(data: number[], s: string): void {
+  data.push(s.length & 0xff, (s.length >> 8) & 0xff);
+
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    data.push(c & 0xff, c >> 8);
+  }
+}
+
 /** A mark as extended data: each string an item of code 1000 as R2007 and later hold it. */
 function markData(mark: ReadMark): number[] {
   const data: number[] = [];
 
   for (const s of [mark.format, mark.name, mark.id, mark.handle, mark.hash]) {
-    data.push(0, s.length & 0xff, (s.length >> 8) & 0xff);
-
-    for (let i = 0; i < s.length; i++) {
-      const c = s.charCodeAt(i);
-      data.push(c & 0xff, c >> 8);
-    }
+    data.push(0);
+    pushText(data, s);
   }
 
   return data;
@@ -205,18 +212,11 @@ function recordData(
 ): number[] {
   const data: number[] = [70, 0, Number(MARK_FORMAT) & 0xff, 0];
 
-  const text = (code: number, s: string): void => {
-    data.push(code, 0, s.length & 0xff, (s.length >> 8) & 0xff);
-
-    for (let i = 0; i < s.length; i++) {
-      const c = s.charCodeAt(i);
-      data.push(c & 0xff, c >> 8);
-    }
-  };
-
   for (const a of additions) {
-    text(1, a.id);
-    text(2, a.handle);
+    data.push(1, 0);
+    pushText(data, a.id);
+    data.push(2, 0);
+    pushText(data, a.handle);
   }
 
   return data;
@@ -453,21 +453,17 @@ export function addDwg(
   const plan = added.plan;
   const out: { key: number; bytes: Uint8Array }[] = [];
 
+  const changes = recordChanges(records, changed);
+  const { push, listInsert } = changes;
+
   /** A record of the file to change, as decoded and changed so far. */
   const change = (key: number, why: string): Rec => {
     const i = records.index(key);
 
     if (i === undefined)
       throw new EditError(`The file holds no record ${hexOf(key)} the additions name`);
-    let d = changed.get(i);
 
-    if (d === undefined) {
-      const was = records.changeable(i, why, undefined);
-      d = { rec: structuredClone(was.rec), pad: was.pad };
-      changed.set(i, d);
-    }
-
-    return d.rec;
+    return changes.change(i, why);
   };
 
   /**
@@ -487,38 +483,6 @@ export function addDwg(
 
   // The dictionaries the additions make, which take the entries other spaces add before written.
   const made = new Set(plan.transplants.map((t) => keyOfHex(t.handle)));
-
-  // The lists this edit has copied once and grows in place: a list copied for each item it takes
-  // costs the square of its length.
-  const grown = new WeakSet<Value[]>();
-
-  const growing = <T extends Value>(
-    rec: Rec,
-    list: string,
-    read: (r: Rec, name: string) => T[] | undefined,
-  ): T[] => {
-    const held = read(rec, list);
-
-    if (held !== undefined && grown.has(held)) return held;
-    const copy = [...(held ?? [])];
-    grown.add(copy);
-    rec[list] = copy;
-
-    return copy;
-  };
-
-  const push = (rec: Rec, list: string, count: string | undefined, item: Handle): void => {
-    const held = growing(rec, list, fieldOf.handles);
-    held.push(item);
-
-    if (count !== undefined) rec[count] = held.length;
-  };
-
-  // A block record's list of its inserts, with the insert at its end.
-  const listInsert = (rec: Rec, insert: number): void => {
-    growing(rec, "insertMarks", fieldOf.numbers).push(1);
-    push(rec, "inserts", undefined, { code: 4, value: insert });
-  };
 
   // The additions written over earlier ones, by the space whose list takes each back in place.
   const putBack = new Map<number, Set<number>>();

@@ -1,9 +1,10 @@
 // The active viewport of a drawing: the view tsdraft's R2018 DXF gives it, so the file opens
 // on the drawing. tsdraft does not export the rule, so it is stated here, with a text's box
 // from tsdraft's measureText, and the writer's tests hold it to what toDXF prints.
-import { dimensionArcPoints, dimensionPicture, pictureTexts } from "../../dimensions.ts";
+import { empty, sizeOf, stretch, reach } from "../../extents.ts";
+import { dimensionPicture, pictureTexts, dimensionLinePoints } from "../../dimensions.ts";
 import { measureDimensionText, measureParagraph, paragraphInStyle } from "../../paragraphs.ts";
-import { leaderPicture } from "../../leaders.ts";
+import { leaderPicture, leaderShaftPoints } from "../../leaders.ts";
 import { leaderBlockLookup } from "../../leader-outline.ts";
 import { imageCorners, imageFrame } from "../../images.ts";
 import { measureText } from "../../measure.ts";
@@ -182,18 +183,7 @@ function roughBox(
 
         const picture = dimensionPicture(e, style, font);
 
-        for (const line of [
-          ...picture.extensionLines,
-          ...picture.dimensionLines,
-          ...picture.leader,
-        ]) {
-          add(...line[0]);
-          add(...line[1]);
-        }
-
-        for (const arc of picture.dimensionArcs) for (const p of dimensionArcPoints(arc)) add(...p);
-
-        for (const arrowhead of picture.arrowheads) for (const corner of arrowhead) add(...corner);
+        dimensionLinePoints(picture, add);
 
         // Each text by the box of what it draws, as the core boxes it.
         for (const text of pictureTexts(picture, font)) {
@@ -211,16 +201,7 @@ function roughBox(
         const lettered = named === undefined ? undefined : styles.get(foldDwgName(named));
         const picture = leaderPicture(e, style, lettered, leaderBlockLookup(byName, foldDwgName));
 
-        for (const shaft of picture.shafts) for (const p of shaft) add(...p);
-
-        for (const arrowhead of picture.arrowheads) {
-          for (const p of [...arrowhead.filled, ...arrowhead.lines.flat()]) add(...p);
-
-          for (const { center, radius } of arrowhead.disks) {
-            add(center[0] - radius, center[1] - radius);
-            add(center[0] + radius, center[1] + radius);
-          }
-        }
+        leaderShaftPoints(picture, add);
 
         for (const p of picture.landing ?? []) add(...p);
 
@@ -438,32 +419,11 @@ function roughBox(
   return all[0] === Infinity ? [0, 0, 1, 1] : all;
 }
 
-function empty(): Box {
-  return [Infinity, Infinity, -Infinity, -Infinity];
-}
-
 function include(into: Box, x: number, y: number): void {
   into[0] = Math.min(into[0], x);
   into[1] = Math.min(into[1], y);
   into[2] = Math.max(into[2], x);
   into[3] = Math.max(into[3], y);
-}
-
-/** The largest size of a number of a box, or 0 for a box of nothing. */
-function sizeOf(box: Box): number {
-  if (box[0] === Infinity) return 0;
-
-  return Math.max(Math.abs(box[0]), Math.abs(box[1]), Math.abs(box[2]), Math.abs(box[3]));
-}
-
-/** How much a matrix's turn and scale can make a number larger. */
-function stretch(m: Matrix): number {
-  return Math.max(Math.abs(m[0]) + Math.abs(m[2]), Math.abs(m[1]) + Math.abs(m[3]));
-}
-
-/** The larger of a matrix's moves. */
-function reach(m: Matrix): number {
-  return Math.max(Math.abs(m[4]), Math.abs(m[5]));
 }
 
 /** Adds the corners of a box, where `m` puts them, to `into`. */

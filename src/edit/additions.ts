@@ -5,6 +5,7 @@
 // counted from the file's `HANDSEED`. The order of the handles is fixed, so the edited read and
 // both writers give each record the same one: the spaces' entities first, then the blocks, then
 // the table records, then the objects.
+import { UNITS_BY_CODE } from "../units.ts";
 import type {
   Block,
   DimensionStyle,
@@ -398,7 +399,7 @@ export function drawnSpaces(read: DrawingRead, edit: Edit): Drawing[] {
   if (a === undefined) return [];
   const tables = fileTables(read);
   const out: Drawing[] = [];
-  const units = INSUNITS.get(read.header.insunits ?? 0) ?? edit.units ?? "in";
+  const units = UNITS_BY_CODE.get(read.header.insunits ?? 0) ?? edit.units ?? "in";
 
   // Each list holds a drawing's entities, and the definitions a drawing's, as `fromJSON` holds
   // them: an edit from JSON may hold anything.
@@ -492,14 +493,6 @@ export function drawnSpaces(read: DrawingRead, edit: Edit): Drawing[] {
 
 /** The layout of each drawing `drawnSpaces` gave, or undefined for model space. */
 const spaceNames = new WeakMap<readonly Drawing[], readonly (string | undefined)[]>();
-
-const INSUNITS = new Map<number, Drawing["units"]>([
-  [1, "in"],
-  [2, "ft"],
-  [4, "mm"],
-  [5, "cm"],
-  [6, "m"],
-]);
 
 /**
  * The path of names by which a drawing's dictionaries name each object, from the root down, as
