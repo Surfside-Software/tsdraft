@@ -75,14 +75,20 @@ export function imageDrawable(image: Image, checked?: WeakMap<object, boolean>):
   return drawableClip(clip, checked);
 }
 
-/** The vectors of one pixel of an image: along its bottom edge, and up its side. */
-export function imageVectors(image: Image): [u: Point, v: Point] {
-  const turn = ((image.rotation ?? 0) * Math.PI) / 180;
+/**
+ * The vectors of a length each way, the first turned by `degrees` and the second a quarter further.
+ * The lengths are read after the turn, in the order of the fields.
+ */
+export function turnedSides(
+  degrees: number,
+  lengths: () => readonly [across: number, up: number],
+): [u: Point, v: Point] {
+  const turn = (degrees * Math.PI) / 180;
   // A turn by a whole quarter is exact, as the leading CAD app saves one.
-  const quarter = Number.isInteger((image.rotation ?? 0) / 90);
+  const quarter = Number.isInteger(degrees / 90);
   const cos = quarter ? Math.round(Math.cos(turn)) : Math.cos(turn);
   const sin = quarter ? Math.round(Math.sin(turn)) : Math.sin(turn);
-  const [du, dv] = [image.width / image.pixels[0], image.height / image.pixels[1]];
+  const [du, dv] = lengths();
 
   return [
     [du * cos + 0, du * sin + 0],
@@ -90,15 +96,22 @@ export function imageVectors(image: Image): [u: Point, v: Point] {
   ];
 }
 
-/** Where an image is: its lower-left corner as written, and the vectors of one pixel. */
-interface ImagePlace {
+/** The vectors of one pixel of an image: along its bottom edge, and up its side. */
+export const imageVectors = (image: Image): [u: Point, v: Point] =>
+  turnedSides(image.rotation ?? 0, () => [
+    image.width / image.pixels[0],
+    image.height / image.pixels[1],
+  ]);
+
+/** A picture's lower-left corner as written, and the vectors of one unit of it each way. */
+export interface PicturePlacement {
   at: Point;
   u: Point;
   v: Point;
 }
 
 /** The lower-left corner as written, and the vectors of one pixel. */
-function placed(image: Image): ImagePlace {
+function placed(image: Image): PicturePlacement {
   const [u, v] = imageVectors(image);
 
   return { at: [written(image.at[0]), written(image.at[1])], u, v };

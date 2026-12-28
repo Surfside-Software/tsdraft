@@ -561,7 +561,7 @@ export function copyDwg(
 
     // Each copied insert joins its block's list of inserts.
     for (const k of t.records) {
-      if (records.kind(k) !== "INSERT" || left.has(k)) continue;
+      if (records.kind(k) !== "INSERT") continue;
       const block = one(records, k, decoded(k, statement).rec, "block");
 
       if (block === undefined || t.records.includes(block)) continue;

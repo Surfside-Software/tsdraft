@@ -1302,7 +1302,7 @@ export function toDXFR2018(
     tableStyles.length > 0 ||
     images.length > 0 ||
     underlays.length > 0 ||
-    wipeoutCount(drawing) > 0 ||
+    wipeouts > 0 ||
     drawing.entities.some((entity) => entity.id !== undefined);
 
   h(5, named ? ID_HANDLE_SEED : handle());
