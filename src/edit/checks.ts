@@ -3,6 +3,7 @@
 // job's sheets with every copy in place, so the command runs it once the copies are made. Each
 // compares with the source as it was, so a defect the firm's file already had is told from a new
 // one.
+import { sameBytes } from "../bytes.ts";
 import { isKeyed, isNumber, isString, type Json } from "../guards.ts";
 import type { DrawingRead, ReadPart, ReadXref } from "../read/model.ts";
 import { DxfDocumentReader, type DxfDocument } from "../read/document.ts";
@@ -1009,12 +1010,4 @@ function firstByteDifference(a: Uint8Array, b: Uint8Array): number | undefined {
   for (let i = 0; i < n; i++) if (a[i] !== b[i]) return i;
 
   return a.length === b.length ? undefined : n;
-}
-
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-
-  return true;
 }

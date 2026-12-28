@@ -122,7 +122,7 @@ interface Optional {
   /** A marker the record must hold for the group to be its. */
   readonly marker?: string;
   readonly code: number;
-  readonly role: "deg" | "cw" | "size";
+  readonly role: "deg" | "size";
   readonly value: number;
   readonly after: readonly number[];
 }
@@ -135,38 +135,18 @@ const TEXT_ROTATION: Optional = {
   after: [1, 40],
 };
 
+/** The scales and turn a block reference or an underlay leaves out at their defaults. */
+const referenceDefaults = (subclass: string): readonly Optional[] => [
+  { subclass, code: 41, role: "size", value: 1, after: [30, 20] },
+  { subclass, code: 42, role: "size", value: 1, after: [41, 30, 20] },
+  { subclass, code: 43, role: "size", value: 1, after: [42, 41, 30, 20] },
+  { subclass, code: 50, role: "deg", value: 0, after: [43, 42, 41, 30, 20] },
+];
+
 const OPTIONAL: ReadonlyMap<string, readonly Optional[]> = new Map(
   Object.entries({
-    INSERT: [
-      { subclass: "AcDbBlockReference", code: 41, role: "size", value: 1, after: [30, 20] },
-      { subclass: "AcDbBlockReference", code: 42, role: "size", value: 1, after: [41, 30, 20] },
-      { subclass: "AcDbBlockReference", code: 43, role: "size", value: 1, after: [42, 41, 30, 20] },
-      {
-        subclass: "AcDbBlockReference",
-        code: 50,
-        role: "deg",
-        value: 0,
-        after: [43, 42, 41, 30, 20],
-      },
-    ],
-    PDFUNDERLAY: [
-      { subclass: "AcDbUnderlayReference", code: 41, role: "size", value: 1, after: [30, 20] },
-      { subclass: "AcDbUnderlayReference", code: 42, role: "size", value: 1, after: [41, 30, 20] },
-      {
-        subclass: "AcDbUnderlayReference",
-        code: 43,
-        role: "size",
-        value: 1,
-        after: [42, 41, 30, 20],
-      },
-      {
-        subclass: "AcDbUnderlayReference",
-        code: 50,
-        role: "deg",
-        value: 0,
-        after: [43, 42, 41, 30, 20],
-      },
-    ],
+    INSERT: referenceDefaults("AcDbBlockReference"),
+    PDFUNDERLAY: referenceDefaults("AcDbUnderlayReference"),
     TEXT: [TEXT_ROTATION],
     ATTRIB: [TEXT_ROTATION],
     ATTDEF: [TEXT_ROTATION],
@@ -190,12 +170,9 @@ export function facingOf(groups: readonly HeldGroup[]): 1 | -1 | 0 {
   let x = 0;
   let y = 0;
   let z = 1;
-  let inData = false;
 
   for (const g of groups) {
-    if (g.code === 1001) inData = true;
-
-    if (inData) continue;
+    if (g.code === 1001) break;
 
     if (g.code === 210) x = Number(g.value);
     else if (g.code === 220) y = Number(g.value);
@@ -414,8 +391,7 @@ export function moveRecord(
   if (face === 0) return `the ${kind} is not in the plan's plane`;
   const m: Mover = { t, face, out: [] };
   const optional = OPTIONAL.get(kind) ?? [];
-  /** Each optional group seen, and the last group of each code of its subclass, by subclass. */
-  const seen = new Set<string>();
+  /** The last group of each code in each subclass, including the subclass marker. */
   const last = new Map<string, HeldGroup>();
   const embeddedLast = new Map<number, HeldGroup>();
   let subclass = "";
@@ -429,7 +405,6 @@ export function moveRecord(
     else {
       const at = g.code === 100 ? `${g.value.trim()}:100` : `${subclass}:${g.code}`;
       last.set(at, g);
-      seen.add(at);
     }
 
     if (skip > 0) {
@@ -471,22 +446,19 @@ export function moveRecord(
   }
 
   for (const o of optional) {
-    if (seen.has(`${o.subclass}:${o.code}`) || !seen.has(`${o.subclass}:100`)) continue;
+    const marker = last.get(`${o.subclass}:100`);
 
-    if (o.marker !== undefined && !seen.has(`${o.marker}:100`)) continue;
+    if (marker === undefined || last.has(`${o.subclass}:${o.code}`)) continue;
 
-    const value =
-      o.role === "size"
-        ? t.size(o.value)
-        : degrees360(o.value + (o.role === "cw" ? -face : face) * t.rotate);
+    if (o.marker !== undefined && !last.has(`${o.marker}:100`)) continue;
+
+    const value = o.role === "size" ? t.size(o.value) : degrees360(o.value + face * t.rotate);
 
     if (value === o.value) continue;
 
     const anchor =
-      o.after.map((c) => last.get(`${o.subclass}:${c}`)).find((g) => g !== undefined) ??
-      last.get(`${o.subclass}:100`);
+      o.after.map((c) => last.get(`${o.subclass}:${c}`)).find((g) => g !== undefined) ?? marker;
 
-    if (anchor === undefined) return `the ${kind} holds no place for its group ${o.code}`;
     m.out.push({
       from: anchor.end,
       to: anchor.end,

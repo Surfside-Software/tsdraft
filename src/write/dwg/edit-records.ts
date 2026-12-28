@@ -1,6 +1,7 @@
 // The records of a document as an edit reads and changes them: each decoded with its schema, held
 // to encode back byte for byte before it is changed, and the records that refer to each, found once
 // for all.
+import { sameBytes } from "../../bytes.ts";
 import { EditError } from "../../edit/model.ts";
 import { encodeObject } from "./object-frame.ts";
 import { object } from "../../read/dwg/object-schemas.ts";
@@ -240,10 +241,4 @@ export class Records {
   }
 }
 
-export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-
-  return true;
-}
+export { sameBytes };

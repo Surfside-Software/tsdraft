@@ -34,25 +34,8 @@ interface Token {
 /** A character from U+0000 to U+001F but a tab, or U+007F, which a paragraph draws as nothing. */
 const isControl = (c: string): boolean => (c < " " && c !== "\t") || c === "\u007f";
 
-/** The codes that change the characters after them until their group ends. */
-const LASTING = new Set([
-  "f",
-  "F",
-  "H",
-  "C",
-  "c",
-  "Q",
-  "W",
-  "T",
-  "A",
-  "p",
-  "L",
-  "l",
-  "O",
-  "o",
-  "K",
-  "k",
-]);
+/** The two-character switches for underline, overline and strikethrough. */
+const SWITCHES = new Set(["L", "l", "O", "o", "K", "k"]);
 
 /** The codes of these letters end at a `;`. */
 const ENDED = new Set(["f", "F", "H", "C", "c", "Q", "W", "T", "A", "p"]);
@@ -143,7 +126,7 @@ function tokens(value: string): Token[] {
       const stop = end < 0 ? n : end + 1;
       out.push({ text: "", start: i, end: stop, code: "lasting" });
       i = stop;
-    } else if (LASTING.has(letter)) {
+    } else if (SWITCHES.has(letter)) {
       out.push({ text: "", start: i, end: i + 2, code: "lasting" });
       i += 2;
     } else {

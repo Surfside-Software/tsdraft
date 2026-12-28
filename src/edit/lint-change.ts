@@ -100,7 +100,7 @@ function columnsProblem(
 }
 
 /** The handles of the texts the read's fields show, made once for each read. */
-function fieldTexts(read: DrawingRead): ReadonlySet<string> {
+export function fieldTexts(read: DrawingRead): ReadonlySet<string> {
   let held = fieldTextsOf.get(read);
 
   if (held === undefined) {

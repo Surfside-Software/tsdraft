@@ -25,6 +25,7 @@ import { layerKey } from "../layers.ts";
 import { isString } from "../guards.ts";
 import { drawingImages, imageDefinitions, writtenImagePath } from "../images.ts";
 import { drawingUnderlays, underlayDefinitions } from "../underlays.ts";
+import { refersBy } from "../read/document.ts";
 import { textOnce } from "../read/groups.ts";
 import type { DrawingRead } from "../read/model.ts";
 import { fileTables, isStandIn, type FileTables } from "./file-tables.ts";
@@ -88,14 +89,7 @@ function sameContent(a: DrawnRecord, b: DrawnRecord): boolean {
   return content(a) === content(b);
 }
 
-/** True for a group code whose value is a handle of another record. */
-export const refersBy = (code: number): boolean =>
-  code === 330 ||
-  (code >= 320 && code <= 369) ||
-  (code >= 390 && code <= 399) ||
-  code === 480 ||
-  code === 481 ||
-  code === 1005;
+export { refersBy };
 
 /** What a writer can tell of the file it adds to. */
 export interface AdditionsFile {
@@ -626,8 +620,6 @@ export function planAdditions(
   let seed = copied.next;
   const next = (): string => hexOf(seed++);
 
-  // What earlier spaces made new, by table and name, so a later space takes the same record.
-  const madeByName = new Map<string, string>();
   const transplants: Transplant[] = [];
   const patches: Patch[] = [];
   const classes: DrawnRecord[] = [];
@@ -733,7 +725,7 @@ export function planAdditions(
         else if (key.startsWith("*paper_space")) continue;
         else if (/^\*[a-z]\d+$/.test(key)) newBlocks.add(r.handle);
         else {
-          const own = file.record("BLOCK_RECORD", key) ?? madeByName.get(`BLOCK_RECORD:${key}`);
+          const own = file.record("BLOCK_RECORD", key);
 
           if (own !== undefined) w.handles.set(r.handle, own);
           else newBlocks.add(r.handle);
@@ -743,7 +735,7 @@ export function planAdditions(
       }
 
       const key = layerKey(standIn(name));
-      const own = file.record(table, key) ?? madeByName.get(`${table}:${key}`);
+      const own = file.record(table, key);
 
       if (own !== undefined) w.handles.set(r.handle, own);
       else if (w.written(r.handle)) w.tables.push(r);
@@ -876,6 +868,9 @@ export function planAdditions(
       }
     }
   });
+
+  // What earlier spaces made new, by table and name, so a later space takes the same record.
+  const madeByName = new Map<string, string>();
 
   spaces.forEach((w, s) => {
     for (const block of w.blocks) {
@@ -1114,7 +1109,7 @@ export function planRecord(plan: AdditionsPlan, file: AdditionsFile, name: strin
   const ownAppid = file.record("APPID", "tsdraft");
   const appid = ownAppid ?? next();
   const rootEntries = file.root === undefined ? undefined : file.entries(file.root);
-  const ownDictionary = [...(rootEntries ?? [])].find(([k]) => k === "TSDRAFT")?.[1];
+  const ownDictionary = rootEntries?.get("TSDRAFT");
   const dictionary = ownDictionary ?? next();
 
   const ownRecord =

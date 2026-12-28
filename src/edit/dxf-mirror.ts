@@ -45,7 +45,6 @@ function owned(groups: readonly HeldGroup[]): Own[] {
 
 interface Mirrorer {
   readonly groups: readonly HeldGroup[];
-  readonly out: Splice[];
   problem?: string;
   /** The point whose X is at place `i`, its Y after it, made `to`. */
   point(i: number, to: Point): void;
@@ -72,7 +71,6 @@ function mirrorer(groups: readonly HeldGroup[]): Mirrorer {
 
   const m: Mirrorer = {
     groups,
-    out,
     point(i, to) {
       const p = held(i);
 

@@ -89,7 +89,7 @@ function inFile<T>(value: T, space: DrawnSpace, depth = 0): T {
       if (isString(v) && (key === "handle" || key === "definition" || key.endsWith("Handle")))
         return [key, handleIn(space, v)];
 
-      if (isString(v) && (key === "style" || key === "textStyle") && standIn(v))
+      if (isString(v) && (key === "style" || key === "textStyle") && isStandIn(v))
         return [key, "Standard"];
 
       if (isString(v) && (key === "block" || key === "name"))
@@ -144,11 +144,6 @@ export function startsOf(added: Added): Map<string, Point> {
 
   return out;
 }
-
-const standIn = isStandIn;
-
-/** A census of a space's additions in the file's terms. */
-const censusIn = (census: ReadCensus, space: DrawnSpace): ReadCensus => inFile(census, space);
 
 /** The hash of a table record or a block as the read holds it, less its handle. */
 const recordHash = (record: {
@@ -218,7 +213,7 @@ export function addedOf(read: DrawingRead, edit: Edit, file: AdditionsFile): Add
       ),
     );
 
-    const census = censusIn(w.model.census, space);
+    const census = inFile(w.model.census, space);
     spaces.push({
       layout: space.layout,
       entities,

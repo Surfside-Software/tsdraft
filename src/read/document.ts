@@ -45,7 +45,7 @@ export interface DxfDocument {
 }
 
 /** True for a group code whose value the DXF Reference gives as a handle of another object. */
-const refersBy = (code: number): boolean =>
+export const refersBy = (code: number): boolean =>
   (code >= 320 && code <= 369) ||
   (code >= 390 && code <= 399) ||
   code === 480 ||

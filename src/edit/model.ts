@@ -214,19 +214,7 @@ export interface EditAdditions {
   readonly definitions: EditDefinitions;
 }
 
-export type EditDefinitions = Partial<
-  Pick<
-    Drawing,
-    | "layers"
-    | "linetypes"
-    | "textStyles"
-    | "blocks"
-    | "dimensionStyles"
-    | "leaderStyles"
-    | "tableStyles"
-    | "patterns"
-  >
->;
+export type EditDefinitions = Partial<Pick<Drawing, (typeof DEFINITIONS)[number]>>;
 
 /** What an edit file states before its edit is built: the file, and what judges its additions. */
 export interface EditSource {
@@ -455,6 +443,7 @@ export function editDrawing(
         if (held) return held.d;
         const r = loadedRead();
         let units: Units;
+        let name = "";
 
         if (layout === undefined) units = unitsOf(r, source.units, fail);
         else {
@@ -464,6 +453,7 @@ export function editDrawing(
             return fail(
               `layout: the file has no layout ${JSON.stringify(layout)}, and an edit adds no layout`,
             );
+          name = found.name;
           units = found.paperUnits === 1 ? "mm" : "in";
         }
 
@@ -488,13 +478,7 @@ export function editDrawing(
           layers: layerChanges,
         });
 
-        spaces.set(key, {
-          name:
-            layout === undefined
-              ? ""
-              : (r.layouts.find((l) => layoutNameKey(l.name) === key)?.name ?? layout),
-          d,
-        });
+        spaces.set(key, { name, d });
 
         return d;
       };
@@ -776,10 +760,9 @@ export function additionsOf(
   spaces: readonly { readonly key: string; readonly name: string; readonly built: Drawing }[],
   tables: FileTables,
 ): EditAdditions {
-  const standIns = new Map<string, string>();
+  const standIns = new Set<string>();
 
-  for (const [key, alias] of tables.aliases)
-    standIns.set(layerKey(alias), key.slice(key.indexOf(":") + 1));
+  for (const alias of tables.aliases.values()) standIns.add(layerKey(alias));
 
   const named = (e: Entity): Entity =>
     "style" in e && isString(e.style) && standIns.has(layerKey(e.style))
@@ -1004,10 +987,7 @@ const copyViewportChanges = (c: ViewportChanges): ViewportChanges => ({
 });
 
 /** A read that is loaded when one of its fields is first asked for. */
-function lazy(load: () => DrawingRead): DrawingRead {
-  let read: DrawingRead | undefined;
-  const loaded = (): DrawingRead => (read ??= load());
-
+function lazy(loaded: () => DrawingRead): DrawingRead {
   // SAFETY: the proxy has no field of its own; each it is asked for comes from the loaded read.
   return new Proxy({} as DrawingRead, {
     // SAFETY: a proxy is asked for any key; indexing reads it from the read as `Reflect.get`
@@ -1053,17 +1033,7 @@ const KINDS: ReadonlySet<string> = new Set([
 ]);
 
 /** The kinds of statement this version makes. */
-export const MADE_KINDS: ReadonlySet<string> = new Set([
-  "erase",
-  "move",
-  "copy",
-  "change",
-  "layer",
-  "viewport",
-  "stretch",
-  "vertices",
-  "xref",
-]);
+export const MADE_KINDS: ReadonlySet<string> = new Set(KINDS);
 
 /** True when each item of a list passes `test`, read by index and never by its methods. */
 function everyOf(list: readonly unknown[], test: (item: unknown) => boolean): boolean {
