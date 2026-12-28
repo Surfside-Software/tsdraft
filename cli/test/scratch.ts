@@ -13,3 +13,14 @@ export async function inScratch(use: (dir: string) => void | Promise<void>): Pro
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+/** Whether the command or a process it started still answers signal zero. */
+export function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch {
+    return false;
+  }
+}

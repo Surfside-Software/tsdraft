@@ -13,6 +13,7 @@ import {
   viewportWindow,
   type DrawingRead,
   type ReadEntity,
+  type ReadMtext,
   type ReadPart,
 } from "../src/index.ts";
 import { PART_AREA, partDrawing } from "./part-drawing.ts";
@@ -138,23 +139,23 @@ test("a viewport's window is its rectangle at its ratio, turned by its twist", (
   );
 });
 
+const mtext = (value: string): ReadMtext => ({
+  kind: "mtext",
+  layer: "0",
+  at: [20, 50],
+  height: 0.5,
+  width: 0,
+  attachment: 1,
+  rotation: 0,
+  style: "Standard",
+  value,
+  lineSpacing: 1,
+  lineSpacingStyle: "at-least",
+});
+
 test("paragraph text that its codes enlarge reaches as far as they make it", async () => {
   const read = await readDXF(toDXF(partDrawing()), {});
   const { keeps } = partFilter(read, { layouts: ["A"] });
-
-  const mtext = (value: string): ReadEntity => ({
-    kind: "mtext",
-    layer: "0",
-    at: [20, 50],
-    height: 0.5,
-    width: 0,
-    attachment: 1,
-    rotation: 0,
-    style: "Standard",
-    value,
-    lineSpacing: 1,
-    lineSpacingStyle: "at-least",
-  });
 
   // Twenty characters at a height of 0.5 start 25 left of the window, and reach it only when ten
   // times taller.
@@ -228,17 +229,10 @@ test("a read by layout keeps what it cannot box: an insert of a block that count
   const heights = Array.from({ length: 300_000 }, () => 1);
   assert.equal(
     keeps({
-      kind: "mtext",
-      layer: "0",
+      ...mtext("X"),
       at: [500, 500],
       height: 1,
       width: 1,
-      attachment: 1,
-      rotation: 0,
-      style: "Standard",
-      value: "X",
-      lineSpacing: 1,
-      lineSpacingStyle: "at-least",
       columns: { heights },
     }),
     true,
@@ -280,7 +274,7 @@ test("a read by layout tells layouts apart by their names as the CAD app does", 
   assert.deepEqual(layers(read), ["MODEL0"]);
 });
 
-test("a read by layout keeps a slanted text and an arrowhead that reach into a window", async () => {
+test("a read by layout keeps slanted text that reaches into a window on its own or in a block", async () => {
   const d = createDrawing();
   d.textStyle({ name: "LEAN", font: "Arial", obliqueAngle: 85 });
   d.text([-5, 0], "M", { height: 1, style: "LEAN" });
@@ -291,6 +285,29 @@ test("a read by layout keeps a slanted text and an arrowhead that reach into a w
   );
   const read = await readDXF(toDXF(d.build()), { geometry: true, only: { layouts: ["S"] } });
   assert.equal(read.model.entities!.length, 2);
+});
+
+test("a read by layout keeps a leader whose arrowhead alone reaches into a window", async () => {
+  const d = createDrawing();
+  d.leaderStyle({
+    name: "DOT",
+    arrowhead: "dot",
+    arrowSize: 1,
+    textHeight: 0.1,
+    landing: 0,
+    gap: 0,
+  });
+  // The window ends at x = 0.5. The shaft ends at 0.75, and the dot reaches 0.25.
+  const shaft = { style: "DOT", at: [10, 0.5], to: [0.75, 0.5] } as const;
+  d.layer("HEAD", {}, () => d.leader("A", shaft));
+  d.layer("BARE", {}, () => d.leader("A", { ...shaft, arrowSize: 0 }));
+  d.layout("S", { paper: "ARCH D" }, (page) =>
+    page.viewport([1, 1], 1, 1, { center: [0, 0.5], ratio: 1 }),
+  );
+  const dxf = toDXF(d.build());
+  assert.deepEqual(layers(await readDXF(dxf, { geometry: true })), ["HEAD", "BARE"]);
+  const read = await readDXF(dxf, { geometry: true, only: { layouts: ["S"] } });
+  assert.deepEqual(layers(read), ["HEAD"]);
 });
 
 /** A stream that fills the same view again as soon as the reader asks for more. */
@@ -382,20 +399,6 @@ test("a read by layout keeps an old leader of an annotative style, which draws a
 test("paragraph text that its tracking spreads reaches as far as it makes it", async () => {
   const read = await readDXF(toDXF(partDrawing()), {});
   const { keeps } = partFilter(read, { layouts: ["A"] });
-
-  const mtext = (value: string): ReadEntity => ({
-    kind: "mtext",
-    layer: "0",
-    at: [20, 50],
-    height: 0.5,
-    width: 0,
-    attachment: 1,
-    rotation: 0,
-    style: "Standard",
-    value,
-    lineSpacing: 1,
-    lineSpacingStyle: "at-least",
-  });
 
   // A line of wide letters that does not wrap, spread four times, starts 25 left of the window.
   assert.equal(keeps(mtext("WWWWWWWWWWWWWWWWWWWW")), false);

@@ -2,6 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cpuMs, timeLimit, within } from "./time-limit.ts";
 
+test("nested time limits keep their callbacks off the test's global object", () => {
+  const running = () => Object.getOwnPropertyDescriptor(globalThis, "running");
+  const before = running();
+  const during = within(1000, () => within(1000, running));
+
+  assert.deepEqual(during, before);
+  assert.deepEqual(running(), before);
+});
+
 test("within throws when a callback passes its CPU limit", () => {
   const limit = timeLimit(100);
 

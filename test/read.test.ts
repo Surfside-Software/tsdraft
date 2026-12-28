@@ -25,8 +25,8 @@ import { inlineHeights, READ_LIMITS, readDXFDocument, readDXFWithin } from "../s
 import { isNumber } from "../src/guards.ts";
 import { TextOnce, textOnce } from "../src/read/groups.ts";
 import { Sha256 } from "../src/sha256.ts";
-import { readProblems } from "./read-agreement.ts";
-import { seedFiles } from "./read-fuzz.ts";
+import { assertRecordKind, readProblems } from "./read-agreement.ts";
+import { recordProblem, seedFiles } from "./read-fuzz.ts";
 import { within } from "./time-limit.ts";
 import { dataOf, isData, recordAt, recordsIn, type Data, type Field } from "./values.ts";
 
@@ -39,14 +39,13 @@ async function* chunks(bytes: Uint8Array, size: number): AsyncGenerator<Uint8Arr
   for (let i = 0; i < bytes.length; i += size) yield bytes.subarray(i, i + size);
 }
 
+type Group = readonly [number, string | number];
+
 /** A DXF of groups, as `[code, value]` pairs, one per line pair, with CRLF as the leading CAD app writes. */
-const dxf = (groups: readonly (readonly [number, string | number])[]): string =>
+const dxf = (groups: readonly Group[]): string =>
   groups.map(([code, value]) => `${String(code).padStart(3)}\r\n${value}\r\n`).join("");
 
-const section = (
-  name: string,
-  ...records: (readonly (readonly [number, string | number])[])[]
-): (readonly [number, string | number])[] => [
+const section = (name: string, ...records: (readonly Group[])[]): Group[] => [
   [0, "SECTION"],
   [2, name],
   ...records.flat(),
@@ -292,7 +291,7 @@ test("readDXF refuses a binary DXF and groups out of step", async () => {
 });
 
 /** A model space whose `MTEXT` shows a field, with what the reader does not know beside it. */
-function fieldsFile(): string {
+function fieldsFile(extra: readonly Group[] = []): string {
   return dxf([
     ...section("HEADER", [
       [9, "$ACADVER"],
@@ -326,6 +325,7 @@ function fieldsFile(): string {
         [8, "NOTES"],
         [310, "00FF"],
       ],
+      extra,
     ),
     ...section(
       "OBJECTS",
@@ -2106,30 +2106,29 @@ test("checkDrawingRead takes no hole or getter for a value", async () => {
 });
 
 test("readDXF stops at EOF, keeps a field once, and leaves out a viewport past the doubles", async () => {
-  const fields = fieldsFile().replace(/  0\r\nEOF\r\n$/, "");
+  const twice = fieldsFile([
+    [0, "MTEXT"],
+    [5, "A3"],
+    [102, "{ACAD_XDICTIONARY"],
+    [360, "D1"],
+    [102, "}"],
+    [8, "0"],
+    [10, 0],
+    [20, 0],
+    [40, 1],
+    [1, "x"],
+  ]);
 
-  const twice = fields.replace(
-    "  0\r\nSECTION\r\n  2\r\nOBJECTS",
-    dxf([
-      [0, "MTEXT"],
-      [5, "A3"],
-      [102, "{ACAD_XDICTIONARY"],
-      [360, "D1"],
-      [102, "}"],
-      [8, "0"],
-      [10, 0],
-      [20, 0],
-      [40, 1],
-      [1, "x"],
-      [0, "ENDSEC"],
-    ]) + "  0\r\nSECTION\r\n  2\r\nOBJECTS",
+  const read = await readDXF(twice + "\x1a");
+  assert.deepEqual(
+    read.model.census.texts.map((t) => t.handle),
+    ["A1", "A3"],
   );
-
-  const read = await readDXF(
-    twice.replace("  0\r\nENDSEC\r\n  0\r\nENDSEC", "  0\r\nENDSEC") + "  0\r\nEOF\r\n\x1a",
+  assert.deepEqual(Object.keys(read.unread.malformed), []);
+  assert.deepEqual(
+    read.fields.map((f) => f.handle),
+    ["F2"],
   );
-
-  assert.equal(read.fields.length, 1);
 
   const viewport = await readDXF(
     dxf([
@@ -2704,12 +2703,15 @@ test("readDXF keeps what the spaces draw within GEOMETRY_ITEMS and counts the re
 test("a DXF record keeps its handle and owner across a long value in small chunks", async () => {
   const start = "\uFEFF0\r\nSECTION\r\n2\r\nENTITIES\r\n";
   const line = `  0\nLINE\n999\n${"x".repeat(90)}\n000005\r\nA\r\n330\nBC\n`;
-  const bytes = encoder.encode(`${start}${line}0\nENDSEC\n0\nEOF\n0\nLINE\n5\nDE\n`);
+  const end = "0\nENDSEC\n";
+  const bytes = encoder.encode(`${start}${line}${end}0\nEOF\n0\nLINE\n5\nDE\n`);
+  const first = encoder.encode(start).length;
+  const second = first + encoder.encode(line).length;
 
-  for (const size of [1, 64, bytes.length]) {
-    const { document } = await readDXFDocument(chunks(bytes, size));
+  for (const input of [bytes, chunks(bytes, 1), chunks(bytes, 64), chunks(bytes, bytes.length)]) {
+    const { document } = await readDXFDocument(input);
     assert.equal(document.count, 4);
-    assert.equal(document.starts[1], encoder.encode(start).length);
+    assert.deepEqual([...document.starts], [0, first, second, second + encoder.encode(end).length]);
     assert.equal(document.handle(1), "A");
     assert.equal(document.owner(1), "BC");
     assert.equal(document.starts[3]! + document.length(3), bytes.length);
@@ -2748,31 +2750,16 @@ test("A DXF comes back byte for byte from its document", async () => {
     const { read, document } = await readDXFDocument(chunks(bytes, 4093));
     assert.equal(document.bytes, bytes.length);
     assert.equal(document.capped, false);
+    assert.equal(recordProblem(document, bytes), undefined);
     const copy = new Uint8Array(bytes.length);
 
     for (let i = 0; i < document.count; i++) {
       const start = document.starts[i]!;
       copy.set(bytes.subarray(start, start + document.length(i)), start);
-
-      if (i > 0) assert.equal(start, document.starts[i - 1]! + document.length(i - 1));
+      assertRecordKind(document, bytes, i);
     }
 
     assert.deepEqual(copy, bytes);
-    // Each record starts at the group 0 that names its kind.
-    const latin1 = new TextDecoder("latin1");
-
-    for (let i = 0; i < document.count; i++) {
-      const kind = document.names[document.kinds[i]!]!;
-
-      if (i === 0 && kind === "") continue;
-
-      const [code, value] = latin1
-        .decode(bytes.subarray(document.starts[i]!, document.starts[i]! + 256))
-        .split("\n");
-
-      assert.equal(code!.trim(), "0", `record ${i}`);
-      assert.equal(value!.replace(/\r$/, ""), kind, `record ${i}`);
-    }
 
     // Each entity the read keeps is a record of the document under its handle.
     const handles = new Map<string, number>();

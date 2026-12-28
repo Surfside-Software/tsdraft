@@ -1,4 +1,4 @@
-import { Script } from "node:vm";
+import { createContext, Script } from "node:vm";
 
 /**
  * A vm time limit of `ms`, times `TSDRAFT_TIME_LIMIT_SCALE` where a slow machine sets it. CI and
@@ -26,6 +26,19 @@ export function cpuMs(): number {
 }
 
 const running = new Script("running()");
+const context = createContext();
+
+/** Stops `fn` after `ms` on the clock, without installing it on the test's global object. */
+export function withinWallTime<T>(ms: number, fn: () => T): T {
+  context["running"] = fn;
+
+  try {
+    // SAFETY: the script calls fn exactly once and returns its result.
+    return running.runInContext(context, { timeout: ms }) as T;
+  } finally {
+    delete context["running"];
+  }
+}
 
 /**
  * Runs `fn`, and fails when it took more than `timeLimit(ms)` of this thread's CPU time. Time
@@ -34,13 +47,11 @@ const running = new Script("running()");
  */
 export function within<T>(ms: number, fn: () => T): T {
   const limit = timeLimit(ms);
-  const given: { value: T }[] = [];
-  Object.assign(globalThis, { running: () => given.push({ value: fn() }) });
   const started = cpuMs();
-  running.runInThisContext({ timeout: Math.min(limit * 10, 120_000) });
+  const result = withinWallTime(Math.min(limit * 10, 120_000), fn);
   const took = cpuMs() - started;
 
   if (took > limit) throw new Error(`took ${Math.round(took)} ms of CPU time, past ${limit} ms`);
 
-  return given[0]!.value;
+  return result;
 }

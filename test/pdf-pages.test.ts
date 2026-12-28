@@ -66,14 +66,9 @@ function predicted(rows: number[][]): Uint8Array {
  * A PDF 1.5 file with a cross-reference stream compressed with a PNG predictor, and `packed`
  * objects inside one object stream.
  */
-function modern(loose: readonly Part[], packed: readonly Part[], trailer = "/Root 1 0 R"): string {
-  let pdf = "%PDF-1.5\n";
+function modern(loose: readonly Part[], packed: readonly Part[], trailer?: string): string {
+  const parts = [...loose];
   const rows = new Map<number, number[]>();
-
-  for (const part of loose) {
-    rows.set(part.n, [1, ...be(pdf.length, 3), 0]);
-    pdf += objectBytes(part);
-  }
 
   const all = [...loose.map((p) => p.n), ...packed.map((p) => p.n)];
   const top = Math.max(0, ...all) + 1;
@@ -88,15 +83,31 @@ function modern(loose: readonly Part[], packed: readonly Part[], trailer = "/Roo
       rows.set(part.n, [2, ...be(stm, 3), i]);
     });
     const data = deflateSync(latin1(header + bodies));
-    rows.set(stm, [1, ...be(pdf.length, 3), 0]);
-    pdf += objectBytes({
+    parts.push({
       n: stm,
       body: `<< /Type /ObjStm /N ${packed.length} /First ${header.length} /Filter /FlateDecode /Length ${data.length} >>`,
       stream: data,
     });
   }
 
-  const xrefN = top + 1;
+  return withXrefStream(parts, rows, top + 1, trailer);
+}
+
+/** Add the offsets of the loose objects to the rows that locate the packed ones. */
+function withXrefStream(
+  parts: readonly Part[],
+  packed: ReadonlyMap<number, number[]>,
+  xrefN: number,
+  trailer = "/Root 1 0 R",
+): string {
+  let pdf = "%PDF-1.5\n";
+  const rows = new Map(packed);
+
+  for (const part of parts) {
+    rows.set(part.n, [1, ...be(pdf.length, 3), 0]);
+    pdf += objectBytes(part);
+  }
+
   rows.set(xrefN, [1, ...be(pdf.length, 3), 0]);
   const table: number[][] = [];
 
@@ -535,35 +546,29 @@ test("a reference to a free object, or one of another generation, is null", () =
 });
 
 test("object streams whose counts lead through other object streams stop, without a throw", () => {
-  // Stream k's /N is a reference to an object packed in stream k + 1, thousands deep.
-  const depth = 3000;
-  let pdf = "%PDF-1.5\n";
-  const offsets: number[] = [];
+  const chain = (depth: number) => {
+    const parts = onePage("/MediaBox 4 0 R");
+    const rows = new Map<number, number[]>();
 
-  const put = (n: number, body: string, stream?: string) => {
-    offsets[n] = pdf.length;
-    pdf +=
-      stream === undefined
-        ? `${n} 0 obj\n${body}\nendobj\n`
-        : `${n} 0 obj\n${body}\nstream\n${stream}\nendstream\nendobj\n`;
+    // The first stream holds the box. Each later stream holds the preceding one's count.
+    for (let i = 0; i < depth; i++) {
+      const n = 4 + i;
+      const count = i + 1 === depth ? "1" : `${n + 1} 0 R`;
+      const header = `${n} 0 `;
+      const stream = latin1(header + (i === 0 ? "[0 0 216 144]" : "1"));
+      rows.set(n, [2, ...be(n + depth, 3), 0]);
+      parts.push({
+        n: n + depth,
+        body: `<< /Type /ObjStm /N ${count} /First ${header.length} /Length ${stream.length} >>`,
+        stream,
+      });
+    }
+
+    return withXrefStream(parts, rows, 4 + 2 * depth);
   };
 
-  // Objects 10 + k (k < depth) are object streams; object 10000 + k is packed in stream 10 + k + 1.
-  for (let k = 0; k < depth; k++) {
-    const data = `${10000 + k} 0 1\n`;
-    put(
-      10 + k,
-      `<< /Type /ObjStm /N ${10000 + k} 0 R /First ${data.length - 2} /Length ${data.length} >>`,
-      data,
-    );
-  }
-
-  const xref = pdf.length;
-  let table = "xref\n0 1\n0000000000 65535 f \n";
-
-  for (let k = 0; k < depth; k++)
-    table += `${10 + k} 1\n${String(offsets[10 + k]).padStart(10, "0")} 00000 n \n`;
-  pdf += `${table}trailer\n<< /Size 20000 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  assert.deepEqual(size(chain(3)), [3, 2]);
+  const pdf = chain(3000);
   const t = performance.now();
   assert.equal(size(pdf), undefined);
   assert.ok(performance.now() - t < timeLimit(2000));

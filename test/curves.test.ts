@@ -9,6 +9,7 @@ import {
   toPDF,
   toSVG,
   type Drawing,
+  type DrawingRead,
   type Entity,
   type Point,
 } from "../src/index.ts";
@@ -293,6 +294,38 @@ test("readDXF gives back each curve as it was drawn, and one seen from below as 
     "ELLIPSE with a ratio outside 0 to 1 or an axis of no length",
     "SPLINE whose counts disagree with its groups or its degree",
   ]);
+});
+
+test("readProblems reports missing fit points and a wrong spline weight count in the same read", async () => {
+  const points: Point[] = [
+    [0, 0],
+    [0, 1],
+    [1, 1],
+  ];
+
+  const d = createDrawing();
+  d.spline(points);
+  d.controlSpline(points, { degree: 2, weights: [1, Math.SQRT1_2, 1] });
+  const drawing = d.build();
+  const read = await readDXF(toDXF(drawing), { geometry: true });
+  assert.deepEqual(readProblems(drawing, read, "tsdraft"), []);
+  const [fit, control] = read.model.entities!;
+  assert.ok(fit?.kind === "spline" && fit.fitPoints?.length === 3);
+  assert.ok(control?.kind === "spline" && control.weights?.length === 3);
+  const { fitPoints: _, ...withoutFit } = fit;
+
+  for (const weights of [[1], [...control.weights, 1]]) {
+    const changed: DrawingRead = {
+      ...read,
+      model: { ...read.model, entities: [withoutFit, { ...control, weights }] },
+    };
+
+    const problems = readProblems(drawing, changed, "tsdraft");
+    assert.equal(problems.length, 2);
+    assert.equal(problems[0], "model space spline #0: missing fit points");
+    assert.match(problems[1]!, /^model space spline #1:/);
+    assert.deepEqual(readProblems(drawing, changed, "tsdraft", undefined, 1), [problems[0]]);
+  }
 });
 
 test("toSVG draws an ellipse an insert places as the ellipse it maps it to", () => {

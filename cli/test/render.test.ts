@@ -23,10 +23,11 @@ import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { inScratch } from "./scratch.ts";
+import { alive, inScratch } from "./scratch.ts";
 import { BUILT_IN_STANDARD, createDrawing, fromJSON, pdfFace, toDXF } from "tsdraft";
 import { Builder } from "../src/build.ts";
 import { faces } from "../src/fonts.ts";
+import { isNumber, isString } from "../src/guards.ts";
 import { PNG_CANCELLED, render as renderFile } from "../src/render.ts";
 import type { Brief } from "../src/brief.ts";
 import type { BuildState } from "../src/state.ts";
@@ -71,7 +72,10 @@ function renderRun(file: string, args: readonly string[], cwd?: string) {
   });
 }
 
-const isNumber = (value: unknown): value is number => typeof value === "number";
+function briefOf(stdout: string): Brief {
+  // SAFETY: with --brief the command prints a Brief.
+  return JSON.parse(stdout) as Brief;
+}
 
 test("render draws a static OLE picture in the main drawing and on its sheet", () => {
   const file = join(tempDir(), "frame.dxf");
@@ -136,23 +140,25 @@ test("render writes the example's SVG and PNG and prints its state", () => {
   assert.ok(png.length > 5_000, `a ${png.length}-byte PNG has too little drawn in it`);
 });
 
+const noOutputs = {
+  svg: null,
+  png: null,
+  pngError: null,
+  pngFonts: [],
+  layouts: [],
+  view: null,
+  pdf: null,
+  pdfError: null,
+  changes: null,
+};
+
 test("a file that throws gives the error, its file and line, and a non-zero exit", () => {
   const thrower = join(root, "test/fixtures/throws.ts");
   const thrown = render(thrower);
   assert.equal(thrown.status, 1);
   assert.equal(thrown.state.ok, false);
   assert.equal(thrown.state.drawing, null);
-  assert.deepEqual(thrown.state.outputs, {
-    svg: null,
-    png: null,
-    pngError: null,
-    pngFonts: [],
-    layouts: [],
-    view: null,
-    pdf: null,
-    pdfError: null,
-    changes: null,
-  });
+  assert.deepEqual(thrown.state.outputs, noOutputs);
   assert.match(thrown.state.error!.message, /^radius: /);
   assert.equal(thrown.state.error!.file, thrower);
   assert.equal(thrown.state.error!.line, 7);
@@ -204,17 +210,7 @@ test("a build that fails leaves no picture from an earlier run in the default fo
   writeFileSync(plan, "export default 1;\n");
   assert.deepEqual(render(plan, "--out", theirs).state.outputs.svg, null);
   assert.equal(readFileSync(join(theirs, "plan.svg"), "utf8"), "theirs");
-  assert.deepEqual(render(plan).state.outputs, {
-    svg: null,
-    png: null,
-    pngError: null,
-    pngFonts: [],
-    layouts: [],
-    view: null,
-    pdf: null,
-    pdfError: null,
-    changes: null,
-  });
+  assert.deepEqual(render(plan).state.outputs, noOutputs);
   assert.deepEqual(
     stale.map((path) => existsSync(path)),
     [false, false],
@@ -613,16 +609,6 @@ function pidsIn(file: string): number[] {
   const end = text.endsWith("\n") ? text.length : text.lastIndexOf("\n") + 1;
 
   return text.slice(0, end).split("\n").filter(Boolean).map(Number).filter(Number.isInteger);
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function kill(pid: number): void {
@@ -1138,8 +1124,7 @@ export default d.build();
 
     const run = renderRun("case.mts", ["--brief", "--check"], dir);
     assert.equal(run.status, 1);
-    // SAFETY: with --brief the command prints a Brief.
-    const made = JSON.parse(run.stdout) as Brief;
+    const made = briefOf(run.stdout);
     assert.equal(made.typescript?.ok, true, run.stdout);
     assert.equal(made.error?.at, "helper.mts:4:5");
     const diagnostic = made.diagnostics[0]!;
@@ -1885,9 +1870,7 @@ test("render warns where the drawing breaks the file's export intent, with exit 
   assert.match(warning!.message, /^Footprint "house" is 15 from side 0 of property line "lot"/);
 });
 
-test("an intent that the drawing's copy of tsdraft cannot check is warned of, never passed over", () => {
-  const dir = realpathSync(tempDir());
-  writeFileSync(join(dir, "package.json"), '{ "type": "module" }\n');
+function makeLibrary(dir: string): string {
   const library = join(dir, "node_modules/tsdraft");
   mkdirSync(library, { recursive: true });
   writeFileSync(
@@ -1895,17 +1878,26 @@ test("an intent that the drawing's copy of tsdraft cannot check is warned of, ne
     '{ "name": "tsdraft", "type": "module", "exports": "./index.js" }\n',
   );
 
-  /** A stand-in for tsdraft, with the `checkIntent` given or none. */
-  const stub = (checkIntent: string) =>
-    writeFileSync(
-      join(library, "index.js"),
-      `export const drawing = { format: 0, units: "ft", dxf: "R2018", layers: [], entities: [] };
+  return library;
+}
+
+/** A copy from before intent and text checks, with the given export added back. */
+function writeLegacyLibrary(library: string, extra: string): void {
+  writeFileSync(
+    join(library, "index.js"),
+    `export const drawing = { format: 0, units: "ft", dxf: "R2018", layers: [], entities: [] };
 export const createDrawing = () => {};
 export const toDXF = () => "";
 export const lint = () => [];
 export const toSVG = () => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>';
-${checkIntent}`,
-    );
+${extra}`,
+  );
+}
+
+test("an intent that the drawing's copy of tsdraft cannot check is warned of, never passed over", () => {
+  const dir = realpathSync(tempDir());
+  writeFileSync(join(dir, "package.json"), '{ "type": "module" }\n');
+  const library = makeLibrary(dir);
 
   writeFileSync(
     join(dir, "plan.ts"),
@@ -1919,14 +1911,17 @@ ${checkIntent}`,
     return state.diagnostics.map((d) => [d.rule, d.message]);
   };
 
-  stub("");
+  writeLegacyLibrary(library, "");
   assert.deepEqual(warned(), [
     [
       "intent-unchecked",
       "The copy of tsdraft this drawing imports has no checkIntent, so the export `intent` was not checked. Update it",
     ],
   ]);
-  stub('export const checkIntent = () => { throw new Error("no room"); };\n');
+  writeLegacyLibrary(
+    library,
+    'export const checkIntent = () => { throw new Error("no room"); };\n',
+  );
   assert.deepEqual(warned(), [
     [
       "intent-unchecked",
@@ -1939,12 +1934,7 @@ test("a copy of tsdraft from before the SHX names is given the shape files under
   const dir = realpathSync(tempDir());
   writeFileSync(join(dir, "package.json"), '{ "type": "module" }\n');
   writeFileSync(join(dir, "LTYPESHP.SHX"), "shapes");
-  const library = join(dir, "node_modules/tsdraft");
-  mkdirSync(library, { recursive: true });
-  writeFileSync(
-    join(library, "package.json"),
-    '{ "name": "tsdraft", "type": "module", "exports": "./index.js" }\n',
-  );
+  const library = makeLibrary(dir);
 
   // Its marks say `shape`, its key is `shapeFileKey`, and lint and toSVG take `shapes`. Each says
   // which files it was given, whether it was given `shx`, and how often the mark's file was read.
@@ -2055,12 +2045,7 @@ ${exported}\n`,
 test("a standard that the drawing's copy of tsdraft cannot check is warned of, never passed over", () => {
   const dir = realpathSync(tempDir());
   writeFileSync(join(dir, "package.json"), '{ "type": "module" }\n');
-  const library = join(dir, "node_modules/tsdraft");
-  mkdirSync(library, { recursive: true });
-  writeFileSync(
-    join(library, "package.json"),
-    '{ "name": "tsdraft", "type": "module", "exports": "./index.js" }\n',
-  );
+  const library = makeLibrary(dir);
   // A copy from before standards: its lint would take the export and check nothing of it.
   writeFileSync(
     join(library, "index.js"),
@@ -2243,19 +2228,19 @@ test("render --drawing-json writes the drawing, which fromJSON reads back as the
   assert.deepEqual(fromJSON(readFileSync(join(out, "site-plan.drawing.json"), "utf8")), drawing);
 });
 
+const missingLayer = {
+  format: 0,
+  units: "ft",
+  dxf: "R2018",
+  layers: [{ name: "0", color: 7 }],
+  entities: [{ kind: "line", layer: "NONE", from: [0, 0], to: [10, 4] }],
+};
+
 test("render --drawing-json writes no JSON for a build with an error, and removes an earlier one", () => {
   const out = tempDir();
   const plan = join(tempDir(), "plan.ts");
 
-  const drawing = {
-    format: 0,
-    units: "ft",
-    dxf: "R2018",
-    layers: [{ name: "0", color: 7 }],
-    entities: [{ kind: "line", layer: "NONE", from: [0, 0], to: [10, 4] }],
-  };
-
-  writeFileSync(plan, `export default ${JSON.stringify(drawing)};\n`);
+  writeFileSync(plan, `export default ${JSON.stringify(missingLayer)};\n`);
   writeFileSync(join(out, "plan.drawing.json"), "stale");
   const { state, status } = render(plan, "--out", out, "--width", "200", "--drawing-json");
   assert.equal(status, 2);
@@ -2273,8 +2258,7 @@ test("render --brief prints the brief, and --dxf writes the drawing as toDXF doe
   const file = join(root, "../examples/site-plan.ts");
   const run = renderRun(file, ["--out", out, "--width", "200", "--brief", "--dxf", dxf]);
   assert.equal(run.status, 0);
-  // SAFETY: with --brief the command prints a Brief.
-  const made = JSON.parse(run.stdout) as Brief;
+  const made = briefOf(run.stdout);
   assert.ok(!("schema" in made));
   assert.equal(made.success, true);
   assert.equal(made.typescript, undefined);
@@ -2299,8 +2283,7 @@ test("render --brief gives the PNG dimensions of each picture after fitting it",
 
   const run = renderRun("plan.ts", ["--brief", "--width", "5400"], dir);
   assert.equal(run.status, 0, run.stderr || run.stdout);
-  // SAFETY: with --brief the command prints a Brief.
-  const made = JSON.parse(run.stdout) as Brief;
+  const made = briefOf(run.stdout);
   assert.equal(made.pictures.length, 2);
 
   for (const picture of made.pictures) {
@@ -2321,8 +2304,7 @@ test("render --brief reports a missing PDF when there is no layout", () => {
 
   const run = renderRun("plan.ts", ["--brief", "--pdf", "--width", "200"], dir);
   assert.equal(run.status, 0);
-  // SAFETY: with --brief the command prints a Brief.
-  const made = JSON.parse(run.stdout) as Brief;
+  const made = briefOf(run.stdout);
   assert.equal(made.ok, true);
   assert.equal(made.code, 0);
   assert.equal(made.success, false);
@@ -2335,8 +2317,7 @@ test("render --brief reports a PNG failure even when the SVG was written", () =>
   const file = join(root, "test/fixtures/crowded.ts");
   const run = renderRun(file, ["--brief", "--out", tempDir(), "--view", "0,0,0.001,100000"]);
   assert.equal(run.status, 0);
-  // SAFETY: with --brief the command prints a Brief.
-  const made = JSON.parse(run.stdout) as Brief;
+  const made = briefOf(run.stdout);
   assert.equal(made.ok, true);
   assert.equal(made.success, false);
   const view = made.pictures[0]!;
@@ -2360,16 +2341,14 @@ test("render --brief --check distinguishes a clean run from a failed build", () 
     );
     const clean = renderRun("plan.ts", args, dir);
     assert.equal(clean.status, 0, clean.stdout);
-    // SAFETY: with --brief the command prints a Brief.
-    const passed = JSON.parse(clean.stdout) as Brief;
+    const passed = briefOf(clean.stdout);
     assert.equal(passed.typescript?.ok, true);
     assert.equal(passed.success, true);
 
     writeFileSync(plan, 'throw new Error("cannot build");\nexport default {};\n');
     const failed = renderRun("plan.ts", args, dir);
     assert.equal(failed.status, 1, failed.stdout);
-    // SAFETY: with --brief the command prints a Brief.
-    const broken = JSON.parse(failed.stdout) as Brief;
+    const broken = briefOf(failed.stdout);
     assert.equal(broken.ok, false);
     assert.equal(broken.success, false);
     assert.match(broken.error?.message ?? "", /cannot build/);
@@ -2406,8 +2385,7 @@ test("render --brief --ratio reports a grid through a dimension in source and DX
       if (file === plan) args.push("--dxf", dxf);
       const run = renderRun(file, args);
       assert.equal(run.status, 0, run.stderr || run.stdout);
-      // SAFETY: with --brief the command prints a Brief.
-      const brief = JSON.parse(run.stdout) as Brief;
+      const brief = briefOf(run.stdout);
       assert.deepEqual(brief.rules, broken ? {} : { "text-over-linework": 1 }, run.stdout);
 
       if (!broken) assert.match(brief.diagnostics[0]!.message, /92'.*plots over linework/);
@@ -2489,8 +2467,7 @@ test("render --check gives tsc's error on a drawing that builds, and exits 2", (
 
     const run = renderRun("plan.ts", ["--width", "200", "--brief", "--check"], dir);
     assert.equal(run.status, 2);
-    // SAFETY: with --brief the command prints a Brief.
-    const made = JSON.parse(run.stdout) as Brief;
+    const made = briefOf(run.stdout);
     assert.equal(made.ok, true);
     assert.equal(made.success, false);
     assert.equal(made.code, 2);
@@ -2507,15 +2484,7 @@ test("render --dxf writes no DXF for a build with an error, and removes an earli
   const plan = join(tempDir(), "plan.ts");
   const dxf = join(out, "plan.dxf");
 
-  const drawing = {
-    format: 0,
-    units: "ft",
-    dxf: "R2018",
-    layers: [{ name: "0", color: 7 }],
-    entities: [{ kind: "line", layer: "NONE", from: [0, 0], to: [10, 4] }],
-  };
-
-  writeFileSync(plan, `export default ${JSON.stringify(drawing)};\n`);
+  writeFileSync(plan, `export default ${JSON.stringify(missingLayer)};\n`);
   writeFileSync(dxf, "stale");
   const { state, status } = render(plan, "--out", out, "--width", "200", "--dxf", dxf);
   assert.equal(status, 2);
@@ -2551,8 +2520,9 @@ test("render --dxf leaves the path alone when the build fails, and refuses a lin
   const dir = tempDir();
   const plan = join(dir, "plan.ts");
   const kept = join(dir, "kept.dxf");
+  const source = 'throw new Error("mid-edit");\n';
 
-  writeFileSync(plan, 'throw new Error("mid-edit");\n');
+  writeFileSync(plan, source);
   writeFileSync(kept, "an earlier DXF");
   const failed = renderRun(plan, ["--dxf", kept]);
   assert.equal(failed.status, 1);
@@ -2560,10 +2530,12 @@ test("render --dxf leaves the path alone when the build fails, and refuses a lin
 
   symlinkSync(plan, join(dir, "alias.dxf"));
 
-  for (const to of [join(dir, "alias.dxf"), join(dir, "missing", "..", "alias.dxf")]) {
+  // Leave the second path for the command to resolve. join would remove the missing step.
+  for (const to of [join(dir, "alias.dxf"), `${dir}/missing/../alias.dxf`]) {
     const linked = renderRun(plan, ["--dxf", to]);
     assert.equal(linked.status, 64);
     assert.match(linked.stderr, /cannot be written over the drawing file/);
+    assert.equal(readFileSync(plan, "utf8"), source);
   }
 
   const over = renderRun(plan, ["--over", kept, "--dxf", kept]);
@@ -2644,8 +2616,7 @@ test("render --check without a tsconfig.json says why and keeps the build's exit
     );
     const run = renderRun("plan.ts", ["--width", "200", "--brief", "--check"], dir);
     assert.equal(run.status, 0);
-    // SAFETY: with --brief the command prints a Brief.
-    const made = JSON.parse(run.stdout) as Brief;
+    const made = briefOf(run.stdout);
     assert.ok(made.typescript && "error" in made.typescript);
     assert.equal(made.success, false);
     assert.match(made.typescript.error, /No tsconfig\.json/);
@@ -2689,8 +2660,7 @@ test(
         );
 
         assert.equal(run.status, 0, run.stderr);
-        // SAFETY: with --brief the command prints a Brief.
-        const made = JSON.parse(run.stdout) as Brief;
+        const made = briefOf(run.stdout);
         assert.deepEqual(made.typescript, { ok: false, error: "tsc was ended by a signal" });
       }
     }),
@@ -2730,12 +2700,7 @@ test("render --drawing-json writes no JSON for a drawing that names a file by an
 test("render --drawing-json refuses an absolute shape file a copy from before the SHX names gives as `shape`", () => {
   const dir = realpathSync(tempDir());
   writeFileSync(join(dir, "package.json"), '{ "type": "module" }\n');
-  const library = join(dir, "node_modules/tsdraft");
-  mkdirSync(library, { recursive: true });
-  writeFileSync(
-    join(library, "package.json"),
-    '{ "name": "tsdraft", "type": "module", "exports": "./index.js" }\n',
-  );
+  const library = makeLibrary(dir);
   writeFileSync(
     join(library, "index.js"),
     `export const drawing = {
@@ -3115,10 +3080,10 @@ test("a plot that cannot be sent fails alone, and the next plot runs", async () 
   });
 
   const unsent = await plot(unsendable);
-  assert.match(unsent.error ?? "", /^The sheets could not be plotted: /);
+  assert.equal(unsent.error, "The sheets could not be plotted: not readable");
 
   const next = await plot([]);
-  assert.ok("error" in next);
+  assert.equal(next.error, "The sheets could not be plotted: A PDF needs at least one picture");
 });
 
 test("dev plots the set and a sheet on request, and no picture that draws what does not plot", async () => {
@@ -3488,13 +3453,7 @@ test("a view gets the far-from-origin warning from a copy of tsdraft that writes
   const older = (probe: string) => {
     const dir = tempDir();
     writeFileSync(join(dir, "package.json"), '{ "type": "module" }\n');
-    const library = join(dir, "node_modules/tsdraft");
-    mkdirSync(library, { recursive: true });
-
-    writeFileSync(
-      join(library, "package.json"),
-      '{ "name": "tsdraft", "type": "module", "exports": "./index.js" }\n',
-    );
+    const library = makeLibrary(dir);
 
     writeFileSync(
       join(library, "index.js"),
@@ -3691,8 +3650,7 @@ export default d.build();\n`,
     );
     const run = renderRun(file, ["--out", dir, "--brief", "--ratio", "1", "--width", "200"]);
     assert.equal(run.status, 0, run.stderr || run.stdout);
-    // SAFETY: with --brief the command prints a Brief.
-    const brief = JSON.parse(run.stdout) as Brief;
+    const brief = briefOf(run.stdout);
     // Both tips are in empty space. Freezing BASE hides only the note collisions.
     assert.deepEqual(brief.rules, {
       "leader-tip-off-target": 2,
@@ -3766,24 +3724,7 @@ test("--over and --leader-layers that the drawing's copy of tsdraft does not rea
   const dir = realpathSync(tempDir());
   writeFileSync(join(dir, "package.json"), '{ "type": "module" }\n');
   writeFileSync(join(dir, "survey.dxf"), toDXF(createDrawing({ units: "ft" }).build()));
-  const library = join(dir, "node_modules/tsdraft");
-  mkdirSync(library, { recursive: true });
-  writeFileSync(
-    join(library, "package.json"),
-    '{ "name": "tsdraft", "type": "module", "exports": "./index.js" }\n',
-  );
-
-  /** A stand-in for tsdraft from before both, with an `inspectText` or none. */
-  const stub = (inspectText: string) =>
-    writeFileSync(
-      join(library, "index.js"),
-      `export const drawing = { format: 0, units: "ft", dxf: "R2018", layers: [], entities: [] };
-export const createDrawing = () => {};
-export const toDXF = () => "";
-export const lint = () => [];
-export const toSVG = () => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>';
-${inspectText}`,
-    );
+  const library = makeLibrary(dir);
 
   writeFileSync(
     join(dir, "plan.ts"),
@@ -3792,7 +3733,7 @@ ${inspectText}`,
   const flags = ["--ratio", "480", "--over", "survey.dxf", "--leader-layers", "LEAD"];
 
   for (const inspectText of ["export const inspectText = () => [];\n", ""]) {
-    stub(inspectText);
+    writeLegacyLibrary(library, inspectText);
     const run = renderRun(join(dir, "plan.ts"), flags, dir);
     assert.equal(run.status, 0);
 
@@ -3805,5 +3746,3 @@ ${inspectText}`,
     );
   }
 });
-
-const isString = (value: unknown): value is string => typeof value === "string";

@@ -36,6 +36,7 @@ import { layerKey } from "../src/layers.ts";
 import { boxer } from "../src/extents.ts";
 import { entityLinetype, lineweightCode } from "../src/linetypes.ts";
 import { paragraphAttachment, paragraphDirection, paragraphTurn } from "../src/paragraphs.ts";
+import type { DxfDocument } from "../src/read/document.ts";
 import { textOnce, textTwice } from "../src/read/groups.ts";
 import {
   cellStyleOf,
@@ -57,6 +58,27 @@ import type {
 } from "../src/read/model.ts";
 
 export type ReadBy = "tsdraft" | "cad";
+
+const latin1 = new TextDecoder("latin1");
+
+/** In a saved DXF each record starts at the group 0 that names its kind. */
+export function assertRecordKind(
+  document: DxfDocument,
+  bytes: Uint8Array,
+  i: number,
+  file?: string,
+): void {
+  const kind = document.names[document.kinds[i]!]!;
+
+  // Bytes before the first group 0 are a record of no kind.
+  if (i === 0 && kind === "") return;
+
+  const start = document.starts[i]!;
+  const [code, value] = latin1.decode(bytes.subarray(start, start + 256)).split("\n");
+  const label = file === undefined ? `record ${i}` : `${file}: record ${i}`;
+  assert.equal(code!.trim(), "0", label);
+  assert.equal(value!.replace(/\r$/, ""), kind, label);
+}
 
 /** A text as the leading CAD app's DXF export writes what it holds: a caret as `^ `, a control character as `^` and a letter. */
 function exported(text: string): string {
@@ -541,8 +563,10 @@ export function readProblems(
 
         if (isFitSpline(want)) {
           // The leading CAD app fits its own control points: the fit points are what agree.
+          if (got.fitPoints === undefined) return say(`${label}: missing fit points`);
+
           if (
-            got.fitPoints?.length !== want.fitPoints.length ||
+            got.fitPoints.length !== want.fitPoints.length ||
             got.fitPoints.some((p, i) => !nearPoint(p, point(want.fitPoints[i]!)))
           ) {
             say(`${label}: fit points ${JSON.stringify(got.fitPoints).slice(0, 200)}`);
@@ -568,7 +592,7 @@ export function readProblems(
           got.knots.some((k, i) => !near(k, as(held.knots[i]!), loose)) ||
           got.controlPoints.length !== held.controlPoints.length ||
           got.controlPoints.some((p, i) => !nearPoint(p, at(held.controlPoints[i]!), loose)) ||
-          (got.weights === undefined) !== (held.weights === undefined) ||
+          got.weights?.length !== held.weights?.length ||
           (got.weights ?? []).some((w, i) => !near(w, as(held.weights![i]!), loose))
         ) {
           say(`${label}: ${JSON.stringify({ ...got, handle: undefined }).slice(0, 300)}`);
