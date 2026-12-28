@@ -1660,6 +1660,7 @@ export function buildDatabase(
     for (const m of t.marks ?? [])
       if ("glyph" in m && !shxKeys.has(shxFileKey(m.file))) shxKeys.set(shxFileKey(m.file), m.file);
   const shxFiles = [...shxKeys.values()];
+  const shxIndex = new Map([...shxKeys.keys()].map((key, i) => [key, i]));
   const textStyles = drawing.textStyles ?? [];
 
   const allocateStyles = () => ({
@@ -2426,7 +2427,7 @@ export function buildDatabase(
   const markStyle = (m: LinetypeMark): number => {
     if (!("glyph" in m)) return textStyleOf(m.style).handle;
 
-    return shxStyles[[...shxKeys.keys()].indexOf(shxFileKey(m.file))]!;
+    return shxStyles[shxIndex.get(shxFileKey(m.file))!]!;
   };
 
   const linetype = (
@@ -2437,13 +2438,14 @@ export function buildDatabase(
     marks: readonly LinetypeMark[] = [],
   ): Rec => {
     const lengths = pattern.map(dxfDouble);
-    const markAt = (i: number) => marks.find((m) => m.after === i);
+    // The first mark after each dash.
+    const markAfter = new Map(marks.toReversed().map((m) => [m.after, m]));
     // The texts in UTF-16, each ending in a 0, one after another from the start of the text area. A
     // dash of text holds where its text starts, in 16-bit units, as its shape number.
     const units: number[] = [];
 
     const dashes = lengths.map((length, i) => {
-      const m = markAt(i);
+      const m = markAfter.get(i);
 
       if (m === undefined) {
         return {
@@ -2484,12 +2486,13 @@ export function buildDatabase(
       alignment: 65, // "A"
       dashCount: lengths.length,
       dashes,
-      textArea: dashes.some((d) => (d.elementFlags & 2) !== 0)
-        ? Array.from({ length: 512 }, (_, b) => ((units[b >> 1] ?? 0) >> ((b & 1) * 8)) & 0xff)
-        : [],
+      textArea:
+        units.length > 0
+          ? Array.from({ length: 512 }, (_, b) => ((units[b >> 1] ?? 0) >> ((b & 1) * 8)) & 0xff)
+          : [],
       xrefBlock: NO_HARD_POINTER,
       shxFiles: lengths.map((_, i) => {
-        const m = markAt(i);
+        const m = markAfter.get(i);
 
         return m === undefined ? NO_HARD_POINTER : hardPointer(markStyle(m));
       }),

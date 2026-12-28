@@ -410,14 +410,14 @@ export function seedSections(
   seed: bigint,
   budget: DecodeBudget,
 ): Map<string, Uint8Array> {
-  newSeed(seed);
+  const handseed = newSeed(seed);
   const headerData = sectionOf(doc, "AcDb:Header");
 
   if (headerData === undefined) throw new EditError("The file's header does not read");
   const header = readHeader(headerData, doc.format, budget);
   const tail = new BitReader(headerData, header.layout.handleEnd, header.layout.end);
   const shorts = [tail.bs(), tail.bs(), tail.bs(), tail.bs()].map((v) => v & 0xffff);
-  const vars: Rec = { ...header.vars, HANDSEED: { code: 0, value: keyOf(seed) } };
+  const vars: Rec = { ...header.vars, HANDSEED: { code: 0, value: handseed } };
 
   const sections = new Map<string, Uint8Array>([
     ["AcDb:Header", encodeHeaderSection(vars, shorts)],
@@ -510,7 +510,7 @@ export function addDwg(
   }
 
   // The class list: the file's, with each class the additions use that it lacks at its end.
-  const classes = readClasses(classData, doc.format, records.budget).classes.map((c) => ({ ...c }));
+  const classes = readClasses(classData, doc.format, records.budget).classes;
   const classNumber = new Map<string, number>();
 
   for (const c of classes) classNumber.set(String(c["dxfName"]), num(c, "classNumber"));

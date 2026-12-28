@@ -568,7 +568,7 @@ export interface XrefProblem {
 }
 
 const NO_XREFS: ReadonlyMap<string, Referenced> = new Map();
-const NO_VALUES: ReadonlyMap<string, readonly [name: string, value: unknown]> = new Map();
+const NO_VALUES: ReadonlyMap<string, unknown> = new Map();
 const NO_BLOCKS: ReadonlyMap<string, Block> = new Map();
 
 /**
@@ -698,21 +698,21 @@ export function referencedTree(
 
   if (given === undefined) return { xrefs: top, problems, unreported, unreportedNonDrawings: 0 };
   /** The values of an object given, by the key of each name, the last of a key kept. */
-  const values = new WeakMap<object, ReadonlyMap<string, readonly [string, unknown]>>();
+  const values = new WeakMap<object, ReadonlyMap<string, unknown>>();
 
-  const valuesOf = (open: Open): ReadonlyMap<string, readonly [string, unknown]> => {
+  const valuesOf = (open: Open): ReadonlyMap<string, unknown> => {
     const from = open.given;
 
     if (!isKeyed(from)) return NO_VALUES;
     let found = values.get(from);
 
     if (!found) {
-      const read = new Map<string, readonly [string, unknown]>();
+      const read = new Map<string, unknown>();
 
       // A name too long to be an xref's is passed over before its value is read.
       for (const name of Object.keys(from)) {
         if (name.length > LONGEST_NAME) continue;
-        read.set(layerKey(name), [name, from[name]]);
+        read.set(layerKey(name), from[name]);
       }
 
       values.set(from, (found = read));
@@ -775,7 +775,7 @@ export function referencedTree(
     if (given.size === 0) continue;
     const listed = xrefsOf(open.drawing);
 
-    for (const [key, [, value]] of given) {
+    for (const [key, value] of given) {
       // The drawing's own xrefs are read once. What a referenced drawing is given may be shared
       // by many, so each name looked for there counts, and past the limit none is drawn.
       if (inside && ++looks > XREF_LOOKS) {

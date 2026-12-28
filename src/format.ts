@@ -77,10 +77,6 @@ export function fifteenDigits(value: number): string {
 }
 
 /**
- * An arc angle in degrees as the DXF writers print it: rounded to 6 decimals,
- * with 0 in place of an angle that rounds up to 360.
- */
-/**
  * A number the writers work out, such as a knot or a fitted point, as they print it: 16
  * significant digits, and below a millionth 20 decimals, never with an exponent.
  */
@@ -92,6 +88,10 @@ export function sixteenDigits(value: number): string {
     : String(kept);
 }
 
+/**
+ * An arc angle in degrees as the DXF writers print it: rounded to 6 decimals,
+ * with 0 in place of an angle that rounds up to 360.
+ */
 export function writtenAngle(degrees: number): number {
   const rounded = written(degrees);
 

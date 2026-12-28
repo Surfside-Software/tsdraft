@@ -21,15 +21,8 @@ interface Picture {
   readonly width: number;
   /** The margin added around the drawing, in drawing units. */
   readonly pad: number;
-  /**
-   * The edge of the sheet the drawing plots on, in drawing units. The picture is then framed on
-   * the sheet, not on the drawing, and outlines the sheet's edge, which the drawing leaves out.
-   */
-  readonly sheet?: { left: number; bottom: number; right: number; top: number };
   /** The width in pixels, at `width`, of a line of the default lineweight, 0.25 mm. */
   readonly pen: number;
-  /** Round line ends, which draw very short lines as dots but close up fine dash patterns. */
-  readonly roundCaps: boolean;
   /** The color role of each layer that has entities. */
   readonly roles: Record<string, Role>;
   /** The SVG of a layout to restyle, in place of the model space the example writes. */
@@ -75,7 +68,6 @@ const pictures: Picture[] = [
     pad: 0,
     pen: 0.8,
     sheetSvg: sitePicture,
-    roundCaps: false,
     roles: {
       "C-PROP": "line",
       "C-PROP-ADJC": "muted",
@@ -101,7 +93,6 @@ const pictures: Picture[] = [
     width: 830,
     pad: 2,
     pen: 0.55,
-    roundCaps: true,
     roles: {
       "A-WALL": "line",
       "A-WALL-PATT": "muted",
@@ -124,7 +115,6 @@ const pictures: Picture[] = [
     pad: 0,
     pen: 0.8,
     sheetSvg: planSetSheet("A-101"),
-    roundCaps: false,
     roles: {
       ...planSetFrame,
       "A-WALL": "line",
@@ -142,7 +132,6 @@ const pictures: Picture[] = [
     pad: 0,
     pen: 0.8,
     sheetSvg: planSetSheet("A-201"),
-    roundCaps: false,
     roles: {
       ...planSetFrame,
       "A-ELEV": "line",
@@ -166,13 +155,6 @@ const PAPER = 'fill="#ffffff" data-paper-sheet=""/>';
  * lines after it.
  */
 const GROUPED = / data-(dimension|leader|paragraph|point|table)="/;
-
-/** A line one pixel wide just inside the edge of the picture, which is the sheet's edge. */
-function sheetOutline(x: number, y: number, w: number, h: number, pixel: number, color: string) {
-  const at = [x + pixel / 2, y + pixel / 2, w - pixel, h - pixel].map((n) => Number(n.toFixed(3)));
-
-  return `  <rect x="${at[0]}" y="${at[1]}" width="${at[2]}" height="${at[3]}" rx="2" fill="none" stroke="${color}" stroke-width="${Number(pixel.toFixed(3))}"/>`;
-}
 
 /**
  * A layout's picture in a theme's colors. Its lines keep the widths toSVG gave them, each in
@@ -213,12 +195,19 @@ function sheetPicture(
     }
 
     if (line.includes(PAPER)) {
+      const rx = Number((2 * unitsPerPixel).toFixed(4));
+
+      // A line one pixel wide just inside the edge of the picture, which is the sheet's edge.
+      const [left, top, across, down] = [
+        x + unitsPerPixel / 2,
+        y + unitsPerPixel / 2,
+        w - unitsPerPixel,
+        h - unitsPerPixel,
+      ].map((n) => Number(n.toFixed(3)));
+
       return [
-        `  <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${Number((2 * unitsPerPixel).toFixed(4))}" fill="${colors.bg}"/>`,
-        sheetOutline(x, y, w, h, unitsPerPixel, colors.muted).replace(
-          'rx="2"',
-          `rx="${Number((2 * unitsPerPixel).toFixed(4))}"`,
-        ),
+        `  <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${colors.bg}"/>`,
+        `  <rect x="${left}" y="${top}" width="${across}" height="${down}" rx="${rx}" fill="none" stroke="${colors.muted}" stroke-width="${Number(unitsPerPixel.toFixed(3))}"/>`,
       ].join("\n");
     }
 
@@ -266,7 +255,7 @@ function sheetPicture(
 }
 
 for (const picture of pictures) {
-  const { name, width, pad, pen, roundCaps, roles, sheet } = picture;
+  const { name, width, pad, pen, roles } = picture;
   execFileSync(process.execPath, [`examples/${picture.example ?? `${name}.ts`}`], {
     cwd: root,
     stdio: "inherit",
@@ -295,10 +284,7 @@ for (const picture of pictures) {
 
     const lines = svg
       .replace(/viewBox="([^"]+)">/, (_, box: string) => {
-        // The view box has Y pointing down, so the sheet's top edge is its least Y.
-        const [x = 0, y = 0, w = 0, h = 0] = sheet
-          ? [sheet.left, -sheet.top, sheet.right - sheet.left, sheet.top - sheet.bottom]
-          : box.split(" ").map(Number);
+        const [x = 0, y = 0, w = 0, h = 0] = box.split(" ").map(Number);
 
         const fixed = (n: number) => Number(n.toFixed(6));
 
@@ -314,12 +300,11 @@ for (const picture of pictures) {
         return [
           `viewBox="${vx} ${vy} ${vw} ${vh}" width="${width}" height="${Math.round((width * vh) / vw)}">`,
           `  <rect x="${vx}" y="${vy}" width="${vw}" height="${vh}" rx="2" fill="${colors.bg}"/>`,
-          ...(sheet ? [sheetOutline(vx, vy, vw, vh, unitsPerPixel, colors.muted)] : []),
         ].join("\n");
       })
       .replace(
         group,
-        `<g transform="scale(1 -1)" fill="none"${roundCaps ? ' stroke-linecap="round"' : ""} stroke-linejoin="round">`,
+        `<g transform="scale(1 -1)" fill="none" stroke-linecap="round" stroke-linejoin="round">`,
       )
       .split("\n");
 

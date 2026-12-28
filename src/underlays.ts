@@ -4,7 +4,7 @@
 import type { Drawing, Point, Underlay } from "./drawing.ts";
 import { written } from "./format.ts";
 import { keyHandle } from "./handles.ts";
-import { exactKey, fileStem, nameTaker } from "./images.ts";
+import { exactKey, fileStem, nameTaker, turnedSides, type PicturePlacement } from "./images.ts";
 import { drawableClip, isFinitePoint, drawingEntities } from "./shape.ts";
 import { isNumber, isString } from "./guards.ts";
 
@@ -40,27 +40,15 @@ export const pageOf = (underlay: Pick<Underlay, "page">): string => underlay.pag
  * side, from its scale and its turn.
  */
 export function underlayVectors(underlay: Underlay): [u: Point, v: Point] {
-  const turn = ((underlay.rotation ?? 0) * Math.PI) / 180;
-  const quarter = Number.isInteger((underlay.rotation ?? 0) / 90);
-  const cos = quarter ? Math.round(Math.cos(turn)) : Math.cos(turn);
-  const sin = quarter ? Math.round(Math.sin(turn)) : Math.sin(turn);
-  const s = written(underlay.scale ?? 1);
+  return turnedSides(underlay.rotation ?? 0, () => {
+    const scale = written(underlay.scale ?? 1);
 
-  return [
-    [s * cos + 0, s * sin + 0],
-    [-s * sin + 0, s * cos + 0],
-  ];
-}
-
-/** Where an underlay's page is: its lower-left corner as written, and one inch of it each way. */
-export interface UnderlayPlacement {
-  at: Point;
-  u: Point;
-  v: Point;
+    return [scale, scale];
+  });
 }
 
 /** The lower-left corner as written, and the vectors of one inch of the page. */
-export function underlayPlacement(underlay: Underlay): UnderlayPlacement {
+export function underlayPlacement(underlay: Underlay): PicturePlacement {
   const [u, v] = underlayVectors(underlay);
 
   return { at: [written(underlay.at[0]), written(underlay.at[1])], u, v };
