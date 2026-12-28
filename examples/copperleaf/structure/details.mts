@@ -2,13 +2,10 @@
 import {
   B,
   M,
-  pairEnd,
-  taglink,
   H,
   model,
   view,
   layer,
-  d,
   line,
   box,
   ink,
@@ -16,13 +13,9 @@ import {
   blue,
   red,
   steel,
-  tone,
   grey,
-  fill,
-  txt,
   white,
   sage,
-  disk,
   seg,
   dashed,
   loop,
@@ -32,21 +25,15 @@ import {
   mark,
   kip,
   fmt,
-  noteBlock,
   para,
   hrect,
   arrow,
-  surface,
-  strut,
   datum,
   grid,
-  refTag,
   type Point,
   type Sheet,
 } from "./drawing.mts";
-const uw = 1 / 3,
-  isol: Point = [0, 0];
-const rebar = (x: number, z: number, size = 5) => disk(x, z, size / 192, ink, ink, 0.18);
+const uw = 1 / 3;
 const tab = (
   a: number,
   b: number,
@@ -61,34 +48,19 @@ import { westWebs, westTie, tcDepth, deckDepth } from "./drawing.mts";
 import { ceilingEdge } from "./ceiling.mts";
 const slope = B.roof.pitch,
   heel = M.roof.heel / 12;
-import {
-  material,
-  pattern,
-  rect,
-  rc,
-  cut,
-  axis,
-  bend,
-  steelDot,
-  wood,
-  batts,
-  bolt,
-  stirrup,
-  angleSteel,
-} from "./materials.mts";
+import { material, pattern, rect, rc, cut, axis, bend, steelDot, batts } from "./materials.mts";
 import {
   houseCut,
   earthBase,
   gradeFace,
   slabEdge,
   matSection,
-  dims,
   levels,
   bottom,
   wallBase,
 } from "./base-cuts.mts";
-import { blockCut, lining, rainScreen, head } from "./envelope.mts";
-import { band, heelZone, eaveEdge, seatInSection, beamSteel } from "./roofwork.mts";
+import { lining, rainScreen, head } from "./envelope.mts";
+import { band, heelZone, eaveEdge, seatInSection } from "./roofwork.mts";
 import { rim, woodTop } from "./ceiling.mts";
 import { eastBars, eastAnchors } from "./wall-steel.mts";
 model("HEEL", "S-CONN", () => {
@@ -161,7 +133,7 @@ model("HEEL", "S-CONN", () => {
 });
 function heelView(s: Sheet) {
   const v = view(s, "HEEL", [5.94, 18.55], [-2.49, -2.03, 2.03, 2.04], 6);
-  const { X, Y, lead } = v;
+  const { Y, lead } = v;
   v.dx([-2, -0.5], [0.18, 0.88], 1.33);
   v.dx([-uw, uw], -5 / 3, -2.108);
   v.dy([-5 / 3, 0], -uw, -0.793);
@@ -274,8 +246,7 @@ function headView(s: Sheet) {
   lead("HEAD DRIP", [17.985, 17.667], [0.467, -0.038], "right");
   v.mark(-1.394, -1.478, "33 IN. PIER", 0.114);
   v.mark(-1.39, 0.405, "TB1   /   8 x 20", 0.121);
-  arrow(X(1.246), Y(2.317), X(1.246), Y(1.959), 0.138, red, 0.35);
-  arrow(X(-0.75), Y(2.317), X(-0.75), Y(1.959), 0.138, red, 0.35);
+  for (const x of [1.246, -0.75]) arrow(X(x), Y(2.317), X(x), Y(1.959), 0.138, red, 0.35);
   para(
     11.64,
     13.94,
@@ -303,11 +274,11 @@ model("STEM", "S-FNDN", () => {
     0,
     0.733,
   );
-  earthBase(l, r, bottom, 0.361, 0.788);
+  earthBase(l, r, 0.361, 0.788);
   gradeFace(l, -0.5, -2 - ((Math.abs(l) - 0.5) * 0.2) / 2.25, -2, 0.074);
   slabEdge(0.5, r, 0, 0, "left", 0.678);
   cut(r - 0.003, -2 / 3, r - 0.003, 0, 0.064);
-  houseCut("F2", 0, false, 0.748);
+  houseCut("F2", 0, 0.748);
   wallBase(0, 1, 0.669);
   layer("S-RBAR", () => {
     bend([0, 0.598], [0, bottom + 0.748], [-1.12, bottom + 0.748], 0.185, ink, 0.5);
@@ -340,7 +311,7 @@ model("STEM", "S-FNDN", () => {
 });
 function stemView(s: Sheet) {
   const v = view(s, "STEM", [26.98, 21.53], [-2.486, -4.917, 2.928, 0.795], 8);
-  const { X, Y, lead } = v;
+  const { lead } = v;
   v.dx([-1.5, 1.5], -4.5, -4.889);
   v.dx([-0.5, 0.5], 0.666, 0.985);
   v.dy([-4.5, -3, 0], [-1.5, -1.5, -0.5], -2.826);
@@ -386,7 +357,7 @@ model("PORCH", "S-CONN", () => {
       0,
       1.413,
     );
-    earthBase(l, r, bottom, 0.37, 1.315);
+    earthBase(l, r, 0.37, 1.315);
     gradeFace(l, -0.8, -1.338, -1.24, 0.127);
     gradeFace(-0.8, -0.5, -1.24, -1.24, 0.125);
     slabEdge(0.5, r, top(0.5), top(r), "left", 1.435);
@@ -603,6 +574,7 @@ function boundaryView(s: Sheet) {
   tab(11.54, 1.197, 5, 9.75, "EAST SHEAR PIER AND END RESTRAINT", 16);
 }
 const unitRise = (18.3 - 16) / 4;
+const waist = (x: number) => -0.2 - unitRise * (x - 3) - 0.5 * Math.hypot(1, unitRise);
 model("STOOP", "S-FNDN", () => {
   // W3 cut looking north. Exterior is to the right. Grade and risers
   // match C-4. The truss forces never enter the separated landing slab.
@@ -612,7 +584,6 @@ model("STOOP", "S-FNDN", () => {
   const left = -1.474,
     right = 8.827;
   const seat = (q: number) => (q === upper ? a(upper) - t : -2.5 - 1 / 3);
-  const waist = (x: number) => -0.2 - unitRise * (x - 3) - 0.5 * Math.hypot(1, unitRise);
   const end = 3 + (2.5 + 1 / 3 - 0.2 - 0.5 * Math.hypot(1, unitRise)) / unitRise;
   const q: Point[] = [
     [left, bottom],
@@ -627,11 +598,11 @@ model("STOOP", "S-FNDN", () => {
     [left, -2 / 3],
   ];
   material(q, "fill", 0, 1.164);
-  earthBase(left, right, bottom, 0.322, 0.86);
+  earthBase(left, right, 0.322, 0.86);
   gradeFace(0, 3.266, -2, -2.163);
   gradeFace(3.933, 5.055, -2.196, -2.377);
   gradeFace(5.055, 6.756, -2.377, -2.911);
-  houseCut("F1W", -0.5, false, 1.097);
+  houseCut("F1W", -0.5, 1.097);
   slabEdge(left, -1, 0, 0, "right");
   cut(left, -2 / 3, left, 0, 0.061);
   cut(left, bottom, left, -3, 0.085);
@@ -818,7 +789,7 @@ function rearView(s: Sheet) {
   lead("8 IN. STEM", [25.03, 4.19], [3.29, -2.16]);
   lead("F1W AT W3", [24.211, 3.231], [0.182, -3.926]);
   lead("LEDGE", [24.77, 5.348], [0.214, -0.752]);
-  lead("6 IN. WAIST", [29.039, 3.665], [5.433, waistLine(5.433)]);
+  lead("6 IN. WAIST", [29.039, 3.665], [5.433, waist(5.433)]);
   const q = M.masonry.landing;
   para(
     22.09,
@@ -839,9 +810,6 @@ function rearView(s: Sheet) {
     0.105,
   );
   tab(21.99, 1.197, 6, 9.93, "REAR LANDING AND STAIR", 12);
-}
-function waistLine(x: number) {
-  return -0.2 - unitRise * (x - 3) - 0.5 * Math.hypot(1, unitRise);
 }
 export function details(s: Sheet) {
   for (let u of [11.225, 21.683]) line(u, 1.041, u, 23.049, sage, 0.18);

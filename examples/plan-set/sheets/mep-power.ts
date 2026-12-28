@@ -6,8 +6,7 @@ import {
   areas,
   ATTIC_ACCESS,
   GARAGE_STEPS,
-  L1,
-  L2,
+  LEVELS,
   type Level,
   type Rect,
 } from "../model/house.ts";
@@ -26,7 +25,7 @@ export interface CircuitDef {
   /** A fixed load in VA, for an appliance or a small-appliance circuit. Else the devices add up. */
   readonly va?: number;
   /** What the load calculation counts it as. */
-  readonly calc?: "sabc" | "laundry" | "appliance" | "hvac" | "general";
+  readonly calc?: "sabc" | "laundry" | "appliance" | "hvac";
 }
 
 export const WIRE = new Map<number, string>([
@@ -38,6 +37,8 @@ export const WIRE = new Map<number, string>([
   [60, "#6"],
 ]);
 
+const SMALL_APPLIANCE = { amps: 20, poles: 1, type: "DF", va: 1500, calc: "sabc" } as const;
+
 /** The circuits, in the order they go into the panel. */
 export const CIRCUIT_DEFS: readonly CircuitDef[] = [
   { key: "AHU1", desc: "AHU-1 + 5 KW HEAT", amps: 40, poles: 2, va: 5800, calc: "hvac" },
@@ -47,33 +48,9 @@ export const CIRCUIT_DEFS: readonly CircuitDef[] = [
   { key: "RANGE", desc: "RANGE", amps: 50, poles: 2, va: 12000, calc: "appliance" },
   { key: "WH", desc: "WATER HEATER, 50 GAL.", amps: 30, poles: 2, va: 4500, calc: "appliance" },
   { key: "DRYER", desc: "DRYER", amps: 30, poles: 2, type: "GF", va: 5000, calc: "appliance" },
-  {
-    key: "SABC1",
-    desc: "KIT. COUNTER RECEPT.",
-    amps: 20,
-    poles: 1,
-    type: "DF",
-    va: 1500,
-    calc: "sabc",
-  },
-  {
-    key: "SABC2",
-    desc: "KIT. COUNTER RECEPT.",
-    amps: 20,
-    poles: 1,
-    type: "DF",
-    va: 1500,
-    calc: "sabc",
-  },
-  {
-    key: "SABC3",
-    desc: "ISLAND + DINING RECEPT.",
-    amps: 20,
-    poles: 1,
-    type: "DF",
-    va: 1500,
-    calc: "sabc",
-  },
+  { key: "SABC1", desc: "KIT. COUNTER RECEPT.", ...SMALL_APPLIANCE },
+  { key: "SABC2", desc: "KIT. COUNTER RECEPT.", ...SMALL_APPLIANCE },
+  { key: "SABC3", desc: "ISLAND + DINING RECEPT.", ...SMALL_APPLIANCE },
   { key: "REF", desc: "REFRIGERATOR", amps: 20, poles: 1, type: "AF", va: 800, calc: "appliance" },
   { key: "DW", desc: "DISHWASHER", amps: 20, poles: 1, type: "DF", va: 1200, calc: "appliance" },
   { key: "DISP", desc: "DISPOSAL", amps: 20, poles: 1, type: "AF", va: 900, calc: "appliance" },
@@ -135,7 +112,7 @@ function placeCircuits(defs: readonly CircuitDef[]): Circuit[] {
   const next = { odd: 1, even: 2 };
 
   return defs.map((c) => {
-    const side = next.odd <= next.even - 1 ? "odd" : "even";
+    const side = next.odd < next.even ? "odd" : "even";
     const first = next[side];
     const positions = c.poles === 2 ? [first, first + 2] : [first];
     next[side] = first + 2 * c.poles;
@@ -227,7 +204,7 @@ const add = (
 
 // --- Receptacles along walls: NEC 210.52(A), no point of the wall line more than 6 ft from one.
 
-const inRect = (r: Rect, p: Point, grow = 0) =>
+const inRect = (r: Rect, p: Point, grow: number) =>
   p[0] >= r[0] - grow && p[0] <= r[2] + grow && p[1] >= r[1] - grow && p[1] <= r[3] + grow;
 
 /** A point on a room's wall, its outward normal and the wall's rotation. */
@@ -247,7 +224,7 @@ export function wallReceptacles(
   level: Level,
   room: Rect,
   inset: number,
-  skip: readonly Rect[] = [],
+  skip: readonly Rect[],
 ): { at: Point; rot: number }[] {
   const [x0, y0, x1, y1] = room;
   const w = x1 - x0;
@@ -275,9 +252,7 @@ export function wallReceptacles(
 
     if (breaks.some((r) => inRect(r, out, 1))) return false;
 
-    if (skip.some((r) => inRect(r, p, 1))) return false;
-
-    return true;
+    return !skip.some((r) => inRect(r, p, 1));
   };
 
   const step = 1;
@@ -327,16 +302,18 @@ export function wallReceptacles(
 
     const covered = (ss: number[]) => {
       for (let t = a * step; t <= b * step; t += 2)
-        if (Math.min(...ss.map((x) => Math.abs(x - t))) > 72) return false;
+        if (!ss.some((x) => Math.abs(x - t) <= 72)) return false;
 
       return true;
     };
 
-    let n = Math.max(1, Math.ceil(len / 144));
+    let n = Math.ceil(len / 144);
 
-    while (!covered(place(n))) n++;
+    let spots = place(n);
 
-    for (const s0 of place(n)) {
+    while (!covered(spots)) spots = place(++n);
+
+    for (const s0 of spots) {
       const s = ((s0 % perim) + perim) % perim;
       const { p, n: nn, rot } = along(s);
       out.push({ at: [p[0] - nn[0] * inset, p[1] - nn[1] * inset], rot });
@@ -346,20 +323,15 @@ export function wallReceptacles(
   return out;
 }
 
-/** Receptacles on the countertops along a wall, at most 4 ft apart: NEC 210.52(C)(1). */
-function counterReceptacles(
-  from: Point,
-  to: Point,
-  ckts: readonly string[],
-  rot: number,
-  floor: Floor,
-  k0 = 0,
-): number {
+/**
+ * Receptacles on the countertops along a wall, at most 4 ft apart: NEC 210.52(C)(1). They
+ * alternate between the two counter circuits from `k0`. Returns the next index.
+ */
+function counterReceptacles(floor: Floor, from: Point, to: Point, rot: number, k0 = 0): number {
   const len = Math.hypot(to[0] - from[0], to[1] - from[1]);
 
   if (len < 12) return k0;
-  const n = Math.max(1, Math.ceil(len / 48));
-  let k = k0;
+  const n = Math.ceil(len / 48);
 
   for (let i = 0; i < n; i++) {
     const t = (i + 0.5) / n;
@@ -367,17 +339,16 @@ function counterReceptacles(
       floor,
       "E-GFCI",
       [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t],
-      ckts[k % ckts.length]!,
+      (k0 + i) % 2 === 0 ? "SABC1" : "SABC2",
       { rot },
     );
-    k++;
   }
 
-  return k;
+  return k0 + n;
 }
 
-const room = (level: Level, name: string, nth = 0): Rect => {
-  const r = level.rooms.filter((x) => x.name === name)[nth];
+const room = (level: Level, name: string): Rect => {
+  const r = level.rooms.find((x) => x.name === name);
 
   if (!r) throw new Error(`No room ${name}`);
 
@@ -391,17 +362,20 @@ export const PANEL_AT: Point = [12, 192];
 
 const walls = (
   floor: Floor,
-  level: Level,
   name: string,
   ckt: string,
   block: Block = "E-DUPLEX",
   skip: Rect[] = [],
-  nth = 0,
-  tag?: string,
 ) => {
-  for (const r of wallReceptacles(level, room(level, name, nth), INSET, skip))
-    add(floor, block, r.at, ckt, { rot: r.rot, tag });
+  const level = LEVELS[floor];
+
+  for (const r of wallReceptacles(level, room(level, name), INSET, skip))
+    add(floor, block, r.at, ckt, { rot: r.rot });
 };
+
+/** Recessed lights at every x of each row, row by row. */
+const recessed = (xs: readonly number[], ys: readonly number[]) =>
+  ys.flatMap((y) => xs.map((x): [Block, Point] => ["E-RECESSED", [x, y]]));
 
 /** Switches and the fixtures they control: the switch legs run from the first switch. */
 const sw = (
@@ -423,12 +397,11 @@ const sw = (
 // --- First floor. ------------------------------------------------------------------------------
 {
   const F = "L1" as const;
-  const lv = L1;
   // Garage: GFCI receptacles on the walls, clear of the panel, the steps at door 103 and the
   // AHU-1 / WH-1 corner; the door opener's on the ceiling; the panel north of door 109.
   const g = GARAGE_STEPS;
   const stepsLow = g.top - g.landing - (g.risers - 1) * g.tread;
-  walls(F, lv, "GARAGE", "GAR", "E-GFCI", [
+  walls(F, "GARAGE", "GAR", "E-GFCI", [
     [8, PANEL_AT[1] - 14, 20, PANEL_AT[1] + 14],
     [EQUIP.ahu1[0] - 12, 232, 264, 288],
     [8, stepsLow - 8, g.x1 + 4, 288],
@@ -466,7 +439,7 @@ const sw = (
   add(F, "E-220", [248, 236], "WH", { tag: "WH" });
   add(F, "E-DISC", [EQUIP.ahu1[0] - 10, EQUIP.ahu1[3] - 8], "AHU1", { tag: "AHU-1" });
   // The heat pumps on their pad by the east wall, each with its disconnect on the wall, and a
-  // service receptacle between them.
+  // service receptacle south of them.
   add(F, "E-DISC", [628, center(EQUIP.hp1)[1]], "HP1", { tag: "HP-1" });
   add(F, "E-DISC", [628, center(EQUIP.hp2)[1]], "HP2", { tag: "HP-2" });
   add(F, "E-GFCI", [628, EQUIP.hp1[1] - 16], "EXT", { rot: 90, tag: "WP" });
@@ -489,17 +462,17 @@ const sw = (
   );
   sw(F, "e", "L1B", [[[126, 432], "S"]], [["E-CEILING", [104, 466]]]);
   // Kitchen: counter receptacles on two small-appliance circuits, the island's, appliances.
-  let k = counterReceptacles([160.5, 515], [226, 515], ["SABC1", "SABC2"], 0, F);
-  k = counterReceptacles([278, 515], [379.5, 515], ["SABC1", "SABC2"], 0, F, k);
-  k = counterReceptacles([141.5, 362], [141.5, 412], ["SABC1", "SABC2"], 90, F, k);
-  counterReceptacles([141.5, 448], [141.5, 494], ["SABC1", "SABC2"], 90, F, k);
+  let k = counterReceptacles(F, [160.5, 515], [226, 515], 0);
+  k = counterReceptacles(F, [278, 515], [379.5, 515], 0, k);
+  k = counterReceptacles(F, [141.5, 362], [141.5, 412], 90, k);
+  counterReceptacles(F, [141.5, 448], [141.5, 494], 90, k);
   // The island: 108" x 42" is 31.5 sq ft, one for the first 9 and one per 18 more (210.52(C)(2)).
   const islandSf = (108 * 42) / 144;
   const islandN = 1 + Math.ceil((islandSf - 9) / 18);
 
   for (let i = 0; i < islandN; i++)
     add(F, "E-GFCI", [204 + ((i + 0.5) * 108) / islandN, 389], "SABC3");
-  walls(F, lv, "KITCHEN", "SABC3", "E-DUPLEX", [
+  walls(F, "KITCHEN", "SABC3", "E-DUPLEX", [
     [136.5, 292.5, 160.5, 520],
     [136.5, 496, 379.5, 520],
   ]);
@@ -511,22 +484,7 @@ const sw = (
   add(F, "E-DUPLEX", [236, 501], "DISP", { tag: "DISP" });
   add(F, "E-SWITCH", [273, 515], "DISP", { tag: "SD" });
   add(F, "E-DUPLEX", [141.5, 444], "MW", { rot: 90, tag: "MW" });
-  sw(
-    F,
-    "f",
-    "L1A",
-    [[[312, 298], "S"]],
-    [
-      ["E-RECESSED", [190, 330]],
-      ["E-RECESSED", [250, 330]],
-      ["E-RECESSED", [310, 330]],
-      ["E-RECESSED", [355, 330]],
-      ["E-RECESSED", [190, 465]],
-      ["E-RECESSED", [250, 465]],
-      ["E-RECESSED", [310, 465]],
-      ["E-RECESSED", [355, 465]],
-    ],
-  );
+  sw(F, "f", "L1A", [[[312, 298], "S"]], recessed([190, 250, 310, 355], [330, 465]));
   sw(
     F,
     "g",
@@ -539,7 +497,7 @@ const sw = (
     ],
   );
   // Foyer, stair and porch.
-  walls(F, lv, "FOYER", "R1A", "E-DUPLEX", [[318.5, 80, 330, 120]]);
+  walls(F, "FOYER", "R1A", "E-DUPLEX", [[318.5, 80, 330, 120]]);
   sw(F, "h", "L1B", [[[372, 90], "S"]], [["E-CEILING", [349, 190]]]);
   sw(
     F,
@@ -554,24 +512,11 @@ const sw = (
   sw(F, "k", "L1B", [[[324, 104], "S3"]], [["E-WALLLIGHT", [276, 200], -90]]);
   add(F, "E-GFCI", [290, 67], "EXT", { tag: "WP" });
   // Study.
-  walls(F, lv, "STUDY", "R1A");
+  walls(F, "STUDY", "R1A");
   sw(F, "m", "L1A", [[[390, 168], "S"]], [["E-FAN", [500, 100]]]);
   // Great room and lanai.
-  walls(F, lv, "GREAT ROOM", "R1B");
-  sw(
-    F,
-    "n",
-    "L1A",
-    [[[390, 272], "S"]],
-    [
-      ["E-RECESSED", [425, 250]],
-      ["E-RECESSED", [575, 250]],
-      ["E-RECESSED", [425, 360]],
-      ["E-RECESSED", [575, 360]],
-      ["E-RECESSED", [425, 470]],
-      ["E-RECESSED", [575, 470]],
-    ],
-  );
+  walls(F, "GREAT ROOM", "R1B");
+  sw(F, "n", "L1A", [[[390, 272], "S"]], recessed([425, 575], [250, 360, 470]));
   sw(F, "p", "L1A", [[[402, 272], "S"]], [["E-FAN", [500, 360]]]);
   sw(
     F,
@@ -603,8 +548,7 @@ const sw = (
 // --- Second floor. -----------------------------------------------------------------------------
 {
   const F = "L2" as const;
-  const lv = L2;
-  walls(F, lv, "BEDROOM 2", "R2A");
+  walls(F, "BEDROOM 2", "R2A");
   sw(F, "a", "L2A", [[[210, 194], "S"]], [["E-FAN", [111, 105]]]);
   sw(F, "b", "L2A", [[[56, 198], "S"]], [["E-CEILING", [34, 262]]]);
   // Bath 2.
@@ -620,10 +564,10 @@ const sw = (
       ["E-EXHAUST", [96, 285]],
     ],
   );
-  walls(F, lv, "BEDROOM 3", "R2A");
+  walls(F, "BEDROOM 3", "R2A");
   sw(F, "d", "L2A", [[[210, 332], "S"]], [["E-FAN", [111, 395]]]);
   sw(F, "e", "L2A", [[[88, 467], "S"]], [["E-CEILING", [36, 506]]]);
-  walls(F, lv, "HALL", "R2A");
+  walls(F, "HALL", "R2A");
   sw(
     F,
     "f",
@@ -639,21 +583,10 @@ const sw = (
     ],
   );
   // Loft.
-  walls(F, lv, "LOFT", "R2B");
-  sw(
-    F,
-    "g",
-    "L2B",
-    [[[226, 280], "S"]],
-    [
-      ["E-RECESSED", [260, 335]],
-      ["E-RECESSED", [340, 335]],
-      ["E-RECESSED", [260, 470]],
-      ["E-RECESSED", [340, 470]],
-    ],
-  );
+  walls(F, "LOFT", "R2B");
+  sw(F, "g", "L2B", [[[226, 280], "S"]], recessed([260, 340], [335, 470]));
   // Owner's suite.
-  walls(F, lv, "OWNER'S BEDROOM", "R2B");
+  walls(F, "OWNER'S BEDROOM", "R2B");
   sw(F, "h", "L2B", [[[390, 392], "S"]], [["E-FAN", [501, 395]]]);
   sw(
     F,
@@ -717,20 +650,18 @@ const sw = (
 
 export const DEVICES: readonly Device[] = devices;
 
-/** Each circuit's devices, its load, and its count of receptacles and fixtures. */
+/** Each circuit's load, and its count of receptacles and fixtures. */
 export function circuitLoads() {
   return CIRCUITS.map((c) => {
-    const ds = DEVICES.filter((x) => x.ckt === c.key);
-    const counted = ds.filter((x) => DEVICE_VA[x.block] !== undefined);
+    const counted = DEVICES.filter((x) => x.ckt === c.key && DEVICE_VA[x.block] !== undefined);
     const va = c.va ?? counted.reduce((s, x) => s + DEVICE_VA[x.block]!, 0);
 
-    return { ...c, devices: ds, count: counted.length, va, fixed: c.va !== undefined };
+    return { ...c, count: counted.length, va, fixed: c.va !== undefined };
   });
 }
 
 /** The load calculation of NEC 220.82, the optional method for a dwelling. */
-export function loadCalc() {
-  const loads = circuitLoads();
+export function loadCalc(loads: ReturnType<typeof circuitLoads>) {
   const living = Math.round(areas().living);
   const lighting = 3 * living;
   const sabc = loads.filter((c) => c.calc === "sabc").length * 1500;

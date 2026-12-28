@@ -112,13 +112,29 @@ export function validateStructure(read) {
   );
   rect("BASE-F2", -3.75, -2.268, -2.75, -2.2);
   rect("BASE-F2", -3.75, -3.205 - 1 / 6, -2.75, -3.205);
-  const point = (key, x, y, r) =>
+  const point = (key, x, y, r, message = [key, x, y, r].join(" ")) =>
     assert.ok(
       block(key).entities.some(
         (e) =>
           e.kind === "circle" && near(e.center[0], x) && near(e.center[1], y) && near(e.radius, r),
       ),
-      [key, x, y, r].join(" "),
+      message,
+    );
+  // One web or heel member: a closed four-point outline about its centerline.
+  const web = (key, [x, z], [u, y], depth, message) =>
+    assert.ok(
+      block(key).entities.some((e) => {
+        if (e.kind !== "polyline" || !e.closed || e.points.length !== 4) return false;
+        const [p, q, r, s] = e.points;
+        return (
+          near((p[0] + s[0]) / 2, x) &&
+          near((p[1] + s[1]) / 2, z) &&
+          near((q[0] + r[0]) / 2, u) &&
+          near((q[1] + r[1]) / 2, y) &&
+          near(Math.hypot(p[0] - s[0], p[1] - s[1]), depth)
+        );
+      }),
+      message,
     );
   assert.equal(block("ROOF").entities.filter(e => e.layer === "S-ROOF-OPEN" && e.kind==="circle").length, 13);
   for (const [x,y] of [[0,-12],[56,-12],[0,36],[56,36]])point("ROOF",x,y,.281);
@@ -173,39 +189,14 @@ export function validateStructure(read) {
     ["PAIR-TYP", M.frames[6], M.bracing.lines],
     ["PAIR-HIP", M.frames[0], M.bracing.endLines],
   ]) {
-    for (const m of marks)
-      assert.ok(
-        block(id).entities.some(
-          (e) =>
-            e.kind === "circle" &&
-            near(e.center[0], m.y) &&
-            near(e.center[1], m.z) &&
-            near(e.radius, 0.115),
-        ),
-        m.mark,
-      );
+    for (const m of marks) point(id, m.y, m.z, 0.115, m.mark);
     for (const [j, [family, a, b, area]] of base.members.entries()) {
       if (family !== "DG" && family !== "VT") continue;
-      const [x, z] = base.nodes[a],
-        [u, y] = base.nodes[b];
       const depth =
         ([12, 15, 18].includes(j + 1) || (id === "PAIR-HIP" && j === 20) ? 5.5 : 3.5) / 12;
       assert.ok(near(depth * 12 * 1.5, area), "web area");
       for (const name of id === "PAIR-TYP" ? [id, "TRUSS"] : [id])
-        assert.ok(
-          block(name).entities.some((e) => {
-            if (e.kind !== "polyline" || !e.closed || e.points.length !== 4) return false;
-            const [p, q, r, s] = e.points;
-            return (
-              near((p[0] + s[0]) / 2, x) &&
-              near((p[1] + s[1]) / 2, z) &&
-              near((q[0] + r[0]) / 2, u) &&
-              near((q[1] + r[1]) / 2, y) &&
-              near(Math.hypot(p[0] - s[0], p[1] - s[1]), depth)
-            );
-          }),
-          name + " web " + (j + 1),
-        );
+        web(name, base.nodes[a], base.nodes[b], depth, name + " web " + (j + 1));
     }
   }
   for (const o of M.openings) {
@@ -218,35 +209,20 @@ export function validateStructure(read) {
     const onLine = (x) => p.some((t) => near(t, x));
     assert.ok(onLine(o.a - 1 / 3) && onLine(o.b + 1 / 3) && o.head <= 96, o.mark);
   }
+  const heel = M.frames.find((t) => t.id === "T05");
+  assert.equal(heel.x, 8);
+  const n = heel.nodes.length / 2;
   for (const [b, x, z] of [
     ["WALL", 0.5, h],
     ["HEEL", 0, 0],
   ]) {
-    const t = M.frames.find((t) => t.id === "T05");
-    assert.equal(t.x, 8);
-    const n = t.nodes.length / 2;
+    const at = ([y, level]) => [x + 35.5 - y, z + level - h];
     for (const [i, j] of [
       [2 * n - 2, n - 1],
       [n - 1, 2 * n - 1],
       [n - 2, 2 * n - 2],
-    ]) {
-      const [u, v] = t.nodes[i],
-        [a, y] = t.nodes[j];
-      assert.ok(
-        block(b).entities.some((e) => {
-          if (e.kind !== "polyline" || !e.closed || e.points.length !== 4) return false;
-          const [p, q, r, s] = e.points;
-          return (
-            near((p[0] + s[0]) / 2, x + 35.5 - u) &&
-            near((p[1] + s[1]) / 2, z + v - h) &&
-            near((q[0] + r[0]) / 2, x + 35.5 - a) &&
-            near((q[1] + r[1]) / 2, z + y - h) &&
-            near(Math.hypot(p[0] - s[0], p[1] - s[1]), 3.5 / 12)
-          );
-        }),
-        b + " T05 heel geometry",
-      );
-    }
+    ])
+      web(b, at(heel.nodes[i]), at(heel.nodes[j]), 3.5 / 12, b + " T05 heel geometry");
   }
   rect("WALL", 1 / 6, 8, 5 / 6, a.wall.seat / 12);
   rect("WALL", -2, -4.5, 3, -3);
@@ -322,17 +298,8 @@ export function validateStructure(read) {
     ["BASE-F2", 0],
   ]) {
     for (const x of [-1, 1])
-      for (const z of [-4.5 + 6.51 / 12, -3.01 / 12]) {
-        assert.ok(
-          block(key).entities.some(
-            (e) =>
-              e.kind === "circle" &&
-              near(e.center[0], center + (x * 2.99) / 12) &&
-              near(e.center[1], z) &&
-              near(e.radius, 1.27 / 24),
-          ),
-        );
-      }
+      for (const z of [-4.5 + 6.51 / 12, -3.01 / 12])
+        point(key, center + (x * 2.99) / 12, z, 1.27 / 24);
   }
   for (const x of [0, 2, 4, 6, 8]) twoPlies("EAST-SCREEN", x, 0);
   rect("WEST-FEED", -1 / 3, -5 / 3, 1 / 3, 0);

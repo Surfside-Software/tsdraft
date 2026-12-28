@@ -218,11 +218,10 @@ d.leaderStyle({
 
 const rect = ([x, y, w, h]: Box) => d.rect([x, y], w, h);
 
-/** A string of dimensions from each point to the next, with its dimension line through `line`. */
-const dimensionChain = (points: readonly Point[], line: Point, along: "x" | "y") => {
-  points.slice(1).forEach((to, i) => {
-    d.linearDimension(points[i] ?? to, to, line, { style: "DIMS", along });
-  });
+/** The heights from the slab to the countertop and on to the hood, dimensioned at `x`. */
+const heightDimensions = (x: number, slab: Point, counter: Point, hoodAt: Point) => {
+  d.linearDimension(slab, counter, [x, 0], { style: "DIMS", along: "y" });
+  d.linearDimension(counter, hoodAt, [x, 0], { style: "DIMS", along: "y" });
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -426,15 +425,7 @@ d.layer("A-ANNO-DIMS", {}, () => {
   }
 
   d.linearDimension([runLeft, 0], [runRight, 0], [0, -23], { style: "DIMS" });
-  dimensionChain(
-    [
-      [0, 0],
-      [0, top],
-      [0, hoodBottom],
-    ],
-    [-8, 0],
-    "y",
-  );
+  heightDimensions(-8, [0, 0], [0, top], [0, hoodBottom]);
   d.linearDimension([0, 0], [0, wall.height], [-16, 0], { style: "DIMS", along: "y" });
 });
 
@@ -530,7 +521,7 @@ const grillBack = face + 4;
 const panelFront = front; // the grill's control panel is flush with the countertop's edge
 const lidFront = cabinetFront - 2;
 
-const bars: Point[] = [
+const bars: [Point, Point, Point] = [
   [footingLeft + 3.5, footingBottom + 3.5],
   [cmuFace - 3.5, footingBottom + 3.5],
   [wallCenter - 1.5, bondBeamBottom + 3],
@@ -685,15 +676,7 @@ d.layer("A-ANNO-DIMS", {}, () => {
   const depthAt = lid.top + 6;
   d.linearDimension([face, depthAt - 4], [front, depthAt - 4], [0, depthAt], { style: "DIMS" });
   const tier = front + 10;
-  dimensionChain(
-    [
-      [tier, 0],
-      [front, top],
-      [face + hood.depth, hoodBottom],
-    ],
-    [tier, 0],
-    "y",
-  );
+  heightDimensions(tier, [tier, 0], [front, top], [face + hood.depth, hoodBottom]);
 });
 
 d.layer("A-ANNO-NOTE", {}, () => {
@@ -731,7 +714,7 @@ d.layer("A-ANNO-NOTE", {}, () => {
   d.leader([`${footing.width}"x${footing.depth}" FOOTING`, "W/ (2) #5 CONT."], {
     style,
     at: [x, -22],
-    to: bars[1] ?? [cmuFace, footingBottom],
+    to: bars[1],
   });
 });
 

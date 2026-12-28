@@ -21,9 +21,6 @@ import {
   type View,
 } from "../lib/kit.ts";
 
-/** The first floor above finished grade at the foundation, inches. */
-export const FFE_ABOVE_GRADE = (CRITERIA.flood.ffe - CRITERIA.flood.finishGrade) * 12;
-
 import {
   barDot,
   box,
@@ -54,7 +51,7 @@ const bx = (o: Point) => (x0: number, y0: number, x1: number, y1: number) =>
 
 /** A piece of lumber cut in section: its outline and the cross drafters draw in it. */
 export function wood(d: D, p: Tx, x0: number, y0: number, x1: number, y1: number): void {
-  d.layer(LAYERS.sectFine, {}, () => {
+  d.layer(LAYERS.sectFine, () => {
     d.polyline([p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)], true);
     d.line(p(x0, y0), p(x1, y1));
     d.line(p(x0, y1), p(x1, y0));
@@ -71,26 +68,28 @@ export function dim(
   along: "x" | "y",
   suffix = "",
 ): void {
-  d.layer(LAYERS.strDims, {}, () => {
-    const options = suffix === "" ? { style: v.dim } : { style: v.dim, text: `<>${suffix}` };
-    d.linearDimension(a, b, line, along === "y" ? { ...options, along } : options);
+  d.layer(LAYERS.strDims, () => {
+    d.linearDimension(a, b, line, {
+      style: v.dim,
+      along,
+      ...(suffix && { text: `<>${suffix}` }),
+    });
   });
 }
 
 // ---------------------------------------------------------------------------------------------
 // 1: the typical stem wall and footing. Finished grade at y 0, the wall's outer face at x 0.
 
-function stemWallDetail(d: D): void {
-  const v = view(d, 16);
+function stemWallDetail(d: D, v: View): void {
   const p = at(O.d1);
   const b = bx(O.d1);
-  const ff = FFE_ABOVE_GRADE;
+  const ff = HEIGHTS.stem;
   soil(d, b(-30, -30, 56, 0), [b(-6, -18, 14, -6), b(0, -6, 8, 0), b(8, -6, 56, 0)], v);
-  fill(d, b(8, -6, 56, ff - 4), [], v, 11);
+  fill(d, b(8, -6, 56, ff - 4), v, 11);
   concrete(d, b(-6, -18, 14, -6), 3, v);
   concrete(d, b(8, ff - 4, 56, ff), 5, v);
   cmu(d, b(0, -6, 8, ff + 24), v);
-  d.layer(LAYERS.sectFine, {}, () => {
+  d.layer(LAYERS.sectFine, () => {
     breakLine(d, p(-3, ff + 24), p(11, ff + 24), v.p(0.1));
     breakLine(d, p(56, ff - 10), p(56, ff + 6), v.p(0.1));
     // The vapor retarder under the slab, the welded wire in it, and the stucco.
@@ -98,16 +97,16 @@ function stemWallDetail(d: D): void {
     d.line(p(9, ff - 2), p(55, ff - 2), { linetype: "HIDDEN" });
     d.line(p(-0.75, 1), p(-0.75, ff + 24));
   });
-  d.layer(LAYERS.grade, {}, () => d.line(p(-30, 0), p(0, 0)));
+  d.layer(LAYERS.grade, () => d.line(p(-30, 0), p(0, 0)));
 
   for (const x of [-2.69, 4, 10.69]) barDot(d, p(x, -14.69));
-  d.layer(SL.rebar, {}, () => d.polyline([p(4, ff + 22), p(4, -13.2), p(11, -13.2)]));
+  d.layer(SL.rebar, () => d.polyline([p(4, ff + 22), p(4, -13.2), p(11, -13.2)]));
   level(d, v, p(62, ff), "F.F.E.", `EL. ${CRITERIA.flood.ffe.toFixed(2)}' NAVD`);
   dim(d, v, p(-6, -18), p(14, -18), p(0, -24), "x");
   dim(d, v, p(-6, -18), p(-6, -6), p(-12, 0), "y");
   dim(d, v, p(0, -18), p(0, 0), p(-20, 0), "y", " MIN.");
   dim(d, v, p(0, 0), p(0, ff), p(-20, 0), "y");
-  d.layer(LAYERS.strAnno, {}, () => {
+  d.layer(LAYERS.strAnno, () => {
     leaderNote(d, v, p(30, ff - 1), p(66, ff + 18), [
       '4" CONC. SLAB, 3000 PSI, W/',
       "6X6-W1.4XW1.4 W.W.F.",
@@ -150,21 +149,20 @@ function stemWallDetail(d: D): void {
 // ---------------------------------------------------------------------------------------------
 // 2: the slab step at the garage wall. The house is on the left, the garage on the right.
 
-function garageStepDetail(d: D): void {
-  const v = view(d, 16);
+function garageStepDetail(d: D, v: View): void {
   const p = at(O.d2);
   const b = bx(O.d2);
   const house = HEIGHTS.garageDrop; // the house slab above the garage slab
   const g = (CRITERIA.flood.garage - CRITERIA.flood.finishGrade) * 12; // the garage slab's top above finished grade
   const top = g + house;
   soil(d, b(-40, -30, 48, -6), [b(-6, -18, 14, -6)], v);
-  fill(d, b(-40, -6, 0, top - 4), [], v, 17);
-  fill(d, b(8.5, -6, 48, g - 4), [], v, 19);
+  fill(d, b(-40, -6, 0, top - 4), v, 17);
+  fill(d, b(8.5, -6, 48, g - 4), v, 19);
   concrete(d, b(-6, -18, 14, -6), 7, v);
   concrete(d, b(-40, top - 4, 0, top), 9, v);
   concrete(d, b(8.5, g - 4, 48, g), 13, v);
   cmu(d, b(0, -6, 8, top + 24), v);
-  d.layer(LAYERS.sectFine, {}, () => {
+  d.layer(LAYERS.sectFine, () => {
     breakLine(d, p(-3, top + 24), p(11, top + 24), v.p(0.1));
     breakLine(d, p(-40, top - 10), p(-40, top + 6), v.p(0.1));
     breakLine(d, p(48, g - 10), p(48, g + 6), v.p(0.1));
@@ -176,10 +174,10 @@ function garageStepDetail(d: D): void {
   });
 
   for (const x of [-2.69, 4, 10.69]) barDot(d, p(x, -14.69));
-  d.layer(SL.rebar, {}, () => d.polyline([p(4, top + 22), p(4, -13.2), p(11, -13.2)]));
+  d.layer(SL.rebar, () => d.polyline([p(4, top + 22), p(4, -13.2), p(11, -13.2)]));
   dim(d, v, p(-6, -18), p(14, -18), p(0, -24), "x");
   dim(d, v, p(8, g), p(8, top), p(24, 0), "y");
-  d.layer(LAYERS.strAnno, {}, () => {
+  d.layer(LAYERS.strAnno, () => {
     leaderNote(d, v, p(4, top + 12), p(26, top + 34), [
       '8" CMU WALL, GARAGE TO HOUSE, 1/2" GWB',
       'ON GARAGE WALLS; 5/8" TYPE X GWB ON',
@@ -210,8 +208,7 @@ function garageStepDetail(d: D): void {
 // 3: the tie beam and lintel over an opening, with the floor truss bearing and its straps.
 // The wall's outer face at x 0, the window head (the lintel's bottom) at y 0.
 
-function tieBeamDetail(d: D): void {
-  const v = view(d, 12);
+function tieBeamDetail(d: D, v: View): void {
   const p = at(O.d3);
   const b = bx(O.d3);
   const tb = 24; // top of the tie beam
@@ -219,7 +216,7 @@ function tieBeamDetail(d: D): void {
   const tc = bc + 16; // top of the floor truss
   const fl = tc + 0.75; // top of the sheathing
   // The window head below the lintel.
-  d.layer(LAYERS.sectFine, {}, () => {
+  d.layer(LAYERS.sectFine, () => {
     d.rect(p(1.5, -3), 5, 3);
     d.line(p(3.5, -3), p(3.5, -14));
     d.line(p(4.5, -3), p(4.5, -14));
@@ -232,10 +229,10 @@ function tieBeamDetail(d: D): void {
   barDot(d, p(5.7, tb - 3));
   // The sill plate and its anchor bolt.
   wood(d, p, 0.5, tb, 7.75, bc);
-  d.layer(LAYERS.sectFine, {}, () => d.polyline([p(4, bc + 0.6), p(4, tb - 7), p(5.5, tb - 7)]));
+  d.layer(LAYERS.sectFine, () => d.polyline([p(4, bc + 0.6), p(4, tb - 7), p(5.5, tb - 7)]));
   // The rim board, the floor truss and the sheathing.
   wood(d, p, 0.5, bc, 1.625, tc);
-  d.layer(LAYERS.sectFine, {}, () => {
+  d.layer(LAYERS.sectFine, () => {
     const x0 = 1.625;
     const xEnd = 40;
     d.polyline([p(xEnd, bc), p(x0, bc), p(x0, tc), p(xEnd, tc)]);
@@ -262,13 +259,13 @@ function tieBeamDetail(d: D): void {
   });
   // The second floor wall: plate, stud and sheathing.
   wood(d, p, 0.4375, fl, 6, fl + 1.5);
-  d.layer(LAYERS.sectFine, {}, () => {
+  d.layer(LAYERS.sectFine, () => {
     d.polyline([p(0.4375, fl + 22), p(0.4375, fl + 1.5), p(6, fl + 1.5), p(6, fl + 22)]);
     d.rect(p(0, bc), 0.4375, fl + 22 - bc);
     breakLine(d, p(-2, fl + 22), p(8, fl + 22), v.p(0.1));
   });
   // The straps: the stud-to-tie-beam strap on the outside, the truss anchor on the inside.
-  d.layer(SL.rebar, {}, () => {
+  d.layer(SL.rebar, () => {
     d.polyline([p(2, tb - 8), p(-0.3, tb - 6), p(-0.3, fl + 16)]);
     d.polyline([p(7.2, tb - 6), p(7.2, tb), p(7.9, bc), p(7.9, bc + 9)]);
   });
@@ -276,7 +273,7 @@ function tieBeamDetail(d: D): void {
   level(d, v, p(44, fl), "SECOND FLOOR", `${ftIn(HEIGHTS.l2)} A.F.F.`);
   dim(d, v, p(0, 0), p(0, 8), p(-5, 0), "y");
   dim(d, v, p(0, 8), p(0, tb), p(-5, 0), "y");
-  d.layer(LAYERS.strAnno, {}, () => {
+  d.layer(LAYERS.strAnno, () => {
     leaderNote(d, v, p(0.2, fl + 12), p(-12, fl + 18), ['7/16" OSB SHEATHING']);
     leaderNote(d, v, p(-0.3, bc + 6), p(-12, bc + 12), [
       "EMBEDDED STRAP 'C2' AT 32\" O.C.,",
@@ -315,23 +312,22 @@ function tieBeamDetail(d: D): void {
 // 4: a roof truss on a concrete tie beam (the lanai beam), with its uplift anchor. The wall's
 // outer face at x 0, the top of the tie beam at y 12.
 
-function trussAnchorDetail(d: D): void {
-  const v = view(d, 12);
+function trussAnchorDetail(d: D, v: View): void {
   const p = at(O.d4);
   const b = bx(O.d4);
-  const pitch = 3 / 12;
+  const pitch = HEIGHTS.lanaiPitch / 12;
   const yb = (x: number) => 12 + 3.5 + 3 + pitch * x; // the top chord's underside
+  const t = 3.5 / Math.cos(Math.atan(pitch)); // and its depth, plumb
   // LB-1, 8" x 20", cut between its columns, so open below.
   concrete(d, b(0, -8, 8, 12), 31, v);
 
   for (const y of [9, -5]) for (const x of [2.3, 5.7]) barDot(d, p(x, y));
-  d.layer(LAYERS.sectFine, {}, () => {
+  d.layer(LAYERS.sectFine, () => {
     // The stirrup, with 1 1/2" cover.
     d.rect(p(1.5, -6.5), 5, 17);
     // The bottom chord, the heel and the top chord, which runs out over the overhang.
     const x1 = 44;
     d.rect(p(0, 12), x1, 3.5);
-    const t = 3.5 / Math.cos(Math.atan(pitch));
     d.polyline([p(-18, yb(-18)), p(x1, yb(x1))]);
     d.polyline([p(-18, yb(-18) + t), p(x1, yb(x1) + t)]);
     d.line(p(-18, yb(-18)), p(-18, yb(-18) + t));
@@ -347,12 +343,12 @@ function trussAnchorDetail(d: D): void {
     d.line(p(-0.75, -8), p(-0.75, yb(-18) - 0.5));
     d.line(p(-0.75, -8), p(8, -8));
   });
-  d.layer(SL.rebar, {}, () => d.polyline([p(6.2, 8), p(6.2, 12), p(6.2, 15.5), p(6.2, 19)]));
+  d.layer(SL.rebar, () => d.polyline([p(6.2, 8), p(6.2, 12), p(6.2, 15.5), p(6.2, 19)]));
   // From the end of the truss's tail to the wall's face.
   dim(d, v, p(-18, yb(-18)), p(0, -8), p(0, -16), "x");
   dim(d, v, p(8, -8), p(8, 12), p(12, 0), "y");
   level(d, v, p(52, 12), "T.O. LB-1", `${ftIn(HEIGHTS.lanaiPlate)} A.F.F.`);
-  d.layer(LAYERS.strAnno, {}, () => {
+  d.layer(LAYERS.strAnno, () => {
     leaderNote(d, v, p(30, 26), p(52, 38), [
       "ENGINEERED MONO TRUSS 'MT-1'",
       'AT 24" O.C., SEE S-102',
@@ -373,14 +369,11 @@ function trussAnchorDetail(d: D): void {
       "CMU TIE BEAM (TB-1): SAME ANCHOR",
       "AND EMBEDMENT",
     ]);
-    leaderNote(
-      d,
-      v,
-      p(-8, 18.5 + pitch * -8 + 3.5 / Math.cos(Math.atan(pitch)) + 0.6),
-      p(-12, 34),
-      ['19/32" PLY. SHEATHING,', '8D RING SHANK AT 4"/6"'],
-    );
-    leaderNote(d, v, p(-10, 18.5 + pitch * -18 - 0.5), p(-22, 4), ["VENTED SOFFIT PER ARCH."]);
+    leaderNote(d, v, p(-8, yb(-8) + t + 0.6), p(-12, 34), [
+      '19/32" PLY. SHEATHING,',
+      '8D RING SHANK AT 4"/6"',
+    ]);
+    leaderNote(d, v, p(-10, yb(-18) - 0.5), p(-22, 4), ["VENTED SOFFIT PER ARCH."]);
   });
 }
 
@@ -457,12 +450,12 @@ const CRITERIA_ROWS: string[][] = [
 
 export function detailsSheet(d: D): void {
   structureSetup(d);
-  stemWallDetail(d);
-  garageStepDetail(d);
-  tieBeamDetail(d);
-  trussAnchorDetail(d);
   const v16 = view(d, 16);
+  stemWallDetail(d, v16);
+  garageStepDetail(d, v16);
   const v12 = view(d, 12);
+  tieBeamDetail(d, v12);
+  trussAnchorDetail(d, v12);
   frame(d, "S-501", (dd, sheet) => {
     const w = 11.0;
     const h = 9.9;
@@ -523,7 +516,7 @@ export function detailsSheet(d: D): void {
       rows: CRITERIA_ROWS,
     };
 
-    dd.layer(LAYERS.text, {}, () => dd.table(criteria));
+    dd.layer(LAYERS.text, () => dd.table(criteria));
     y = tableBottom(criteria);
     y -= 0.35;
     y = noteColumn(dd, [x, y], cw, "STRUCTURAL GENERAL NOTES", GENERAL);
@@ -539,7 +532,7 @@ export function detailsSheet(d: D): void {
       rows: ROOF_CC_ROWS.map((row) => aligned(row, center)),
     };
 
-    dd.layer(LAYERS.text, {}, () => dd.table(pressures));
+    dd.layer(LAYERS.text, () => dd.table(pressures));
     y = tableBottom(pressures);
     y -= 0.25;
     noteColumn(dd, [x, y], cw, "ROOF PRESSURE NOTES", ROOF_CC_NOTES);

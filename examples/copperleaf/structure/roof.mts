@@ -36,7 +36,7 @@ model("ROOF","S-ROOF",()=>{
     seg([[x,h0],[z,gy],[x,h1]],ink,.35);
   }
   box(l,gy-cap,u-l,2*cap,ink,white,.3);
-  line(3,gy,53,gy,edge,.4);
+  line(ventEnds[0],gy,ventEnds[1],gy,edge,.4);
   for (const x of ventEnds)line(x,gy-.32,x,gy+.32,ink,.25);
   for(const x of [p,q]){
     const dir=x===p?1:-1;

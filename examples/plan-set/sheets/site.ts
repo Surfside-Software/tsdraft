@@ -4,7 +4,16 @@
 // house and the pool keep, which every build checks.
 import type { Intent, Point, TableOptions } from "../../../src/index.ts";
 import { CRITERIA, PROJECT } from "../project.ts";
-import { DEPTH, ENTRY, FOOTPRINT, LANAI, LANAI_SLAB, ROOF, W } from "../model/house.ts";
+import {
+  areas,
+  DEPTH,
+  ENTRY,
+  FOOTPRINT,
+  heightAboveDfe,
+  LANAI,
+  LANAI_SLAB,
+  W,
+} from "../model/house.ts";
 import { frame } from "../lib/frame.ts";
 import {
   AREA,
@@ -20,8 +29,12 @@ import {
   view,
   viewport,
   type D,
+  type View,
+  columnHead,
+  squareFeet,
   type SheetDraw,
 } from "../lib/kit.ts";
+import { stairOutline } from "../lib/plan.ts";
 import { arrowhead } from "../../lib/drafting.ts";
 
 export const LOT = { width: 80 * 12, depth: 125 * 12 };
@@ -29,7 +42,7 @@ export const LOT = { width: 80 * 12, depth: 125 * 12 };
 /** The house's southwest corner on the lot. */
 export const HOUSE_AT: Point = [14 * 12, 30 * 12];
 const STREET = { name: "SANDPIPER COVE DRIVE", row: 50 * 12, pavement: 22 * 12 };
-const CANAL = { name: "HERON SOUND CANAL (TIDAL)", width: 80 * 12 };
+const CANAL = "HERON SOUND CANAL (TIDAL)";
 const POOL = { x: 38 * 12, y: 92 * 12, w: 28 * 12, h: 14 * 12 };
 const DECK = 4 * 12;
 const DRIVE = { x0: HOUSE_AT[0] + 12, x1: HOUSE_AT[0] + 228, flare: 5 * 12 };
@@ -44,7 +57,17 @@ const shoelace = (pts: readonly Point[]) =>
     ),
   ) / 2;
 
-export const footprintSite: Point[] = FOOTPRINT.map(at);
+const footprintSite: Point[] = FOOTPRINT.map(at);
+const fpXs = footprintSite.map((p) => p[0]);
+const fpYs = footprintSite.map((p) => p[1]);
+
+/** The house's outermost faces on the lot. */
+const HOUSE = {
+  west: Math.min(...fpXs),
+  east: Math.max(...fpXs),
+  south: Math.min(...fpYs),
+  north: Math.max(...fpYs),
+};
 
 const poolDeck: Point[] = [
   [POOL.x - DECK, HOUSE_AT[1] + LANAI[3]],
@@ -79,8 +102,7 @@ export const INTENT: Intent = {
   ],
 };
 
-function site(d: D): void {
-  const v = view(d, 120);
+function site(d: D, v: View): void {
   const t = v.p(H.note);
   const left = -30 * 12;
   const right = LOT.width + 30 * 12;
@@ -88,8 +110,8 @@ function site(d: D): void {
   const edgeN = cl + STREET.pavement / 2;
   const edgeS = cl - STREET.pavement / 2;
 
-  d.layer(LAYERS.prop, {}, () => d.rect([0, 0], LOT.width, LOT.depth, { id: "lot" }));
-  d.layer(LAYERS.setb, {}, () => {
+  d.layer(LAYERS.prop, () => d.rect([0, 0], LOT.width, LOT.depth, { id: "lot" }));
+  d.layer(LAYERS.setb, () => {
     const z = CRITERIA.zoning;
     d.rect(
       [z.side * 12, z.front * 12],
@@ -97,10 +119,10 @@ function site(d: D): void {
       LOT.depth - (z.front + z.rear) * 12,
     );
   });
-  d.layer(LAYERS.bldg, {}, () => d.polyline(footprintSite, true, { id: "residence" }));
+  d.layer(LAYERS.bldg, () => d.polyline(footprintSite, true, { id: "residence" }));
   // The roof's overhang, dashed, and the pool.
-  d.layer(LAYERS.ovhd, {}, () => d.rect(at([-24, -24]), W + 48, DEPTH + 48));
-  d.layer(LAYERS.pave, {}, () => {
+  d.layer(LAYERS.ovhd, () => d.rect(at([-24, -24]), W + 48, DEPTH + 48));
+  d.layer(LAYERS.pave, () => {
     d.rect([POOL.x, POOL.y], POOL.w, POOL.h, { id: "pool" });
     d.rect([POOL.x + 6, POOL.y + 6], POOL.w - 12, POOL.h - 12);
     d.polyline(poolDeck, true);
@@ -113,10 +135,7 @@ function site(d: D): void {
     // The entry stair down from the porch, then the walk to the drive.
     const e = ENTRY;
     const foot = -(e.risers - 1) * e.tread;
-
-    for (let k = 0; k < e.risers; k++) d.line(at([e.x0, -k * e.tread]), at([e.x1, -k * e.tread]));
-
-    for (const x of [e.x0, e.x1]) d.line(at([x, 0]), at([x, foot]));
+    stairOutline(d, e, 0, -1, at);
     d.polyline([at([e.x0, foot]), at([e.x0, foot - 24]), [DRIVE.x1, at([0, foot - 24])[1]]]);
     d.polyline([at([e.x1, foot]), at([e.x1, foot - 72]), [DRIVE.x1, at([0, foot - 72])[1]]]);
     // Equipment pads on the east side.
@@ -127,23 +146,23 @@ function site(d: D): void {
     d.line([DRIVE.x1 + DRIVE.flare, edgeN], [right, edgeN]);
     d.line([left, edgeS], [right, edgeS]);
   });
-  d.layer(LAYERS.road, {}, () => d.line([left, cl], [right, cl]));
-  d.layer(LAYERS.prop, {}, () => {
+  d.layer(LAYERS.road, () => d.line([left, cl], [right, cl]));
+  d.layer(LAYERS.prop, () => {
     // The adjoining lot lines and the far right-of-way line.
     d.line([left, -STREET.row], [right, -STREET.row]);
   });
-  d.layer(LAYERS.setb, {}, () => {
+  d.layer(LAYERS.setb, () => {
     for (const x of [0, LOT.width]) d.line([x, 0], [x, -6]);
   });
-  d.layer(LAYERS.wall2, {}, () => {
+  d.layer(LAYERS.wall2, () => {
     // The seawall, its cap 1'-4" wide, along the rear property line.
     d.rect([left, LOT.depth], right - left, 16);
   });
-  d.layer(LAYERS.water, {}, () => {
+  d.layer(LAYERS.water, () => {
     for (let k = 1; k <= 6; k++)
       d.line([left, LOT.depth + 16 + k * 60], [right, LOT.depth + 16 + k * 60]);
   });
-  d.layer(LAYERS.util, {}, () => {
+  d.layer(LAYERS.util, () => {
     // Water service from the meter, sewer lateral to its cleanout, underground electric.
     // Each is lettered along its run, and the pattern runs on past its bends.
     const run = (linetype: string) => ({ linetype, linetypeGeneration: true });
@@ -172,16 +191,14 @@ function site(d: D): void {
       false,
       run("UTIL-ELEC"),
     );
-  });
-  d.layer(LAYERS.util, {}, () => {
     d.rect([LOT.width - 72, -30], 24, 24);
     d.circle([120, -12], 6);
   });
-  d.layer(LAYERS.topo, {}, () => {
+  d.layer(LAYERS.topo, () => {
     // Side swales.
     for (const x of [3.5 * 12, LOT.width - 3.5 * 12]) d.line([x, 6 * 12], [x, LOT.depth - 2 * 12]);
   });
-  d.layer(LAYERS.tree, {}, () => {
+  d.layer(LAYERS.tree, () => {
     for (const p of [
       [60, 120],
       [900, 160],
@@ -193,18 +210,20 @@ function site(d: D): void {
   });
 
   // Annotation of the plan.
-  d.layer(LAYERS.civAnno, {}, () => {
+  d.layer(LAYERS.civAnno, () => {
     const course = (b: string, feet: number) => `${b}  ${feet.toFixed(2)}'`;
-    put(d, [LOT.width / 2, LOT.depth - v.p(0.15)], course(`S 89°59'48" E`, 80), t, {
+    put(d, [LOT.width / 2, LOT.depth - v.p(0.15)], course(`S 89°59'48" E`, LOT.width / 12), t, {
       align: "center",
       valign: "top",
     });
-    put(d, [LOT.width / 2, v.p(0.12)], course(`N 89°59'48" W`, 80), t, { align: "center" });
-    put(d, [-v.p(0.12), LOT.depth * 0.62], course(`N 00°00'12" E`, 125), t, {
+    put(d, [LOT.width / 2, v.p(0.12)], course(`N 89°59'48" W`, LOT.width / 12), t, {
+      align: "center",
+    });
+    put(d, [-v.p(0.12), LOT.depth * 0.62], course(`N 00°00'12" E`, LOT.depth / 12), t, {
       align: "center",
       rotation: 90,
     });
-    put(d, [LOT.width + v.p(0.22), LOT.depth * 0.62], course(`S 00°00'12" W`, 125), t, {
+    put(d, [LOT.width + v.p(0.22), LOT.depth * 0.62], course(`S 00°00'12" W`, LOT.depth / 12), t, {
       align: "center",
       rotation: 90,
     });
@@ -216,7 +235,7 @@ function site(d: D): void {
       t,
       { align: "center" },
     );
-    put(d, [LOT.width / 2, LOT.depth + 16 + 150], CANAL.name, v.p(H.label), { align: "center" });
+    put(d, [LOT.width / 2, LOT.depth + 16 + 150], CANAL, v.p(H.label), { align: "center" });
     put(d, [LOT.width / 2, LOT.depth + 16 + 120], "MEAN HIGH WATER EL. 1.20' NAVD (DEMO)", t, {
       align: "center",
       valign: "top",
@@ -247,20 +266,13 @@ function site(d: D): void {
       align: "center",
       rotation: 90,
     });
-    put(
-      d,
-      [CRITERIA.zoning.side * 6, LOT.depth * 0.3],
-      `${CRITERIA.zoning.side}' SIDE SETBACK`,
-      t,
-      { rotation: 90, align: "center", valign: "middle" },
-    );
-    put(
-      d,
-      [LOT.width - CRITERIA.zoning.side * 6, LOT.depth * 0.3],
-      `${CRITERIA.zoning.side}' SIDE SETBACK`,
-      t,
-      { rotation: 90, align: "center", valign: "middle" },
-    );
+
+    for (const x of [CRITERIA.zoning.side * 6, LOT.width - CRITERIA.zoning.side * 6])
+      put(d, [x, LOT.depth * 0.3], `${CRITERIA.zoning.side}' SIDE SETBACK`, t, {
+        rotation: 90,
+        align: "center",
+        valign: "middle",
+      });
     put(
       d,
       [CRITERIA.zoning.side * 12 + v.p(0.1), CRITERIA.zoning.front * 12 + v.p(0.06)],
@@ -330,9 +342,8 @@ function site(d: D): void {
       d.line(a, b);
       arrowhead(d, b, a, v.p(0.12));
     }
-  });
-  // Spot grades: existing in parentheses, proposed plain.
-  d.layer(LAYERS.civAnno, {}, () => {
+
+    // Spot grades: existing in parentheses, proposed plain.
     const fg = CRITERIA.flood.finishGrade.toFixed(2);
 
     const spot = (p: Point, el: string) =>
@@ -352,30 +363,23 @@ function site(d: D): void {
     spot([LOT.width - 42, 700], "7.40");
   });
   // Dimensions in decimal feet, which a dimension writes natively.
-  d.layer(LAYERS.civDims, {}, () => {
-    const fp = footprintSite;
-    const xs = fp.map((p) => p[0]);
-    const ys = fp.map((p) => p[1]);
-    const minX = Math.min(...xs);
-    const maxX = Math.max(...xs);
-    const minY = Math.min(...ys);
-    const maxY = Math.max(...ys);
+  d.layer(LAYERS.civDims, () => {
     // Front setback to the garage, rear to the lanai, sides at the middle of the house.
     dimString(
       d,
       v,
       [
-        [minX + 60, 0],
-        [minX + 60, minY],
+        [HOUSE.west + 60, 0],
+        [HOUSE.west + 60, HOUSE.south],
       ],
       "y",
-      minX + 60,
+      HOUSE.west + 60,
     );
     dimString(
       d,
       v,
       [
-        [LANAI[0] + HOUSE_AT[0], maxY],
+        [LANAI[0] + HOUSE_AT[0], HOUSE.north],
         [LANAI[0] + HOUSE_AT[0], LOT.depth],
       ],
       "y",
@@ -386,8 +390,8 @@ function site(d: D): void {
       v,
       [
         [0, HOUSE_AT[1] + 420],
-        [minX, HOUSE_AT[1] + 420],
-        [maxX, HOUSE_AT[1] + 420],
+        [HOUSE.west, HOUSE_AT[1] + 420],
+        [HOUSE.east, HOUSE_AT[1] + 420],
         [LOT.width, HOUSE_AT[1] + 420],
       ],
       "x",
@@ -418,40 +422,25 @@ function site(d: D): void {
 
 function sheet(d: D): void {
   const v = view(d, 120);
-  site(d);
+  site(d, v);
   const lotArea = (LOT.width * LOT.depth) / 144;
 
-  // One definition of height for the set: from the D.F.E. to the mean roof height.
-  const heightAboveDfe =
-    CRITERIA.flood.ffe + (ROOF.eaveHeight + ROOF.ridgeHeight) / 2 / 12 - CRITERIA.flood.dfe;
-
   // Coverage counts the entry porch under the second floor, which the setback outline leaves out.
-  const porchArea = (112 * 72) / 144;
+  const porchArea = areas().porch;
   const fpArea = shoelace(footprintSite) / 144 + porchArea;
-  const roofArea = ((W + 48) * (DEPTH + 48)) / 144;
-
-  const driveArea =
-    ((DRIVE.x1 - DRIVE.x0) * (HOUSE_AT[1] + STREET.row / 2 - STREET.pavement / 2)) / 144;
-
   const walkArea = (48 * 180) / 144;
-  const deckArea = shoelace(poolDeck) / 144 - (POOL.w * POOL.h) / 144;
-  const pool = (POOL.w * POOL.h) / 144;
+  const deckAndPool = shoelace(poolDeck) / 144;
   const pads = (36 * 80 + 30 * 48) / 144;
-  const imperv = fpArea + driveArea + walkArea + deckArea + pool + pads;
   const onLotDrive = ((DRIVE.x1 - DRIVE.x0) * HOUSE_AT[1]) / 144;
-  const impervLot = fpArea + onLotDrive + walkArea + deckArea + pool + pads;
-  const fpXs = footprintSite.map((p) => p[0]);
-  const fpYs = footprintSite.map((p) => p[1]);
+  const impervLot = fpArea + onLotDrive + walkArea + deckAndPool + pads;
 
   const provided = {
-    front: Math.min(...fpYs) / 12,
-    rear: (LOT.depth - Math.max(...fpYs)) / 12,
-    left: Math.min(...fpXs) / 12,
-    right: (LOT.width - Math.max(...fpXs)) / 12,
+    front: HOUSE.south / 12,
+    rear: (LOT.depth - HOUSE.north) / 12,
+    left: HOUSE.west / 12,
+    right: (LOT.width - HOUSE.east) / 12,
   };
 
-  void roofArea;
-  void imperv;
   frame(d, "C-101", (dd, s) => {
     const vpW = 20.5;
     const vpH = 20.6;
@@ -466,13 +455,10 @@ function sheet(d: D): void {
       title: "SITE PLAN",
       titleAt: [AREA.left + 0.2, AREA.top - vpH - 0.55],
     });
-    dd.layer(LAYERS.text, {}, () =>
-      dd.insert("NORTH ARROW", [AREA.left + 9.5, AREA.top - vpH - 0.6]),
-    );
+    dd.layer(LAYERS.text, () => dd.insert("NORTH ARROW", [AREA.left + 9.5, AREA.top - vpH - 0.6]));
     const x = AREA.left + vpW + 0.4;
     const w = AREA.right - x;
     let y = AREA.top - 0.1;
-    const sf = (n: number) => `${Math.round(n).toLocaleString("en-US")} SF`;
 
     const siteData: TableOptions = {
       style: SCHEDULE,
@@ -490,25 +476,28 @@ function sheet(d: D): void {
         ],
         ["FIRM PANEL", CRITERIA.flood.panel],
         ["DESIGN FLOOD ELEV.", `${CRITERIA.flood.dfe.toFixed(2)}' (BFE + 1')`],
-        ["LOT AREA", `${sf(lotArea)} (${(lotArea / 43560).toFixed(3)} AC)`],
+        ["LOT AREA", `${squareFeet(lotArea)} (${(lotArea / 43560).toFixed(3)} AC)`],
         [
           "BUILDING COVERAGE",
-          `${sf(fpArea)} (${((fpArea / lotArea) * 100).toFixed(1)}%, ${CRITERIA.zoning.maxCoverage}% MAX.)`,
+          `${squareFeet(fpArea)} (${((fpArea / lotArea) * 100).toFixed(1)}%, ${CRITERIA.zoning.maxCoverage}% MAX.)`,
         ],
         ["COVERAGE INCLUDES", `HOUSE, GARAGE, ${Math.round(porchArea)} SF PORCH, LANAI`],
-        ["IMPERVIOUS ON LOT", `${sf(impervLot)} (${((impervLot / lotArea) * 100).toFixed(1)}%)`],
+        [
+          "IMPERVIOUS ON LOT",
+          `${squareFeet(impervLot)} (${((impervLot / lotArea) * 100).toFixed(1)}%)`,
+        ],
         [
           "PERVIOUS ON LOT",
-          `${sf(lotArea - impervLot)} (${(((lotArea - impervLot) / lotArea) * 100).toFixed(1)}%)`,
+          `${squareFeet(lotArea - impervLot)} (${(((lotArea - impervLot) / lotArea) * 100).toFixed(1)}%)`,
         ],
         [
           "BUILDING HEIGHT",
-          `${heightAboveDfe.toFixed(2)}' D.F.E. TO MEAN ROOF (${CRITERIA.zoning.maxHeight}' MAX.)`,
+          `${heightAboveDfe().toFixed(2)}' D.F.E. TO MEAN ROOF (${CRITERIA.zoning.maxHeight}' MAX.)`,
         ],
       ],
     };
 
-    dd.layer(LAYERS.text, {}, () => dd.table(siteData));
+    dd.layer(LAYERS.text, () => dd.table(siteData));
     y = tableBottom(siteData);
     y -= 0.25;
     const ft = (n: number) => `${n.toFixed(1)}'`;
@@ -529,7 +518,7 @@ function sheet(d: D): void {
       ].map((row) => aligned(row, center)),
     };
 
-    dd.layer(LAYERS.text, {}, () => dd.table(setbacks));
+    dd.layer(LAYERS.text, () => dd.table(setbacks));
     y = tableBottom(setbacks);
     y -= 0.25;
     y = noteColumn(dd, [x, y], w, "SITE NOTES", [
@@ -548,21 +537,13 @@ function sheet(d: D): void {
 }
 
 function legend(d: D, at0: Point, w: number): void {
-  let y = at0[1];
-  d.layer(LAYERS.text, {}, () => {
-    put(d, [at0[0], y], "LEGEND", H.label, { valign: "top" });
-    y -= H.label + 0.06;
-    d.line([at0[0], y], [at0[0] + w, y], { lineweight: 0.35 });
-    y -= 0.22;
-  });
+  let y = columnHead(d, at0, w, "LEGEND", 0.22);
 
   const row = (layer: string, label: string, draw?: (c: Point) => void) => {
-    d.layer(layer, {}, () =>
+    d.layer(layer, () =>
       draw ? draw([at0[0] + 0.5, y + 0.04]) : d.line([at0[0], y + 0.04], [at0[0] + 1.0, y + 0.04]),
     );
-    d.layer(LAYERS.text, {}, () =>
-      put(d, [at0[0] + 1.3, y], label, H.note, { valign: "baseline" }),
-    );
+    d.layer(LAYERS.text, () => put(d, [at0[0] + 1.3, y], label, H.note, { valign: "baseline" }));
     y -= 0.27;
   };
 

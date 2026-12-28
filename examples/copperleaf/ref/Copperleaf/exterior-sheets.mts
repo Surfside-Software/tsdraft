@@ -54,7 +54,8 @@ function view(sheet: Sheet, id: string, n: number, f: Face, base: number) {
     freeze: ["A-REF"],
   });
   const stops = side ? (f === "NORTH" ? [0, 12, 48] : [0, 36, 48]) : [0, 56];
-  const centers = openingsFor(f)
+  const openings = openingsFor(f);
+  const centers = openings
     .filter((o) => o.room !== "SIDELIGHT")
     .map((o) => o.left + o.width / 2);
   const wallStart = f === "NORTH" ? 12 : 0,
@@ -149,7 +150,7 @@ function view(sheet: Sheet, id: string, n: number, f: Face, base: number) {
     [1.97, 1.08, 0.955, 0.955],
     f + " WALL OPENINGS",
     ["LOCATION", "WIDTH", "SILL", "HEAD"],
-    [...openingsFor(f).map((o) => [o.room, dimension(o.width), dimension(o.sill), dimension(o.head)]),
+    [...openings.map((o) => [o.room, dimension(o.width), dimension(o.sill), dimension(o.head)]),
      ...(f==="NORTH"?[["ATTIC   /   AH1",dimension(23/12),dimension(121.5/12),dimension(152.5/12)]]:[])],
     0.372,
   );

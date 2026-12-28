@@ -2,51 +2,26 @@
 import {
   B,
   M,
-  d,
   layer,
   model,
   view,
   line,
-  box,
   ink,
-  light,
   mid,
-  grey,
   white,
   fill,
   seg,
   dashed,
-  loop,
-  disk,
   table,
-  txt,
-  mark,
-  caps,
   para,
   fmt,
   detailName,
   noteBlock,
-  datum,
-  refTag,
-  arrow,
-  hrect,
   put,
   type Point,
   type Sheet,
-  type View,
 } from "./drawing.mts";
-import {
-  material,
-  rect,
-  pattern,
-  cut,
-  bend,
-  axis,
-  steelDot,
-  barDia,
-  stirrup,
-  rc,
-} from "./materials.mts";
+import { material, cut, bend, axis } from "./materials.mts";
 import {
   bottom,
   dims,
@@ -89,7 +64,7 @@ for (const [i, code] of codes.entries()) {
       [l, left],
     ];
     material(q, "fill", 0, 1.05);
-    earthBase(l, r, bottom, 0.428);
+    earthBase(l, r, 0.428);
     slabEdge(0.5, r, 0, 0);
     if (i === 0) {
       slabEdge(l, -0.5, left, z, "right");
@@ -130,10 +105,10 @@ for (const [i, code] of codes.entries()) {
       );
       gradeFace(l, -5, end, low);
       gradeFace(-5, a, low, outside);
-      sideDrain(67);
+      sideDrain(collector);
     }
     cut(r, -2 / 3, r, 0, 0.064);
-    houseCut(code, 0, false);
+    houseCut(code, 0);
     wallBase(0, 3);
     const { z: top, h } = dims(code);
     // Single grouted starter. Resolve the bend above the lower cage.
@@ -153,14 +128,14 @@ for (const [i, code] of codes.entries()) {
 function houseView(s: Sheet, i: number) {
   const code = codes[i],
     { b, z, h } = dims(code),
-    { main, upper, lower, lo, hi } = levels(code);
+    { main, upper, lo, hi } = levels(code);
   const [l, r] = [
     [-4.44, 4.44],
     [-3.16, 3.16],
     [-5.245, 2.83],
   ][i];
   const v = view(s, "BASE-" + code, [sheetside[i], hz], [l, -4.966, r, 2.39], 12);
-  const { lead, X, Y } = v;
+  const { lead } = v;
   v.dx([-b, -h, h, b], [bottom, z, z, bottom], -4.956);
   v.dx([-b, b], bottom, -5.392);
   const slabLimit = [4.34, 3.05, 2.71][i];
@@ -268,10 +243,10 @@ model("BASE-F2P", "S-FNDN", () => {
     0,
     0.9,
   );
-  earthBase(l, r, bottom, 0.31, 0.78);
+  earthBase(l, r, 0.31, 0.78);
   gradeFace(l, corner, fg - 0.0825, fg);
   gradeFace(corner, -t, fg, fg);
-  houseCut("F2P", 0, false, 0.811);
+  houseCut("F2P", 0, 0.811);
   slabEdge(t, r, surface(t), outer, "left", 0.77);
   porchNose(0,fg);
   cut(r, outer - 2 / 3, r, outer, 0.065);
@@ -342,24 +317,20 @@ model("MAT-CORNER", "S-RBAR", () => {
       line(x, stop, x, north, ink, 0.4);
       for (const k of [-1, 1]) line(x + (k * 5) / 192, stop, x + (k * 5) / 192, north, mid, 0.15);
     }
-    for (let j = 0; j <= 7; j++) {
-      const y = south + ((north - south) * j) / 7;
-      line(west - 0.025, y, r, y, ink, 0.35);
+    const eastWest = (y: number, end: number) => {
+      line(west - 0.025, y, end, y, ink, 0.35);
       for (const k of [-1, 1])
-        line(west - 0.025, y + (k * 5) / 192, r, y + (k * 5) / 192, mid, 0.15);
-    }
-    for (const y of [-2.78, -3.226]) {
-      line(west - 0.025, y, east + 0.025, y, ink, 0.35);
-      for (const k of [-1, 1])
-        line(west - 0.025, y + (k * 5) / 192, east + 0.025, y + (k * 5) / 192, mid, 0.15);
-    }
+        line(west - 0.025, y + (k * 5) / 192, end, y + (k * 5) / 192, mid, 0.15);
+    };
+    for (let j = 0; j <= 7; j++) eastWest(south + ((north - south) * j) / 7, r);
+    for (const y of [-2.78, -3.226]) eastWest(y, east + 0.025);
   });
   cut(l, base, 1.5, base, 0.087);
   cut(r, -2.5, r, t, 0.098);
 });
 function corner(s: Sheet) {
   const v = view(s, "MAT-CORNER", [14.571, 7.156], [-1.743, -3.61, 3.61, 2.89], 8),
-    { lead, X, Y } = v;
+    { lead } = v;
   v.dy([-2.5, 0, 2.5], -1.5, -1.867);
   v.dx([-1.5, 0, 1.5], 2.5, 2.863);
   v.mark(2.143, 0.769, "F1W", 0.126);
@@ -452,12 +423,10 @@ function schedules() {
   detailName(full, 6, "FOOTING DESIGN SCHEDULES", 22.324, 1.301, 8.916, 0);
 }
 export function foundationCuts(s: Sheet) {
-  layer("S-ANNO", () => {
-    line(0.92, 12.082, 32.221, 12.082, mid, 0.2);
-    for (const x of [12.808, 22.662]) line(x, 12.257, x, 23.081, mid, 0.18);
-    for (const x of [11.235, 21.522]) line(x, 0.93, x, 11.887, mid, 0.18);
-  });
-  codes.forEach((a, i) => houseView(s, i));
+  line(0.92, 12.082, 32.221, 12.082, mid, 0.2);
+  for (const x of [12.808, 22.662]) line(x, 12.257, x, 23.081, mid, 0.18);
+  for (const x of [11.235, 21.522]) line(x, 0.93, x, 11.887, mid, 0.18);
+  codes.forEach((_, i) => houseView(s, i));
   front(s);
   corner(s);
   schedules();

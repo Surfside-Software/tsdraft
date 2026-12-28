@@ -19,13 +19,13 @@ import {
 } from "./draft.mts";
 
 import { furniturePen } from "./commons.mts";
-export const beds = {
+const beds = {
   primary: { x: 55, y: 28.875, mattress: 76, dresserX: 42.1875, dresserY: 27.625 },
   two: { x: 1, y: 6, mattress: 60 },
   three: { x: 1, y: 30, mattress: 60 },
 } as const;
 // Chair position is measured from the bed frame, along the route to the closet.
-export const deskChair = {
+const deskChair = {
   in: 1 + inch(83 + 40.5 + 10.2),
   out: 1 + inch(83 + 30 + 10.2),
   y: beds.three.y,
@@ -139,9 +139,8 @@ part("A-CLOSET-REACH-93_75", ({ l, b, dash, path }) => {
   for (const start of [0, 46.875]) {
     const end = start ? 93.75 : 46.125;
     dash(start, -14, end, -14, light);
-    for (const i of [0, 1, 2, 3, 4, 5, 6, 7, 8]) {
+    for (const i of [0, 1, 2, 3, 5, 6, 7, 8]) {
       const a = start + 6 + i * 4.3;
-      if (i === 4) continue;
       const offset = i % 2 === 0 ? 1.33 : 2.12;
       path(
         [
@@ -200,12 +199,12 @@ layer("A-RUG", () => {
   }
 });
 layer("A-FURN", () => {
-  for (const [id, x, y, rot, sz] of [
-    ["2", beds.two.x, beds.two.y, 90, 60],
-    ["3", beds.three.x, beds.three.y, 90, 60],
-    ["1", beds.primary.x, beds.primary.y, -90, 76],
+  for (const [id, { x, y, mattress }, rot] of [
+    ["2", beds.two, 90],
+    ["3", beds.three, 90],
+    ["1", beds.primary, -90],
   ] as const) {
-    const king = sz === 76,
+    const king = mattress === 76,
       offset = king ? 53 : 43;
     put(king ? "F-BED-KING" : "F-BED-QUEEN", x, y, rot, 1, "bed-" + id);
     for (const s of [-1, 1])

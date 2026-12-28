@@ -2,6 +2,7 @@
 // window's wind zone and design pressure worked out, the egress check of each bedroom window,
 // and elevations of the window types drawn on the sheet.
 import type { Point, TableOptions } from "../../../src/index.ts";
+import { CRITERIA } from "../project.ts";
 import {
   L1,
   L2,
@@ -117,7 +118,7 @@ function sheet(d: D): void {
       }
     }
 
-    const draw = (t: TableOptions) => dd.layer(LAYERS.text, {}, () => dd.table(t));
+    const draw = (t: TableOptions) => dd.layer(LAYERS.text, () => dd.table(t));
 
     const doorAligns = {
       0: "center",
@@ -146,7 +147,7 @@ function sheet(d: D): void {
 
     // The door types, drawn at 1/4" = 1'-0".
     y -= 0.3;
-    dd.layer(LAYERS.text, {}, () => {
+    dd.layer(LAYERS.text, () => {
       put(dd, [x0, y], "DOOR TYPE ELEVATIONS", H.label, { valign: "top" });
       put(dd, [x0 + 12.5, y], `SCALE: 1/4" = 1'-0"`, H.note, { valign: "top", align: "right" });
     });
@@ -166,11 +167,11 @@ function sheet(d: D): void {
     for (const [tag, w0, h0, kind] of types) {
       const w = w0 * ds;
       const h = h0 * ds;
-      dd.layer(LAYERS.elev, {}, () => dd.rect([dx, dbase], w, h));
-      dd.layer(LAYERS.elevFine, {}, () => {
+      dd.layer(LAYERS.elev, () => dd.rect([dx, dbase], w, h));
+      dd.layer(LAYERS.elevFine, () => {
         if (tag === "B") dd.line([dx + w / 2, dbase], [dx + w / 2, dbase + h]);
 
-        if (tag === "C")
+        if (tag === "C" || tag === "E")
           for (let k = 1; k < 4; k++)
             dd.line([dx + (w * k) / 4, dbase], [dx + (w * k) / 4, dbase + h]);
 
@@ -178,13 +179,9 @@ function sheet(d: D): void {
           for (let k = 1; k < 4; k++)
             dd.line([dx, dbase + (h * k) / 4], [dx + w, dbase + (h * k) / 4]);
 
-        if (tag === "E")
-          for (let k = 1; k < 4; k++)
-            dd.line([dx + (w * k) / 4, dbase], [dx + (w * k) / 4, dbase + h]);
-
         if (tag === "A" || tag === "B") dd.circle([dx + w - 0.06, dbase + h * 0.45], 0.02);
       });
-      dd.layer(LAYERS.text, {}, () => {
+      dd.layer(LAYERS.text, () => {
         put(dd, [dx + w / 2, dbase - 0.15], `TYPE ${tag}`, H.note, {
           align: "center",
           valign: "top",
@@ -214,7 +211,7 @@ function sheet(d: D): void {
           room?.name ?? "-",
           `ZONE ${p.zone}`,
           psf(p),
-          bedroom ? (e.ok ? `YES, ${e.area.toFixed(1)} SF` : `NO, ${e.area.toFixed(1)} SF`) : "-",
+          bedroom ? `${e.ok ? "YES" : "NO"}, ${e.area.toFixed(1)} SF` : "-",
         ]);
       }
     }
@@ -272,7 +269,7 @@ function sheet(d: D): void {
     draw(windowTypes);
     y = tableBottom(windowTypes);
     y -= 0.5;
-    dd.layer(LAYERS.text, {}, () => {
+    dd.layer(LAYERS.text, () => {
       put(dd, [x2, y], "WINDOW TYPE ELEVATIONS", H.label, { valign: "top" });
       put(dd, [x2 + 8.3, y], `SCALE: 1/2" = 1'-0"`, H.note, { valign: "top", align: "right" });
     });
@@ -283,8 +280,8 @@ function sheet(d: D): void {
       const s = 0.5 / 12; // paper inches per inch at 1/2" = 1'-0"
       const w = t.width * s;
       const h = t.height * s;
-      dd.layer(LAYERS.elev, {}, () => dd.rect([ex, base], w, h));
-      dd.layer(LAYERS.elevFine, {}, () => {
+      dd.layer(LAYERS.elev, () => dd.rect([ex, base], w, h));
+      dd.layer(LAYERS.elevFine, () => {
         dd.rect([ex + 0.06, base + 0.06], w - 0.12, h - 0.12);
 
         if (t.kind.includes("HUNG")) {
@@ -306,13 +303,13 @@ function sheet(d: D): void {
           ]);
         }
       });
-      dd.layer(LAYERS.tags, {}, () =>
+      dd.layer(LAYERS.tags, () =>
         dd.insert("WINDOW TAG", [ex + w / 2, base - 0.35], {
           scale: 1.3,
           attributes: { WINDOW: tag },
         }),
       );
-      dd.layer(LAYERS.text, {}, () =>
+      dd.layer(LAYERS.text, () =>
         put(dd, [ex + w / 2, base - 0.65], `${ftIn(t.width)} X ${ftIn(t.height)}`, H.small, {
           align: "center",
           valign: "top",
@@ -322,9 +319,8 @@ function sheet(d: D): void {
     }
 
     y = base - 1.1;
-    const q = qh();
     noteColumn(dd, [x2, y], 8.3, "SCHEDULE NOTES", [
-      `DESIGN PRESSURES ARE ALLOWABLE STRESS (0.6 X STRENGTH) PER ASCE 7-22 CH. 30, VULT ${165} MPH, EXPOSURE D, MEAN ROOF HEIGHT ${meanRoofHeight().toFixed(1)}', QH = ${q.toFixed(1)} PSF, GCPI +/-0.18. ZONE 5 IS WITHIN ${endZone().toFixed(1)}' OF A CORNER.`,
+      `DESIGN PRESSURES ARE ALLOWABLE STRESS (0.6 X STRENGTH) PER ASCE 7-22 CH. 30, VULT ${CRITERIA.wind.vult} MPH, EXPOSURE D, MEAN ROOF HEIGHT ${meanRoofHeight().toFixed(1)}', QH = ${qh().toFixed(1)} PSF, GCPI +/-0.18. ZONE 5 IS WITHIN ${endZone().toFixed(1)}' OF A CORNER.`,
       "EVERY EXTERIOR WINDOW AND DOOR IS IMPACT RATED (LARGE MISSILE) WITH FLORIDA PRODUCT APPROVAL AT OR ABOVE THE PRESSURE LISTED. SUBMIT APPROVALS BEFORE INSTALLATION.",
       'EGRESS: NET CLEAR OPENING 5.7 SQ. FT. MIN., 24" HIGH AND 20" WIDE MIN., SILL 44" MAX. A.F.F. (FBC-R R310.2). SECOND-FLOOR SILLS 24" MIN. A.F.F. OR WITH OPENING CONTROL (R312.2).',
       'GLAZING IN DOORS, WITHIN 24" OF A DOOR, IN WET AREAS AND AT STAIRS IS SAFETY GLAZING (FBC-R R308.4).',

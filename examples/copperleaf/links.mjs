@@ -254,7 +254,7 @@ function civilLinks(page) {
 // A link from a sheet reference: a detail's panel, a civil window, a table or the whole sheet.
 function reference(sender, dest, number, rect, bearingTable = false) {
   const idx = pageOf(dest);
-  const tieTable = dest === "S-8" && !number && bearingTable;
+  const tieTable = dest === "S-8" && bearingTable;
   const region = referenceWindows[zoom[sender + ">" + dest]];
   if (region) assert.equal(region[0], idx);
   const box = region
@@ -315,9 +315,9 @@ function setLinks(id) {
 }
 
 /** Every link on a sheet, in the order the PDF lists them. */
-export function sheetLinks(id) {
+function sheetLinks(id) {
   const page = pageOf(id);
-  const out = [...sectionLinks(page)];
+  const out = sectionLinks(page);
   for (let j = 0; j < sheets.length; j++) {
     const y = indexY(j);
     out.push({ at: [32.93, y - indexStep / 2, 35.65, y + indexStep / 2], to: j });

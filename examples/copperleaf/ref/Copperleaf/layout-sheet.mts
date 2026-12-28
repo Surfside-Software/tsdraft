@@ -1,19 +1,14 @@
 // Full-size plan in the same axes as B-1. Door stations refer to the lower
 // coordinate jamb. Read east-west walls from east and north-south from south.
 import assert from "node:assert/strict";
-import { d, txt, line, put, box, fill, layer, ink, mid, white, dashed, type Point } from "./draft.mts";
+import { d, txt, line, put, layer, ink, mid, white, loop, dashed, type Point } from "./draft.mts";
 import { border, plot } from "./sheet.mts";
 import { project, label, table } from "./details.mts";
 import { doorCuts } from "./plan.mts";
-import { M, noteBlock, para, heading, scaleBar } from "../../structure/drawing.mts";
+import { M, foot as inches, noteBlock, para, scaleBar } from "../../structure/drawing.mts";
 import data from "../../services/basis.json" with {type:"json"};
 import { linkSheet } from "../../links.mjs";
 
-const inches=(value:number)=>{
-  const t=Math.round(value*192),f=Math.floor(t/192),i=Math.floor((t%192)/16);
-  const m=t%16,k=m%8===0?8:m%4===0?4:m%2===0?2:1;
-  return f+"'-"+i+(m?" "+m/k+"/"+16/k:"")+'"';
-};
 const doors:[string,number,number,number,number][]=[
  ["BEDROOM 2",1,14,11.87,14.98],
  ["BEDROOM 2 CLOSET",4,11.625,5.337,10.527],
@@ -75,10 +70,10 @@ d.layout("LAYOUT AND OPENINGS",plot,s=>{
   const gate=(x:number,y:number,i:number)=>{
     const X=a.x(x),Y=a.y(y);
     const pts:Point[]=[[X-.258,Y],[X,Y-.241],[X+.258,Y],[X,Y+.241]];
-    d.hatch(pts,{color:white});d.polyline(pts,true,{color:ink,lineweight:.25});
+    loop(pts,ink,white,.25);
     txt(X,Y,num(i),.111,ink,"Sans");
   };
-  doors.forEach(([,k,c,x,y],j)=>gate(x,y,j));
+  doors.forEach(([,,,x,y],j)=>gate(x,y,j));
   for(const o of ex){
    const u=(o.a+o.b)/2,t=o.mark;
    const [x,y]=o.face==="EAST"?[u,-1.105]:o.face==="WEST"?[u,37.128]:o.face==="NORTH"?[57.12,u]:[-1.102,u];

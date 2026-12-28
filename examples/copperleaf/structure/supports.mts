@@ -2,6 +2,7 @@
 // chord between the two longitudinal bands. Only the P, E and W seats carry z.
 import { ceilingEdge, plyBase, board, rim, finish, woodTop } from "./ceiling.mts";
 import {
+  isBoundary,
   B,
   M,
   H,
@@ -17,7 +18,6 @@ import {
   disk,
   seg,
   loop,
-  surface,
   strut,
   hrect,
   dashed,
@@ -25,8 +25,6 @@ import {
   grid,
   bubble,
   refTag,
-  taglink,
-  mark,
   detailName,
   table,
   noteBlock,
@@ -39,28 +37,14 @@ import {
   blue,
   red,
   steel,
-  tone,
   grey,
   light,
   sage,
   pale,
-  type Point,
   type Sheet,
 } from "./drawing.mts";
 import { band, seatInSection } from "./roofwork.mts";
-import {
-  wood,
-  bolt,
-  rc,
-  rect,
-  pattern,
-  stirrup,
-  bend,
-  cut as sectionBreak,
-  batts,
-  axis,
-  angleSteel,
-} from "./materials.mts";
+import { wood, bolt, rc, rect, pattern, cut as sectionBreak, angleSteel } from "./materials.mts";
 import { rainScreen, lining, elevationSash } from "./envelope.mts";
 import { ps, pedestalElevation } from "./postwork.mts";
 const gap = B.truss.endGap / 12,
@@ -116,10 +100,7 @@ model("END-WALL", "S-MASN", () => {
     for (const x of [E, W]) band(x - 1 / 3, 8, 2 / 3, H - 8, 1.014);
     for (const x of M.bars.SOUTH) {
       if (x === E || x === W) continue;
-      const bound = M.lateral.walls.SOUTH.piers.some(
-        (p) => Math.abs(p.a + 1 / 3 - x) < 0.001 || Math.abs(p.b - 1 / 3 - x) < 0.001,
-      );
-      for (const u of bound ? [x - 1.75 / 12, x + 1.75 / 12] : [x])
+      for (const u of isBoundary("SOUTH", x) ? [x - 1.75 / 12, x + 1.75 / 12] : [x])
         line(u, 8, u, top - 0.32, ink, 0.25);
     }
     for (const z of [8.18, top - 0.18]) line(0.4, z, 35.6, z, steel, 0.35);
@@ -279,7 +260,7 @@ model("WALL-LEDGER", "S-CONN", () => {
 });
 function ledger(s: Sheet) {
   const v = view(s, "WALL-LEDGER", [25.59, 20.83], [-0.54, -1.7, 1.902, 0.651], 4);
-  const { X, Y, lead } = v;
+  const { lead } = v;
   v.dx([-1 / 3, 1 / 3], -gap - 1.5, -1.866);
   v.dy([-gap - 1.5, -gap], -0.5, -1.166);
   v.dy([-gap, 0], [0.29, ply], 0.239);
@@ -403,8 +384,7 @@ model("STEM-PLAN", "S-RBAR", () => {
   for (const j of [-1, 1])
     for (const k of [-1, 1])
       disk(group + (j * 1.75) / 12, (k * 1.125) / 12, 6 / 192, blue, blue, 0.2);
-  dashed(group - 1 / 3, -1 / 3, group - 1 / 3, 1 / 3, mid, 0.095, 0.18);
-  dashed(group + 1 / 3, -1 / 3, group + 1 / 3, 1 / 3, mid, 0.095, 0.18);
+  for (const x of [group - 1 / 3, group + 1 / 3]) dashed(x, -1 / 3, x, 1 / 3, mid, 0.095, 0.18);
   for (const x of [-1.248, 1.248]) sectionBreak(x, -0.499, x, 0.499, 0.037);
   for (const a of [-1, 1])
     for (const b of [-1, 1]) {
@@ -416,10 +396,10 @@ model("STEM-PLAN", "S-RBAR", () => {
 });
 function cage(s: Sheet) {
   const v = view(s, "STEM-PLAN", [16.55, 8.18], [-1.28, -0.53, 1.28, 0.53], 4),
-    { X, Y, lead } = v;
+    { lead } = v;
   v.dy([-0.5, 0.5], -1.25, -1.466);
   v.dx([-7 / 6, -0.5, 1 / 6, 5 / 6], 0.5, 1.126);
-  v.dy([-1 / 3, 1 / 3], [1.25, 1.25], 1.461);
+  v.dy([-1 / 3, 1 / 3], 1.25, 1.461);
   lead("2 IN. FORMED\nCOVER", [13.563, 10.904], [-7 / 6, 0.324]);
   lead("#3 TIE LEGS", [15.486, 10.813], [-0.5, 0.318]);
   lead("8 IN. WALL ABOVE", [19.65, 10.813], [0.95, 1 / 3]);

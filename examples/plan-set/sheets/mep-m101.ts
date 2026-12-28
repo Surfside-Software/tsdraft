@@ -1,12 +1,14 @@
 // M-101: the mechanical plans of both floors at 3/16" = 1'-0" over a screened base plan, with the
 // equipment, fan and room airflow schedules and the notes, all from `mep-hvac.ts`.
 import type { Point, TableOptions } from "../../../src/index.ts";
-import { ATTIC_ACCESS, L1, L2, type Level, type Rect } from "../model/house.ts";
+import { ATTIC_ACCESS, type Rect } from "../model/house.ts";
 import { CRITERIA } from "../project.ts";
 import { frame } from "../lib/frame.ts";
 import { arrowhead } from "../../lib/drafting.ts";
 import {
   AREA,
+  columnHead,
+  twoPlans,
   ftIn,
   H,
   LAYERS,
@@ -17,22 +19,17 @@ import {
   SCHEDULE,
   tableBottom,
   view,
-  viewport,
-  width,
   type D,
   type View,
 } from "../lib/kit.ts";
-import { BASE_LAYERS, drawPlan } from "../lib/plan.ts";
+import { screenedPlan } from "../lib/plan.ts";
 import { circuit, type Floor } from "./mep-power.ts";
+import { ATTIC, center, EQUIP, passageLength } from "./mep-equip.ts";
 import {
-  ATTIC,
-  center,
   DRAINS,
   dryerLength,
-  EQUIP,
   EXHAUSTS,
   LINESETS,
-  passageLength,
   project,
   roomAir,
   SYSTEMS,
@@ -41,8 +38,7 @@ import {
   type DuctSystem,
 } from "./mep-hvac.ts";
 
-export const M_ORIGIN: Record<Floor, Point> = { L1: [320000, 0], L2: [335000, 0] };
-const LEVELS: Record<Floor, Level> = { L1, L2 };
+const M_ORIGIN: Record<Floor, Point> = { L1: [320000, 0], L2: [335000, 0] };
 
 /** Layers this sheet adds: the kit has none for HVAC. */
 const ML = {
@@ -69,17 +65,16 @@ function defineMechLayers(d: D): void {
 
 // --- Symbols, drawn at a size so the plan (true size) and the legend (paper) share them. --------
 
-/** A 4-way ceiling supply diffuser: its face with both diagonals. */
-function supplySym(d: D, c: Point, s: number): void {
-  d.rect([c[0] - s / 2, c[1] - s / 2], s, s);
-  d.line([c[0] - s / 2, c[1] - s / 2], [c[0] + s / 2, c[1] + s / 2]);
-  d.line([c[0] - s / 2, c[1] + s / 2], [c[0] + s / 2, c[1] - s / 2]);
-}
-
 /** A return or transfer grille: its face with one diagonal. */
 function returnSym(d: D, c: Point, s: number): void {
   d.rect([c[0] - s / 2, c[1] - s / 2], s, s);
   d.line([c[0] - s / 2, c[1] - s / 2], [c[0] + s / 2, c[1] + s / 2]);
+}
+
+/** A 4-way ceiling supply diffuser: its face with both diagonals. */
+function supplySym(d: D, c: Point, s: number): void {
+  returnSym(d, c, s);
+  d.line([c[0] - s / 2, c[1] + s / 2], [c[0] + s / 2, c[1] - s / 2]);
 }
 
 /** A thermostat: a circle with a T. */
@@ -131,29 +126,13 @@ const ROOM_NAME_AT = new Map<string, Point>([
 
 function mechPlan(d: D, v: View, floor: Floor): void {
   const origin = M_ORIGIN[floor];
-  const level = LEVELS[floor];
   const o = (p: Point): Point => [origin[0] + p[0], origin[1] + p[1]];
   const small = v.p(H.small);
-  const note = v.p(H.note);
-  drawPlan(d, origin, level, BASE_LAYERS(LAYERS.base), floor);
-  d.layer(LAYERS.base, {}, () => {
-    for (const r of level.rooms) {
-      const [x0, y0, x1] = r.rect;
-      const at = ROOM_NAME_AT.get(`${floor}/${r.name}`) ?? [(x0 + x1) / 2, y0 + v.p(0.12)];
+  screenedPlan(d, v, origin, floor, ROOM_NAME_AT);
 
-      if (x1 - x0 < v.p(width(r.name, H.note) + 0.1)) continue;
-      put(d, o(at), r.name, note, { align: "center" });
-    }
-  });
-
-  const label = (
-    at: Point,
-    lines: string[],
-    align: "left" | "right" | "center" = "left",
-    h = small,
-  ) =>
-    d.layer(ML.anno, {}, () =>
-      lines.forEach((t, k) => put(d, o([at[0], at[1] - k * h * 1.7]), t, h, { align })),
+  const label: Label = (at, lines, align = "left") =>
+    d.layer(ML.anno, () =>
+      lines.forEach((t, k) => put(d, o([at[0], at[1] - k * small * 1.7]), t, small, { align })),
     );
 
   for (const s of SYSTEMS.filter((x) => x.floor === floor)) ductSystem(d, v, s, o);
@@ -161,10 +140,10 @@ function mechPlan(d: D, v: View, floor: Floor): void {
   exhausts(d, v, floor, o, label);
 
   // Refrigerant line sets and condensate drains.
-  d.layer(ML.refg, {}, () => {
+  d.layer(ML.refg, () => {
     for (const l of LINESETS.filter((x) => x.floor === floor)) d.polyline(l.path.map(o));
   });
-  d.layer(ML.cond, {}, () => {
+  d.layer(ML.cond, () => {
     for (const r of DRAINS.filter((x) => x.floor === floor)) {
       d.polyline(r.path.map(o));
       const end = r.path.at(-1)!;
@@ -173,10 +152,10 @@ function mechPlan(d: D, v: View, floor: Floor): void {
     }
   });
   // Thermostats.
-  d.layer(ML.eqpm, {}, () => {
+  d.layer(ML.eqpm, () => {
     for (const t of THERMOSTATS.filter((x) => x.floor === floor)) {
       tstatSym(d, o(t.at), v.p(0.06));
-      d.layer(ML.anno, {}, () =>
+      d.layer(ML.anno, () =>
         put(d, o([t.at[0] - v.p(0.1), t.at[1]]), t.tag, small, {
           align: "right",
           valign: "middle",
@@ -190,9 +169,9 @@ function mechPlan(d: D, v: View, floor: Floor): void {
 function ductSystem(d: D, v: View, s: DuctSystem, o: (p: Point) => Point): void {
   const small = v.p(H.small);
   const air = new Map(roomAir(s).map((r) => [r.room, r]));
-  const trunks = trunkAir(s);
+  const trunks = trunkAir(s, air);
   const face = 12;
-  d.layer(ML.sup, {}, () => {
+  d.layer(ML.sup, () => {
     for (const t of trunks) {
       const a = s.nodes[t.from]!;
       const b = s.nodes[t.to]!;
@@ -211,13 +190,12 @@ function ductSystem(d: D, v: View, s: DuctSystem, o: (p: Point) => Point): void 
       ];
 
       const off = t.width / 2 + v.p(0.04);
-      d.layer(ML.anno, {}, () =>
-        horizontal
-          ? put(d, o([mid[0], mid[1] + off]), `${t.width}x${s.depth}`, small, { align: "center" })
-          : put(d, o([mid[0] - off, mid[1]]), `${t.width}x${s.depth}`, small, {
-              align: "center",
-              rotation: 90,
-            }),
+      const at: Point = horizontal ? [mid[0], mid[1] + off] : [mid[0] - off, mid[1]];
+      d.layer(ML.anno, () =>
+        put(d, o(at), `${t.width}x${s.depth}`, small, {
+          align: "center",
+          ...(!horizontal && { rotation: 90 }),
+        }),
       );
     }
 
@@ -244,7 +222,7 @@ function ductSystem(d: D, v: View, s: DuctSystem, o: (p: Point) => Point): void 
         out.at[1] + face / 2 + v.p(0.02),
       ];
 
-      d.layer(ML.anno, {}, () =>
+      d.layer(ML.anno, () =>
         put(d, o(at), `${r.neck}"Ø/${r.each}`, small, {
           align: at[0] < out.at[0] ? "right" : "left",
         }),
@@ -254,26 +232,22 @@ function ductSystem(d: D, v: View, s: DuctSystem, o: (p: Point) => Point): void 
 
   // Returns: the grille, and its duct to the unit, dashed.
   for (const r of s.returns) {
-    d.layer(ML.ret, {}, () => {
+    d.layer(ML.ret, () => {
       for (let k = 1; k < r.path.length; k++)
         doubleLine(d, o(r.path[k - 1]!), o(r.path[k]!), r.diameter, k === 1 ? 0 : r.diameter / 2);
     });
-    d.layer(ML.sup, {}, () => returnSym(d, o(r.at), r.face));
+    d.layer(ML.sup, () => returnSym(d, o(r.at), r.face));
   }
 
   // Jump ducts: a grille each side, a dashed line between.
   for (const [a, b] of s.jumps) {
-    d.layer(ML.sup, {}, () => {
+    d.layer(ML.sup, () => {
       returnSym(d, o(a), 10);
       returnSym(d, o(b), 10);
     });
-    d.layer(ML.ret, {}, () =>
-      d.line(
-        o([a[0] + Math.sign(b[0] - a[0]) * 5, a[1]]),
-        o([b[0] - Math.sign(b[0] - a[0]) * 5, b[1]]),
-      ),
-    );
-    d.layer(ML.anno, {}, () =>
+    const inset = Math.sign(b[0] - a[0]) * 5;
+    d.layer(ML.ret, () => d.line(o([a[0] + inset, a[1]]), o([b[0] - inset, b[1]])));
+    d.layer(ML.anno, () =>
       put(d, o([(a[0] + b[0]) / 2, a[1] + 6 + v.p(0.03)]), "J", small, { align: "center" }),
     );
   }
@@ -299,22 +273,21 @@ const TRUNK_LABEL_AT = new Map<string, Point>([
   ["AHU-2/R-m", [333, 260]],
 ]);
 
-type Label = (at: Point, lines: string[], align?: "left" | "right" | "center", h?: number) => void;
+type Label = (at: Point, lines: string[], align?: "left" | "right") => void;
 
 /** The air handlers, the heat pumps, the attic passage and service space, and their notes. */
 function equipment(d: D, v: View, floor: Floor, o: (p: Point) => Point, label: Label): void {
-  const box = (r: Rect, linetype?: string) =>
-    d.rect(o([r[0], r[1]]), r[2] - r[0], r[3] - r[1], linetype ? { linetype } : {});
+  const box = (r: Rect) => d.rect(o([r[0], r[1]]), r[2] - r[0], r[3] - r[1]);
 
   const tag = (r: Rect, t: string) =>
-    d.layer(ML.anno, {}, () =>
+    d.layer(ML.anno, () =>
       put(d, o(center(r)), t, v.p(H.small), { align: "center", valign: "middle" }),
     );
 
   const dfe = CRITERIA.flood.dfe.toFixed(2);
 
   if (floor === "L1") {
-    d.layer(ML.eqpm, {}, () => {
+    d.layer(ML.eqpm, () => {
       box(EQUIP.ahu1);
       box(EQUIP.pad);
       box(EQUIP.hp1);
@@ -323,15 +296,10 @@ function equipment(d: D, v: View, floor: Floor, o: (p: Point) => Point, label: L
       for (const r of [EQUIP.hp1, EQUIP.hp2]) d.circle(o(center(r)), 14);
     });
     tag(EQUIP.ahu1, "AHU-1");
-    d.layer(ML.anno, {}, () => {
-      for (const [r, t] of [
-        [EQUIP.hp1, "HP-1"],
-        [EQUIP.hp2, "HP-2"],
-      ] as const)
-        put(d, o(center(r)), t, v.p(H.small), { align: "center", valign: "middle" });
-    });
+    tag(EQUIP.hp1, "HP-1");
+    tag(EQUIP.hp2, "HP-2");
     label([632, 180], ["HP-1, HP-2 ON", "CONC. PAD, TOP", `EL. ${dfe}' MIN.`]);
-    d.layer(ML.anno, {}, () => {
+    d.layer(ML.anno, () => {
       leaderNote(d, v, o([196, 266]), o([150, 200]), [
         "AHU-1 ON STAND, BASE",
         `ABOVE D.F.E. ${dfe}'`,
@@ -352,10 +320,10 @@ function equipment(d: D, v: View, floor: Floor, o: (p: Point) => Point, label: L
       leaderNote(d, v, o([396, 330]), o([430, 300]), ["RA-1, 24X24 FILTER", 'GRILLE, 18"Ø RA']);
     });
   } else {
-    d.layer(ML.eqpm, {}, () => box(EQUIP.ahu2));
+    d.layer(ML.eqpm, () => box(EQUIP.ahu2));
     tag(EQUIP.ahu2, "AHU-2");
     // The passageway and the service space, on the attic floor.
-    d.layer(ML.attic, {}, () => {
+    d.layer(ML.attic, () => {
       const outline: Point[] = [
         [ATTIC.passage[0]![0], ATTIC.passage[0]![1]],
         [ATTIC.passage[0]![2], ATTIC.passage[0]![1]],
@@ -371,14 +339,11 @@ function equipment(d: D, v: View, floor: Floor, o: (p: Point) => Point, label: L
 
       d.polyline(outline.map(o), true);
     });
-    d.layer(ML.eqpm, {}, () => {
-      const [a0, b0, a1, b1] = ATTIC_ACCESS;
-      d.rect(o([a0, b0]), a1 - a0, b1 - b0);
-    });
+    d.layer(ML.eqpm, () => box(ATTIC_ACCESS));
     const len = passageLength();
 
     if (len > 240) throw new Error(`The attic passageway is ${ftIn(len)}, past 20 ft`);
-    d.layer(ML.anno, {}, () => {
+    d.layer(ML.anno, () => {
       leaderNote(d, v, o([240, 40]), o([150, 40]), [
         'ATTIC ACCESS, 30"X54"',
         "PULL-DOWN STAIR (A-102)",
@@ -403,20 +368,18 @@ function equipment(d: D, v: View, floor: Floor, o: (p: Point) => Point, label: L
 /** The exhaust fans, the hood and the dryer, their ducts and terminations. */
 function exhausts(d: D, v: View, floor: Floor, o: (p: Point) => Point, label: Label): void {
   for (const x of EXHAUSTS.filter((e) => e.floor === floor)) {
-    d.layer(ML.exh, {}, () => {
-      if (x.tag.startsWith("EF")) d.insert("E-EXHAUST", o(x.at), { scale: v.p(1) });
-      else d.rect(o([x.at[0] - 6, x.at[1] - 6]), 12, 12);
-      const pts = [...x.route];
+    const [a, b] = x.route;
+    d.layer(ML.exh, () => {
+      if (x.tag.startsWith("EF")) d.insert("E-EXHAUST", o(a), { scale: v.p(1) });
+      else d.rect(o([a[0] - 6, a[1] - 6]), 12, 12);
       // Start the duct at the fan's edge.
-      const a = pts[0]!;
-      const b = pts[1]!;
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       const k = Math.min(v.p(0.09), len / 2);
-      pts[0] = [a[0] + ((b[0] - a[0]) / len) * k, a[1] + ((b[1] - a[1]) / len) * k];
-      d.polyline(pts.map(o));
+      const edge: Point = [a[0] + ((b[0] - a[0]) / len) * k, a[1] + ((b[1] - a[1]) / len) * k];
+      d.polyline([edge, ...x.route.slice(1)].map(o));
       capSym(d, o(x.route.at(-1)!), 8, x.cap);
     });
-    const at = EXH_TAG_AT.get(x.tag) ?? [x.at[0] + v.p(0.12), x.at[1] - v.p(0.2)];
+    const at = EXH_TAG_AT.get(x.tag) ?? [a[0] + v.p(0.12), a[1] - v.p(0.2)];
     label(at, [x.tag]);
   }
 }
@@ -432,14 +395,8 @@ const EXH_TAG_AT = new Map<string, Point>([
 
 // --- Paper space. ------------------------------------------------------------------------------
 
-function legend(d: D, at: Point, w: number): number {
-  let y = at[1];
-  d.layer(LAYERS.text, {}, () => {
-    put(d, [at[0], y], "MECHANICAL LEGEND", H.label, { valign: "top" });
-    y -= H.label + 0.06;
-    d.line([at[0], y], [at[0] + w, y], { lineweight: 0.35 });
-    y -= 0.22;
-  });
+function legend(d: D, at: Point, w: number): void {
+  let y = columnHead(d, at, w, "MECHANICAL LEGEND", 0.22);
 
   const rows: [string, string, (a: Point, b: Point) => void][] = [
     [
@@ -491,12 +448,10 @@ function legend(d: D, at: Point, w: number): number {
   ];
 
   for (const [text, layer, draw] of rows) {
-    d.layer(layer, {}, () => draw([at[0] + 0.05, y], [at[0] + 0.6, y]));
-    d.layer(LAYERS.text, {}, () => put(d, [at[0] + 0.75, y], text, H.note, { valign: "middle" }));
+    d.layer(layer, () => draw([at[0] + 0.05, y], [at[0] + 0.6, y]));
+    d.layer(LAYERS.text, () => put(d, [at[0] + 0.75, y], text, H.note, { valign: "middle" }));
     y -= 0.28;
   }
-
-  return y;
 }
 
 function equipmentSchedule(d: D, at: Point): number {
@@ -531,6 +486,20 @@ function equipmentSchedule(d: D, at: Point): number {
 
   const dfe = `${CRITERIA.flood.dfe.toFixed(2)}'`;
 
+  const heatPump = (n: 1 | 2) =>
+    row(
+      `HP-${n}`,
+      "SPLIT HEAT PUMP, OUTDOOR",
+      `EAST SIDE, PAD AT ${dfe} MIN.`,
+      "--",
+      "34,000",
+      "33,000 @ 47F",
+      "15.2 / 7.8",
+      `HP${n}`,
+      18,
+      `AHRI MATCHED W/ AHU-${n}; LOCKING CAPS`,
+    );
+
   const rows = [
     row(
       "AHU-1",
@@ -544,18 +513,7 @@ function equipmentSchedule(d: D, at: Point): number {
       30,
       "26 GA. STEEL IN GARAGE; FILTER AT RA-1",
     ),
-    row(
-      "HP-1",
-      "SPLIT HEAT PUMP, OUTDOOR",
-      `EAST SIDE, PAD AT ${dfe} MIN.`,
-      "--",
-      "34,000",
-      "33,000 @ 47F",
-      "15.2 / 7.8",
-      "HP1",
-      18,
-      "AHRI MATCHED W/ AHU-1; LOCKING CAPS",
-    ),
+    heatPump(1),
     row(
       "AHU-2",
       "AIR HANDLER, VAR. SPEED, HORIZ.",
@@ -568,18 +526,7 @@ function equipmentSchedule(d: D, at: Point): number {
       30,
       "AUX. PAN + FLOAT SWITCH; FILTER AT RA-2",
     ),
-    row(
-      "HP-2",
-      "SPLIT HEAT PUMP, OUTDOOR",
-      `EAST SIDE, PAD AT ${dfe} MIN.`,
-      "--",
-      "34,000",
-      "33,000 @ 47F",
-      "15.2 / 7.8",
-      "HP2",
-      18,
-      "AHRI MATCHED W/ AHU-2; LOCKING CAPS",
-    ),
+    heatPump(2),
   ];
 
   const aligns = {
@@ -616,12 +563,12 @@ function equipmentSchedule(d: D, at: Point): number {
     rowHeights: rows.map(() => 0.22),
   };
 
-  d.layer(LAYERS.text, {}, () => d.table(schedule));
+  d.layer(LAYERS.text, () => d.table(schedule));
 
   return tableBottom(schedule);
 }
 
-function fanSchedule(d: D, at: Point): number {
+function fanSchedule(d: D, at: Point): void {
   const rows = EXHAUSTS.map((x) => [
     x.tag,
     x.serves,
@@ -646,24 +593,21 @@ function fanSchedule(d: D, at: Point): number {
     rowHeights: rows.map(() => 0.22),
   };
 
-  d.layer(LAYERS.text, {}, () => d.table(schedule));
-  const y = tableBottom(schedule);
+  d.layer(LAYERS.text, () => d.table(schedule));
+  let y = tableBottom(schedule) - 0.2;
   const dl = dryerLength();
-  let yy = y - 0.2;
-  d.layer(LAYERS.text, {}, () => {
+  d.layer(LAYERS.text, () => {
     for (const line of [
       `DE-1: ${dl.run.toFixed(1)} FT + ${dl.elbows} ELBOW X 5 FT = ${dl.total.toFixed(1)} FT DEVELOPED, 35 FT MAX. (M1502.4.5.1).`,
       "CFM AT 0.25 IN. W.C.; BATH 50 CFM MIN., KITCHEN 100 MIN. (M1505).",
     ]) {
-      put(d, [at[0], yy], line, H.note);
-      yy -= 0.19;
+      put(d, [at[0], y], line, H.note);
+      y -= 0.19;
     }
   });
-
-  return yy;
 }
 
-function airSchedule(d: D, at: Point): number {
+function airSchedule(d: D, at: Point): void {
   const rows: string[][] = [];
 
   for (const s of SYSTEMS) {
@@ -674,7 +618,7 @@ function airSchedule(d: D, at: Point): number {
     rows.push([
       `TOTAL ${s.unit} SUPPLY`,
       "",
-      String(rs.reduce((t, r) => t + r.outlets, 0)),
+      String(s.outlets.length),
       "",
       rs.reduce((t, r) => t + r.cfm, 0).toLocaleString("en-US"),
     ]);
@@ -700,9 +644,7 @@ function airSchedule(d: D, at: Point): number {
     rows: rows.map((row) => aligned(row, aligns)),
   };
 
-  d.layer(LAYERS.text, {}, () => d.table(schedule));
-
-  return tableBottom(schedule);
+  d.layer(LAYERS.text, () => d.table(schedule));
 }
 
 const NOTES = (): string[] => {
@@ -731,44 +673,18 @@ function m101(d: D): void {
   mechPlan(d, v, "L1");
   mechPlan(d, v, "L2");
   frame(d, "M-101", (dd, sheet) => {
-    const vpW = 12.0;
-    const vpH = 11.8;
-    const top = AREA.top - 0.1;
-    const vpY = top - vpH;
-    const c: Point = [300, 318];
+    const at = twoPlans(dd, sheet, v, "M-101", [
+      { floor: "L1", origin: M_ORIGIN.L1, title: "FIRST FLOOR MECHANICAL PLAN" },
+      { floor: "L2", origin: M_ORIGIN.L2, title: "SECOND FLOOR AND ATTIC MECHANICAL PLAN" },
+    ]);
 
-    const vps: [Floor, number, string][] = [
-      ["L1", AREA.left + 0.1, "FIRST FLOOR MECHANICAL PLAN"],
-      ["L2", AREA.left + 0.1 + vpW + 0.25, "SECOND FLOOR AND ATTIC MECHANICAL PLAN"],
-    ];
-
-    vps.forEach(([floor, x, title], k) => {
-      viewport(dd, sheet, {
-        corner: [x, vpY],
-        size: [vpW, vpH],
-        center: [M_ORIGIN[floor][0] + c[0], M_ORIGIN[floor][1] + c[1]],
-        v,
-        id: `vp-M-101-${floor}`,
-        number: String(k + 1),
-        sheetNo: "M-101",
-        title,
-        titleAt: [x + 0.1, vpY - 0.45],
-      });
-      dd.layer(LAYERS.text, {}, () =>
-        dd.insert("NORTH ARROW", [x + vpW - 0.6, vpY - 0.5], { scale: 0.8 }),
-      );
-    });
-    const belowTop = vpY - 1.0;
-    const lx = AREA.left + 0.1;
-    legend(dd, [lx, belowTop], 4.0);
-    const tx = lx + 4.4;
-    const eq = equipmentSchedule(dd, [tx, belowTop]);
-    const fy = fanSchedule(dd, [tx, eq - 0.35]);
-    void fy;
+    legend(dd, [at.left, at.below], 4.0);
+    const tx = at.left + 4.4;
+    const eq = equipmentSchedule(dd, [tx, at.below]);
+    fanSchedule(dd, [tx, eq - 0.35]);
     airSchedule(dd, [tx + 8.1, eq - 0.35]);
-    const nx = AREA.left + 0.1 + 2 * vpW + 0.25 + 0.35;
-    noteColumn(dd, [nx, top], AREA.right - nx, "MECHANICAL NOTES", NOTES());
+    noteColumn(dd, [at.notes, at.top], AREA.right - at.notes, "MECHANICAL NOTES", NOTES());
   });
 }
 
-export const SHEETS_M = { "M-101": m101 };
+export const SHEETS = { "M-101": m101 };

@@ -1,12 +1,11 @@
 // Reinforced perimeter and east face. X = station from south and Y = depth
 // from the east finish face. The enlargement at E1 looks down at its north jamb.
 import {
+  isBoundary,
   M,
-  B,
   H,
   E,
   W,
-  ply,
   d,
   ink,
   mid,
@@ -15,7 +14,6 @@ import {
   layer,
   model,
   view,
-  pairEnd,
   box,
   line,
   seg,
@@ -31,15 +29,14 @@ import {
 import { rect, material, pattern, rc, wood, steelDot, stirrup, cut } from "./materials.mts";
 
 type Side = keyof typeof M.lateral.walls;
-const ends = (f: Side) => M.lateral.walls[f].piers.flatMap((p) => [p.a + 1 / 3, p.b - 1 / 3]);
-const isBoundary = (f: Side, t: number) => ends(f).some((x) => Math.abs(x - t) < 0.001);
-const sides = ["EAST", "WEST", "SOUTH", "NORTH"] as const;
-const axis = (f: Side, t: number, w: number = 0): Point =>
+export const faces = ["EAST", "WEST", "SOUTH", "NORTH"] as const;
+// Opening records carry the face as a plain string.
+export const at = (f: string, t: number, w = 0): Point =>
   f === "EAST" || f === "WEST"
     ? [t, (f === "EAST" ? E : W) + w]
     : [(f === "SOUTH" ? 0.5 : 55.5) + w, t];
 function run(f: Side, a: number, b: number) {
-  const pt = (x: number, y: number) => axis(f, x, y);
+  const pt = (x: number, y: number) => at(f, x, y);
   const s = (x: number, y: number, u: number, z: number, c = mid, w = 0.18) =>
     line(...pt(x, y), ...pt(u, z), c, w);
   const rect = (x: number, y: number, u: number, z: number) => [
@@ -77,7 +74,7 @@ function run(f: Side, a: number, b: number) {
   s(a, 0.449 * handed, b, 0.449 * handed, light, 0.13);
 }
 function opening(f: Side, a: number, b: number, door: boolean) {
-  const pt = (t: number, v: number = 0) => axis(f, t, v);
+  const pt = (t: number, v: number = 0) => at(f, t, v);
   const outside = f === "SOUTH" || f === "EAST" ? -1 : 1;
   for (const k of [-0.326, 0.326]) dashed(...pt(a, k), ...pt(b, k), mid, 0.285, 0.18);
   for (const t of [a, b]) {
@@ -100,16 +97,16 @@ function opening(f: Side, a: number, b: number, door: boolean) {
 }
 import { eastBars, eastAnchors } from "./wall-steel.mts";
 model("MASONRY", "S-MASN", () => {
-  for (const f of sides) {
+  for (const f of faces) {
     for (const [a, b] of M.lateral.walls[f].runs) run(f, a, b);
     for (const o of M.openings.filter((o) => o.face === f)) opening(f, o.a, o.b, o.sill === 0);
   }
-  for (const f of sides) {
+  for (const f of faces) {
     for (const t of M.bars[f]) {
+      const [x, y] = at(f, t);
       if (isBoundary(f, t)) {
-        const [x, y] = axis(f, t);
         box(x - 1 / 3, y - 1 / 3, 2 / 3, 2 / 3, ink, white, 0.35);
-        const p = (a: number, b: number) => axis(f, t + a, b);
+        const p = (a: number, b: number) => at(f, t + a, b);
         loop(
           [p(-0.195, -0.144), p(0.195, -0.144), p(0.195, 0.144), p(-0.195, 0.144)],
           mid,
@@ -120,7 +117,6 @@ model("MASONRY", "S-MASN", () => {
           for (const cross of [-1, 1])
             disk(...p((sign * 1.75) / 12, (cross * 1.125) / 12), 0.044, ink, ink, 0.13);
       } else {
-        const [x, y] = axis(f, t);
         if ((x === 0.5 || x === 55.5) && (y === E || y === W)) continue;
         const row = M.trial.local.walls[f].stations.find((v) => Math.abs(v.station - t) < 0.0001);
         if (!row) throw Error("Missing masonry seat");
@@ -137,7 +133,7 @@ model("MASONRY", "S-MASN", () => {
       disk(x, y, 0.075, ink, ink, 0.18);
     }
 });
-const openingEast = M.openings.filter((o) => o.face === "EAST");
+export const openingEast = M.openings.filter((o) => o.face === "EAST");
 model("BAND", "S-MASN", () => {
   layer("S-BYND", () => {
     box(1 / 6, 0, 56 - 1 / 3, 8, mid, white, 0.35);

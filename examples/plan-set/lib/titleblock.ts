@@ -20,7 +20,6 @@ export const TB = {
   eorBottom: 9.9,
   fieldRows: [9.9, 9.3, 8.7, 8.1],
   titleBottom: 4.0,
-  numberBottom: 0.5,
 } as const;
 
 const L = STRIP.left;
@@ -59,11 +58,11 @@ export function borderDrawing(): Drawing {
   ) => b.text(at, value, { height, ...o, style: o.style ?? "TB" });
 
   const { border } = TB;
-  b.layer("G-TTLB-HEVY", {}, () => {
+  b.layer("G-TTLB-HEVY", () => {
     b.rect([border.left, border.bottom], border.right - border.left, border.top - border.bottom);
     b.line([L, border.bottom], [L, border.top]);
   });
-  b.layer("G-TTLB", {}, () => {
+  b.layer("G-TTLB", () => {
     for (const y of [
       TB.firmBottom,
       TB.projectBottom,
@@ -76,11 +75,11 @@ export function borderDrawing(): Drawing {
       b.line([L, y], [R, y]);
     }
   });
-  b.layer("G-TTLB-FINE", {}, () => {
+  b.layer("G-TTLB-FINE", () => {
     for (const y of TB.fieldRows.slice(1, 3)) b.line([L, y], [R, y]);
     b.line([MID, TB.fieldRows[0]], [MID, TB.fieldRows[2]]);
   });
-  b.layer("G-TTLB-TEXT", {}, () => {
+  b.layer("G-TTLB-TEXT", () => {
     // The firm.
     t([MID, 22.95], FIRM.name, 0.3, { align: "center", style: "TB-TITLE" });
     t([MID, 22.55], FIRM.sub, H.label, { align: "center" });
@@ -176,24 +175,19 @@ export function revisionTable(
   const top = TB.projectBottom - 0.22;
   const rowH = (top - TB.revBottom - 0.02) / 9;
   const cols = [L, L + 0.35, L + 1.15, R];
-  d.layer("Rev_Text", {}, () => {
+
+  const row = (y: number, values: readonly string[]) =>
+    values.forEach((value, k) =>
+      d.text([cols[k]! + 0.05, y], value, { height: H.small, style: "NOTES", valign: "middle" }),
+    );
+
+  d.layer("Rev_Text", () => {
     for (let r = 0; r <= 9; r++) d.line([L, top - r * rowH], [R, top - r * rowH]);
 
     for (const x of cols.slice(1, -1)) d.line([x, top], [x, top - 9 * rowH]);
-    ["NO.", "DATE", "DESCRIPTION"].forEach((name, k) =>
-      d.text([cols[k]! + 0.05, top - rowH / 2], name, {
-        height: H.small,
-        style: "NOTES",
-        valign: "middle",
-      }),
-    );
+    row(top - rowH / 2, ["NO.", "DATE", "DESCRIPTION"]);
   });
   revisions.slice(0, 8).forEach((rev, k) => {
-    d.layer(`Rev_${k + 1}`, {}, () => {
-      const y = top - (k + 1.5) * rowH;
-      d.text([cols[0]! + 0.05, y], rev.no, { height: H.small, style: "NOTES", valign: "middle" });
-      d.text([cols[1]! + 0.05, y], rev.date, { height: H.small, style: "NOTES", valign: "middle" });
-      d.text([cols[2]! + 0.05, y], rev.what, { height: H.small, style: "NOTES", valign: "middle" });
-    });
+    d.layer(`Rev_${k + 1}`, () => row(top - (k + 1.5) * rowH, [rev.no, rev.date, rev.what]));
   });
 }

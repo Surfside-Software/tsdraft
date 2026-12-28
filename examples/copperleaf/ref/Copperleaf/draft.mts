@@ -7,7 +7,6 @@ export type RGB = readonly [number, number, number];
 export const ink: RGB = [0, 0, 0],
   pine: RGB = [26, 26, 26],
   mid: RGB = [72, 72, 72],
-  rust: RGB = [162, 162, 162],
   bronze: RGB = [110, 110, 110],
   oak: RGB = [248, 248, 248],
   white: RGB = [255, 255, 255],
@@ -17,8 +16,7 @@ export const ink: RGB = [0, 0, 0],
   sea: RGB = [244, 244, 244],
   sage: RGB = [172, 172, 172],
   fog: RGB = [220, 220, 220],
-  glass = white,
-  clay: RGB = [229, 229, 229];
+  glass = white;
 d.textStyle({ name: "Sans", font: "Arial" });
 d.textStyle({ name: "Book", font: "Times New Roman" });
 d.textStyle({ name: "Code", font: "Courier New" });
@@ -198,9 +196,6 @@ export function loop(p: Point[], col: RGB = mid, bg?: RGB, lw = 0.18) {
 }
 export function seg(p: Point[], col: RGB = mid, lw = 0.18) {
   d.polyline(p, false, { color: col, lineweight: lw });
-}
-export function tiny(x: number, y: number, v: string, h = 0.218) {
-  txt(x, y, v, h, ink, "Sans");
 }
 
 // Detail blocks are described in inches and stored at full size in the foot-based model.

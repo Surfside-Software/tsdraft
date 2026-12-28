@@ -4,6 +4,7 @@ import {
   line,
   box,
   disk,
+  loop,
   put,
   block,
   ink,
@@ -23,16 +24,13 @@ import { exteriorCuts, porchPiers, type Face } from "./plan.mts";
 export const faces: Face[] = ["EAST", "WEST", "NORTH", "SOUTH"];
 export const origin = (face: Face): Point => [200 + 100 * faces.indexOf(face), 0];
 export const endView = (f: Face) => f === "NORTH" || f === "SOUTH";
-export function projectXYZ(f: Face, x: number, y: number, z: number): Point {
+function projectXYZ(f: Face, x: number, y: number, z: number): Point {
   return [{ EAST: x, WEST: 56 - x, NORTH: y + 12, SOUTH: 36 - y }[f], z];
 }
 import basis from "../../structure/basis.json" with { type: "json" };
 export function openingsFor(f: Face) {
   const side = endView(f);
-  const u = (t: number) =>
-    side
-      ? projectXYZ(f, f === "NORTH" ? 56 : 0, t, 0)[0]
-      : projectXYZ(f, t, f === "WEST" ? 36 : 0, 0)[0];
+  const u = (t: number) => projectXYZ(f, side ? 0 : t, side ? t : 0, 0)[0];
   return exteriorCuts
     .filter((c) => c.face === f)
     .map(({ a, b, kind, reverse }, i) => {
@@ -74,9 +72,8 @@ const rect = (
   lw = 0.25,
   edge: RGB = ink,
 ) => box(x, z, w, h, edge, fill, lw);
-function shape(p: Point[], fill: RGB = white, lw = 0.35, col: RGB = ink) {
-  d.hatch(p, { color: fill });
-  d.polyline(p, true, { color: col, lineweight: lw });
+function shape(p: Point[], fill: RGB = white, lw = 0.35) {
+  loop(p, ink, fill, lw);
 }
 function courses(
   a: number,
@@ -391,8 +388,8 @@ function longRoof(f: Face) {
   rect(a + clip, ridge, b - a - 2 * clip, 0.21, white, 0.35);
   if (!east) {
     roofCaps(f);
-    stack(56 - 17.1, 56 - 14.25, below(17));
     const zz = below(17);
+    stack(56 - 17.1, 56 - 14.25, zz);
     rect(56 - 17.1 - 0.15, zz - 0.11, 3.15, 0.27, mid);
     // The west slope conceals the portion below the flashing.
   }
@@ -654,4 +651,8 @@ for (const f of faces) {
     }
   });
   layer("A-ELEV", () => put("EXTERIOR " + f, ...origin(f), 0, 1, "exterior-" + f.toLowerCase()));
+}
+// Both small references use the same geometry as 1/B-5.
+export function facade(left = 26.64, base = 20.58, f = 0.091) {
+  put("EXTERIOR EAST", left, base, 0, f);
 }

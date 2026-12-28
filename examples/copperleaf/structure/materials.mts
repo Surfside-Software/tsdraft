@@ -10,12 +10,12 @@ import {
   mid,
   line,
   box,
-  fill,
-  dashed,
   disk,
   seg,
   loop,
+  points as rect,
 } from "../ref/Copperleaf/draft.mts";
+export { rect };
 type Stroke = [number, number, number, number];
 function tile(name: string, description: string, n: number, strokes: Stroke[]) {
   const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
@@ -151,14 +151,13 @@ d.patterns([
     [20, 12, 21, 12],
   ]),
 ]);
-type Kind = "cast" | "earth" | "fill" | "gravel" | "grout" | "cut";
+type Kind = "cast" | "earth" | "fill" | "gravel" | "grout";
 const style: Record<Kind, [string, number, number, RGB]> = {
   cast: ["CL-CAST", 0.535, 11, [103, 103, 103]],
   earth: ["CL-GRADE", 0.37, 45, [132, 132, 132]],
   fill: ["CL-FILL", 0.385, 34, [153, 153, 153]],
   gravel: ["CL-BED", 0.36, 12, [112, 112, 112]],
   grout: ["CL-GROUT", 0.197, 21, [113, 113, 113]],
-  cut: ["CL-FILL", 0.35, 0, [110, 110, 110]],
 };
 export function pattern(p: Point[], kind: Kind, scale = 1, angle?: number, pen?: RGB) {
   const [name, sz, ang, c] = style[kind];
@@ -175,14 +174,6 @@ export function material(p: Point[], kind: Kind, stroke = 0.4, scale = 1, pen: R
   pattern(p, kind, scale);
   if (stroke) d.polyline(p, true, { color: pen, lineweight: stroke });
 }
-export function rect(x: number, y: number, w: number, h: number): Point[] {
-  return [
-    [x, y],
-    [x + w, y],
-    [x + w, y + h],
-    [x, y + h],
-  ];
-}
 export function rc(x: number, y: number, w: number, h: number, stroke = 0.4, scale = 1) {
   material(rect(x, y, w, h), "cast", stroke, scale);
 }
@@ -195,9 +186,7 @@ export function cut(
   b: number,
   c: number,
   e: number,
-  size = 0.1,
-  pen: RGB = ink,
-  weight = 0.25,
+  size: number,
 ) {
   const L = Math.hypot(c - a, e - b),
     ux = (c - a) / L,
@@ -213,32 +202,27 @@ export function cut(
     pt(m + 1.24 * r, 0),
     pt(L, 0),
   ];
-  const edge: Point[] = [
-    pt(0, -0.01),
-    pt(m - 1.3 * r, -0.01),
-    pt(m - 0.63 * r, -1.16 * r),
-    pt(m + 1.3 * r, -0.01),
-    pt(L, -0.01),
-  ];
   loop(
     [
-      ...edge,
-      ...[
-        pt(L, 0.01),
-        pt(m + 1.3 * r, 0.01),
-        pt(m + 0.63 * r, 1.15 * r),
-        pt(m - 1.3 * r, 0.01),
-        pt(0, 0.01),
-      ],
+      pt(0, -0.01),
+      pt(m - 1.3 * r, -0.01),
+      pt(m - 0.63 * r, -1.16 * r),
+      pt(m + 1.3 * r, -0.01),
+      pt(L, -0.01),
+      pt(L, 0.01),
+      pt(m + 1.3 * r, 0.01),
+      pt(m + 0.63 * r, 1.15 * r),
+      pt(m - 1.3 * r, 0.01),
+      pt(0, 0.01),
     ],
     white,
     white,
     0.13,
   );
-  seg(path, pen, weight);
+  seg(path, ink, 0.25);
 }
 // A centered broken reference line, with long dashes and stop marks.
-export function axis(x: number, y: number, u: number, v: number, step = 0.59, pen: RGB = mid) {
+export function axis(x: number, y: number, u: number, v: number, step: number) {
   const n = Math.hypot(u - x, v - y),
     a = (u - x) / n,
     b = (v - y) / n;
@@ -251,12 +235,12 @@ export function axis(x: number, y: number, u: number, v: number, step = 0.59, pe
     ]) {
       const r = (j + l) * t,
         s = (j + h) * t;
-      line(x + a * r, y + b * r, x + a * s, y + b * s, pen, 0.13);
+      line(x + a * r, y + b * r, x + a * s, y + b * s, mid, 0.13);
     }
   }
 }
 // Rolled steel in elevation or cross section. Keep the bolt hole visible.
-export function bolt(x: number, z: number, r = 0.036) {
+export function bolt(x: number, z: number, r: number) {
   disk(x, z, 1.84 * r, white, ink, 0.2);
   const q = Array.from(
     { length: 6 },
@@ -269,7 +253,15 @@ export function bolt(x: number, z: number, r = 0.036) {
   loop(q, ink, white, 0.18);
   disk(x, z, 0.578 * r, mid, ink, 0.15);
 }
-export function angleSteel(x: number, y: number, a: number, b: number, t: number, sgn = 1, up = 1) {
+export function angleSteel(
+  x: number,
+  y: number,
+  a: number,
+  b: number,
+  t: number,
+  sgn: number,
+  up: number,
+) {
   loop(
     [
       [x, y],
@@ -285,36 +277,27 @@ export function angleSteel(x: number, y: number, a: number, b: number, t: number
     0.2,
   );
 }
-export function bearingPlate(
-  x: number,
-  z: number,
-  w: number,
-  h: number,
-  holes: number[][] = [],
-  pen: RGB = ink,
-) {
-  box(x, z, w, h, pen, white, 0.25);
+export function bearingPlate(x: number, z: number, w: number, h: number) {
+  box(x, z, w, h, ink, white, 0.25);
   d.hatch(rect(x, z, w, h), {
     pattern: { angle: 51, spacing: 0.036 },
     color: [153, 153, 153],
     lineweight: 0.13,
   });
-  for (const [a, b] of holes) bolt(a, b);
 }
-export function batts(x: number, y: number, w: number, h: number, vertical = false) {
+export function batts(x: number, y: number, w: number, h: number) {
   // The curves are tangent half-turns either side of the blanket center.
   layer("S-INSU", () => {
-    const [a, b] = vertical ? [h, w] : [w, h];
-    const n = Math.max(2, Math.ceil((2.5 * a) / b));
-    const width = a / n;
-    const p = (s: number, t: number): Point => (vertical ? [x + t, y + s] : [x + s, y + t]);
-    const points: Point[] = [p(0, b / 2)];
+    const n = Math.max(2, Math.ceil((2.5 * w) / h));
+    const width = w / n;
+    const p = (s: number, t: number): Point => [x + s, y + t];
+    const points: Point[] = [p(0, h / 2)];
     for (let j = 0; j < n; j++) {
       const top = j % 2 === 0;
       for (let i = 1; i <= 14; i++) {
         const t = (i * Math.PI) / 14,
           u = j * width + ((1 - Math.cos(t)) * width) / 2;
-        points.push(p(u, b / 2 + (top ? 1 : -1) * Math.sin(t) * b * 0.465));
+        points.push(p(u, h / 2 + (top ? 1 : -1) * Math.sin(t) * h * 0.465));
       }
     }
     seg(points, [109, 109, 109], 0.15);
@@ -326,8 +309,8 @@ export function wood(x: number, y: number, w: number, h: number, pen: RGB = ink,
   line(x, y + h, x + w, y, mid, 0.15);
 }
 export const barDia = (n: number) => (n === 10 ? 1.27 : n === 9 ? 1.128 : n / 8);
-export function steelDot(x: number, z: number, n: number, weight = 0.15) {
-  disk(x, z, barDia(n) / 24, ink, ink, weight);
+export function steelDot(x: number, z: number, n: number) {
+  disk(x, z, barDia(n) / 24, ink, ink, 0.15);
 }
 export function stirrup(
   x: number,
@@ -355,9 +338,16 @@ export function stirrup(
     lineweight: lw,
   });
 }
-// Tangential quarter bend through one orthogonal corner. One stroke follows
-// the bar centroid, the second follows it at the actual bar radius if requested.
-export function bend(start: Point, corner: Point, end: Point, r: number, pen: RGB = ink, lw = 0.5) {
+// Tangential quarter bend through one orthogonal corner. The stroke
+// follows the bar centroid.
+export function bend(
+  start: Point,
+  corner: Point,
+  end: Point,
+  r: number,
+  pen: RGB,
+  lw: number,
+) {
   const distance = (u: Point, v: Point) => Math.hypot(u[0] - v[0], u[1] - v[1]);
   const L = distance(start, corner),
     S = distance(end, corner);

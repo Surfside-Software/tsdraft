@@ -2,11 +2,12 @@
 // plan, with the legend, the panel schedule, the load calculation and the notes, all from the
 // circuits and devices in `mep-power.ts`.
 import type { Point, TableOptions } from "../../../src/index.ts";
-import { L1, L2, type Level } from "../model/house.ts";
 import { frame } from "../lib/frame.ts";
 import { arrowhead } from "../../lib/drafting.ts";
 import {
   AREA,
+  columnHead,
+  twoPlans,
   H,
   LAYERS,
   noteColumn,
@@ -15,16 +16,16 @@ import {
   SCHEDULE,
   tableBottom,
   view,
-  viewport,
   width,
   type D,
   type View,
 } from "../lib/kit.ts";
-import { BASE_LAYERS, drawPlan } from "../lib/plan.ts";
+import { screenedPlan } from "../lib/plan.ts";
 import {
   CIRCUITS,
   circuit,
   circuitLoads,
+  DEVICE_VA,
   DEVICES,
   isLight,
   isReceptacle,
@@ -38,9 +39,7 @@ import {
 } from "./mep-power.ts";
 import { center, EQUIP } from "./mep-equip.ts";
 
-export const E_ORIGIN: Record<Floor, Point> = { L1: [310000, 0], L2: [350000, 0] };
-
-const LEVELS: Record<Floor, Level> = { L1, L2 };
+const E_ORIGIN: Record<Floor, Point> = { L1: [310000, 0], L2: [350000, 0] };
 
 /** An arc from `a` to `b` that bows to the left of a to b by `bulge` of the chord. */
 function arcBetween(
@@ -55,13 +54,13 @@ function arcBetween(
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
   const c0 = Math.hypot(dx, dy);
+  const c = c0 - 2 * trim;
 
-  if (c0 - 2 * trim <= c0 * 0.05) return;
+  if (c <= c0 * 0.05) return;
   const ux = dx / c0;
   const uy = dy / c0;
   const p: Point = [a[0] + ux * trim, a[1] + uy * trim];
   const q: Point = [b[0] - ux * trim, b[1] - uy * trim];
-  const c = c0 - 2 * trim;
   const s = Math.min(bulge * c, maxSag);
   const r = (c * c) / 4 / (2 * s) + s / 2;
   const mx = (p[0] + q[0]) / 2;
@@ -126,10 +125,9 @@ function spanningTree<T extends { at: Point }>(items: readonly T[], root: T): [P
   return edges;
 }
 
-/** Orders points as a path by nearest neighbour, from the first. */
-function chain<T extends { at: Point }>(items: readonly T[], from: Point): T[] {
+/** Yields the items as a path by nearest neighbour, starting from `from`. */
+function* chain<T extends { at: Point }>(items: readonly T[], from: Point): Generator<T, void> {
   const left = [...items];
-  const out: T[] = [];
   let here = from;
 
   while (left.length) {
@@ -144,11 +142,9 @@ function chain<T extends { at: Point }>(items: readonly T[], from: Point): T[] {
       }
     });
     const next = left.splice(best, 1)[0]!;
-    out.push(next);
+    yield next;
     here = next.at;
   }
-
-  return out;
 }
 
 /** A box in model space: x0, y0, x1, y1. */
@@ -225,53 +221,34 @@ function defineLowVoltage(d: D): void {
 /** One floor's power and lighting plan, in model space at its origin. */
 function powerPlan(d: D, v: View, floor: Floor): void {
   const origin = E_ORIGIN[floor];
-  const level = LEVELS[floor];
   const o = (p: Point): Point => [origin[0] + p[0], origin[1] + p[1]];
-  drawPlan(d, origin, level, BASE_LAYERS(LAYERS.base), floor);
-  // Room names, screened with the base.
-  d.layer(LAYERS.base, {}, () => {
-    for (const r of level.rooms) {
-      const [x0, y0, x1] = r.rect;
-      const at: Point = ROOM_NAME_AT.get(`${floor}/${r.name}`) ?? [(x0 + x1) / 2, y0 + v.p(0.12)];
-
-      if (x1 - x0 < v.p(width(r.name, H.note) + 0.1)) continue;
-      put(d, o(at), r.name, v.p(H.note), { align: "center" });
-    }
-  });
+  const names = screenedPlan(d, v, origin, floor, ROOM_NAME_AT);
   const here = DEVICES.filter((x) => x.floor === floor);
+  const lowVoltage = LOW_VOLTAGE.filter((x) => x.floor === floor);
 
   // What is already on the plan, for placing the home runs' labels clear of it.
-  const taken: Box[] = here.map((dv) => {
-    const r = v.p(dv.block === "E-FAN" ? 0.3 : 0.12);
+  const taken: Box[] = [...here, ...lowVoltage].map(({ block, at }) => {
+    const [x, y] = o(at);
+    const r = v.p(block === "E-FAN" ? 0.3 : 0.12);
 
-    return [o(dv.at)[0] - r, o(dv.at)[1] - r, o(dv.at)[0] + r, o(dv.at)[1] + r];
+    return [x - r, y - r, x + r, y + r];
   });
 
-  for (const x of LOW_VOLTAGE.filter((y) => y.floor === floor)) {
-    const [cx, cy] = o(x.at);
-    taken.push([cx - v.p(0.12), cy - v.p(0.12), cx + v.p(0.12), cy + v.p(0.12)]);
-  }
-
-  for (const r of level.rooms) {
-    const [x0, y0, x1] = r.rect;
-    const at = ROOM_NAME_AT.get(`${floor}/${r.name}`) ?? [(x0 + x1) / 2, y0 + v.p(0.12)];
-    taken.push(textBox(o(at), r.name, v.p(H.note), H.note, "center"));
-  }
+  for (const { name, at } of names) taken.push(textBox(at, name, v.p(H.note), H.note, "center"));
 
   // The symbols.
   for (const dv of here) {
-    d.layer(layerOf(dv), {}, () => {
+    d.layer(layerOf(dv), () => {
       d.insert(dv.block, o(dv.at), { scale: v.p(1), rotation: dv.rot });
     });
   }
 
   // Low-voltage outlets.
-  d.layer(LAYERS.eAnno, {}, () => {
-    for (const x of LOW_VOLTAGE.filter((y) => y.floor === floor))
-      d.insert(x.block, o(x.at), { scale: v.p(1), rotation: x.rot });
+  d.layer(LAYERS.eAnno, () => {
+    for (const x of lowVoltage) d.insert(x.block, o(x.at), { scale: v.p(1), rotation: x.rot });
   });
   // Tags beside the symbols: a switch's letter, WP, DW and so on.
-  d.layer(LAYERS.eAnno, {}, () => {
+  d.layer(LAYERS.eAnno, () => {
     for (const dv of here) {
       if (!dv.tag) continue;
       const small = v.p(H.small);
@@ -298,7 +275,7 @@ function powerPlan(d: D, v: View, floor: Floor): void {
   const trim = v.p(0.1);
   // Switch legs: dashed, from the first switch to each fixture of its group in turn, and between
   // the switches of a three-way.
-  d.layer(LAYERS.circ, {}, () => {
+  d.layer(LAYERS.circ, () => {
     const groups = new Map<string, Device[]>();
 
     for (const dv of here)
@@ -323,9 +300,9 @@ function powerPlan(d: D, v: View, floor: Floor): void {
     }
   });
   // Circuits: solid arcs through each circuit's outlets, and a home run toward the panel.
-  d.layer(LAYERS.circ, {}, () => {
+  d.layer(LAYERS.circ, () => {
     for (const c of CIRCUITS) {
-      const ds = here.filter((x) => x.ckt === c.key && x.block !== "E-PANEL");
+      const ds = here.filter((x) => x.ckt === c.key);
       // A switch group joins the circuit at its first switch.
       const seen = new Set<string>();
 
@@ -338,11 +315,11 @@ function powerPlan(d: D, v: View, floor: Floor): void {
         return true;
       });
 
-      if (!nodes.length) continue;
-
       // A circuit whose outlets lie far apart is drawn as clusters, each with its home run.
       for (const cluster of clusters(nodes, JUMP)) {
-        const root = chain(cluster, PANEL_AT)[0]!;
+        const [root] = chain(cluster, PANEL_AT);
+
+        if (!root) continue;
 
         for (const [a, b] of spanningTree(cluster, root))
           arcBetween(d, o(a), o(b), 0.15, trim, undefined, v.p(0.12));
@@ -370,7 +347,7 @@ function homeRun(d: D, v: View, from: Point, panel: Point, label: string, taken:
   const g = v.p(0.04);
   let best: { tip: Point; at: Point; align: "left" | "right"; box: Box } | undefined;
 
-  for (const reach of [0.42, 0.6, 0.8]) {
+  search: for (const reach of [0.42, 0.6, 0.8]) {
     const tip: Point = [from[0] + ux * v.p(reach), from[1] + uy * v.p(reach)];
 
     const tries: [Point, "left" | "right"][] = [
@@ -381,6 +358,7 @@ function homeRun(d: D, v: View, from: Point, panel: Point, label: string, taken:
     ];
 
     if (ux < 0) tries.unshift(tries.splice(1, 1)[0]!);
+    best = undefined;
 
     for (const [at, align] of tries) {
       const box = textBox(at, label, h, H.small, align);
@@ -389,26 +367,23 @@ function homeRun(d: D, v: View, from: Point, panel: Point, label: string, taken:
 
       if (!taken.some((t) => hits(t, box))) {
         best = candidate;
-        break;
+        break search;
       }
     }
-
-    if (best && !taken.some((t) => hits(t, best!.box))) break;
-    best = reach === 0.8 ? best : undefined;
   }
 
   const { tip, at, align, box } = best!;
   const a: Point = [from[0] + ux * v.p(0.1), from[1] + uy * v.p(0.1)];
   d.line(a, tip);
   arrowhead(d, tip, a, v.p(0.08));
-  d.layer(LAYERS.eAnno, {}, () => put(d, at, label, h, { align }));
+  d.layer(LAYERS.eAnno, () => put(d, at, label, h, { align }));
   taken.push(box);
 }
 
 /** The equipment drawn as outlines: heat pumps, air handlers, the meter, with their notes. */
 function equipment(d: D, v: View, floor: Floor, o: (p: Point) => Point): void {
   const note = (at: Point, lines: string[], align: "left" | "right" = "left") =>
-    d.layer(LAYERS.eAnno, {}, () =>
+    d.layer(LAYERS.eAnno, () =>
       lines.forEach((t, k) =>
         put(d, o([at[0], at[1] - k * v.p(H.small * 1.7)]), t, v.p(H.small), { align }),
       ),
@@ -417,7 +392,7 @@ function equipment(d: D, v: View, floor: Floor, o: (p: Point) => Point): void {
   const box = (r: readonly [number, number, number, number], linetype?: string) =>
     d.rect(o([r[0], r[1]]), r[2] - r[0], r[3] - r[1], linetype ? { linetype } : {});
 
-  d.layer(LAYERS.powr, {}, () => {
+  d.layer(LAYERS.powr, () => {
     if (floor === "L1") {
       box(EQUIP.hp1);
       box(EQUIP.hp2);
@@ -430,12 +405,12 @@ function equipment(d: D, v: View, floor: Floor, o: (p: Point) => Point): void {
   });
 
   if (floor === "L1") {
-    d.layer(LAYERS.eAnno, {}, () =>
+    d.layer(LAYERS.eAnno, () =>
       put(d, o([-7, PANEL_AT[1]]), "M", v.p(H.small), { align: "center", valign: "middle" }),
     );
     note([630, 312], ["HP-1, HP-2 ON", "PAD AT D.F.E."]);
-    note([-64, 236], ["METER/MAIN", "200A, SERVICE", "DISC. (230.85)", "+ SPD (230.67)"]);
-    note([24, 222], [`PANEL "${PANEL.name}"`, `${PANEL.amps}A, 40 SP.`]);
+    note([-64, 236], ["METER/MAIN", `${PANEL.main}A, SERVICE`, "DISC. (230.85)", "+ SPD (230.67)"]);
+    note([24, 222], [`PANEL "${PANEL.name}"`, `${PANEL.amps}A, ${PANEL.spaces} SP.`]);
     note([center(EQUIP.ahu1)[0], EQUIP.ahu1[1] - 10], ["AHU-1 ON STAND"], "right");
   } else {
     note([EQUIP.ahu2[2] + 4, EQUIP.ahu2[1] + 6], ["AHU-2 IN ATTIC", "ABOVE (M-101)"]);
@@ -446,14 +421,8 @@ function equipment(d: D, v: View, floor: Floor, o: (p: Point) => Point): void {
 // Paper space.
 
 /** The symbol legend, with the kit's blocks at paper size. */
-function legend(d: D, at: Point, w: number): number {
-  let y = at[1];
-  d.layer(LAYERS.text, {}, () => {
-    put(d, [at[0], y], "ELECTRICAL LEGEND", H.label, { valign: "top" });
-    y -= H.label + 0.06;
-    d.line([at[0], y], [at[0] + w, y], { lineweight: 0.35 });
-    y -= 0.22;
-  });
+function legend(d: D, at: Point, w: number): void {
+  let y = columnHead(d, at, w, "ELECTRICAL LEGEND", 0.22);
 
   const rows: [string, (c: Point) => void][] = [
     ["DUPLEX RECEPT., 20A, TR", (c) => d.insert("E-DUPLEX", c)],
@@ -486,32 +455,31 @@ function legend(d: D, at: Point, w: number): number {
   ];
 
   for (const [label, draw] of rows) {
-    d.layer(LAYERS.eAnno, {}, () => draw([at[0] + 0.3, y + 0.035]));
-    d.layer(LAYERS.text, {}, () => put(d, [at[0] + 0.7, y], label, H.note, { valign: "middle" }));
+    d.layer(LAYERS.eAnno, () => draw([at[0] + 0.3, y + 0.035]));
+    d.layer(LAYERS.text, () => put(d, [at[0] + 0.7, y], label, H.note, { valign: "middle" }));
     y -= 0.3;
   }
 
   // The line types of the wiring.
   const lineRow = (label: string, draw: (a: Point, b: Point) => void) => {
-    d.layer(LAYERS.circ, {}, () => draw([at[0] + 0.05, y], [at[0] + 0.55, y]));
-    d.layer(LAYERS.text, {}, () => put(d, [at[0] + 0.7, y], label, H.note, { valign: "middle" }));
+    d.layer(LAYERS.circ, () => draw([at[0] + 0.05, y], [at[0] + 0.55, y]));
+    d.layer(LAYERS.text, () => put(d, [at[0] + 0.7, y], label, H.note, { valign: "middle" }));
     y -= 0.3;
   };
 
   lineRow("BRANCH CIRCUIT, CONCEALED", (a, b) => arcBetween(d, a, b, 0.15, 0));
   lineRow("SWITCH LEG", (a, b) => arcBetween(d, a, b, 0.15, 0, "HIDDEN"));
-  lineRow("HOME RUN TO PANEL A, CIRCUIT NO.", (a, b) => {
+  lineRow(`HOME RUN TO PANEL ${PANEL.name}, CIRCUIT NO.`, (a, b) => {
     d.line(a, b);
     arrowhead(d, b, a, 0.08);
-    put(d, [b[0] - 0.4, b[1] + 0.04], "A-1", H.small);
+    put(d, [b[0] - 0.4, b[1] + 0.04], `${PANEL.name}-1`, H.small);
   });
-
-  return y;
 }
 
+type CircuitLoads = ReturnType<typeof circuitLoads>;
+
 /** The panel schedule: odd circuits on the left, even on the right, in breaker order. */
-function panelSchedule(d: D, at: Point) {
-  const loads = circuitLoads();
+function panelSchedule(d: D, at: Point, loads: CircuitLoads) {
   const byPos = new Map<number, { c: (typeof loads)[number]; pole: number }>();
 
   for (const c of loads) c.positions.forEach((p, k) => byPos.set(p, { c, pole: k }));
@@ -559,7 +527,7 @@ function panelSchedule(d: D, at: Point) {
 
   const total = columns.reduce((s, w) => s + w, 0);
   let y = at[1];
-  d.layer(LAYERS.text, {}, () => {
+  d.layer(LAYERS.text, () => {
     put(d, [at[0], y], `PANEL "${PANEL.name}" SCHEDULE`, H.label, { valign: "top" });
     y -= H.label + 0.1;
     const info = `${PANEL.amps}A, ${PANEL.volts}, ${PANEL.spaces} SPACES, ${PANEL.main}A MAIN BKR., ${PANEL.aic} KAIC, SURFACE, GARAGE`;
@@ -579,10 +547,10 @@ function panelSchedule(d: D, at: Point) {
     rowHeights: rows.map(() => 0.2),
   };
 
-  d.layer(LAYERS.text, {}, () => d.table(panel));
+  d.layer(LAYERS.text, () => d.table(panel));
   y = tableBottom(panel);
   const connected = phase.A + phase.B;
-  d.layer(LAYERS.text, {}, () => {
+  d.layer(LAYERS.text, () => {
     y -= 0.2;
     put(
       d,
@@ -610,8 +578,8 @@ function panelSchedule(d: D, at: Point) {
 }
 
 /** The service load calculation, NEC 220.82. */
-function loadCalcTable(d: D, at: Point, w: number): number {
-  const lc = loadCalc();
+function loadCalcTable(d: D, at: Point, w: number, loads: CircuitLoads): void {
+  const lc = loadCalc(loads);
   const f = (n: number) => Math.round(n).toLocaleString("en-US");
 
   const rows: string[][] = [
@@ -638,10 +606,9 @@ function loadCalcTable(d: D, at: Point, w: number): number {
     rowHeights: rows.map(() => 0.2),
   };
 
-  d.layer(LAYERS.text, {}, () => d.table(calc));
-  const y = tableBottom(calc);
-  let yy = y - 0.18;
-  d.layer(LAYERS.text, {}, () => {
+  d.layer(LAYERS.text, () => d.table(calc));
+  let y = tableBottom(calc) - 0.18;
+  d.layer(LAYERS.text, () => {
     const ok = lc.amps <= PANEL.amps;
 
     const lines = [
@@ -651,53 +618,38 @@ function loadCalcTable(d: D, at: Point, w: number): number {
     ];
 
     for (const line of lines) {
-      put(d, [at[0], yy], line, H.note);
-      yy -= 0.19;
+      put(d, [at[0], y], line, H.note);
+      y -= 0.19;
     }
   });
 
   if (lc.amps > PANEL.amps)
     throw new Error(`The load, ${lc.amps.toFixed(0)} A, is more than the ${PANEL.amps} A service`);
-
-  return yy - 0.1;
 }
 
 /** The lighting fixture schedule: each fixture type, and how many the plans hold. */
-function fixtureSchedule(d: D, at: Point): number {
-  const types: [string, Device["block"], string, string, string][] = [
+function fixtureSchedule(d: D, at: Point): void {
+  const types: [string, Device["block"], string, string][] = [
     [
       "A",
       "E-RECESSED",
       '6" LED DOWNLIGHT, IC, AIR-TIGHT, 3000K (WET LISTED AT SHOWER/TUB)',
-      "15",
       "RECESSED",
     ],
-    [
-      "B",
-      "E-CEILING",
-      "LED CEILING FIXTURE / PENDANT, 3000K, OWNER SELECTED",
-      "60",
-      "CEILING / PENDANT",
-    ],
-    ["C", "E-FAN", '52" CEILING FAN W/ LED LIGHT KIT (WET RATED AT LANAI)', "100", "FAN-RATED BOX"],
-    [
-      "D",
-      "E-WALLLIGHT",
-      "LED WALL SCONCE / VANITY / EXTERIOR WET LISTED",
-      "40",
-      'WALL, 72" A.F.F.',
-    ],
-    ["E", "E-EXHAUST", "EXHAUST FAN, 50 CFM MIN., DUCTED OUTSIDE, ENERGY STAR", "50", "CEILING"],
-    ["F", "E-SMOKE", "SMOKE / CO ALARM, 120 V, 10-YR BATTERY BACKUP", "5", "CEILING"],
+    ["B", "E-CEILING", "LED CEILING FIXTURE / PENDANT, 3000K, OWNER SELECTED", "CEILING / PENDANT"],
+    ["C", "E-FAN", '52" CEILING FAN W/ LED LIGHT KIT (WET RATED AT LANAI)', "FAN-RATED BOX"],
+    ["D", "E-WALLLIGHT", "LED WALL SCONCE / VANITY / EXTERIOR WET LISTED", 'WALL, 72" A.F.F.'],
+    ["E", "E-EXHAUST", "EXHAUST FAN, 50 CFM MIN., DUCTED OUTSIDE, ENERGY STAR", "CEILING"],
+    ["F", "E-SMOKE", "SMOKE / CO ALARM, 120 V, 10-YR BATTERY BACKUP", "CEILING"],
   ];
 
-  const rows = types.map(([t, block, desc, va, mount]) => [
-    t,
-    desc,
-    va,
-    mount,
-    String(DEVICES.filter((x) => x.block === block).length),
-  ]);
+  const rows = types.map(([t, block, desc, mount]) => {
+    const va = DEVICE_VA[block];
+
+    if (va === undefined) throw new Error(`No load for ${block}`);
+
+    return [t, desc, String(va), mount, String(DEVICES.filter((x) => x.block === block).length)];
+  });
 
   const aligns = { 0: "center", 2: "right", 4: "right" } as const;
 
@@ -711,23 +663,21 @@ function fixtureSchedule(d: D, at: Point): number {
     rowHeights: rows.map(() => 0.22),
   };
 
-  d.layer(LAYERS.text, {}, () => d.table(schedule));
-
-  return tableBottom(schedule);
+  d.layer(LAYERS.text, () => d.table(schedule));
 }
 
 /** The service one-line diagram, not to scale, from the utility to panel A. */
-function oneLine(d: D, at: Point, w: number): number {
+function oneLine(d: D, at: Point, w: number): void {
   const [x0, top] = at;
   const cx = x0 + 1.0;
   const lbl = (p: Point, t: string) => put(d, p, t, H.note, { valign: "middle" });
-  d.layer(LAYERS.text, {}, () => {
+  d.layer(LAYERS.text, () => {
     put(d, [x0, top], "SERVICE ONE-LINE DIAGRAM", H.label, { valign: "top" });
     d.line([x0, top - H.label - 0.06], [x0 + w, top - H.label - 0.06], { lineweight: 0.35 });
     put(d, [x0, top - H.label - 0.2], "NOT TO SCALE", H.small, { valign: "top" });
   });
   let y = top - 0.85;
-  d.layer(LAYERS.powr, {}, () => {
+  d.layer(LAYERS.powr, () => {
     // The utility's transformer.
     d.circle([cx, y], 0.16);
     d.circle([cx, y - 0.22], 0.16);
@@ -739,7 +689,7 @@ function oneLine(d: D, at: Point, w: number): number {
     // The meter.
     d.circle([cx, y - 0.2], 0.2);
     put(d, [cx, y - 0.2], "M", H.label, { align: "center", valign: "middle" });
-    lbl([cx + 0.35, y - 0.2], "METER, 200 A, ABOVE D.F.E.");
+    lbl([cx + 0.35, y - 0.2], `METER, ${PANEL.main} A, ABOVE D.F.E.`);
     y -= 0.4;
     d.line([cx, y], [cx, y - 0.3]);
     y -= 0.3;
@@ -747,7 +697,7 @@ function oneLine(d: D, at: Point, w: number): number {
     // grounding meet: the main bonding jumper and the grounding electrode conductor.
     d.rect([cx - 0.25, y - 0.55], 0.5, 0.55);
     d.arc([cx + 0.05, y - 0.27], 0.15, 110, 250);
-    lbl([cx + 0.4, y - 0.1], "MAIN BKR. 200 A = SERVICE DISCONNECT,");
+    lbl([cx + 0.4, y - 0.1], `MAIN BKR. ${PANEL.main} A = SERVICE DISCONNECT,`);
     lbl([cx + 0.4, y - 0.28], '"EMERGENCY DISCONNECT" (230.85); SPD (230.67)');
     lbl([cx + 0.4, y - 0.46], "MAIN BONDING JUMPER HERE (250.24(B), 250.28)");
     // The GEC from the service disconnect to the footing steel.
@@ -779,15 +729,14 @@ function oneLine(d: D, at: Point, w: number): number {
     y -= 1.3;
     // Panel A.
     d.rect([cx - 0.45, y - 0.6], 0.9, 0.6);
-    put(d, [cx, y - 0.3], '"A"', H.label, { align: "center", valign: "middle" });
-    lbl([cx + 0.6, y - 0.12], `PANEL "A", ${PANEL.amps} A, ${PANEL.spaces} SP., GARAGE`);
+    put(d, [cx, y - 0.3], `"${PANEL.name}"`, H.label, { align: "center", valign: "middle" });
+    lbl(
+      [cx + 0.6, y - 0.12],
+      `PANEL "${PANEL.name}", ${PANEL.amps} A, ${PANEL.spaces} SP., GARAGE`,
+    );
     lbl([cx + 0.6, y - 0.3], "FEEDER PANEL: NEUTRAL ISOLATED, NO MBJ;");
     lbl([cx + 0.6, y - 0.48], "EGC BONDED TO ENCLOSURE (250.24(A)(5))");
-    const gy = y - 0.6;
-    y = gy - 0.2;
   });
-
-  return y;
 }
 
 const NOTES = [
@@ -811,46 +760,23 @@ function e101(d: D): void {
   powerPlan(d, v, "L1");
   powerPlan(d, v, "L2");
   frame(d, "E-101", (dd, sheet) => {
-    const vpW = 12.0;
-    const vpH = 11.8;
-    const top = AREA.top - 0.1;
-    const vpY = top - vpH;
-    // The views: the house, with the heat pumps outside its east wall and the lanai north.
-    const middle: Point = [300, 318];
+    const at = twoPlans(dd, sheet, v, "E-101", [
+      { floor: "L1", origin: E_ORIGIN.L1, title: "FIRST FLOOR POWER AND LIGHTING PLAN" },
+      { floor: "L2", origin: E_ORIGIN.L2, title: "SECOND FLOOR POWER AND LIGHTING PLAN" },
+    ]);
 
-    const vps: [Floor, number, string][] = [
-      ["L1", AREA.left + 0.1, "FIRST FLOOR POWER AND LIGHTING PLAN"],
-      ["L2", AREA.left + 0.1 + vpW + 0.25, "SECOND FLOOR POWER AND LIGHTING PLAN"],
-    ];
-
-    vps.forEach(([floor, x, title], k) => {
-      viewport(dd, sheet, {
-        corner: [x, vpY],
-        size: [vpW, vpH],
-        center: [E_ORIGIN[floor][0] + middle[0], E_ORIGIN[floor][1] + middle[1]],
-        v,
-        id: `vp-E-101-${floor}`,
-        number: String(k + 1),
-        sheetNo: "E-101",
-        title,
-        titleAt: [x + 0.1, vpY - 0.45],
-      });
-      dd.layer(LAYERS.text, {}, () =>
-        dd.insert("NORTH ARROW", [x + vpW - 0.6, vpY - 0.5], { scale: 0.8 }),
-      );
-    });
-    // Below the views: the legend, the panel schedule, the load calculation.
-    const belowTop = vpY - 1.0;
-    legend(dd, [AREA.left + 0.1, belowTop], 4.0);
-    const sch = panelSchedule(dd, [AREA.left + 4.4, belowTop]);
+    // Below the plans: the legend, the panel schedule, the load calculation.
+    legend(dd, [at.left, at.below], 4.0);
+    const loads = circuitLoads();
+    const sch = panelSchedule(dd, [AREA.left + 4.4, at.below], loads);
     fixtureSchedule(dd, [AREA.left + 4.4, sch.y - 0.3]);
     const lcX = AREA.left + 4.4 + sch.width + 0.35;
-    loadCalcTable(dd, [lcX, belowTop], AREA.left + 2 * vpW + 0.35 - lcX);
+    loadCalcTable(dd, [lcX, at.below], AREA.left + 2 * at.width + 0.35 - lcX, loads);
     // The notes, down the right side.
-    const nx = AREA.left + 0.1 + 2 * vpW + 0.25 + 0.35;
-    const notesEnd = noteColumn(dd, [nx, top], AREA.right - nx, "ELECTRICAL NOTES", NOTES);
-    oneLine(dd, [nx, notesEnd - 0.4], AREA.right - nx);
+    const w = AREA.right - at.notes;
+    const notesEnd = noteColumn(dd, [at.notes, at.top], w, "ELECTRICAL NOTES", NOTES);
+    oneLine(dd, [at.notes, notesEnd - 0.4], w);
   });
 }
 
-export const SHEETS_E = { "E-101": e101 };
+export const SHEETS = { "E-101": e101 };

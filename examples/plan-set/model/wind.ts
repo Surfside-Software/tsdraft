@@ -2,7 +2,7 @@
 // Worked out from the criteria and the house, so the schedules, the notes and the garage door
 // all quote one number. Allowable stress design: 0.6 times the strength-level pressure.
 import { CRITERIA } from "../project.ts";
-import { DEPTH, HEIGHTS, ROOF, W, type Opening } from "./house.ts";
+import { DEPTH, ROOF, W, type Opening } from "./house.ts";
 import { alongXOf, widthOf } from "./geometry.ts";
 
 /** Mean roof height above grade, feet. */
@@ -53,5 +53,3 @@ export function designPressure(o: Opening) {
 
 export const psf = (p: { pos: number; neg: number }) =>
   `+${p.pos.toFixed(1)} / ${p.neg.toFixed(1)}`;
-
-export { HEIGHTS };

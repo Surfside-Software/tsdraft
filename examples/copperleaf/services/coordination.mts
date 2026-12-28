@@ -1,10 +1,9 @@
-import {d,block,put,box,disk,line,fill,txt,loop,soft,ink,mid,white,light,graphite,sage,
-  U,R,M,B,arrow,heading,para,noteBlock,view,model,surface,hrect,fmt,schedule,annotated,sub,divide,
-  ring,limit,dot,center,dashed,pale,faint,edge,blue,steel,north} from "./common.mts";
+import {d,box,disk,line,soft,ink,mid,white,light,R,B,arrow,para,noteBlock,view,model,surface,fmt,
+ schedule,annotated,divide,dashed,pale,edge,steel,north} from "./common.mts";
 import {detailName} from "../structure/drawing.mts";
 const h=B.suspension;
 const [u,v]=h.pairs, [a,b]=h.rows;
-const r=(u+v)/2,c=(a+b)/2,seat=B.wall.seat/12;
+const r=(u+v)/2,c=(a+b)/2;
 model("SWING-PLAN","S-FRAM",()=>{
  box(0,-12,9.6,12,light,undefined,.18);
  box(0,-11.7,9.6,1,mid,pale,.25);box(0,0,9.6,.56,mid,pale,.25);

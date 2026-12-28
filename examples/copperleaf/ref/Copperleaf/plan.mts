@@ -23,13 +23,14 @@ import {
   glass,
   paper,
   inch,
+  loop,
   type RGB,
   type Point,
 } from "./draft.mts";
 import basis from "../../structure/basis.json" with { type: "json" };
-function tile(x: number, y: number, w: number, h: number, pitch = 1) {
-  for (let i = 1; i < w; i += pitch) line(x + i, y, x + i, y + h, fog, 0.09);
-  for (let i = 1; i < h; i += pitch) line(x, y + i, x + w, y + i, fog, 0.09);
+function tile(x: number, y: number, w: number, h: number) {
+  for (let i = 1; i < w; i++) line(x + i, y, x + i, y + h, fog, 0.09);
+  for (let i = 1; i < h; i++) line(x, y + i, x + w, y + i, fog, 0.09);
 }
 layer("A-FLOR", () => {
   tile(0, 14, 9, 8);
@@ -48,8 +49,7 @@ block("Fern", () => {
       polar(0, 0, r, a),
       polar(0, 0, r * 0.61, a + 0.19),
     ];
-    d.hatch(p, { color: [sage, sea, pale][i % 3] });
-    d.polyline(p, true, { color: mid, lineweight: 0.09 });
+    loop(p, mid, [sage, sea, pale][i % 3], 0.09);
   }
   disk(0, 0, 0.09, bronze);
 });
@@ -124,15 +124,14 @@ export type Face = "EAST" | "WEST" | "NORTH" | "SOUTH";
 export const exteriorCuts: { face: Face; a: number; b: number; kind: Cut[2]; reverse: boolean }[] =
   [];
 
-export const doorCuts:{vertical:boolean,c:number,a:number,b:number,kind:Cut[2],reverse:boolean}[]=[];
+export const doorCuts:{vertical:boolean,c:number,a:number,b:number,kind:Cut[2]}[]=[];
 export const openings: { kind: Cut[2]; width: number }[] = [];
 // Draw only the exposed faces of each wall. Adjacent and intersecting runs share open joints.
 type Run = [number, number, number, number];
 export const wallRuns: Run[] = [];
-const runs = wallRuns;
 const pockets: (() => void)[] = [];
 function outlineWalls() {
-  for (const [x, y, X, Y] of runs) {
+  for (const [x, y, X, Y] of wallRuns) {
     fill(x, y, X - x, Y - y, [228, 228, 228]);
     if (Math.abs(X - x - 1) < 1e-7 && (x === 0 || X === 56)) {
       fill(x + 1 / 6, y, 2 / 3, Y - y, [185, 185, 185]);
@@ -142,12 +141,12 @@ function outlineWalls() {
       for (let a of [y + 1 / 6, Y - 1 / 6]) line(x, a, X, a, mid, 0.18);
     }
   }
-  for (const run of runs) {
+  for (const run of wallRuns) {
     const [x, y, X, Y] = run;
     function side(vertical: boolean, axis: number, low: number, high: number, direction: number) {
       const outside = axis + direction * 0.000001;
       let spans = [[low, high]];
-      for (const other of runs) {
+      for (const other of wallRuns) {
         if (other === run) continue;
         const [a, c, b, C] = vertical ? [other[1], other[0], other[3], other[2]] : other;
         if (outside < c || outside > C) continue;
@@ -178,10 +177,10 @@ function wall(
   start: number,
   end: number,
   t: number,
-  cuts: Cut[] = [],
+  cuts: Cut[],
 ) {
   const P = (a: number, b: number): Point => (vertical ? [c + b, a] : [a, c + b]);
-  const stroke = (a: number, b: number, A: number, B: number, col: RGB = ink, w = 0.25) =>
+  const stroke = (a: number, b: number, A: number, B: number, col: RGB, w: number) =>
     d.line(P(a, b), P(A, B), { color: col, lineweight: w });
   function panel(
     a: number,
@@ -192,24 +191,22 @@ function wall(
     border: RGB = ink,
     lw = 0.25,
   ) {
-    const p = [P(a, b), P(A, b), P(A, B), P(a, B)];
-    d.hatch(p, { color: col });
-    d.polyline(p, true, { color: border, lineweight: lw });
+    loop([P(a, b), P(A, b), P(A, B), P(a, B)], border, col, lw);
   }
   const h = t / 2;
   function segment(a: number, b: number) {
-    runs.push(vertical ? [c - h, a, c + h, b] : [a, c - h, b, c + h]);
+    wallRuns.push(vertical ? [c - h, a, c + h, b] : [a, c - h, b, c + h]);
   }
   let next = start;
   for (const [a, b, kind, sign = 1, reverse = false] of cuts) {
     if (a < next || b > end || a >= b) throw Error("Opening outside wall " + c);
     if (next < a) segment(next, a);
     next = b;
-    if (kind === "open") { doorCuts.push({vertical,c,a,b,kind,reverse}); continue; }
     const face: Face | null =
       t !== 1 ? null : vertical ? (c === 0.5 ? "SOUTH" : "NORTH") : c === 0.5 ? "EAST" : "WEST";
-    if (face) exteriorCuts.push({ face, a, b, kind, reverse });
-    else doorCuts.push({vertical,c,a,b,kind,reverse});
+    if (face && kind !== "open") exteriorCuts.push({ face, a, b, kind, reverse });
+    else doorCuts.push({ vertical, c, a, b, kind });
+    if (kind === "open") continue;
     openings.push({ kind, width: Math.round((b - a) * 48) });
     if (kind === "window") {
       layer("A-GLAZ", () => {

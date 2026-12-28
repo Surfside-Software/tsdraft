@@ -60,7 +60,7 @@ layer("A-CASE", () => {
 
 // Furniture blocks are centered on their insertion points. Beds have the head at local north.
 export const furniturePen: RGB = [136, 136, 136];
-export function rug(x: number, y: number, w: number, h: number) {
+function rug(x: number, y: number, w: number, h: number) {
   box(x, y, w, h, fog, pale, 0.13);
   box(x + 0.21, y + 0.21, w - 0.42, h - 0.42, sage, undefined, 0.13);
   for (let i = 0.36; i < w - 0.25; i += 0.34)
@@ -149,8 +149,7 @@ layer("A-FURN", () => {
   for (let i = 0; i < 4; i++) put("Cab", 46.96 + 2 * i, 10.81, 180);
   // Furniture held clear of the straight run from front entry to kitchen.
   rug(26.69, 4.966, 4.14, 4.324);
-  box(9.2, 14.2, 1.62, 1.65, furniturePen, oak);
-  box(9.2, 20.15, 1.62, 1.65, furniturePen, oak);
+  for (const y of [14.2, 20.15]) box(9.2, y, 1.62, 1.65, furniturePen, oak);
   for (const y of [15.03, 20.96]) txt(10.01, y, "LIN.", paper(3 / 32), mid);
   rug(17.95, 3.31, 7.24, 8.68);
   put("Settee", 24.17, 7.65, -90);

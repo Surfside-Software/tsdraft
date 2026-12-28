@@ -4,15 +4,15 @@
 import { M, ink, mid, layer, box, line, seg, white, ply, chord, pairEnd } from "./drawing.mts";
 import { bend } from "./materials.mts";
 import { shoeHalf, stud, postHalf } from "./shoes.mts";
-export const returnDepth = 11.5 / 12;
+const returnDepth = 11.5 / 12;
 export function starter(
   x: number,
   base: number,
   t: number,
   sign: number,
-  size = 6,
-  outline = false,
-  lw = 0.5,
+  size: number,
+  outline: boolean,
+  lw: number,
 ) {
   // Bend diameter 6db inside plus 12db straight. Opposing hook tails
   // turn away from one another at four-bar boundary groups.
@@ -39,15 +39,7 @@ export function eastBars(
     const x = row.station - origin;
     if (x < range[0] || x > range[1]) continue;
     const dir =
-      row.tag === "CORNER"
-        ? row.station < 28
-          ? 1
-          : -1
-        : row.tag === "FIELD"
-          ? 1
-          : row.tag.endsWith("A")
-            ? -1
-            : 1;
+      row.tag === "CORNER" ? (row.station < 28 ? 1 : -1) : row.tag.endsWith("A") ? -1 : 1;
     if (row.bars === 4)
       for (const j of [-1, 1])
         starter(x + (j * 1.75) / 12, base, wallTop, j, 6, !fine, fine ? 0.3 : 0.5);

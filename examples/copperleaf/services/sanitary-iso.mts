@@ -1,6 +1,5 @@
-import {d,layer,block,put,box,disk,line,fill,txt,loop,ink,mid,white,edge,blue,steel,red,U,R,fmt} from "./common.mts";
-import {Iso, e,n,z,move,len,lerp,dry,slope, type P} from "./isometric-view.mts";
-import assert from "node:assert/strict";
+import {d,block,line,ink,mid,steel,U,R,fmt} from "./common.mts";
+import {Iso,e,n,z,move,lerp,dry,slope,type P} from "./isometric-view.mts";
 
 const W=R.waste,B=W.branches;
 for(const dir of [1,-1]){
@@ -19,34 +18,34 @@ export function waste(){
  const san=(k:string,p:P[],w=.5,prio=3)=>g.pipe("DRAIN","dw-"+k,p,w,prio);
  const tee=(k:string,p:P)=>g.tee("DRAIN","dw-"+k,p);
  const dryPipe=(key:string,points:P[])=>g.pipe("VENT","dv-"+key,points,.35,-4);
- function vent(tag:string,points:P[],side=1){
+ function vent(tag:string,points:P[]){
    const outlet=points.at(-1)!,v=R.holes.find(v=>v.id===tag)!;
    dryPipe(tag,points);g.part("roof-"+tag,"VTR",outlet);
    g.text(move(outlet,0,.295),tag+'   /   '+inch(v.nom)+' VTR',.145,dry,"center",0,"vtr-"+tag);
  }
- function co(tag:string,p:P,dir:number,rise=.51){
+ function co(tag:string,p:P,dir:number,rise:number){
    const end=move(p,dir*.324,.324*slope),top=move(end,0,rise);
    san("co-"+tag,[p,end,top],.35);tee("co-"+tag,p);
    g.part("co-"+tag,"CLEANOUT",top);g.text(move(top,0,.214),"CO",.117,mid);
  }
- function trap(tag:string,pt:P,dir:number,rise:number,kind:string,title:string,align=0){
+ function trap(tag:string,pt:P,dir:number,rise:number,kind:string,title:string){
    g.part("trap-"+tag,"P TRAP "+(dir===1?"R":"L"),pt);
    const base=move(pt,dir*.49,.015),rim=move(base,0,rise);
    san("tail-"+tag,[base,rim],.4);
    g.part("rim-"+tag,kind,rim);
    if(tag==="SH1"||tag==="T2")g.tag(move(rim,tag==="SH1"?.877:-1.439,tag==="SH1"?-.454:-.71),tag,title);
    else if(tag==="KS")g.tag(move(rim,-.374,.593),tag,title);
-   else g.tag(move(rim,align,kind==="STRAINER"?.674:.642),tag,title);
+   else g.tag(move(rim,0,kind==="STRAINER"?.674:.642),tag,title);
    return rim;
  }
- function arm(tag:string,name:string,base:P,x:number,rise=.704,kind="RIM",label=0){
+ function arm(tag:string,name:string,base:P,x:number,rise:number,kind="RIM"){
    const tip=x<base[0]?e(base,x):n(base,x);
    const size=W.arms.find(p=>p[0]===name)![1] as number;
    san("arm-"+tag,[base,tip],.4);tee("arm-"+tag,base);
    g.along(base,tip,inch(size),.18,.55,.127,ink,"arm-"+tag);
-   return trap(tag,tip,Math.sign(x-base[0]),rise,kind,name==="UTILITY TUB"?"TRAY":name==="KITCHEN"?"KITCHEN SINK":name==="WASHER"?"WASHER":name==="FLOOR SINK"?"PRIMED FLOOR SINK":"LAVATORY",label);
+   return trap(tag,tip,Math.sign(x-base[0]),rise,kind,name==="UTILITY TUB"?"TRAY":name==="KITCHEN"?"KITCHEN SINK":name==="WASHER"?"WASHER":name==="FLOOR SINK"?"PRIMED FLOOR SINK":"LAVATORY");
  }
- function wc(tag:string,p:P,x:number,f:number,h=.47){
+ function wc(tag:string,p:P,x:number,f:number,h:number){
     const elbow=move(p,Math.sign(x-p[0])*f,0),at=n(elbow,x),top=move(at,0,h);
     tee(tag,p);san(tag,[p,elbow,at,top],.5,6);
     g.part("rim-"+tag,"FLANGE",top);
@@ -113,7 +112,7 @@ export function waste(){
  const r0=move(r,0,.538),r1=n(r0,5.592),rs=z(r1,14.522);
  san("FS1",[r,r0,r1,rs],.4);
  g.along(r0,r1,'2"   /   '+B.FS1.dfu+" DFU",-.198,.57,.124,ink,"b-FS1");
- const fs=arm("FS1","FLOOR SINK",rs,4.427,.556,"STRAINER");
+ arm("FS1","FLOOR SINK",rs,4.427,.556,"STRAINER");
  const vr=z(rs,19.47),vr1=n(vr,5.144);
  vent("VR",[rs,vr,vr1,z(vr1,21.449)]);
  // Primary bathroom: only water closets and shower share the downstream wet vent.

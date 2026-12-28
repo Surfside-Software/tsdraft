@@ -15,8 +15,8 @@ function primary(sheet: Sheet) {
   a.dy([south, 12.4375, 16.8125], 42.1875, 41.11);
   a.dy([south, 14.75, 17.25, north], east, 56.68);
   a.dy([south, south + 5], west + 4, 52.75);
-  a.dy([south + 5, north - 1.75], [51.72, 51.72], 51.35);
-  a.dx([west, west + 2.5], [16.1875, 16.1875], 16.89);
+  a.dy([south + 5, north - 1.75], 51.72, 51.35);
+  a.dx([west, west + 2.5], 16.1875, 16.89);
   a.lead("OPEN TOWEL SHELVES", [46.88, 21.54], [48.68, 21.1]);
   a.lead('34" POCKET DOOR\n29" MIN. CLEAR', [46.88, 19.77], [48.01, 19.1]);
   a.lead('32" POCKET DOOR', [44.94, 18.33], [45.24, 17.02]);

@@ -4,16 +4,11 @@
 import {
   B,
   M,
-  H,
-  P,
   E,
   W,
   d,
-  deckDepth,
-  tcDepth,
   ink,
   mid,
-  light,
   white,
   layer,
   line,
@@ -25,7 +20,7 @@ import {
   type Point,
   type RGB,
 } from "./drawing.mts";
-import { axis, cut, rect, wood, bend, bolt, steelDot, stirrup, rc, batts } from "./materials.mts";
+import { rect, bolt, steelDot, stirrup, rc } from "./materials.mts";
 const fine: RGB = [100, 100, 100],
   ghost: RGB = [137, 137, 137];
 const p = B.roof.pitch;
@@ -56,7 +51,7 @@ export function webs(t: (typeof M.frames)[number], scale = 1) {
     }
   }
 }
-function plate(x: number, z: number, w: number, h: number, angle: number, scale = 1) {
+function plate(x: number, z: number, w: number, h: number, angle: number, scale: number) {
   const u = Math.cos(angle),
     v = Math.sin(angle),
     tx = (a: number, b: number): Point => [x + u * a - v * b, z + v * a + u * b];
@@ -91,15 +86,13 @@ export function nodesAtChords(t: (typeof M.frames)[number], scale = 1) {
         plate(a, b - 0.069, ridge ? 0.948 : 0.766, ridge ? 0.547 : 0.484, slope, scale);
       }
       plate(x, z + 0.067, outer ? 0.628 : atE ? 0.906 : 0.713, 0.39, 0, scale);
-      for (const [u, v] of [
-        [x, z],
-        [a, b],
-      ])
-        disk(u, v, 0.033, ink, ink, 0.13);
+      disk(x, z, 0.033, ink, ink, 0.13);
+      disk(a, b, 0.033, ink, ink, 0.13);
     }
   });
 }
-export function beamSteel(x: number, z: number, width: number, depth: number) {
+export function band(x: number, z: number, width: number, depth: number, scale = 1) {
+  rc(x, z, width, depth, 0.5, scale);
   // 1-1/2 in. formed cover to #3. The #5 bar centroids are 2-3/16 in. in.
   const hoop = 1.6875 / 12,
     bar = 2.1875 / 12;
@@ -121,10 +114,6 @@ export function beamSteel(x: number, z: number, width: number, depth: number) {
       for (const v of [z + bar, z + depth - bar]) steelDot(u, v, 5);
   });
 }
-export function band(x: number, z: number, w: number, h: number, scale = 1) {
-  rc(x, z, w, h, 0.5, scale);
-  beamSteel(x, z, w, h);
-}
 // Fascia shown at the nominal roof edge. Drainage is on the east and west
 // faces only. No gutter projection beyond the north and south rake lines.
 export function eaveEdge(x: number, z: number, sgn: number, width: number, small = false) {
@@ -135,19 +124,12 @@ export function eaveEdge(x: number, z: number, sgn: number, width: number, small
       c,
       w,
     );
-  const rim = (
-    l: number,
-    y: number,
-    w: number,
-    h: number,
-    a: RGB = ink,
-    b: RGB = white,
-    lw = 0.25,
-  ) => box(Math.min(X(l), X(l + w)), y, w, h, a, b, lw);
+  const rim = (l: number, y: number, w: number, h: number, a: RGB = ink, lw = 0.25) =>
+    box(Math.min(X(l), X(l + w)), y, w, h, a, white, lw);
   const y = z - 1.19375;
   rim(0, y, 0.13, 1.09375);
   rim(0.13, y + 0.087, 0.119, 0.673);
-  rim(0.13, y, width - 0.13, 0.058, ink, white, 0.3);
+  rim(0.13, y, width - 0.13, 0.058, ink, 0.3);
   path([
     [0.094, z - 0.141],
     [0.094, y + 0.122],
@@ -163,7 +145,7 @@ export function eaveEdge(x: number, z: number, sgn: number, width: number, small
     mid,
     0.18,
   );
-  rim(width - 0.215, y + 0.06, 0.189, 0.16, mid, white, 0.18);
+  rim(width - 0.215, y + 0.06, 0.189, 0.16, mid, 0.18);
   path([
     [width - 0.207, y + 0.054],
     [width - 0.113, y + 0.053],
@@ -200,25 +182,17 @@ export function eaveEdge(x: number, z: number, sgn: number, width: number, small
     mid,
     0.2,
   );
-  path(
-    [
-      [-0.057, z - 0.109],
-      [-0.057, z - 0.238],
-      [-0.103, z - 0.25],
-      [-0.082, z - 0.268],
-    ],
-    ink,
-    0.25,
-  );
-  path(
-    [
-      [-0.057, z - 0.11],
-      [-0.057, z - 0.066],
-      [0.289, z + 0.068],
-    ],
-    ink,
-    0.25,
-  );
+  path([
+    [-0.057, z - 0.109],
+    [-0.057, z - 0.238],
+    [-0.103, z - 0.25],
+    [-0.082, z - 0.268],
+  ]);
+  path([
+    [-0.057, z - 0.11],
+    [-0.057, z - 0.066],
+    [0.289, z + 0.068],
+  ]);
   path(
     [
       [-0.086, z - 0.032],
@@ -244,7 +218,7 @@ export function eaveEdge(x: number, z: number, sgn: number, width: number, small
       mid,
       0.15,
     );
-    rim(0.009, z - 0.243, 0.054, 0.016, mid, white, 0.15);
+    rim(0.009, z - 0.243, 0.054, 0.016, mid, 0.15);
     for (const b of [y + 0.079, y + 0.571])
       path(
         [

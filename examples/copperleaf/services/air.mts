@@ -1,11 +1,10 @@
-import {d,layer,block,put,box,disk,line,fill,txt,loop,soft,ink,mid,white,light,graphite,sage,
- U,R,M,B,arrow,heading,para,noteBlock,view,model,surface,hrect,fmt,schedule,annotated,sub,divide,
- ring,limit,dot,center,dashed,pale,faint,edge,blue,steel,red,dashdot,grid,cabinet,north,
- path,plan,key,vcol,wcol,title,mark,k,type Point} from "./common.mts";
+import {layer,block,put,box,line,loop,ink,mid,white,light,U,R,arrow,heading,para,noteBlock,fmt,
+ schedule,annotated,sub,ring,limit,dot,dashed,edge,blue,steel,red,grid,cabinet,path,plan,vcol,
+ wcol,k,type Point} from "./common.mts";
 import routes from "./lines.json" with {type:"json"};
 import assert from "node:assert/strict";
 assert.deepEqual(routes,R.routing);
-const env=R.env, gp=R.laundry, sf=2016;
+const env=R.env;
 block("MECH HEAD",()=>{
  cabinet(-.36,-1.5,.72,3,ink);
  for(let i=-5;i<=5;i++)line(-.21,.219*i,.092,.219*i,mid,.15);
@@ -50,7 +49,7 @@ layer("M-DRAIN",()=>{
 });
 layer("M-AIR",()=>{
  for(const [num,,x,y,,dir] of U.inside)put("MECH HEAD",Number(x),Number(y),dir==="S"?0:180,1,"head-"+num);
- const {x,y}=U.air;
+ const {x}=U.air;
  box(x-.81,-.22,1.62,.22,ink,white,.3);grid(x-.81,-.22,1.62,.22,.17,mid);
  box(x-.36,0,.72,1,mid,white,.25);
  cabinet(x-.81,1,1.62,.96,ink);
@@ -72,10 +71,9 @@ layer("M-EXH",()=>{
 });
 const id="M-1";
 annotated(id,"HEAT PUMP","& AIR PLAN",(s)=>{
- const v=plan(s,id,"HEAT PUMP, VENTILATION AND EXHAUST",["M-REFR","M-AIR","M-DRAIN","M-EXH"]);
- const {lab,lead}=v;
+ const {lab,lead}=plan(s,id,"HEAT PUMP, VENTILATION AND EXHAUST",["M-REFR","M-AIR","M-DRAIN","M-EXH"]);
  for(const [x,y,name] of [[6.9,8.9,"BEDROOM 2"],[6.9,31.3,"BEDROOM 3"],[48.5,7.35,"STUDY"],[49.1,31.25,"PRIMARY"],[33.5,10,"GREAT ROOM"],[25.04,30.62,"KITCHEN"],[20.4,-6,"COVERED PORCH"],[37.48,31.13,"LAUNDRY"],[35.93,23.1,"PANTRY"]] as const)lab(x,y,name,.119,edge);
- for(const [i,[,name,x,y,bt]] of U.inside.entries()){
+ for(const [i,[,,x,y,bt]] of U.inside.entries()){
    const q=Number(x)+(i<=2?-3.17:3.17);
    lab(q,Number(y)+.23,"FC"+(i+1),.14);
    lab(q,Number(y)-.31,String(bt)+" MBH",.1,mid);
@@ -107,7 +105,7 @@ annotated(id,"HEAT PUMP","& AIR PLAN",(s)=>{
   if(i<2)put(i===0?"MECH HEAD":"MECH FAN",x+.575,t,0,i===0?.103:.23);
   else if(i===4){cabinet(x+.21,t-.092,.474,.184);line(x+.21,t-.091,x+.684,t+.091,ink,.15);line(x+.21,t+.091,x+.684,t-.091,ink,.15);}
   else if(i===2)line(x+.066,t,x+.846,t,blue,.35);
-  else for(let j=0;j<4;j++){line(x+.066+j*.208,t,x+.192+j*.208,t,red,.25);if(i===4)dot(x+.231+j*.208,t,.012,red);}
+  else for(let j=0;j<4;j++){line(x+.066+j*.208,t,x+.192+j*.208,t,red,.25);}
   sub(x+1.17,t,what,.111);
  }
 

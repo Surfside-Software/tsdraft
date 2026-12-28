@@ -1,11 +1,9 @@
 // The HVAC design of the house, once: the equipment and where it stands, the duct systems, the
 // exhausts and their terminations, in building coordinates. M-101 draws it; E-101 places its
-// disconnects and receptacles from the same positions; P-101 reads the condensate routes.
+// disconnects and receptacles from the same positions.
 import type { Point } from "../../../src/index.ts";
-import { L1, L2, type Level, type Rect } from "../model/house.ts";
-import { DEVICES, type Floor } from "./mep-power.ts";
-
-export { ATTIC, center, EQUIP, passageLength } from "./mep-equip.ts";
+import { L1, L2, sf, type Level } from "../model/house.ts";
+import { DEVICES, type Device, type Floor } from "./mep-power.ts";
 
 // ---------------------------------------------------------------------------------------------
 // Duct systems.
@@ -175,16 +173,6 @@ export const SYSTEMS: readonly DuctSystem[] = [
   },
 ];
 
-const area = (r: Rect) => ((r[2] - r[0]) * (r[3] - r[1])) / 144;
-
-const roomRect = (level: Level, name: string): Rect => {
-  const r = level.rooms.find((x) => x.name === name);
-
-  if (!r) throw new Error(`No room ${name} on ${level.name}`);
-
-  return r.rect;
-};
-
 /** Each room's supply: its share of the system's air by floor area, split over its outlets. */
 export function roomAir(
   s: DuctSystem,
@@ -194,7 +182,7 @@ export function roomAir(
   const areas = names.map((n) => {
     const room = s.level.rooms.find((x) => x.name === n)!;
 
-    return room.area ?? area(roomRect(s.level, n));
+    return room.area ?? sf(room.rect);
   });
 
   const total = areas.reduce((a, b) => a + b, 0);
@@ -242,25 +230,20 @@ export function project(p: Point, a: Point, b: Point): Point {
   return [a[0] + t * dx, a[1] + t * dy];
 }
 
-/** Each trunk edge with the air it carries: its own outlets and everything downstream. */
+/** Each trunk edge, sized for the air it carries: its own outlets and everything downstream. */
 export function trunkAir(
   s: DuctSystem,
-): { from: string; to: string; cfm: number; width: number }[] {
-  const each = new Map(roomAir(s).map((r) => [r.room, r.each]));
-
+  air: ReadonlyMap<string, { each: number }>,
+): { from: string; to: string; width: number }[] {
   const own = (e: readonly [string, string]) =>
     s.outlets
       .filter((o) => o.from[0] === e[0] && o.from[1] === e[1])
-      .reduce((t, o) => t + each.get(o.room)!, 0);
+      .reduce((t, o) => t + air.get(o.room)!.each, 0);
 
   const below = (e: readonly [string, string]): number =>
     own(e) + s.trunks.filter((x) => x[0] === e[1]).reduce((t, x) => t + below(x), 0);
 
-  return s.trunks.map((e) => {
-    const cfm = below(e);
-
-    return { from: e[0], to: e[1], cfm, width: trunkWidth(cfm, s.depth) };
-  });
+  return s.trunks.map((e) => ({ from: e[0], to: e[1], width: trunkWidth(below(e), s.depth) }));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -270,11 +253,10 @@ export interface Exhaust {
   readonly tag: string;
   readonly serves: string;
   readonly floor: Floor;
-  readonly at: Point;
   readonly cfm: number;
   readonly duct: string;
-  /** The duct's route to its termination, the last point being the cap. */
-  readonly route: readonly Point[];
+  /** The duct's route, from the equipment to the cap. */
+  readonly route: readonly [Point, Point, ...Point[]];
   readonly cap: "WALL" | "ROOF";
   readonly capNote: string;
   /** The E-101 circuit, by key. */
@@ -292,93 +274,70 @@ const fan = (floor: Floor, at: Point) => {
   return dv;
 };
 
-export const EXHAUSTS: readonly Exhaust[] = (() => {
-  const f1 = fan("L1", [22, 496]);
-  const f2 = fan("L2", [96, 285]);
-  const f3 = fan("L2", [570, 75]);
-  const f4 = fan("L2", [596, 140]);
+/** A bath fan on the second floor, ducted `rest` of the way to a roof cap. */
+const roofFan = (
+  tag: string,
+  serves: string,
+  dv: Device,
+  ...rest: readonly [Point, ...Point[]]
+): Exhaust => ({
+  tag,
+  serves,
+  floor: "L2",
+  cfm: 80,
+  duct: '4" INSUL. FLEX',
+  route: [dv.at, ...rest],
+  cap: "ROOF",
+  capNote: "ROOF CAP",
+  ckt: dv.ckt,
+});
 
-  return [
-    {
-      tag: "EF-1",
-      serves: "PWDR.",
-      floor: "L1",
-      at: f1.at,
-      cfm: 50,
-      duct: '4" ALUM.',
-      route: [f1.at, [22, 528]],
-      cap: "WALL",
-      capNote: "WALL CAP, N. WALL",
-      ckt: f1.ckt,
-    },
-    {
-      tag: "EF-2",
-      serves: "BATH 2",
-      floor: "L2",
-      at: f2.at,
-      cfm: 80,
-      duct: '4" INSUL. FLEX',
-      route: [f2.at, [70, 285], [70, 250]],
-      cap: "ROOF",
-      capNote: "ROOF CAP",
-      ckt: f2.ckt,
-    },
-    {
-      tag: "EF-3",
-      serves: "OWNER'S SHOWER",
-      floor: "L2",
-      at: f3.at,
-      cfm: 80,
-      duct: '4" INSUL. FLEX',
-      route: [f3.at, [596, 75], [596, 40]],
-      cap: "ROOF",
-      capNote: "ROOF CAP",
-      ckt: f3.ckt,
-    },
-    {
-      tag: "EF-4",
-      serves: "OWNER'S WC",
-      floor: "L2",
-      at: f4.at,
-      cfm: 80,
-      duct: '4" INSUL. FLEX',
-      route: [f4.at, [596, 176]],
-      cap: "ROOF",
-      capNote: "ROOF CAP",
-      ckt: f4.ckt,
-    },
-    {
-      tag: "KH-1",
-      serves: "RANGE (MICRO-HOOD)",
-      floor: "L1",
-      at: [150, 394],
-      cfm: 300,
-      duct: '6" GALV. STEEL',
-      route: [
-        [150, 394],
-        [150, 528],
-      ],
-      cap: "WALL",
-      capNote: "WALL CAP, N. WALL",
-      ckt: "MW",
-    },
-    {
-      tag: "DE-1",
-      serves: "CLOTHES DRYER",
-      floor: "L1",
-      at: [55, 405],
-      cfm: 0,
-      duct: '4" RIGID METAL',
-      route: [
-        [55, 405],
-        [0, 405],
-      ],
-      cap: "WALL",
-      capNote: "WALL CAP, W. WALL",
-      ckt: "DRYER",
-    },
-  ];
-})();
+const powderFan = fan("L1", [22, 496]);
+
+export const EXHAUSTS: readonly Exhaust[] = [
+  {
+    tag: "EF-1",
+    serves: "PWDR.",
+    floor: "L1",
+    cfm: 50,
+    duct: '4" ALUM.',
+    route: [powderFan.at, [22, 528]],
+    cap: "WALL",
+    capNote: "WALL CAP, N. WALL",
+    ckt: powderFan.ckt,
+  },
+  roofFan("EF-2", "BATH 2", fan("L2", [96, 285]), [70, 285], [70, 250]),
+  roofFan("EF-3", "OWNER'S SHOWER", fan("L2", [570, 75]), [596, 75], [596, 40]),
+  roofFan("EF-4", "OWNER'S WC", fan("L2", [596, 140]), [596, 176]),
+  {
+    tag: "KH-1",
+    serves: "RANGE (MICRO-HOOD)",
+    floor: "L1",
+    cfm: 300,
+    duct: '6" GALV. STEEL',
+    route: [
+      [150, 394],
+      [150, 528],
+    ],
+    cap: "WALL",
+    capNote: "WALL CAP, N. WALL",
+    ckt: "MW",
+  },
+  {
+    tag: "DE-1",
+    serves: "CLOTHES DRYER",
+    floor: "L1",
+    cfm: 0,
+    duct: '4" RIGID METAL',
+    route: [
+      [55, 405],
+      [0, 405],
+    ],
+    cap: "WALL",
+    capNote: "WALL CAP, W. WALL",
+    ckt: "DRYER",
+  },
+];
 
 /** The dryer duct's developed length, FBC-R M1502.4.5.1: run plus 5 ft per 90 degree elbow. */
 export function dryerLength() {
@@ -431,10 +390,10 @@ export const LINESETS: { floor: Floor; path: Point[] }[] = [
  * Condensate drains and the WH-1 pan drain, to the outside 6" to 24" above grade. The garage's
  * front pier holds a flood vent at x 240, so the two drains leave it east of the vent.
  */
-export const DRAINS: { floor: Floor; label: string; path: Point[] }[] = [
+export const DRAINS: { floor: Floor; path: Point[] }[] = [
+  // AHU-1 COND.
   {
     floor: "L1",
-    label: "AHU-1 COND.",
     path: [
       [214, 262],
       [214, 238],
@@ -442,18 +401,18 @@ export const DRAINS: { floor: Floor; label: string; path: Point[] }[] = [
       [254, -6],
     ],
   },
+  // WH-1 PAN
   {
     floor: "L1",
-    label: "WH-1 PAN",
     path: [
       [257, 256],
       [260, 256],
       [260, -6],
     ],
   },
+  // AHU-2 COND.
   {
     floor: "L2",
-    label: "AHU-2 COND.",
     path: [
       [344, 140],
       [370, 140],

@@ -1,11 +1,17 @@
 // Helpers the elevation and section sheets share: a local frame for a view (h along the view,
-// z up from the first floor), occluded lines, level markers, patterns tsdraft has no hatch for,
-// and the heights in NAVD.
+// z up from the first floor), occluded lines, patterns drawn as lines, and the heights in NAVD.
 import type { Point } from "../../../src/index.ts";
 import { CRITERIA } from "../project.ts";
 import { ENTRY, HEIGHTS, LANAI_SLAB, ROOF } from "../model/house.ts";
 import { H, LAYERS, leaderNote, put, width, type D, type View } from "../lib/kit.ts";
-import { arrowhead, lineOutside, type Box } from "../../lib/drafting.ts";
+import {
+  arrowhead,
+  insulationPoints,
+  lineOutside,
+  round,
+  seededRandom,
+  type Box,
+} from "../../lib/drafting.ts";
 
 /** Elevation in NAVD 88 of a height above the first floor, in inches. */
 export const navd = (z: number): number => CRITERIA.flood.ffe + z / 12;
@@ -55,18 +61,13 @@ export const riser = (top: number, bottom: number, risers: number): number =>
   (top - bottom) / risers;
 
 /**
- * A guard seen face-on: a top rail and a bottom rail with pickets at 4" o.c. between, `height`
- * above `z`, from h0 to h1. Lines, as aluminum pickets would be drawn.
+ * A guard seen face-on: a top rail and a bottom rail with pickets at 4" o.c. between, from
+ * h0 to h1 on the floor at `z`. Lines, as aluminum pickets would be drawn.
  */
-export function guardElev(
-  L: Local,
-  h0: number,
-  h1: number,
-  z: number,
-  height = LANAI_SLAB.guard,
-): void {
+export function guardElev(L: Local, h0: number, h1: number, z: number): void {
   if (h1 - h0 < 1) return;
-  L.d.layer(LAYERS.elevFine, {}, () => {
+  const height = LANAI_SLAB.guard;
+  L.d.layer(LAYERS.elevFine, () => {
     L.rect(h0, z + height - 2, h1, z + height);
     L.rect(h0, z + 2, h1, z + 3.5);
     const n = Math.max(1, Math.round((h1 - h0) / 4));
@@ -92,19 +93,16 @@ export function stairFront(
   top: number,
   bottom: number,
   risers: number,
-  rail = true,
 ): void {
   const r = riser(top, bottom, risers);
-  L.d.layer(LAYERS.elevFine, {}, () => {
+  L.d.layer(LAYERS.elevFine, () => {
     L.line(h0, bottom, h0, top);
     L.line(h1, bottom, h1, top);
 
     for (let k = 1; k < risers; k++) L.line(h0, top - k * r, h1, top - k * r);
 
-    if (rail) {
-      L.rect(h0, bottom, h0 + 2, top + 36);
-      L.rect(h1 - 2, bottom, h1, top + 36);
-    }
+    L.rect(h0, bottom, h0 + 2, top + 36);
+    L.rect(h1 - 2, bottom, h1, top + 36);
   });
 }
 
@@ -132,7 +130,7 @@ export function stairProfile(
   }
 
   const last = h + dir * (risers - 1) * tread;
-  L.d.layer(LAYERS.elevFine, {}, () => {
+  L.d.layer(LAYERS.elevFine, () => {
     L.poly(pts);
     // The handrail, parallel to the nosings, with a post at each end.
     L.poly([
@@ -147,12 +145,11 @@ export function stairProfile(
 /** A frame of a view in model space: local h (along) and z (up), from an origin. */
 export interface Local {
   readonly d: D;
-  readonly o: Point;
   readonly P: (h: number, z: number) => Point;
   /** A line, left out where it passes behind `holes` when it is horizontal or vertical. */
   readonly line: (h0: number, z0: number, h1: number, z1: number) => void;
   readonly rect: (h0: number, z0: number, h1: number, z1: number) => void;
-  readonly poly: (pts: readonly (readonly [number, number])[], closed?: boolean) => void;
+  readonly poly: (pts: readonly (readonly [number, number])[]) => void;
   /** A box in model coordinates, for the drafting helpers. */
   readonly box: (h0: number, z0: number, h1: number, z1: number) => Box;
 }
@@ -174,11 +171,8 @@ export function local(d: D, o: Point, holes: readonly Box[] = []): Local {
     } else d.polyline([P(h0, z0), P(h1, z0), P(h1, z1), P(h0, z1)], true);
   };
 
-  const poly = (pts: readonly (readonly [number, number])[], closed = false) =>
-    d.polyline(
-      pts.map(([h, z]) => P(h, z)),
-      closed,
-    );
+  const poly = (pts: readonly (readonly [number, number])[]) =>
+    d.polyline(pts.map(([h, z]) => P(h, z)));
 
   const box = (h0: number, z0: number, h1: number, z1: number): Box => {
     const [a, b] = [P(Math.min(h0, h1), Math.min(z0, z1)), P(Math.max(h0, h1), Math.max(z0, z1))];
@@ -186,25 +180,15 @@ export function local(d: D, o: Point, holes: readonly Box[] = []): Local {
     return [a[0], a[1], b[0] - a[0], b[1] - a[1]];
   };
 
-  return { d, o, P, line, rect, poly, box };
+  return { d, P, line, rect, poly, box };
 }
 
-/** A level marker: the LEVEL block at `at`, its line run back to `from`. */
-export function level(
-  L: Local,
-  v: View,
-  h: number,
-  z: number,
-  from: number,
-  name: string,
-  elev: string,
-): void {
-  const r = v.p(0.08);
-  L.d.layer(LAYERS.symb, {}, () => {
-    const end = from < h ? h - r : h + r;
-    L.line(from, z, end, z);
-    L.d.insert("LEVEL", L.P(h, z), { scale: v.p(1), attributes: { NAME: name, EL: elev } });
-  });
+/** The local bounds of a view, for its viewport. */
+export interface Extent {
+  readonly left: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly top: number;
 }
 
 /** A dashed line across a view with a label ending at `labelAt` (its right end), for the flood levels. */
@@ -217,7 +201,7 @@ export function floodLine(
   label: string,
   labelAt = h1,
 ): void {
-  L.d.layer(LAYERS.anno, {}, () => {
+  L.d.layer(LAYERS.anno, () => {
     L.d.line(L.P(h0, z), L.P(h1, z), { linetype: "DASHED", lineweight: 0.35 });
     put(L.d, L.P(labelAt - v.p(0.1), z + v.p(0.04)), label, v.p(H.small), { align: "right" });
   });
@@ -264,14 +248,14 @@ export function noteStack(
   v: View,
   h: number,
   notes: readonly Note[],
-  top = Infinity,
   avoid: readonly (readonly [number, number])[] = [],
 ): number {
   const lead = v.p(H.note) * 1.6;
   const gap = v.p(0.12);
   const sorted = [...notes].sort((a, b) => b.at[1] - a.at[1]);
-  let floor = top;
-  L.d.layer(LAYERS.anno, {}, () => {
+  const bands = [...avoid].sort((a, b) => b[0] - a[0]);
+  let floor = Infinity;
+  L.d.layer(LAYERS.anno, () => {
     for (const n of sorted) {
       if (n.elbow && n.side) {
         sideNote(L.d, v, L.P(n.at[0], n.at[1]), L.P(n.elbow[0], n.elbow[1]), n.lines, n.side);
@@ -286,7 +270,7 @@ export function noteStack(
       let z = Math.min(n.at[1], floor);
 
       // Keep the elbow out of the bands given, such as the text of level markers.
-      for (const [lo, hi] of [...avoid].sort((a, b) => b[0] - a[0])) if (z > lo && z < hi) z = lo;
+      for (const [lo, hi] of bands) if (z > lo && z < hi) z = lo;
       leaderNote(L.d, v, L.P(n.at[0], n.at[1]), L.P(h, z), n.lines);
       floor = z - n.lines.length * lead - gap;
     }
@@ -300,26 +284,14 @@ export const noteWidth = (lines: readonly string[]): number =>
   Math.max(...lines.map((l) => width(l, H.note)));
 
 // ---------------------------------------------------------------------------------------------
-// Patterns. tsdraft has no hatch entity, so these are lines, as lib/drafting.ts draws its own.
-
-function seeded(seed: number): () => number {
-  let s = seed;
-
-  return () => {
-    s = (s * 1664525 + 1013904223) % 4294967296;
-
-    return s / 4294967296;
-  };
-}
-
-const r2 = (p: Point): Point => [Math.round(p[0] * 100) / 100, Math.round(p[1] * 100) / 100];
+// Patterns, drawn as lines the way lib/drafting.ts draws its own.
 
 /**
  * Concrete as drafters draw it (AR-CONC): small triangles and dots scattered over `area`, one
  * mark per cell of `size`, kept inside the area.
  */
-export function concrete(d: D, area: Box, size: number, seed = 7): void {
-  const rnd = seeded(seed);
+export function concrete(d: D, area: Box, size: number, seed: number): void {
+  const rnd = seededRandom(seed);
   const [x0, y0, w, h] = area;
   const m = size * 0.25;
 
@@ -338,7 +310,7 @@ export function concrete(d: D, area: Box, size: number, seed = 7): void {
         const a = rnd() * Math.PI * 2;
 
         const pts = [0, 1, 2].map((k): Point =>
-          r2([
+          round([
             c[0] + s * Math.cos(a + (k * 2 * Math.PI) / 3),
             c[1] + s * Math.sin(a + (k * 2 * Math.PI) / 3),
           ]),
@@ -347,8 +319,8 @@ export function concrete(d: D, area: Box, size: number, seed = 7): void {
         if (pts.every(inArea)) d.polyline(pts, true);
       } else {
         const s = size * 0.04;
-        const p0 = r2([c[0] - s, c[1]]);
-        const p1 = r2([c[0] + s, c[1]]);
+        const p0 = round([c[0] - s, c[1]]);
+        const p1 = round([c[0] + s, c[1]]);
 
         if (inArea(p0) && inArea(p1)) d.line(p0, p1);
       }
@@ -357,36 +329,22 @@ export function concrete(d: D, area: Box, size: number, seed = 7): void {
 }
 
 /** Compacted fill or sand: a sparse field of dots. */
-export function dots(d: D, area: Box, size: number, seed = 3): void {
-  const rnd = seeded(seed);
+export function dots(d: D, area: Box, size: number, seed: number): void {
+  const rnd = seededRandom(seed);
   const [x0, y0, w, h] = area;
 
   for (let y = y0; y < y0 + h - 1e-6; y += size) {
     for (let x = x0; x < x0 + w - 1e-6; x += size) {
-      const c: Point = r2([x + size * (0.15 + 0.7 * rnd()), y + size * (0.15 + 0.7 * rnd())]);
+      const c: Point = round([x + size * (0.15 + 0.7 * rnd()), y + size * (0.15 + 0.7 * rnd())]);
       const s = size * 0.05;
-      d.line(c, r2([c[0] + s, c[1]]));
+      d.line(c, round([c[0] + s, c[1]]));
     }
   }
 }
 
 /** Batt insulation running up a vertical cavity: the looping line, turned on its side. */
-export function battUp(d: D, area: Box): void {
-  const [x0, y0, w, h] = area;
-  const radius = w / 2;
-  const across = w / 4;
-  const advance = w * 0.35;
-  const loops = Math.max(1, Math.floor((h - across * 2) / advance));
-  const start = y0 + (h - loops * advance) / 2;
-  const pts: Point[] = [];
-
-  for (let i = 0; i <= loops * 24; i++) {
-    const t = (i / 24) * 2 * Math.PI;
-    const y = start + (advance * t) / (2 * Math.PI) - across * Math.sin(t);
-    pts.push(r2([x0 + radius - radius * Math.cos(t), y]));
-  }
-
-  d.polyline(pts);
+export function battUp(d: D, [x, y, w, h]: Box): void {
+  d.polyline(insulationPoints([y, x, h, w]).map(([along, across]): Point => [across, along]));
 }
 
 /** A cut piece of lumber: its outline and the cross drafters draw through a cut member. */
@@ -396,7 +354,7 @@ export function lumber(L: Local, h0: number, z0: number, h1: number, z1: number)
   L.line(h0, z1, h1, z0);
 }
 
-/** A rebar in section, a small circle. */
-export function bar(L: Local, h: number, z: number, dia = 0.625): void {
-  L.d.circle(L.P(h, z), dia / 2);
+/** A #5 bar in section, a small circle. */
+export function bar(L: Local, h: number, z: number): void {
+  L.d.circle(L.P(h, z), 0.625 / 2);
 }

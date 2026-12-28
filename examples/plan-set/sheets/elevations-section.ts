@@ -4,20 +4,28 @@
 // the footing to the roof, at 1/2" = 1'-0".
 import type { Point, TableOptions } from "../../../src/index.ts";
 import { CRITERIA } from "../project.ts";
-import { DEPTH, HEIGHTS, L1, L2, LANAI, LANAI_SLAB, ROOF, W } from "../model/house.ts";
+import {
+  atticVents,
+  DEPTH,
+  HEIGHTS,
+  L1,
+  L2,
+  LANAI,
+  LANAI_SLAB,
+  ROOF,
+  ROOF_VENTS,
+} from "../model/house.ts";
 import { frame } from "../lib/frame.ts";
 import {
   aligned,
   AREA,
   dimString,
-  ftIn,
   H,
   LAYERS,
   noteColumn,
   put,
   SCHEDULE,
   sectionCut,
-  tableBottom,
   view,
   viewport,
   width,
@@ -32,6 +40,7 @@ import {
   battUp,
   concrete,
   dots,
+  el,
   floodLine,
   guardElev,
   local,
@@ -40,6 +49,7 @@ import {
   noteStack,
   noteWidth,
   Z,
+  type Extent,
   type Note,
 } from "./elevations-lib.ts";
 import { elevSymbols, levelLeft } from "./elevations-symbols.ts";
@@ -70,13 +80,6 @@ const CLG2 = Z.plate; // the second floor's ceiling, under the roof trusses' bot
 const roofTop = (x: number, y: number): number =>
   Z.eave + slope * Math.min(x - ROOF.eave[0], ROOF.eave[2] - x, y - ROOF.eave[1], ROOF.eave[3] - y);
 
-interface Extent {
-  left: number;
-  right: number;
-  bottom: number;
-  top: number;
-}
-
 // ---------------------------------------------------------------------------------------------
 // The building section.
 
@@ -85,7 +88,7 @@ function buildingSection(d: D, v: View): Extent {
   const L = local(d, o);
   const x = CUT_X;
   const N = DEPTH;
-  const lan = { y0: DEPTH, y1: LANAI[3], roofEnd: ROOF.lanai.rect[3] };
+  const lan = { y1: LANAI[3], roofEnd: ROOF.lanai.rect[3] };
   const lanaiTop = (y: number) => ROOF.lanai.high - (y - DEPTH) * (HEIGHTS.lanaiPitch / 12);
 
   // The cut parts, heavy.
@@ -97,11 +100,18 @@ function buildingSection(d: D, v: View): Extent {
   );
 
   const slider = L1.openings.find((op) => op.cut[3] === DEPTH && op.cut[0] <= x && op.cut[2] >= x);
-  const sill = winS ? (winS.head ?? 96) - (winS.height ?? 60) : 0;
-  const head = winS ? (winS.head ?? 96) : 0;
-  const sliderHead = slider ? (slider.height ?? 96) : 0;
+  const head = winS?.head ?? 96;
+  const sill = head - (winS?.height ?? 60);
+  // With no slider at the cut, the wall runs down to the floor.
+  const sliderHead = slider ? (slider.height ?? 96) : Z.ff;
+  // The roof, cut through the east hip plane: up from the south eave, flat, down to the north.
+  const hip = ROOF.eave[2] - x;
 
-  d.layer(LAYERS.sect, {}, () => {
+  const prof = [ROOF.eave[1], ROOF.eave[1] + hip, ROOF.eave[3] - hip, ROOF.eave[3]].map(
+    (y): [number, number] => [y, roofTop(x, y)],
+  );
+
+  d.layer(LAYERS.sect, () => {
     // Footings, stem walls and the slab.
     for (const [a, b] of [cmuS, cmuN]) {
       const c = (a + b) / 2;
@@ -124,8 +134,7 @@ function buildingSection(d: D, v: View): Extent {
       L.rect(cmuS[0], head, cmuS[1], TB);
     } else L.rect(cmuS[0], Z.ff, cmuS[1], TB);
 
-    if (slider) L.rect(cmuN[0], sliderHead, cmuN[1], TB);
-    else L.rect(cmuN[0], Z.ff, cmuN[1], TB);
+    L.rect(cmuN[0], sliderHead, cmuN[1], TB);
     // Tie beams.
     L.rect(cmuS[0], TB, cmuS[1], Z.tieBeam);
     L.rect(cmuN[0], TB, cmuN[1], Z.tieBeam);
@@ -145,19 +154,9 @@ function buildingSection(d: D, v: View): Extent {
     L.rect(N - 2, Z.tieBeam, N - 0.5, Z.l2 - 0.75);
     L.line(0, Z.l2, N, Z.l2);
     L.line(0, Z.l2 - 0.75, N, Z.l2 - 0.75);
-    // The roof, cut through the east hip plane: up from the south eave, flat, down to the north.
-    const prof: [number, number][] = [];
-
-    for (const y of [
-      ROOF.eave[1],
-      ROOF.eave[1] + (ROOF.eave[2] - x),
-      ROOF.eave[3] - (ROOF.eave[2] - x),
-      ROOF.eave[3],
-    ])
-      prof.push([y, roofTop(x, y)]);
     L.poly(prof);
     L.poly(prof.map(([y, z]) => [y, z - 5]));
-    L.line(prof[0]![0], prof[0]![1], prof[0]![0], prof[0]![1] - 5 - Z.fascia + 5);
+    L.line(prof[0]![0], prof[0]![1], prof[0]![0], prof[0]![1] - Z.fascia);
     L.line(prof[3]![0], prof[3]![1], prof[3]![0], prof[3]![1] - Z.fascia);
     // Soffits.
     L.line(ROOF.eave[1], Z.soffit, 0, Z.soffit);
@@ -166,15 +165,12 @@ function buildingSection(d: D, v: View): Extent {
     L.rect(N, Z.lanai - SLAB, lan.y1, Z.lanai);
     L.rect(lan.y1 - 8, FOOT.top, lan.y1, Z.lanai - SLAB);
     L.rect(lan.y1 - 4 - FOOT.w / 2, FOOT.bottom, lan.y1 - 4 + FOOT.w / 2, FOOT.top);
-    L.poly(
-      [
-        [N, lanaiTop(N)],
-        [lan.roofEnd, lanaiTop(lan.roofEnd)],
-        [lan.roofEnd, lanaiTop(lan.roofEnd) - 8],
-        [N, lanaiTop(N) - 9],
-      ],
-      false,
-    );
+    L.poly([
+      [N, lanaiTop(N)],
+      [lan.roofEnd, lanaiTop(lan.roofEnd)],
+      [lan.roofEnd, lanaiTop(lan.roofEnd) - 8],
+      [N, lanaiTop(N) - 9],
+    ]);
     L.rect(lan.y1 - 2 - LB.width, LB.top - LB.depth, lan.y1 - 2, LB.top); // LB-1, cut
     L.rect(N, lanaiTop(N) - 9 - 9.25, N + 1.5, lanaiTop(N) - 9); // the 2x10 ledger
     // The pool deck north of the lanai.
@@ -182,14 +178,8 @@ function buildingSection(d: D, v: View): Extent {
   });
 
   // Seen beyond the cut, thin: the ridge beyond, the lanai post, the window's and slider's frames.
-  d.layer(LAYERS.elevFine, {}, () => {
-    const yA = ROOF.eave[1] + (ROOF.eave[2] - x);
-    const yB = ROOF.eave[3] - (ROOF.eave[2] - x);
-    L.poly([
-      [yA, roofTop(x, yA)],
-      [ROOF.ridgeY, Z.ridge],
-      [yB, roofTop(x, yB)],
-    ]);
+  d.layer(LAYERS.elevFine, () => {
+    L.poly([prof[1]!, [ROOF.ridgeY, Z.ridge], prof[2]!]);
     L.rect(lan.y1 - 12, Z.lanai, lan.y1, LB.top - LB.depth); // the 12" column beyond
 
     for (const z of [LB.top - 3, LB.top - LB.depth + 3])
@@ -239,8 +229,8 @@ function buildingSection(d: D, v: View): Extent {
     ]);
   });
 
-  // Patterns, as lines (tsdraft has no hatch).
-  d.layer(LAYERS.patt, {}, () => {
+  // Patterns.
+  d.layer(LAYERS.patt, () => {
     const p = v.p(0.045);
 
     for (const [a, b] of [cmuS, cmuN]) {
@@ -259,7 +249,7 @@ function buildingSection(d: D, v: View): Extent {
       hatch(d, L.box(cmuS[0], head, cmuS[1], TB), p);
     }
 
-    hatch(d, L.box(cmuN[0], slider ? sliderHead : Z.ff, cmuN[1], TB), p);
+    hatch(d, L.box(cmuN[0], sliderHead, cmuN[1], TB), p);
     hatch(d, L.box(lan.y1 - 8, FOOT.top, lan.y1, Z.lanai - SLAB), p);
     concrete(
       d,
@@ -287,7 +277,7 @@ function buildingSection(d: D, v: View): Extent {
   });
 
   // Grade, heavy, outside the walls.
-  d.layer(LAYERS.grade, {}, () => {
+  d.layer(LAYERS.grade, () => {
     L.line(-100, Z.grade, 0, Z.grade);
   });
   // The lanai's guard: cut at its north edge and seen along its west side, column to house.
@@ -296,7 +286,7 @@ function buildingSection(d: D, v: View): Extent {
   floodLine(L, v, -60, lan.y1 + 60, Z.dfe, `D.F.E. ${CRITERIA.flood.dfe.toFixed(2)}' NAVD`);
 
   // Room names, and the attic.
-  d.layer(LAYERS.anno, {}, () => {
+  d.layer(LAYERS.anno, () => {
     const name = (h: number, z: number, lines: string[]) =>
       lines.forEach((t, k) =>
         put(d, L.P(h, z - k * v.p(H.note) * 1.6), t, v.p(k ? H.note : H.label), {
@@ -338,9 +328,9 @@ function buildingSection(d: D, v: View): Extent {
       z,
       z === Z.ridge ? ROOF.ridgeY - 96 : z === Z.grade ? -100 : 0,
       nm,
-      `EL. ${navd(z).toFixed(2)}' NAVD`,
+      el(z),
     );
-  d.layer(LAYERS.dims, {}, () => {
+  d.layer(LAYERS.dims, () => {
     dimString(
       d,
       v,
@@ -379,7 +369,7 @@ function buildingSection(d: D, v: View): Extent {
 
   noteStack(L, v, 0, notes);
   // The wall section's callout: a phantom box around the south wall and a bubble.
-  d.layer(LAYERS.symb, {}, () => {
+  d.layer(LAYERS.symb, () => {
     const boxTop = Z.plate + 30;
     L.d.polyline(
       [L.P(-30, FOOT.bottom - 6), L.P(30, FOOT.bottom - 6), L.P(30, boxTop), L.P(-30, boxTop)],
@@ -425,7 +415,7 @@ function wallSection(d: D, v: View): Extent {
   const chord = 3.5 / Math.cos(Math.atan(slope)); // a 2x4 top chord's depth, plumb
   const rim = { h0: 0.5, h1: 2 };
 
-  d.layer(LAYERS.sect, {}, () => {
+  d.layer(LAYERS.sect, () => {
     // Footing and stem wall.
     L.rect(4 - FOOT.w / 2, FOOT.bottom, 4 + FOOT.w / 2, FOOT.top);
     L.rect(0, FOOT.top, 8, Z.ff - SLAB);
@@ -462,7 +452,7 @@ function wallSection(d: D, v: View): Extent {
     ]);
   });
 
-  d.layer(LAYERS.sectFine, {}, () => {
+  d.layer(LAYERS.sectFine, () => {
     // Stucco, outside: 5/8" on the CMU, 7/8" on lath over the sheathing.
     L.line(-WS.stucco1, Z.grade - 2, -WS.stucco1, Z.l2 - 10);
     L.line(-WS.stucco2, Z.l2 - 6, -WS.stucco2, Z.soffit);
@@ -499,15 +489,12 @@ function wallSection(d: D, v: View): Extent {
       [-WS.stucco2, Z.soffit - 0.5],
     ]);
     L.line(-ov + 1.5, Z.soffit, -WS.stucco2, Z.soffit);
-    L.poly(
-      [
-        [2, roofZ(2) - deck - chord - 1.5],
-        [2, Z.plate + 5],
-        [26, Z.plate + 5],
-        [26, roofZ(26) - deck - chord - 1.5],
-      ],
-      false,
-    );
+    L.poly([
+      [2, roofZ(2) - deck - chord - 1.5],
+      [2, Z.plate + 5],
+      [26, Z.plate + 5],
+      [26, roofZ(26) - deck - chord - 1.5],
+    ]);
     // The vapor retarder under the slab, dashed.
     L.d.line(L.P(8, Z.ff - SLAB - 0.4), L.P(R, Z.ff - SLAB - 0.4), { linetype: "DASHED" });
     // Rebar: #5 vertical, hooked into the footing; (3) #5 in the footing; TB-1's (2) #5, placed
@@ -543,7 +530,7 @@ function wallSection(d: D, v: View): Extent {
   });
 
   // Patterns.
-  d.layer(LAYERS.patt, {}, () => {
+  d.layer(LAYERS.patt, () => {
     hatch(d, L.box(0, FOOT.top, 8, Z.ff - SLAB), v.p(0.06));
     hatch(d, L.box(0, Z.ff, 8, TB), v.p(0.06));
     concrete(d, L.box(4 - FOOT.w / 2, FOOT.bottom, 4 + FOOT.w / 2, FOOT.top), v.p(0.08), 13);
@@ -561,8 +548,8 @@ function wallSection(d: D, v: View): Extent {
     insulation(d, L.box(26, Z.plate + 3.5, R, Z.plate + 13.5));
   });
 
-  d.layer(LAYERS.grade, {}, () => L.line(-40, Z.grade, -WS.stucco1, Z.grade));
-  d.layer(LAYERS.sectFine, {}, () => {
+  d.layer(LAYERS.grade, () => L.line(-40, Z.grade, -WS.stucco1, Z.grade));
+  d.layer(LAYERS.sectFine, () => {
     for (const z of [Z.ff - SLAB - 6, Z.tieBeam + 6, Z.plate + 6])
       breakLine(d, L.P(R, z - 14), L.P(R, z + 14), v.p(0.1));
     breakLine(d, L.P(R - 3, roofZ(R - 3) - 10), L.P(R + 3, roofZ(R + 3) + 6), v.p(0.08));
@@ -578,7 +565,7 @@ function wallSection(d: D, v: View): Extent {
     [Z.ff, "F.F.E."],
   ];
 
-  d.layer(LAYERS.symb, {}, () => {
+  d.layer(LAYERS.symb, () => {
     for (const [z, nm] of levels) {
       L.d.line(L.P(R, z), L.P(right - v.p(0.08), z));
       L.d.insert("LEVEL", L.P(right, z), {
@@ -678,7 +665,7 @@ function wallSection(d: D, v: View): Extent {
   const rightH = right + v.p(1.5);
   const lowL = noteStack(L, v, leftH, outside);
   const bands = levels.map(([z]): [number, number] => [z - v.p(0.55), z + v.p(0.2)]);
-  const lowR = noteStack(L, v, rightH, inside, Infinity, bands);
+  const lowR = noteStack(L, v, rightH, inside, bands);
 
   return {
     left: leftH - v.p(0.3) - v.p(Math.max(...outside.map((n) => noteWidth(n.lines)))),
@@ -693,7 +680,7 @@ function keyPlan(d: D, v: View): Extent {
   const o = ORIGIN.key;
   drawPlan(d, o, L1, ARCH_LAYERS, "L1");
   const P = (x: number, y: number): Point => [o[0] + x, o[1] + y];
-  d.layer(LAYERS.symb, {}, () => {
+  d.layer(LAYERS.symb, () => {
     const y0 = -v.p(0.45);
     const y1 = LANAI[3] + v.p(0.45);
     d.line(P(CUT_X, y0 + v.p(0.22)), P(CUT_X, y1 - v.p(0.22)), {
@@ -704,46 +691,27 @@ function keyPlan(d: D, v: View): Extent {
     sectionCut(d, v, P(CUT_X, y0), "W", "1", "A-301");
     sectionCut(d, v, P(CUT_X, y1), "W", "1", "A-301");
   });
-  d.layer(LAYERS.anno, {}, () => {
+  d.layer(LAYERS.anno, () => {
     put(d, P(312, -v.p(0.9)), "KEY PLAN, FIRST FLOOR", v.p(H.note), { align: "center" });
   });
 
   return { left: -v.p(0.4), right: 624 + v.p(0.4), bottom: -v.p(1.05), top: LANAI[3] + v.p(0.8) };
 }
 
-/**
- * The attic's ventilation, worked out as A-103 works it out: 1/150 of the attic floor, met by the
- * soffits, the ridge vent and the off-ridge vents the hip roof needs for its upper half.
- */
-const VENTILATION = (() => {
-  const attic = (W * DEPTH) / 144;
-  const ridge = (((ROOF.ridge[1][0] - ROOF.ridge[0][0]) / 12) * 18) / 144; // 18 sq. in. per foot
-  const soffit = (((2 * (W + DEPTH + 4 * HEIGHTS.overhang)) / 12) * 9) / 144; // 9 sq. in. per foot
-  const offRidge = { count: 8, each: 54 }; // as A-103 has them, sq. in. of net free area each
-  const off = (offRidge.count * offRidge.each) / 144;
-
-  return {
-    attic,
-    required: attic / 150,
-    ridge,
-    soffit,
-    offRidge,
-    off,
-    total: ridge + soffit + off,
-  };
-})();
+/** The attic's ventilation, as A-103 has it, against 1/150 of the attic floor. */
+const ATTIC = atticVents();
 
 const SECTION_NOTES = [
   "SEE S-101, S-102 AND S-501 FOR FOUNDATIONS, FRAMING, CONNECTORS AND REINFORCING. WHERE THIS SHEET AND THE STRUCTURAL SHEETS DIFFER, THE STRUCTURAL SHEETS GOVERN.",
   `THE LOWEST FLOOR (F.F.E. ${CRITERIA.flood.ffe.toFixed(2)}' NAVD) IS ABOVE THE D.F.E. (${CRITERIA.flood.dfe.toFixed(2)}' NAVD). MATERIALS BELOW THE D.F.E. ARE FLOOD DAMAGE-RESISTANT (FBC-R R322.1.8).`,
   "CONNECTORS ARE TAGGED C1 TO C8 AS ON THE S-102 CONNECTOR SCHEDULE. EACH IS RATED FOR AT LEAST THE UPLIFT LISTED THERE, HAS FLORIDA PRODUCT APPROVAL AND IS INSTALLED WITH EVERY FASTENER THE MANUFACTURER CALLS FOR.",
   `ROOF AND FLOOR TRUSSES: PRE-ENGINEERED FOR THE LOADS ON S-501 (ROOF ${CRITERIA.live.roof} PSF LIVE, ${CRITERIA.dead.roof} PSF DEAD), WITH SIGNED AND SEALED SHOP DRAWINGS SUBMITTED BEFORE THE FRAMING INSPECTION.`,
-  `ATTIC VENTILATION (FBC-R R806.2): 1/150 OF THE ${VENTILATION.attic.toLocaleString("en-US")} SQ. FT. ATTIC FLOOR, ${VENTILATION.required.toFixed(2)} SQ. FT. OF NET FREE AREA REQUIRED. ${VENTILATION.total.toFixed(2)} SQ. FT. PROVIDED: VENTED SOFFITS ${VENTILATION.soffit.toFixed(2)}, RIDGE VENT ${VENTILATION.ridge.toFixed(2)} AND ${VENTILATION.offRidge.count} OFF-RIDGE VENTS OF ${VENTILATION.offRidge.each} SQ. IN. ${VENTILATION.off.toFixed(2)}. SEE A-103.`,
+  `ATTIC VENTILATION (FBC-R R806.2): 1/150 OF THE ${ATTIC.area.toLocaleString("en-US")} SQ. FT. ATTIC FLOOR, ${(ATTIC.area / 150).toFixed(2)} SQ. FT. OF NET FREE AREA REQUIRED. ${ATTIC.total.toFixed(2)} SQ. FT. PROVIDED: VENTED SOFFITS ${ATTIC.soffit.toFixed(2)}, RIDGE VENT ${ATTIC.ridge.toFixed(2)} AND ${ROOF_VENTS.offRidge.count} OFF-RIDGE VENTS OF ${ROOF_VENTS.offRidge.each} SQ. IN. ${ATTIC.offRidge.toFixed(2)}. SEE A-103.`,
   'GARAGE SEPARATION (FBC-R R302.6, TABLE R302.6): 5/8" TYPE X GYPSUM BOARD ON THE GARAGE CEILING BELOW THE HABITABLE ROOMS, AND 1/2" GYPSUM BOARD ON THE GARAGE WALLS. SEE A-101.',
 ];
 
 /** The building envelope's R-values, as the energy form uses them. */
-function envelopeTable(d: D, at: Point, w: number): number {
+function envelopeTable(d: D, at: Point, w: number): void {
   const rows = [
     ["CEILING UNDER ATTIC", "R-38", "BLOWN FIBERGLASS"],
     ["FRAME WALL, 2ND FLOOR", "R-21", "2X6, FIBERGLASS BATTS"],
@@ -764,16 +732,14 @@ function envelopeTable(d: D, at: Point, w: number): number {
     rows: rows.map((row) => aligned(row, center)),
   };
 
-  d.layer(LAYERS.text, {}, () => d.table(envelope));
-
-  return tableBottom(envelope);
+  d.layer(LAYERS.text, () => d.table(envelope));
 }
 
 /**
  * The load path, top to bottom, by the tags of the S-102 connector schedule: the products and
  * their uplifts are on S-102, so they are not repeated here.
  */
-function strapTable(d: D, at: Point, w: number): number {
+function strapTable(d: D, at: Point, w: number): void {
   const rows = [
     ["ROOF TRUSS TO 2ND FLR. TOP PLATE", "C1", "S-102"],
     ['2ND FLR. STUD TO TIE BEAM, 32" O.C.', "C2", "3/S-501"],
@@ -796,9 +762,7 @@ function strapTable(d: D, at: Point, w: number): number {
     rows: rows.map((row) => aligned(row, center)),
   };
 
-  d.layer(LAYERS.text, {}, () => d.table(loadPath));
-
-  return tableBottom(loadPath);
+  d.layer(LAYERS.text, () => d.table(loadPath));
 }
 
 function sectionSheet(d: D): void {
@@ -807,11 +771,12 @@ function sectionSheet(d: D): void {
   const v2 = view(d, 24);
   const e1 = buildingSection(d, v1);
   const e2 = wallSection(d, v2);
-  const e3 = keyPlan(d, view(d, 192));
+  const v3 = view(d, 192);
+  const e3 = keyPlan(d, v3);
   frame(d, "A-301", (dd, sheet) => {
     // The building section, top left.
-    const w1 = (e1.right - e1.left) / 48 + 0.3;
-    const h1 = (e1.top - e1.bottom) / 48 + 0.3;
+    const w1 = (e1.right - e1.left) / v1.ratio + 0.3;
+    const h1 = (e1.top - e1.bottom) / v1.ratio + 0.3;
     const top = AREA.top - 0.1;
     viewport(dd, sheet, {
       corner: [AREA.left, top - h1],
@@ -828,8 +793,8 @@ function sectionSheet(d: D): void {
       titleAt: [AREA.left + 0.2, top - h1 - 0.45],
     });
     // The wall section, on the right, full height.
-    const w2 = (e2.right - e2.left) / 24 + 0.3;
-    const h2 = (e2.top - e2.bottom) / 24 + 0.3;
+    const w2 = (e2.right - e2.left) / v2.ratio + 0.3;
+    const h2 = (e2.top - e2.bottom) / v2.ratio + 0.3;
     const x2 = AREA.right - w2;
     viewport(dd, sheet, {
       corner: [x2, top - h2],
@@ -848,14 +813,12 @@ function sectionSheet(d: D): void {
     // Under the building section: notes and two tables.
     const y0 = top - h1 - 1.2;
     const colW = Math.min(6.2, (x2 - AREA.left - 0.9) / 3);
-    let y = noteColumn(dd, [AREA.left + 0.2, y0], colW, "SECTION NOTES", SECTION_NOTES);
-    void y;
+    noteColumn(dd, [AREA.left + 0.2, y0], colW, "SECTION NOTES", SECTION_NOTES);
     envelopeTable(dd, [AREA.left + 0.5 + colW, y0], colW);
     strapTable(dd, [AREA.left + 0.8 + 2 * colW, y0], colW);
     // The key plan, bottom left.
-    const v3 = view(dd, 192);
-    const kw = (e3.right - e3.left) / 192 + 0.2;
-    const kh = (e3.top - e3.bottom) / 192 + 0.2;
+    const kw = (e3.right - e3.left) / v3.ratio + 0.2;
+    const kh = (e3.top - e3.bottom) / v3.ratio + 0.2;
     viewport(dd, sheet, {
       corner: [AREA.left + 0.3, AREA.bottom + 0.9],
       size: [kw, kh],
@@ -865,10 +828,8 @@ function sectionSheet(d: D): void {
       number: "3",
       sheetNo: "A-301",
       title: "KEY PLAN",
-      scale: 'SCALE: 1/16" = 1\'-0"',
       titleAt: [AREA.left + 0.4, AREA.bottom + 0.5],
     });
-    void ftIn;
   });
 }
 

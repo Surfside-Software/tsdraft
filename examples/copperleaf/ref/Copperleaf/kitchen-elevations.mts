@@ -19,7 +19,7 @@ import { k } from "./kitchen.mts";
 import U from "../../services/basis.json" with {type:"json"};
 import runs from "../../services/risers.json" with {type:"json"};
 const splash=U.backsplash;
-part("EL-COUNTER-DUPLEX",t=>outlet(t,0,0));
+part("EL-COUNTER-DUPLEX",outlet);
 part("EL-COUNTER-SWITCH",({round,b})=>{
   round(-1.35,-2.2,2.7,4.4,.23,detail,white);
   b(-.56,-1.39,1.12,2.78,mid,wash,.18);
@@ -251,7 +251,7 @@ export function elevations(sheet: Sheet) {
   const n = sinkFront(sheet, [1.76, 2.1]);
   n.dx([0, north(20), north(26), counter], [108, 90, 90, 98.76], 119);
   n.dx([counter, nWidth], [98.76, 108], 119);
-  n.dy([0, 36, 54, 96], [0, 0, 0, 0], -10);
+  n.dy([0, 36, 54, 96], 0, -10);
   n.lead("SHORT DRAWERS\nCLEAR OF PIPES", [31.7, -8.25], [47.376, 10.591]);
   n.lead("BIN CLEAR\nOF STOPS", [85.941, -8.25], [76, 10]);
   n.lead('24" D.W.', [151, -10], [133.75, 9.37]);
@@ -262,10 +262,10 @@ export function elevations(sheet: Sheet) {
   w.lead('36" RANGE', [64.5, -10], [77.25, 6.2]);
   label("B-2", 3, "RANGE WALL", 13.68, 1.21, 5.62, 24);
   const i = section(sheet, [25.21, 1.99], 12);
-  i.dx([top, back, end], [36, 36, 36], 41.42);
+  i.dx([top, back, end], 36, 41.42);
   i.dx([top, end], 36, 47.05);
-  i.dy([0, 24], [3.86, 3.86], -4.77);
-  i.dy([0, 36], [end, end], 65.8);
+  i.dy([0, 24], 3.86, -4.77);
+  i.dy([0, 36], end, 65.8);
   i.lead("SUPPORT\nBEYOND", [17.55, 29.73], [22.17, 34.04]);
   i.lead("L1-9, 10   /   E-1",[42.5,-6.82],[34.64,-4.55]);
   label("B-2", 4, "ISLAND SECTION", 23.77, 1.21, 6.36, 12);

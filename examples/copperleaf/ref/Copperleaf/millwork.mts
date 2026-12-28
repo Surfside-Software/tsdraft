@@ -2,8 +2,11 @@
 // inches from the left finished corner, looking straight at the named wall.
 import { type Tools } from "./details.mts";
 import { ink, mid, white, light, graphite, detail, wash } from "./draft.mts";
-export function room(t: Tools, w: number, h = 108) {
-  const { l, b, hatch } = t;
+// The top of a base cabinet, under its 1 1/2 in. counter.
+const rail = 36 - 1.5;
+export function room(t: Tools, w: number) {
+  const { l, b, hatch } = t,
+    h = 108;
   for (const x of [-2.25, w]) {
     b(x, 0, 2.25, h, mid, white);
     hatch(x, 0.25, 2.25, h - 0.5, 2.04, [155, 155, 155]);
@@ -15,10 +18,10 @@ export function room(t: Tools, w: number, h = 108) {
   l(0, 0, 0, h, graphite, 0.3);
   l(w, 0, w, h, graphite, 0.3);
 }
-export function plinth(t: Tools, x: number, w: number, counter = 36) {
-  t.b(x, 0, w, counter - 1.5, graphite, white);
+export function plinth(t: Tools, x: number, w: number) {
+  t.b(x, 0, w, rail, graphite, white);
   t.b(x, 0, w, 4, mid, [217, 217, 217]);
-  t.b(x, counter - 1.5, w, 1.5, graphite, white, 0.25);
+  t.b(x, rail, w, 1.5, graphite, white, 0.25);
 }
 export function baseboard(t: Tools, x: number, w: number) {
   t.b(x, 0, w, 5.5, mid, white);
@@ -33,15 +36,15 @@ export function front(
   handle: "left" | "right" | "drawer" | "none" | "left-low" | "right-low" = "none",
 ) {
   const { b, round } = t;
-  const rail = 2.1;
+  const stile = 2.1;
   b(x + 0.12, y + 0.12, w - 0.24, h - 0.24, mid, white);
   if (h > 8 && w > 6) {
-    b(x + rail, y + rail, w - 2 * rail, h - 2 * rail, detail, wash, 0.15);
+    b(x + stile, y + stile, w - 2 * stile, h - 2 * stile, detail, wash, 0.15);
     b(
-      x + rail + 0.44,
-      y + rail + 0.44,
-      w - 2 * rail - 0.88,
-      h - 2 * rail - 0.88,
+      x + stile + 0.44,
+      y + stile + 0.44,
+      w - 2 * stile - 0.88,
+      h - 2 * stile - 0.88,
       light,
       undefined,
       0.13,
@@ -50,34 +53,26 @@ export function front(
   if (handle === "none") return;
   if (handle === "drawer") {
     const a = x + w / 2,
+      half = Math.min(3.55, w * 0.31),
       top = y + h - Math.min(h / 2, h <= 8 ? 3.1 : 1.19);
-    round(
-      a - Math.min(3.55, w * 0.31),
-      top - 0.31,
-      2 * Math.min(3.55, w * 0.31),
-      0.62,
-      0.28,
-      graphite,
-      white,
-    );
+    round(a - half, top - 0.31, 2 * half, 0.62, 0.28, graphite, white);
   } else {
     const u = x + (handle.startsWith("left") ? 1.15 : w - 1.15);
     const v = handle.endsWith("low") ? y + 2 : y + h - 7;
     round(u - 0.32, v, 0.64, 5, 0.29, graphite, white);
   }
 }
-export function pair(t: Tools, x: number, y: number, w: number, h: number, high = false) {
-  front(t, x, y, w / 2, h, high ? "right-low" : "right");
-  front(t, x + w / 2, y, w / 2, h, high ? "left-low" : "left");
+export function pair(t: Tools, x: number, y: number, w: number, h: number) {
+  front(t, x, y, w / 2, h, "right");
+  front(t, x + w / 2, y, w / 2, h, "left");
 }
-export function drawers(t: Tools, x: number, w: number, counter = 36) {
-  const rail = counter - 1.5,
-    cut = rail - 6.5;
+export function drawers(t: Tools, x: number, w: number) {
+  const cut = rail - 6.5;
   front(t, x, cut, w, 6.5, "drawer");
   front(t, x, 4, w, (cut - 4) / 2, "drawer");
   front(t, x, 4 + (cut - 4) / 2, w, (cut - 4) / 2, "drawer");
 }
-export function uppers(t: Tools, x: number, w: number, count = 2, bottom = 54) {
+export function uppers(t: Tools, x: number, w: number, count: number, bottom = 54) {
   const top = 96,
     pitch = w / count;
   t.b(x, bottom, w, top - bottom, mid, white);
@@ -105,7 +100,7 @@ export function bond(
       l(xx, bottom, xx, Math.min(y + h, bottom + pitch), joint, 0.13);
   }
 }
-export function windowUnit(t: Tools, x: number, y: number, w: number, h: number, n = 2) {
+export function windowUnit(t: Tools, x: number, y: number, w: number, h: number, n: number) {
   const { b, l } = t;
   b(x - 1.38, y - 1.6, w + 2.76, h + 3, graphite, white, 0.25);
   b(x, y, w, h, mid, white);
@@ -129,12 +124,11 @@ export function windowUnit(t: Tools, x: number, y: number, w: number, h: number,
     }
   }
 }
-export function outlet(t: Tools, x: number, y = 44) {
-  const { round, l } = t;
-  round(x - 1.35, y - 2.2, 2.7, 4.4, 0.23, detail, white);
+export function outlet({ round, l }: Tools) {
+  round(-1.35, -2.2, 2.7, 4.4, 0.23, detail, white);
   for (const offset of [-0.86, 0.86]) {
-    round(x - 0.81, y + offset - 0.68, 1.62, 1.36, 0.48, detail, white, 0.13);
-    for (const u of [x - 0.28, x + 0.28]) l(u, y + offset - 0.08, u, y + offset + 0.28, mid, 0.13);
+    round(-0.81, offset - 0.68, 1.62, 1.36, 0.48, detail, white, 0.13);
+    for (const u of [-0.28, 0.28]) l(u, offset - 0.08, u, offset + 0.28, mid, 0.13);
   }
 }
 export function archTap(t: Tools, x: number, y: number) {

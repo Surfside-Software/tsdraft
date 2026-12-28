@@ -27,9 +27,7 @@ import {
   H,
   LAYERS,
   noteColumn,
-  put,
   SCHEDULE,
-  tableBottom,
   view,
   viewport,
   width,
@@ -50,6 +48,7 @@ import {
   stairFront,
   stairProfile,
   Z,
+  type Extent,
   type Local,
   type Note,
 } from "./elevations-lib.ts";
@@ -148,12 +147,10 @@ const LAN = (() => {
   const roof = ROOF.lanai.rect;
   const thick = 8; // the fascia, and the roof's depth at the eave
   const lowTop = ROOF.lanai.low;
-  const slope = HEIGHTS.lanaiPitch / 12;
-  const topAt = (y: number) => ROOF.lanai.high - (y - DEPTH) * slope;
   const postY: [number, number] = [LANAI[3] - 12, LANAI[3]];
   const beamTop = HEIGHTS.lanaiPlate;
 
-  return { roof, thick, lowTop, topAt, postY, beamTop, beamBottom: beamTop - 20, slab: Z.lanai };
+  return { roof, thick, lowTop, postY, beamTop, beamBottom: beamTop - 20, slab: Z.lanai };
 })();
 
 /** The lanai steps' riser, and the entry stair's. */
@@ -182,14 +179,10 @@ function roofOutline(f: Face): [number, number][] {
   ];
 }
 
-/** Vertical lines inside a convex outline, `step` apart: standing seams, for a hatch. */
-function seams(
-  L: Local,
-  outline: readonly [number, number][],
-  h0: number,
-  h1: number,
-  step: number,
-): void {
+/** Vertical lines inside a convex outline, 16" apart: standing seams. */
+function seams(L: Local, outline: readonly [number, number][], h0: number, h1: number): void {
+  const step = 16;
+
   for (let h = h0 + step; h < h1 - 1; h += step) {
     // Where the vertical line at h meets the outline's edges.
     const zs: number[] = [];
@@ -224,19 +217,18 @@ function windowElev(
   const kind = WINDOW_TYPES.get(tag)?.kind ?? "";
   const hm = (h0 + h1) / 2;
   const zm = (z0 + z1) / 2;
-  L.d.layer(LAYERS.elevFine, {}, () => {
+  L.d.layer(LAYERS.elevFine, () => {
     // The stucco trim band. At the second floor the head meets the soffit, so the band stops there.
     L.rect(h0 - 4, z0 - 3, h1 + 4, Math.min(z1 + 4, Z.soffit));
     L.line(h0 - 6, z0 - 3, h1 + 6, z0 - 3); // the sill projects
     L.rect(h0 + 2, z0 + 2, h1 - 2, z1 - 2);
   });
-  L.d.layer(LAYERS.glaz, {}, () => {
+  L.d.layer(LAYERS.glaz, () => {
     L.rect(h0, z0, h1, z1);
 
-    if (kind === "TWIN SINGLE HUNG") {
-      L.line(hm, z0, hm, z1);
-      L.line(h0 + 2, zm, h1 - 2, zm);
-    } else if (kind === "SINGLE HUNG") {
+    if (kind === "TWIN SINGLE HUNG") L.line(hm, z0, hm, z1);
+
+    if (kind === "SINGLE HUNG" || kind === "TWIN SINGLE HUNG") {
       L.line(h0 + 2, zm, h1 - 2, zm);
     } else if (kind === "CASEMENT") {
       // The operation lines meet on the hinge side.
@@ -249,7 +241,7 @@ function windowElev(
       });
     }
   });
-  L.d.layer(LAYERS.tags, {}, () => {
+  L.d.layer(LAYERS.tags, () => {
     L.d.insert("WINDOW TAG", L.P(hm, z0 - 3 - v.p(0.2)), {
       scale: v.p(1),
       attributes: { WINDOW: tag },
@@ -267,8 +259,8 @@ function doorElev(
   z1: number,
   o: Opening,
 ): void {
-  L.d.layer(LAYERS.elevFine, {}, () => L.rect(h0 - 4, z0, h1 + 4, z1 + 4));
-  L.d.layer(LAYERS.door, {}, () => {
+  L.d.layer(LAYERS.elevFine, () => L.rect(h0 - 4, z0, h1 + 4, z1 + 4));
+  L.d.layer(LAYERS.door, () => {
     L.rect(h0, z0, h1, z1);
 
     if (o.kind === "overhead") {
@@ -294,20 +286,13 @@ function doorElev(
   });
 
   if (o.tag) {
-    L.d.layer(LAYERS.tags, {}, () => {
+    L.d.layer(LAYERS.tags, () => {
       L.d.insert("DOOR TAG", L.P((h0 + h1) / 2, (z0 + z1) / 2), {
         scale: v.p(1),
         attributes: { DOOR: o.tag! },
       });
     });
   }
-}
-
-interface Extent {
-  left: number;
-  right: number;
-  bottom: number;
-  top: number;
 }
 
 /** Draws one elevation at its origin. Returns its extent in local coordinates. */
@@ -321,16 +306,16 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
   const box = F.box;
 
   // --- The lanai, in front of the north face or in profile at the sides. ---------------------
-  let lanaiLeft = -ov;
-  let lanaiRight = len + ov;
-  d.layer(LAYERS.elev, {}, () => {
+  let left = -ov;
+  let right = len + ov;
+  d.layer(LAYERS.elev, () => {
     if (key === "N") {
       const [a, b] = f.span(LAN.roof);
       const [p0, p1] = f.span([LANAI[0], 0, LANAI[0] + 12, 0]);
       const [q0, q1] = f.span([LANAI[2] - 12, 0, LANAI[2], 0]);
       F.rect(a, LAN.lowTop - LAN.thick, b, LAN.lowTop); // fascia
       F.rect(a, LAN.lowTop, b, ROOF.lanai.high); // the roof, seen from its low side
-      d.layer(LAYERS.elevFine, {}, () =>
+      d.layer(LAYERS.elevFine, () =>
         seams(
           F,
           [
@@ -341,7 +326,6 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
           ],
           a,
           b,
-          16,
         ),
       );
       F.rect(Math.min(p0, q0), LAN.beamBottom, Math.max(p1, q1), LAN.lowTop - LAN.thick); // beam
@@ -370,15 +354,12 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
       const hy = (y: number) => (key === "E" ? y : DEPTH - y);
       const dir: 1 | -1 = key === "E" ? 1 : -1;
       const y1 = LAN.roof[3];
-      F.poly(
-        [
-          [hy(DEPTH), ROOF.lanai.high],
-          [hy(y1), LAN.lowTop],
-          [hy(y1), LAN.lowTop - LAN.thick],
-          [hy(DEPTH), ROOF.lanai.high - LAN.thick - 9],
-        ],
-        false,
-      );
+      F.poly([
+        [hy(DEPTH), ROOF.lanai.high],
+        [hy(y1), LAN.lowTop],
+        [hy(y1), LAN.lowTop - LAN.thick],
+        [hy(DEPTH), ROOF.lanai.high - LAN.thick - 9],
+      ]);
       F.rect(hy(LAN.postY[0]), LAN.slab, hy(LAN.postY[1]), LAN.beamBottom);
       F.rect(hy(LAN.postY[0]), LAN.beamBottom, hy(LAN.postY[1]), LAN.beamTop);
       F.rect(hy(DEPTH), Z.grade, hy(LANAI[3]), LAN.slab);
@@ -394,20 +375,19 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
       const deckEnd = hy(LANAI[3]) + dir * ((s.risers - 1) * s.tread + 30);
       F.line(hy(LANAI[3]), Z.deck, deckEnd, Z.deck);
 
-      if (key === "E") lanaiRight = Math.max(lanaiRight, y1, deckEnd);
-      else lanaiLeft = Math.min(lanaiLeft, hy(y1), deckEnd);
+      if (key === "E") right = Math.max(right, y1, deckEnd);
+      else left = Math.min(left, hy(y1), deckEnd);
       // The entry stair, south of the porch, in profile.
       const entryEnd = hy(0) - dir * ((ENTRY.risers - 1) * ENTRY.tread);
       stairProfile(F, hy(0), dir === 1 ? -1 : 1, Z.porch, Z.grade, ENTRY.risers, ENTRY.tread);
 
-      if (key === "E") lanaiLeft = Math.min(lanaiLeft, entryEnd - 12);
-      else lanaiRight = Math.max(lanaiRight, entryEnd + 12);
+      if (key === "E") left = Math.min(left, entryEnd - 12);
+      else right = Math.max(right, entryEnd + 12);
     }
   });
 
   // The openings in this face, so the wall's lines stop at them.
-  const openings: { level: "L1" | "L2"; op: Opening; h: [number, number]; z: [number, number] }[] =
-    [];
+  const openings: { op: Opening; h: [number, number]; z: [number, number] }[] = [];
 
   for (const [levelKey, level] of [
     ["L1", L1],
@@ -417,7 +397,7 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
       if (!op.exterior || !f.on(op.cut)) continue;
 
       if (key === "S" && op.tag === "101") continue;
-      openings.push({ level: levelKey, op, h: f.span(op.cut), z: heights(levelKey, op) });
+      openings.push({ op, h: f.span(op.cut), z: heights(levelKey, op) });
     }
   }
 
@@ -428,37 +408,34 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
   const Lw = local(d, o, [...front, ...holes]);
 
   // --- The walls. ---------------------------------------------------------------------------
-  d.layer(LAYERS.elev, {}, () => {
+  d.layer(LAYERS.elev, () => {
     L.line(0, Z.grade, 0, Z.soffit);
     L.line(len, Z.grade, len, Z.soffit);
     L.rect(-ov, Z.soffit, len + ov, Z.eave); // fascia
     L.line(0, Z.soffit, len, Z.soffit);
   });
-  d.layer(LAYERS.elevFine, {}, () => {
+  d.layer(LAYERS.elevFine, () => {
     Lw.line(0, Z.ff, len, Z.ff); // control joint at the floor
     Lw.line(0, Z.tieBeam, len, Z.tieBeam); // the band at the floor line
     Lw.line(0, Z.l2, len, Z.l2);
   });
   // The roof, with standing seams.
   const outline = roofOutline(f);
-  d.layer(LAYERS.elev, {}, () => F.poly(outline, false));
-  d.layer(LAYERS.elevFine, {}, () => seams(F, outline, -ov, len + ov, 16));
+  d.layer(LAYERS.elev, () => F.poly(outline));
+  d.layer(LAYERS.elevFine, () => seams(F, outline, -ov, len + ov));
 
   // The entry porch in the south face: an opening under the second floor, the door beyond.
   if (key === "S") {
     const p0 = 272;
     const p1 = 376;
     const top = Z.tieBeam - 16;
-    d.layer(LAYERS.elev, {}, () => {
-      L.poly(
-        [
-          [p0, Z.porch],
-          [p0, top],
-          [p1, top],
-          [p1, Z.porch],
-        ],
-        false,
-      );
+    d.layer(LAYERS.elev, () => {
+      L.poly([
+        [p0, Z.porch],
+        [p0, top],
+        [p1, top],
+        [p1, Z.porch],
+      ]);
       L.line(p0, Z.porch, p1, Z.porch);
     });
     const door = L1.openings.find((x) => x.tag === "101")!;
@@ -478,7 +455,7 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
 
   // --- Flood vents. -------------------------------------------------------------------------
   const vents = VENTS.filter((x) => x.face === key);
-  d.layer(LAYERS.elevFine, {}, () => {
+  d.layer(LAYERS.elevFine, () => {
     for (const vent of vents) {
       const h0 = vent.at - VENT.w / 2;
       const h1 = vent.at + VENT.w / 2;
@@ -489,23 +466,20 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
   });
 
   // --- Below grade: the footing and stem wall, hidden. -------------------------------------
-  d.layer(LAYERS.ftng, {}, () => {
+  d.layer(LAYERS.ftng, () => {
     // 20" wide on the 8" wall, so 6" past each face; its top 6" below finish grade (1/S-501).
     const past = (Z.footingWidth - 8) / 2;
     F.rect(-past, Z.footingTop - Z.footingDepth, len + past, Z.footingTop);
   });
 
   // --- Grade, heavy, past both ends. ------------------------------------------------------
-  const left = Math.min(lanaiLeft, -ov);
-  const right = Math.max(lanaiRight, len + ov);
-  d.layer(LAYERS.grade, {}, () => {
+  d.layer(LAYERS.grade, () => {
     F.line(left - v.p(0.5), Z.grade, right + v.p(0.5), Z.grade);
   });
 
   // --- Flood levels, dashed, labeled at the end that has room. ----------------------------
   // The labels end at the face's right end, or left of the flood vents where the vents are there.
-  const ventsHere = VENTS.filter((x) => x.face === key);
-  const labelAt = ventsHere.length ? Math.min(...ventsHere.map((x) => x.at)) - VENT.w : len;
+  const labelAt = vents.length ? Math.min(...vents.map((x) => x.at)) - VENT.w : len;
   floodLine(
     F,
     v,
@@ -546,9 +520,8 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
     { z: Z.grade, name: "FINISH GRADE", from: left - v.p(0.5), col: garage ? colB : colA },
   ];
 
-  for (const lv of levels)
-    levelLeft(L, v, lv.col, lv.z, lv.from, lv.name, `EL. ${navd(lv.z).toFixed(2)}' NAVD`);
-  d.layer(LAYERS.dims, {}, () => {
+  for (const lv of levels) levelLeft(L, v, lv.col, lv.z, lv.from, lv.name, el(lv.z));
+  d.layer(LAYERS.dims, () => {
     const at = o[0] + left - v.p(0.45);
 
     const pts = [Z.grade, Z.ff, Z.tieBeam, Z.l2, Z.plate].map((z): Point =>
@@ -595,22 +568,10 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
   // Notes about what stands at grade go under the grade, below what they point at, in one row:
   // the viewport's height leaves no room for a second.
   const under = Z.grade - v.p(0.75);
-  let deepest = under;
-
-  const below = (n: Note): void => {
-    notes.push(n);
-    deepest = Math.min(deepest, n.elbow![1]);
-  };
 
   const entryNote = [
-    "ENTRY STAIR: " +
-      ENTRY.risers +
-      " RISERS AT " +
-      inches1(ENTRY_RISER) +
-      ", " +
-      (ENTRY.risers - 1) +
-      " TREADS",
-    "AT " + ENTRY.tread + '", HANDRAILS BOTH SIDES AT 34"-38"',
+    `ENTRY STAIR: ${ENTRY.risers} RISERS AT ${inches1(ENTRY_RISER)}, ${ENTRY.risers - 1} TREADS`,
+    `AT ${ENTRY.tread}", HANDRAILS BOTH SIDES AT 34"-38"`,
   ];
 
   const stepsNote = [
@@ -625,7 +586,7 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
 
   if (vents.length) {
     const vent = vents[vents.length - 1]!;
-    below({
+    notes.push({
       at: [vent.at, VENT.bottom],
       elbow: [vent.at - v.p(0.6), under],
       lines: [
@@ -638,7 +599,7 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
   if (key === "W") {
     const door = L1.openings.find((x) => x.tag === "109")!;
     const [d0, d1] = f.span(door.cut);
-    below({
+    notes.push({
       at: [(d0 + d1) / 2, Z.grade],
       elbow: [(d0 + d1) / 2 + v.p(0.6), under],
       lines: [
@@ -646,12 +607,12 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
         `${ftIn(Z.garage - Z.grade)} BELOW THRESHOLD (R311.3.2)`,
       ],
     });
-    below({
+    notes.push({
       at: [-80, Z.lanai + 30],
       elbow: [-80 + v.p(0.5), under],
       lines: guardNote("LANAI, 3 SIDES"),
     });
-    below({
+    notes.push({
       at: [DEPTH - LANAI[3] - 20, Z.deck + 10],
       elbow: [DEPTH - LANAI[3] - 20 - v.p(0.4), under],
       lines: stepsNote,
@@ -660,48 +621,41 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
   }
 
   if (key === "E") {
-    below({ at: [-22, Z.grade + 10], elbow: [-22 - v.p(0.5), under], lines: entryNote });
+    notes.push({ at: [-22, Z.grade + 10], elbow: [-22 - v.p(0.5), under], lines: entryNote });
     notes.push({ at: [LANAI[3] - 60, Z.lanai + 30], lines: guardNote("LANAI, 3 SIDES") });
     notes.push({ at: [LANAI[3] + 16, Z.deck + 10], lines: stepsNote });
   }
 
   if (key === "N") {
-    const [t0, t1] = f.span([LANAI_SLAB.steps.x0, 0, LANAI_SLAB.steps.x1, 0]);
-    below({
+    const [, t1] = f.span([LANAI_SLAB.steps.x0, 0, LANAI_SLAB.steps.x1, 0]);
+    notes.push({
       at: [50, Z.lanai + 30],
       elbow: [50 - v.p(0.5), under],
       lines: guardNote("LANAI, 3 SIDES"),
     });
-    below({
+    notes.push({
       at: [t1 - 4, Z.deck + LANAI_RISER * 1.5],
       elbow: [t1 + v.p(0.6), under],
       lines: stepsNote,
     });
-    void t0;
   }
 
   if (key === "S") {
-    below({
+    notes.push({
       at: [ENTRY.x1 - 4, Z.grade + ENTRY_RISER * 1.5],
       elbow: [ENTRY.x1 + v.p(0.5), under],
       lines: entryNote,
     });
-    below({
+    notes.push({
       at: [292, Z.porch + 30],
       elbow: [292 - v.p(0.5), under],
       lines: guardNote("PORCH EDGE"),
     });
   }
 
-  const w = [...L1.openings, ...L2.openings].find(
-    (x) => x.kind === "window" && x.exterior && f.on(x.cut),
-  );
+  const w = openings.find((x) => x.op.kind === "window");
 
-  if (w) {
-    const [h0] = f.span(w.cut);
-    const [, z1] = heights(L2.openings.includes(w) ? "L2" : "L1", w);
-    notes.push({ at: [h0, z1 - 4], lines: ["IMPACT RATED WINDOW,", "SEE A-601"] });
-  }
+  if (w) notes.push({ at: [w.h[0], w.z[1] - 4], lines: ["IMPACT RATED WINDOW,", "SEE A-601"] });
 
   if (key === "N")
     notes.push({
@@ -710,7 +664,7 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
     });
 
   if (key === "S")
-    below({
+    notes.push({
       at: [40, Z.garage + 20],
       elbow: [40 - v.p(0.6), under],
       lines: ["16'-0\" X 8'-0\" IMPACT", "OVERHEAD DOOR, SEE A-601"],
@@ -725,7 +679,6 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
   const noteH = right + v.p(0.85);
   const lowest = noteStack(L, v, noteH, notes);
 
-  // A heading under the view that names the flood zone.
   const textLeft =
     (garage ? colB : colA) -
     v.p(0.1) -
@@ -736,7 +689,7 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
   return {
     left: textLeft,
     right: noteRight,
-    bottom: Math.min(lowest, deepest - v.p(0.4)),
+    bottom: Math.min(lowest, under - v.p(0.4)),
     top: Z.ridge + v.p(0.4),
   };
 }
@@ -771,7 +724,7 @@ function garageHead(): number {
 }
 
 /** The levels as a table, for the notes column. */
-function levelTable(d: D, at: Point, w: number): number {
+function levelTable(d: D, at: Point, w: number): void {
   const rows: [string, number][] = [
     ["RIDGE", Z.ridge],
     ["MEAN ROOF HEIGHT", Z.mean],
@@ -799,13 +752,11 @@ function levelTable(d: D, at: Point, w: number): number {
     title: "LEVELS",
     header: aligned(["LEVEL", "ABOVE F.F.", "NAVD 88"], right),
     rows: rows.map(([name, z]) =>
-      aligned([name, z >= 0 ? ftIn(z) : `-${ftIn(-z)}`, `${navd(z).toFixed(2)}'`], right),
+      aligned([name, `${z < 0 ? "-" : ""}${ftIn(z)}`, `${navd(z).toFixed(2)}'`], right),
     ),
   };
 
-  d.layer(LAYERS.text, {}, () => d.table(levels));
-
-  return tableBottom(levels);
+  d.layer(LAYERS.text, () => d.table(levels));
 }
 
 const VP = { h: 10.25 };
@@ -837,14 +788,8 @@ function elevationSheet(d: D, number: string, keys: readonly [FaceKey, FaceKey])
     });
     const x = AREA.left + vpW + 0.4;
     const w = AREA.right - x;
-    let y = AREA.top - 0.1;
-    y = noteColumn(dd, [x, y], w, "ELEVATION NOTES", ELEV_NOTES);
-    y -= 0.25;
-    y = levelTable(dd, [x, y], w);
-    void width;
-    void put;
-    void H;
-    void el;
+    const y = noteColumn(dd, [x, AREA.top - 0.1], w, "ELEVATION NOTES", ELEV_NOTES);
+    levelTable(dd, [x, y - 0.25], w);
   });
 }
 

@@ -1,38 +1,24 @@
 // Orthogonal cuts through the same 12 in. porch post and footing cage.
 // Use 2 in. cover to the #3 post hoop continuously down the formed shaft.
-import {
-  B,
-  M,
-  d,
-  layer,
-  line,
-  box,
-  seg,
-  loop,
-  dashed,
-  ink,
-  mid,
-  light,
-  white,
-  hrect,
-  type Point,
-} from "./drawing.mts";
-import { material, rect, pattern, rc, wood, bend, steelDot, stirrup, cut } from "./materials.mts";
+import { layer, line, box, seg, dashed, ink, mid, light, white, hrect } from "./drawing.mts";
+import { rc, bend, steelDot, stirrup, cut } from "./materials.mts";
 import { bottom, levels, matSection, dims } from "./base-cuts.mts";
 
+const strip = dims("F2P"),
+  stripSteel = levels("F2P"),
+  pad = dims("F3");
 export const ps = {
-  z: dims("F3").z,
-  b: dims("F3").b,
-  cap: dims("F2P").cap,
+  z: pad.z,
+  b: pad.b,
+  cap: strip.cap,
   bar: (6 - 2.6875) / 12,
   tie: (6 - 2.1875) / 12,
   hook: bottom + 8 / 12,
-  ...levelsOfStem(),
+  main: stripSteel.main,
+  web: stripSteel.tie,
+  upper: stripSteel.upper,
+  lower: stripSteel.lower,
 };
-function levelsOfStem() {
-  const { main, tie, upper, lower } = levels("F2P");
-  return { main, web: tie, upper, lower };
-}
 export function corePlan() {
   for (const w of [0.69, 0.584, 0.5]) box(-w, -w, 2 * w, 2 * w, mid, white, 0.25);
   for (const s of [-1, 1]) {
@@ -80,17 +66,14 @@ export function pedestalBars(top: number, along: boolean) {
     }
   }
 }
-export function postBase(scale = 1) {
+export function postBase(scale: number) {
   const { z, cap, upper, lower, main, web } = ps;
   matSection("F3", 0, scale);
   rc(-0.5, z, 1, cap - z, 0.4, scale);
   layer("S-RBAR", () => {
     // The F2P longitudinal mat passes through the pad. The upper F3
     // steel is supplemental, at the increased depth of the pad.
-    for (const x of [-0.974, -0.458, 0.458, 0.974]) {
-      steelDot(x, levels("F2P").hi - 5 / 96, 5);
-    }
-    steelDot(0, levels("F2P").hi - 5 / 96, 5);
+    for (const x of [-0.974, -0.458, 0.458, 0.974, 0]) steelDot(x, stripSteel.hi - 5 / 96, 5);
     // The strip remains on its original axis through the widened pedestal.
     stirrup(-web, bottom + 5.6875 / 12, 2 * web, cap - bottom - 7.875 / 12, 0.081, ink, 0.3);
     for (const s of [-1, 1]) {
@@ -106,13 +89,11 @@ export function pedestalElevation() {
   const a = -3.43,
     b = 3.43,
     { z, b: w, cap, upper, lower } = ps;
-  const q = dims("F2P"),
-    h = levels("F2P");
   layer("S-CONC", () => {
     rc(a, bottom, b - a, 1, 0.4);
-    rc(-w, q.z, w * 2, z - q.z, 0.35);
-    rc(a, q.z, -w - a, cap - q.z, 0.35);
-    rc(w, q.z, b - w, cap - q.z, 0.35);
+    rc(-w, strip.z, w * 2, z - strip.z, 0.35);
+    rc(a, strip.z, -w - a, cap - strip.z, 0.35);
+    rc(w, strip.z, b - w, cap - strip.z, 0.35);
     rc(-w, z, 2 * w, cap - z, 0.35);
     for (const x of [-w, w]) dashed(x, bottom, x, z, mid, 0.137, 0.2);
     rc(-0.5, cap, 1, 1.6 - cap, 0.4);
@@ -123,13 +104,13 @@ export function pedestalElevation() {
   layer("S-RBAR", () => {
     // Project transverse rods as circles and the common F2P mat as a line.
     for (const [l, r, h] of [
-      [a, -w, levels("F2P").hi],
+      [a, -w, stripSteel.hi],
       [-w, w, levels("F3").hi],
-      [w, b, levels("F2P").hi],
+      [w, b, stripSteel.hi],
     ]) {
       const n = Math.ceil((r - l - 0.552) / (10 / 12));
       for (const [z, s] of [
-        [levels("F2P").lo, 1],
+        [stripSteel.lo, 1],
         [h, -1],
       ]) {
         line(
@@ -143,7 +124,7 @@ export function pedestalElevation() {
         for (let i = 0; i <= n; i++) steelDot(l + 0.276 + (i * (r - l - 0.552)) / n, z, 5);
       }
     }
-    line(-w, h.hi - 5 / 96, w, h.hi - 5 / 96, ink, 0.35);
+    line(-w, stripSteel.hi - 5 / 96, w, stripSteel.hi - 5 / 96, ink, 0.35);
     for (const y of [upper, lower]) {
       for (const k of [-1, 1]) line(a, y + k / 24, b, y + k / 24, ink, 0.2);
       line(a, y, b, y, ink, 0.5);

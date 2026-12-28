@@ -1,8 +1,7 @@
 // The porch and sprig are native solids in a paper-space symbol.
-import { d, block, fill, type Point, type RGB } from "./draft.mts";
+import { d, block, fill, white, type Point, type RGB } from "./draft.mts";
 export const copper: RGB = [165, 73, 33];
 const charcoal: RGB = [26, 31, 31];
-const clear: RGB = [255, 255, 255];
 
 block("COPPERLEAF MARK", () => {
   function form(points: Point[], color: RGB = charcoal) {
@@ -29,7 +28,7 @@ block("COPPERLEAF MARK", () => {
     const vein: Point[] = [];
     for (let i = 0; i <= 14; i++) vein.push(at(i / 18, -0.022 * (1 - i / 14)));
     for (let i = 13; i >= 0; i--) vein.push(at(i / 18, 0.022 * (1 - i / 14)));
-    form(vein, clear);
+    form(vein, white);
   }
   leaf([0, 1.54], [0, 2.68], 0.314, 0);
   for (const s of [-1, 1]) leaf([s * 0.146, 1.421], [s * 1.228, 1.891], 0.273, 0.025 * s);
@@ -63,6 +62,6 @@ block("COPPERLEAF MARK", () => {
   fill(-1.17, 0.707, 2.34, 0.058, charcoal);
   fill(-1.125, 0.036, 2.25, 0.066, charcoal);
   fill(-0.171, 0.1, 0.342, 0.531, copper);
-  for (const a of [-0.108, 0.017]) fill(a, 0.376, 0.091, 0.192, clear);
+  for (const a of [-0.108, 0.017]) fill(a, 0.376, 0.091, 0.192, white);
   for (const a of [-0.118, 0.022]) for (const b of [0.855, 0.992]) fill(a, b, 0.096, 0.096, copper);
 });
