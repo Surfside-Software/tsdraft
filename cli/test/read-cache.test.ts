@@ -143,17 +143,36 @@ test("a file saved within the clock's tick is hashed again at each read", async 
   assert.ok("read" in read && read.from === "file");
 });
 
-test("a rewrite that keeps the size and puts the time back is read again", async () => {
+test("a rewrite that keeps the size and puts the time back is read again", async (t) => {
   const folder = join(temp, "cache-d");
   const file = join(temp, "d.dxf");
-  save(file, dxf("CAT"));
+  // Use a whole second so putting the time back loses no precision.
+  const then = Math.floor(Date.now() / 1000) - 60;
+  writeFileSync(file, dxf("CAT"));
+  utimesSync(file, then, then);
+  // Setting mtime leaves ctime fresh. Let both age past the clock's tick before the first read.
+  const later = Date.now() + 60_000;
+  t.mock.method(Date, "now", () => later);
   const cache = new ReadCache(folder);
   assert.ok("read" in (await cache.read(file, null, {}, { geometry: true })));
-  const { mtime } = statSync(file);
+  assert.equal(readdirSync(join(folder, "stamps")).length, 1);
+  const before = statSync(file);
   writeFileSync(file, dxf("DOG"));
-  utimesSync(file, mtime, mtime);
+  utimesSync(file, then, then);
 
-  for (const again of [cache, new ReadCache(folder)]) {
+  // The clock above has advanced, but a coarse filesystem may still be on its first tick.
+  for (let ms = 1; statSync(file).ctimeMs === before.ctimeMs && ms <= 1_024; ms *= 2) {
+    await new Promise((done) => setTimeout(done, ms));
+    utimesSync(file, then, then);
+  }
+
+  const changed = statSync(file);
+  assert.equal(changed.size, before.size);
+  assert.equal(changed.mtimeMs, before.mtimeMs);
+  assert.notEqual(changed.ctimeMs, before.ctimeMs);
+
+  // Check the old stamp on disk before the in-memory cache can replace it.
+  for (const again of [new ReadCache(folder), cache]) {
     const read = await again.read(file, null, {}, { geometry: true });
     assert.ok("read" in read && read.from !== "memory");
     const text = read.read.model.entities?.find((e) => e.kind === "text");
@@ -176,7 +195,9 @@ test("a file over the size limit is refused, kept or not, and a kept read that i
   assert.ok("read" in read && read.from === "file");
 });
 
-test("a project made in the core's package leaves the core's reads where they are kept", async () => {
+test("a project made in the core's package leaves the core's reads where they are kept", async (t) => {
+  let now = Math.ceil(performance.now());
+  t.mock.method(performance, "now", () => now);
   const folder = join(temp, "cache-h");
   const file = join(temp, "h.dxf");
   save(file, dxf("STAYS"));
@@ -185,7 +206,7 @@ test("a project made in the core's package leaves the core's reads where they ar
   await inScratch(async (dir) => {
     writeFileSync(join(dir, "drawing.ts"), "export {};\n");
     // The core's fingerprint is taken anew after a second.
-    await new Promise((done) => setTimeout(done, 1_100));
+    now += 1_000;
     const again = await new ReadCache(folder).read(file, null);
     assert.ok("read" in again && again.from === "disk");
   });
@@ -217,7 +238,9 @@ test("a build is told apart by its folders' code files and by a file named on it
   assert.notEqual(print(), pointed);
 });
 
-test("a reader whose deep file changes in place, with its version kept, reads again", async () => {
+test("a reader whose deep file changes in place, with its version kept, reads again", async (t) => {
+  let now = Math.ceil(performance.now());
+  t.mock.method(performance, "now", () => now);
   // An installed reader that names its file's encoding after what a module it imports says, or
   // its WebAssembly file once that holds one.
   const folder = join(temp, "node_modules", "label-reader");
@@ -267,11 +290,11 @@ export async function readDrawingFile(chunks) {
   assert.ok("read" in first && first.read.encoding === "utf-8");
   writeFileSync(join(folder, "label.js"), 'export const label = "ibm437";\n');
   // The fingerprint of a reader is taken anew after a second.
-  await new Promise((done) => setTimeout(done, 1_100));
+  now += 1_000;
   const again = await new ReadCache(cache).read(file, reader);
   assert.ok("read" in again && again.from === "file" && again.read.encoding === "ibm437");
   writeFileSync(join(folder, "label.wasm"), "windows-1252");
-  await new Promise((done) => setTimeout(done, 1_100));
+  now += 1_000;
   const rebuilt = await new ReadCache(cache).read(file, reader);
   assert.ok("read" in rebuilt && rebuilt.read.encoding === "windows-1252");
 });

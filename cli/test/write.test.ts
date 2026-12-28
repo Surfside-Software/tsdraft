@@ -367,13 +367,21 @@ test("write refuses an edit file that names other sheets when loaded again, and 
     const shifty = write(dir, "shifty.edit.ts", "--out", join(dir, "copies"));
     assert.equal(shifty.status, 2);
     assert.match(shifty.job.files[0].reason, /named other files the second time/);
-    // A helper the edit file starts holds its pipes open; the deadline ends the edit all the same.
+    // Hold the pipes past the scaled limit. Stop as soon as inScratch removes the edit file.
+    const hold = timeLimit(8_000);
+
+    const helper = `
+      const { existsSync } = require("node:fs");
+      setInterval(() => { if (!existsSync(process.argv[1])) process.exit(); }, 100).unref();
+      setTimeout(() => {}, ${hold});
+    `;
+
     writeFileSync(
       join(dir, "slow.edit.ts"),
       `import { spawn } from "node:child_process";\n` +
         `import { editDrawing } from "tsdraft";\n` +
-        `spawn(process.execPath, ["-e", "setTimeout(() => {}, 8000)"], { stdio: "inherit" });\n` +
-        `await new Promise((go) => setTimeout(go, 8000));\n` +
+        `spawn(process.execPath, ["-e", ${JSON.stringify(helper)}, import.meta.filename], { stdio: "inherit" });\n` +
+        `await new Promise((go) => setTimeout(go, ${hold}));\n` +
         `export default editDrawing({ file: "PLAN.dxf", sha256: ${JSON.stringify(sha)}, name: "slow" });\n`,
     );
     const started = Date.now();
