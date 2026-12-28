@@ -1,7 +1,7 @@
 // What the picture of a read file gives `toSVG` beside the `Drawing` it draws, under keys no
 // `Drawing` holds, so that a drawing made in code draws as it always has.
-import { isString } from "./guards.ts";
-import type { Entity, Point } from "./drawing.ts";
+import { isNumber, isString } from "./guards.ts";
+import type { Entity, Layer, Point, Rgb } from "./drawing.ts";
 import type { PaperInfo } from "./papers.ts";
 import type { ReadMultileader, ReadOleFrame } from "./read/model.ts";
 
@@ -166,4 +166,14 @@ export function joinPicture(
   }
 
   return out;
+}
+
+/** The color a layer gives what draws ByLayer: its index, or the true color a read layer holds. */
+export function layerShade(layer: Layer | undefined): number | Rgb {
+  // SAFETY: only the picture of a read sets `LAYER_TRUE_COLOR`, as 0xRRGGBB; no caller can name it.
+  const rgb = (layer as { readonly [LAYER_TRUE_COLOR]?: number } | undefined)?.[LAYER_TRUE_COLOR];
+
+  if (isNumber(rgb)) return [(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255];
+
+  return layer?.color ?? 7;
 }

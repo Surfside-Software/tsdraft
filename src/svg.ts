@@ -190,7 +190,7 @@ import {
   OLE_BITMAP,
   type FrameImage,
   MODEL_DASHES,
-  LAYER_TRUE_COLOR,
+  layerShade,
   OWN_LINETYPE_SCALE,
   READ_INSERT_CLIP,
   READ_PAPER,
@@ -2989,16 +2989,6 @@ export function svgWithin(
  */
 function precise(value: number): string {
   return String(preciseValue(value));
-}
-
-/** The color a layer gives what draws ByLayer: its index, or the true color a read layer holds. */
-function layerShade(layer: Layer | undefined): number | Rgb {
-  // SAFETY: only the picture of a read sets `LAYER_TRUE_COLOR`, as 0xRRGGBB; no caller can name it.
-  const rgb = (layer as { readonly [LAYER_TRUE_COLOR]?: number } | undefined)?.[LAYER_TRUE_COLOR];
-
-  if (isNumber(rgb)) return [(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255];
-
-  return layer?.color ?? 7;
 }
 
 /**

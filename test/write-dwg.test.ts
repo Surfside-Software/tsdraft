@@ -17,6 +17,7 @@ import {
   lintDWG,
   readDWG,
   toDWG,
+  type Block,
   type Drawing,
   type DrawingRead,
   type FontMetrics,
@@ -73,6 +74,34 @@ test("toDWG refuses what lintDWG names, and writes the same bytes each time", ()
   assert.match(lintDWG(long)[0]?.message ?? "", /at most 65534/);
   assert.throws(() => toDWG(long), DrawingError);
   assert.equal(sha256(toDWG(sitePlan)), sha256(toDWG(sitePlan)));
+});
+
+test("toDWG writes a chain of blocks deeper than the stack", async () => {
+  const blocks = Array.from({ length: 12_000 }, (_, i): Block => ({
+    name: `B${i}`,
+    base: [0, 0],
+    entities: [
+      i === 0
+        ? { kind: "line", layer: "0", from: [0, 0], to: [1, 1] }
+        : { kind: "insert", layer: "0", block: `B${i - 1}`, at: [0, 0] },
+    ],
+  }));
+
+  const drawing: Drawing = {
+    ...createDrawing().build(),
+    blocks,
+    entities: [{ kind: "insert", layer: "0", block: "B11999", at: [0, 0] }],
+  };
+
+  assert.deepEqual(lintDWG(drawing), []);
+  assert.equal((await readDWG(toDWG(drawing))).blocks.length, 12_000);
+
+  const cycle = [
+    { ...blocks[0]!, entities: [...blocks[0]!.entities, ...drawing.entities] },
+    ...blocks.slice(1),
+  ];
+
+  assert.throws(() => toDWG({ ...drawing, blocks: cycle }), DrawingError);
 });
 
 test("lintDWG and toDWG suggest working fixes for missing font widths", () => {

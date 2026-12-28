@@ -544,22 +544,24 @@ const SAB_ENDS = ["ACIS", "ASM"].map((kernel) =>
  * file's data storage and says so with its first bit. The reader reads this much of the record:
  * what follows, a wireframe of the edges and silhouettes, it does not need.
  */
-export const MODELER_START = entity(
-  f("noData", "B"),
-  f("unknownBit", "B", { when: is("noData", 0) }),
-  f("modelerVersion", "BS", { when: is("noData", 0) }),
-  {
-    name: "satBlocks",
-    type: [f("size", "BL"), f("bytes", "RC", { count: (r) => num(r, "size") })],
-    zeroEnded: true,
-    when: (r) => num(r, "noData") === 0 && num(r, "modelerVersion") === 1,
-  },
-  {
-    name: "sab",
-    type: "RC",
-    endsWith: SAB_ENDS,
-    when: (r) => num(r, "noData") === 0 && num(r, "modelerVersion") === 2,
-  },
+export const MODELER_START = reading(
+  entity(
+    f("noData", "B"),
+    f("unknownBit", "B", { when: is("noData", 0) }),
+    f("modelerVersion", "BS", { when: is("noData", 0) }),
+    {
+      name: "satBlocks",
+      type: [f("size", "BL"), f("bytes", "RC", { count: (r) => num(r, "size") })],
+      zeroEnded: true,
+      when: (r) => num(r, "noData") === 0 && num(r, "modelerVersion") === 1,
+    },
+    {
+      name: "sab",
+      type: "RC",
+      endsWith: SAB_ENDS,
+      when: (r) => num(r, "noData") === 0 && num(r, "modelerVersion") === 2,
+    },
+  ),
 );
 
 /** An insert with columns and rows (spec 20.4.10): an insert's layout, then its array. */

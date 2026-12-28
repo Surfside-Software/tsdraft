@@ -486,8 +486,13 @@ becomes 360° − e to 360° − s.
 **Spline.** Look for `degree`, `knots`, `controlPoints` and rational `weights`. Flags indicate
 `closed`, `periodic` and `knotSpacing`.
 
-Optional fit data includes `fitPoints`, `startTangent`, `endTangent` and `fitTolerance`. A repeated
-starting point closes the curve and appears once in the fit list.
+Optional fit data includes `fitPoints`, `startTangent`, `endTangent` and `fitTolerance`.
+
+A closed curve gives a repeated starting point once:
+
+- A DXF closes a curve with a flag. Without it, a curve that ends where it starts is open and lists
+  both points.
+- In a DWG, the repeat closes the curve.
 
 Off-plane curves count under `other`. Check `unread.malformed` for an invalid ratio, zero-length
 axis, mismatched spline counts, degree outside the integers 1–11 or knots inconsistent with

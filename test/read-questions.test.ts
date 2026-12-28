@@ -6,6 +6,7 @@ import {
   createDrawing,
   nearPoint,
   readDXF,
+  readPicture,
   sheetShows,
   spaceShows,
   toDXF,
@@ -301,4 +302,61 @@ test("take the host's windows through a nested rotated, mirrored array and its c
   assert.deepEqual(bounds(held({ ...copies, clip: { outline } })), [9, -4, 12, -2]);
   assert.deepEqual(bounds(held({ ...copies, clip: { outline, inverted: true } })), [-2, -4, 12, 1]);
   assert.deepEqual(xrefAreas(held(copies), [], "DETAIL"), []);
+});
+
+test("a layer's true color reaches what a sheet shows through an xref, as the picture paints it", async () => {
+  /** The text of a DXF with a true color given to a layer, or its color taken away. */
+  const recolored = (text: string, layer: string, trueColor?: number, plain = false): string => {
+    const start = text.indexOf(`\r\n2\r\n${layer}\r\n70\r\n`);
+    assert.ok(start > 0, layer);
+    const [group] = /\r\n62\r\n\d+/.exec(text.slice(start))!;
+    const at = text.indexOf(group, start);
+    const color = `${plain ? "" : group}${trueColor === undefined ? "" : `\r\n420\r\n${trueColor}`}`;
+
+    return text.slice(0, at) + color + text.slice(at + group.length);
+  };
+
+  const m = createDrawing({ units: "ft" });
+  m.layer("WALL", { color: 3 }, () => m.line([40, 30], [60, 30]));
+  const theirs = recolored(toDXF(m.build()), "WALL", 0x112233);
+  const MODEL = await readDXF(theirs, { geometry: true });
+
+  const host = (color?: number): string => {
+    const d = createDrawing({ units: "ft" });
+    d.xref("MODEL", "model.dwg", { attach: true });
+    d.insert("MODEL", [0, 0]);
+
+    if (color !== undefined) d.layer("MODEL-WALL", { color });
+    d.layout("Sheet", { paper: "ARCH D" }, (s) =>
+      s.viewport([2, 2], 10, 8, { center: [50, 30], ratio: 120 }),
+    );
+
+    // A builder makes no layer of an xref, which the CAD app keeps in a host by this name.
+    return toDXF(d.build()).replaceAll("MODEL-WALL", "MODEL|WALL");
+  };
+
+  for (const [what, text, shown, painted] of [
+    ["no host layer", host(), [0x11, 0x22, 0x33], "#112233"],
+    [
+      "a host layer of no color",
+      recolored(host(1), "MODEL|WALL", undefined, true),
+      [0x11, 0x22, 0x33],
+      "#112233",
+    ],
+    ["a host layer's index", host(1), 1, undefined],
+    [
+      "a host layer's true color",
+      recolored(host(1), "MODEL|WALL", 0x123456),
+      [0x12, 0x34, 0x56],
+      "#123456",
+    ],
+  ] as const) {
+    const read = await readDXF(text, { geometry: true });
+    const xrefs = { MODEL };
+    const line = sheetShows(read, "Sheet", { xrefs })!.entities.find((e) => e.kind === "line");
+    assert.deepEqual(line?.color, shown, what);
+    const { svg } = readPicture(read, { layout: "Sheet", xrefs });
+    assert.equal(svg.includes("#112233"), painted === "#112233", what);
+    assert.equal(svg.includes("#123456"), painted === "#123456", what);
+  }
 });

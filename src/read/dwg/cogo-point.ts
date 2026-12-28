@@ -5,6 +5,7 @@
 // crossing at their midpoints, in a list with no transform or text records. Only that strict
 // pattern proves the object's plan position; other styles may place labels away from it, so they
 // stay unread rather than being guessed.
+import type { Point } from "../../drawing.ts";
 import { type ReadEntity } from "../model.ts";
 import { fieldOf, type Rec } from "./schema.ts";
 import type { Names, Reading } from "./entities.ts";
@@ -24,34 +25,28 @@ const NOT_PLAIN: ReadonlySet<number> = new Set([10, 11, 29, 30, 31, 36, 38]);
 const u32 = (view: DataView, at: number): number => view.getUint32(at, true);
 const f64 = (view: DataView, at: number): number => view.getFloat64(at, true);
 
-const middle = ([from, to]: Segment): PlanPoint => [
-  (from[0] + to[0]) / 2,
-  (from[1] + to[1]) / 2,
-  (from[2] + to[2]) / 2,
-];
+const middle = ([from, to]: Segment): Point => [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
 
-const length = ([from, to]: Segment): number =>
-  Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+const length = ([from, to]: Segment): number => Math.hypot(to[0] - from[0], to[1] - from[1]);
+
+/** True for a segment with length in plan that lies on the plane and holds one coordinate. */
+const runs = (segment: Segment, holds: 0 | 1): boolean => {
+  const [from, to] = segment;
+  const size = length(segment);
+
+  return (
+    size > 0 &&
+    Math.abs(to[holds] - from[holds]) <= size * 1e-9 &&
+    Math.abs(from[2]) <= 1e-9 &&
+    Math.abs(to[2]) <= 1e-9
+  );
+};
 
 /** The two segments as horizontal and vertical, or undefined when they are not those. */
 const axes = (a: Segment, b: Segment): [Segment, Segment] | undefined => {
-  const horizontal = (segment: Segment): boolean => {
-    const [from, to] = segment;
-    const size = length(segment);
+  if (runs(a, 1) && runs(b, 0)) return [a, b];
 
-    return size > 0 && Math.abs(to[1] - from[1]) <= size * 1e-9;
-  };
-
-  const vertical = (segment: Segment): boolean => {
-    const [from, to] = segment;
-    const size = length(segment);
-
-    return size > 0 && Math.abs(to[0] - from[0]) <= size * 1e-9;
-  };
-
-  if (horizontal(a) && vertical(b)) return [a, b];
-
-  if (vertical(a) && horizontal(b)) return [b, a];
+  if (runs(a, 0) && runs(b, 1)) return [b, a];
 
   return undefined;
 };
@@ -122,7 +117,7 @@ export function cogoPointOf(rec: Rec, own: number, names: Names): Reading {
   const across = length(horizontal);
   const down = length(vertical);
 
-  if (!(across > 0) || Math.abs(across - down) > Math.max(1, across) * 1e-7)
+  if (Math.abs(across - down) > Math.max(1, across) * 1e-7)
     return { malformed: "AECC_COGO_POINT whose position cannot be told" };
 
   const center = middle(horizontal);
@@ -131,16 +126,14 @@ export function cogoPointOf(rec: Rec, own: number, names: Names): Reading {
 
   if (
     !values.every(Number.isFinite) ||
-    Math.abs(center[2]) > 1e-9 ||
-    Math.abs(other[2]) > 1e-9 ||
-    Math.hypot(center[0] - other[0], center[1] - other[1], center[2] - other[2]) > 1e-7
+    Math.hypot(center[0] - other[0], center[1] - other[1]) > 1e-7
   )
     return { malformed: "AECC_COGO_POINT whose position cannot be told" };
 
   const entity: ReadEntity = {
     ...baseOf(rec, own, names),
     kind: "point",
-    at: [center[0], center[1]],
+    at: center,
   };
 
   return { entity };

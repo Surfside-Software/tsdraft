@@ -347,6 +347,12 @@ test("a dimension and a leader keep what they override of their style, by its fi
         [1005, "16"],
         [1070, 340],
         [1005, "99"],
+        [1070, 289],
+        [1070, 1],
+        [1070, 280],
+        [1070, 2],
+        [1070, 175],
+        [1070, 1],
         // A code the style's fields do not name, a code again, and a value of the wrong type,
         // which ends the list.
         [1070, 288],
@@ -379,6 +385,9 @@ test("a dimension and a leader keep what they override of their style, by its fi
     precision: 3,
     suffix: "mm",
     lineLinetype: "DASHED",
+    fitOrder: 1,
+    textJustification: 2,
+    suppressOutsideLines: 1,
   });
   assert.equal(plain.overrides, undefined);
   assert.ok(leader?.kind === "leader");

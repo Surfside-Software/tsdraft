@@ -44,19 +44,49 @@ export function eachInserted(
   insert: Insert,
   blocks: ReadonlyMap<string, Block>,
   draw: (entity: Exclude<Entity, Insert>, matrix: Matrix) => void,
-  outer?: Matrix,
 ): void {
-  const block = blocks.get(foldDwgName(insert.block));
-
-  if (!block) return;
-  const own = insertMatrix(insert, block);
-  const matrix = outer ? compose(outer, own) : own;
-
-  for (const inner of block.entities) {
-    if (inner.kind === "insert") eachInserted(inner, blocks, draw, matrix);
-    else draw(inner, matrix);
+  interface Inserted {
+    readonly insert: Insert;
+    readonly block: Block;
+    readonly outer: Matrix | undefined;
+    readonly matrix: Matrix;
+    next: number;
   }
 
+  // A stack of its own, so that blocks nested however deep do not run out of the call stack.
+  const open: Inserted[] = [];
+
+  const enter = (placed: Insert, around: Matrix | undefined): void => {
+    const block = blocks.get(foldDwgName(placed.block));
+
+    if (!block) return;
+    const own = insertMatrix(placed, block);
+    const matrix = around ? compose(around, own) : own;
+    open.push({ insert: placed, block, outer: around, matrix, next: 0 });
+  };
+
+  enter(insert, undefined);
+
+  for (let top = open.at(-1); top; top = open.at(-1)) {
+    const inner = top.block.entities[top.next++];
+
+    if (inner?.kind === "insert") enter(inner, top.matrix);
+    else if (inner) draw(inner, top.matrix);
+    else {
+      open.pop();
+      drawAttributes(top.insert, top.block, top.matrix, top.outer, draw);
+    }
+  }
+}
+
+/** Calls `draw` for each attribute an insert draws of its block. */
+function drawAttributes(
+  insert: Insert,
+  block: Block,
+  matrix: Matrix,
+  outer: Matrix | undefined,
+  draw: (entity: Exclude<Entity, Insert>, matrix: Matrix) => void,
+): void {
   for (const definition of block.attributes ?? []) {
     if (definition.kind === "paragraph") {
       const placed = placeAttribute(definition, undefined, insert, block.base);
