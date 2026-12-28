@@ -1,5 +1,6 @@
 // Assembles a DWG file from a Drawing: the sections, their pages and the container.
 import { DrawingError, lint, type Diagnostic } from "../../lint.ts";
+import { placeAttribute } from "../../blocks.ts";
 import { dimensionFileText } from "../../dimensions.ts";
 import { MOST_STORED_TEXT, storedLength } from "../../edit/text-change.ts";
 import type { Block, Drawing, Entity, Layout } from "../../drawing.ts";
@@ -41,8 +42,8 @@ export const MAX_TEXT_LENGTH = MOST_STORED_TEXT;
  * point toDWG cannot work out, for the reasons `layoutProblem` gives: the leading CAD app draws a
  * DWG's text from the point the file stores. A block's name, a tag, a prompt, a dimension's text
  * and the text its picture draws, a dimension style's prefix and suffix as the file holds them,
- * with `<>` between, a leader's note with `\P` between its lines, a paragraph's value, a table
- * cell's text, a leader style's name, an image's path and an underlay's path and page are held to
+ * with `<>` between, a leader's note with `\P` between its lines and the values of its block's
+ * attributes, a paragraph's value, a table cell's text, a leader style's name, an image's path and an underlay's path and page are held to
  * the same length.
  */
 function unwritable(drawing: Drawing): Diagnostic[] {
@@ -109,6 +110,13 @@ function unwritable(drawing: Drawing): Diagnostic[] {
         const tooLong = lengthProblem("its note", (e.text ?? []).join("\\P"));
 
         if (tooLong) add(tooLong, "leader");
+
+        // The value of each attribute of a block in place of the note.
+        for (const [tag, value] of Object.entries(e.attributes ?? {})) {
+          const problem = lengthProblem(`attribute ${JSON.stringify(tag)}`, value);
+
+          if (problem) add(problem, "leader");
+        }
       }
 
       if (e.kind === "paragraph") {
@@ -156,7 +164,13 @@ function unwritable(drawing: Drawing): Diagnostic[] {
             ? set[definition.tag]!
             : definition.value;
 
-        for (const problem of problems({ ...definition, value })) {
+        // Its paragraph may start with the code of an uneven scale's width, which counts too.
+        const stored =
+          definition.kind === "paragraph"
+            ? placeAttribute(definition, undefined, e, undefined).paragraph!.value
+            : value;
+
+        for (const problem of problems({ ...definition, value: stored })) {
           add(`attribute ${JSON.stringify(definition.tag)}: ${problem}`);
         }
       }

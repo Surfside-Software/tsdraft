@@ -513,27 +513,51 @@ export function drawingExtents(
   const counts = new Map<Block, number>();
   const blockBoxes = new Map<Block, PolylineBox | undefined>();
 
-  const countOf = (block: Block): number => {
-    const known = counts.get(block);
+  /**
+   * The blocks `block` draws at any depth and then itself, each after those it inserts, less those
+   * `known` has. A stack of its own holds blocks nested however deep.
+   */
+  const innerFirst = (block: Block, known: ReadonlyMap<Block, unknown>): Block[] => {
+    const order: Block[] = [];
+    const met = new Set<Block>();
+    const pending: [block: Block, entered: boolean][] = [[block, false]];
 
-    if (known !== undefined) return known;
-    // A block that holds itself, which lint refuses, counts as past any budget.
-    counts.set(block, Infinity);
-    let n = block.attributes?.length ?? 0;
+    for (let next = pending.pop(); next; next = pending.pop()) {
+      const [held, entered] = next;
 
-    for (const inner of block.entities) {
-      const held = inner.kind === "insert" ? byName.get(foldDwgName(inner.block)) : undefined;
-      n += held === undefined ? 1 : 1 + countOf(held);
+      if (entered) order.push(held);
+      else if (!met.has(held) && !known.has(held)) {
+        met.add(held);
+        pending.push([held, true]);
+
+        for (const inner of held.entities) {
+          const below = inner.kind === "insert" && byName.get(foldDwgName(inner.block));
+
+          if (below) pending.push([below, false]);
+        }
+      }
     }
 
-    counts.set(block, n);
-
-    return n;
+    return order;
   };
 
-  const blockBox = (block: Block): PolylineBox | undefined => {
-    if (blockBoxes.has(block)) return blockBoxes.get(block);
-    blockBoxes.set(block, undefined);
+  const countOf = (block: Block): number => {
+    for (const next of innerFirst(block, counts)) {
+      let n = next.attributes?.length ?? 0;
+
+      for (const inner of next.entities) {
+        const held = inner.kind === "insert" ? byName.get(foldDwgName(inner.block)) : undefined;
+        // A block that holds itself, which lint refuses, counts as past any budget.
+        n += held === undefined ? 1 : 1 + (counts.get(held) ?? Infinity);
+      }
+
+      counts.set(next, n);
+    }
+
+    return counts.get(block)!;
+  };
+
+  const boxOfBlock = (block: Block): PolylineBox | undefined => {
     let box: PolylineBox | undefined;
 
     const widen = (x: number, y: number): void => {
@@ -549,7 +573,7 @@ export function drawingExtents(
       }
 
       const held = byName.get(foldDwgName(inner.block));
-      const innerBox = held === undefined ? undefined : blockBox(held);
+      const innerBox = held === undefined ? undefined : blockBoxes.get(held);
 
       if (held === undefined || innerBox === undefined) continue;
       const m = insertMatrix(inner, held);
@@ -558,9 +582,14 @@ export function drawingExtents(
     }
 
     for (const definition of block.attributes ?? []) widen(definition.at[0], definition.at[1]);
-    blockBoxes.set(block, box);
 
     return box;
+  };
+
+  const blockBox = (block: Block): PolylineBox | undefined => {
+    for (const next of innerFirst(block, blockBoxes)) blockBoxes.set(next, boxOfBlock(next));
+
+    return blockBoxes.get(block);
   };
 
   // The entities inserts draw that are worked out one by one; an insert past it counts for the
@@ -2330,14 +2359,7 @@ export function buildDatabase(
   // The leading CAD app accepts a file without one and then opens at its default view. A decision
   // of the writer keeps it. The other fields are what the leading CAD app holds for the viewport of
   // tsdraft's DXF.
-  const view = activeView(
-    drawing.entities,
-    drawing.textStyles,
-    blocks,
-    dimensionStyles,
-    leaderStyles,
-    drawnTables,
-  );
+  const view = activeView(drawing);
 
   out.add(activeViewport, S.TYPE.VPORT, S.VPORT_FIELDS, {
     ...tableRecord(activeViewport, viewportTable, "*Active"),

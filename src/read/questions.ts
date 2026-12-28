@@ -36,7 +36,12 @@ import {
   type ReadOleFrame,
   type ReadViewport,
 } from "./model.ts";
-import { frameObjects, READ_INSERT_CLIP, type ReadInsertClip } from "../picture-marks.ts";
+import {
+  frameObjects,
+  layerShade,
+  READ_INSERT_CLIP,
+  type ReadInsertClip,
+} from "../picture-marks.ts";
 import { viewportWindow } from "./part.ts";
 import { pictureDrawing, type PictureDrawing, type XrefReads } from "./picture.ts";
 
@@ -280,7 +285,7 @@ function viewOf(
 interface LayerState {
   readonly hidden: boolean;
   readonly frozen: boolean;
-  readonly color: number | Rgb;
+  readonly color: number | Rgb | undefined;
 }
 
 const rgbOf = (value: number): Rgb => [(value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff];
@@ -291,13 +296,19 @@ function stateOfRead(layer: ReadLayer): LayerState {
   return {
     hidden: frozen || !layer.on,
     frozen,
-    color: layer.trueColor !== undefined ? rgbOf(layer.trueColor) : Math.abs(layer.color ?? 7),
+    color:
+      layer.trueColor !== undefined
+        ? rgbOf(layer.trueColor)
+        : layer.color === undefined
+          ? undefined
+          : Math.abs(layer.color),
   };
 }
 
 /**
  * The state of each layer as the sheet holds it: its own, and for a layer of an xref the host's
- * record of it, `XREF|LAYER`, where the host has one, else the referenced drawing's.
+ * record of it, `XREF|LAYER`, where the host has one, else the referenced drawing's. A host's
+ * record that gives no color leaves the referenced drawing's.
  */
 function layerStates(read: DrawingRead, key: (name: string) => string) {
   const own = new Map<string, LayerState>();
@@ -307,9 +318,7 @@ function layerStates(read: DrawingRead, key: (name: string) => string) {
   const theirs = new Map<Referenced, Map<string, LayerState>>();
 
   const stateOf = (ref: LayerRef): LayerState | undefined => {
-    const host = own.get(key(nameOf(ref)));
-
-    if (host || !ref.of) return host;
+    if (!ref.of) return own.get(key(ref.name));
     let layers = theirs.get(ref.of);
 
     if (!layers) {
@@ -317,17 +326,18 @@ function layerStates(read: DrawingRead, key: (name: string) => string) {
 
       for (const layer of ref.of.drawing.layers) {
         const frozen = layer.frozen === true || layer.plot === false;
-        layers.set(key(layer.name), {
-          hidden: frozen || layer.off === true,
-          frozen,
-          color: isNumber(layer.color) || Array.isArray(layer.color) ? layer.color : 7,
-        });
+        const held = own.get(key(`${ref.of.name}|${layer.name}`));
+        const color = held?.color ?? layerShade(layer);
+        layers.set(
+          key(layer.name),
+          held ? { ...held, color } : { hidden: frozen || layer.off === true, frozen, color },
+        );
       }
 
       theirs.set(ref.of, layers);
     }
 
-    return layers.get(key(ref.name));
+    return layers.get(key(ref.name)) ?? own.get(key(nameOf(ref)));
   };
 
   return { nameOf, stateOf };

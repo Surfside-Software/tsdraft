@@ -889,7 +889,8 @@ function edgeSweep(edge: Rec) {
   const turn = 2 * Math.PI;
   let sweep = (((end - start) % turn) + turn) % turn;
 
-  if (sweep === 0 && end !== start) sweep = turn;
+  // A circular edge that ends at the angle it starts at is a whole circle.
+  if (sweep === 0 && (end !== start || n(edge, "type") === 2)) sweep = turn;
 
   return { sweep, from: ccw ? start : -start, sign: ccw ? 1 : -1 };
 }

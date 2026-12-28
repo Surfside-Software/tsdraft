@@ -520,11 +520,14 @@ export const DIMENSION_STYLE_CODES: ReadonlyMap<
   [172, ["lineInside", "number"]],
   [173, ["separateArrows", "number"]],
   [174, ["textInside", "number"]],
+  [175, ["suppressOutsideLines", "number"]],
   [176, ["lineColor", "number"]],
   [271, ["precision", "number"]],
   [276, ["fraction", "number"]],
   [277, ["lengthUnits", "number"]],
   [279, ["textMove", "number"]],
+  [280, ["textJustification", "number"]],
+  [289, ["fitOrder", "number"]],
   [340, ["textStyle", "text style"]],
   [342, ["arrowheadBlock", "block"]],
   [343, ["firstArrowheadBlock", "block"]],
@@ -1505,8 +1508,9 @@ export interface ReadEllipse extends ReadEntityBase {
 
 /**
  * A spline as the file holds it: its B-spline, and the fit points and what the fit took where the
- * file holds them. A spline through fit points that the file closes by repeating its first fit
- * point is `closed`, and its fit points leave the repeat out.
+ * file holds them. A closed spline whose last fit point repeats its first gives that point once. A
+ * DXF marks a closed spline with a flag, so without it a spline that ends where it starts is open
+ * and keeps both points. A DWG holds no flag for fit points, and there the repeat closes it.
  */
 export interface ReadSpline extends ReadEntityBase {
   readonly kind: "spline";
@@ -1516,7 +1520,7 @@ export interface ReadSpline extends ReadEntityBase {
   readonly controlPoints: readonly Point[];
   /** One for each control point, for a rational spline. */
   readonly weights?: readonly number[];
-  /** Group 70's closed bit, or for fit points, a first point repeated at the end. */
+  /** A DXF's group 70 closed bit, or in a DWG's fit points, a first point repeated at the end. */
   readonly closed: boolean;
   /** Group 70's periodic bit, where it is set. */
   readonly periodic?: true;
