@@ -8,7 +8,6 @@
 // cap and with no core dump:
 //   prlimit --core=1:1 -- node test/read-fuzz.ts --seed 7 --runs 20000 [file.dxf ...]
 import { readFileSync } from "node:fs";
-import { Script } from "node:vm";
 import kitchen from "../examples/outdoor-kitchen.ts";
 import sheet from "../examples/site-plan.ts";
 import {
@@ -23,7 +22,7 @@ import type { DxfDocument } from "../src/read/document.ts";
 import { READ_LIMITS, readDXFDocument, readDXFWithin } from "../src/read/dxf.ts";
 import { readPictureWithin } from "../src/read/picture.ts";
 import { mtextHandles, withFields } from "./fields-dxf.ts";
-import { timeLimit } from "./time-limit.ts";
+import { timeLimit, withinWallTime as within } from "./time-limit.ts";
 
 /** A random number from 0 up to 1, the same for a seed. */
 export function random(seed: number): () => number {
@@ -558,11 +557,17 @@ export function mutate(bytes: Uint8Array, next: () => number): Uint8Array {
         break;
       }
 
-      case 6:
+      case 6: {
         // A group, or a record, left out.
         if (next() < 0.5) groups.splice(at, 1);
-        else groups.splice(...record());
+        else {
+          const [from, to] = record();
+          groups.splice(from, to - from);
+        }
+
         break;
+      }
+
       case 7:
         // A group of another code.
         group[0] = String(
@@ -676,17 +681,6 @@ export function mutate(bytes: Uint8Array, next: () => number): Uint8Array {
   return encoder.encode(textOf(groups));
 }
 
-const running = new Script("running()");
-
-/** What `fn` gives, stopped after `ms`, so a read that never ends fails. */
-function within<T>(ms: number, fn: () => T): T {
-  const given: { value: T }[] = [];
-  Object.assign(globalThis, { running: () => given.push({ value: fn() }) });
-  running.runInThisContext({ timeout: ms });
-
-  return given[0]!.value;
-}
-
 /** The entities a fuzzed read's picture walks, of the 2,000,000 `toSVG` walks. */
 const PICTURE_WALK = 50_000;
 
@@ -726,11 +720,12 @@ export async function problemOf(
     return `it threw ${error instanceof Error ? error.stack : String(error)}`;
   }
 
-  const json = JSON.stringify(answer);
+  const json = JSON.stringify({ read: answer });
+  const answerBytes = Buffer.byteLength(json);
 
-  if (json.length > ANSWER) return `its answer is ${json.length} characters`;
+  if (answerBytes > ANSWER) return `its answer is ${answerBytes} bytes`;
   // SAFETY: `checkDrawingRead` checks it on the next line, and nothing reads it if it finds a fault.
-  const parsed = JSON.parse(json) as DrawingRead;
+  const parsed = JSON.parse(json).read as DrawingRead;
   const problems = checkDrawingRead(parsed);
 
   if (problems.length > 0) return problems.slice(0, 3).join("; ");
@@ -752,11 +747,46 @@ export async function problemOf(
   }
 
   const { document } = await both;
+
+  return recordProblem(document, bytes);
+}
+
+/** A record starts on a code line, never on its value, even when that value is itself "0". */
+export function recordProblem(document: DxfDocument, bytes: Uint8Array): string | undefined {
+  const file = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length);
+  // Even an empty file has one record, of no kind.
+  const minimum = bytes.length === 0 && document.count === 1 ? 0 : 1;
+  let group = 0;
   let at = 0;
 
   for (let i = 0; i < document.count; i++) {
     if (document.starts[i] !== at) return `record ${i} starts at ${document.starts[i]}, not ${at}`;
-    at += document.length(i);
+
+    const length = document.length(i);
+
+    if (!Number.isSafeInteger(length) || length < minimum)
+      return `record ${i} has length ${length}`;
+
+    // Walk pairs of lines independently of the index, whose lengths come from its starts.
+    while (group < at) {
+      const code = file.indexOf(10, group);
+      const value = code < 0 ? -1 : file.indexOf(10, code + 1);
+
+      if (value < 0) return `no group before record ${i} at ${at}`;
+      group = value + 1;
+    }
+
+    if (group !== at) return `record ${i} starts inside a group at ${at}`;
+
+    // A file can start with a comment or a byte order mark. Later records start at group 0.
+    if (i > 0) {
+      const end = file.indexOf(10, at);
+
+      if (end < 0 || !/^\s*-?0{1,6}\s*$/.test(file.toString("latin1", at, end)))
+        return `record ${i} does not start at group 0 at ${at}`;
+    }
+
+    at += length;
   }
 
   if (at !== bytes.length) return `its records hold ${at} of ${bytes.length} bytes`;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import sheet, { images } from "../examples/site-plan.ts";
 import { isString } from "../src/guards.ts";
-import { timeLimit, within } from "./time-limit.ts";
+import { within } from "./time-limit.ts";
 import { dataOf, wrong, type Field } from "./values.ts";
 import { storedPng } from "../src/raster.ts";
 import {
@@ -24,6 +24,8 @@ import {
   type Point,
   type ReadBlock,
   type ReadEntity,
+  type ReadInsert,
+  type ReadLayout,
 } from "../src/index.ts";
 
 const read = await readDXF(toDXF(sheet), { geometry: true });
@@ -189,29 +191,27 @@ test("a read's picture joins back from its fragments, one for each entity that s
   );
 });
 
+const square = (x: number): Point[] => [
+  [x, 0],
+  [x + 10, 0],
+  [x + 10, 10],
+  [x, 10],
+];
+
+const gradient = {
+  name: "linear",
+  colors: [
+    [255, 0, 0],
+    [0, 0, 255],
+  ],
+} as const;
+
 test("a fragment's ids are its own, so it keeps whatever is drawn around it", async () => {
   const d = createDrawing({ units: "ft" });
   d.layer("FILL", { color: 3 });
 
-  const loop = (x: number) => ({
-    points: [
-      [x, 0],
-      [x + 10, 0],
-      [x + 10, 10],
-      [x, 10],
-    ] satisfies Point[],
-  });
-
-  const gradient = {
-    name: "linear",
-    colors: [
-      [255, 0, 0],
-      [0, 0, 255],
-    ],
-  } as const;
-
-  d.hatch([loop(0)], { gradient });
-  d.hatch([loop(20)], { gradient });
+  d.hatch([{ points: square(0) }], { gradient });
+  d.hatch([{ points: square(20) }], { gradient });
   const both = await readDXF(toDXF(d.build()), { geometry: true });
   const picture = readPicture(both);
   const [first, second] = runsOf(picture.pieces)[0]!.fragments;
@@ -232,28 +232,28 @@ test("a fragment's ids are its own, so it keeps whatever is drawn around it", as
   assert.deepEqual(again.defs, second!.defs);
 });
 
-test("an xref at the top of a space is a run of its own, a fragment for each of its entities", () => {
-  // A host whose model space overlays the example's as the xref BASE, which a sheet shows.
-  const host: DrawingRead = {
+const insertOf = (block: string, handle?: string): ReadInsert => ({
+  kind: "insert",
+  ...(handle !== undefined && { handle }),
+  layer: "0",
+  block,
+  at: [0, 0],
+  scale: [1, 1],
+  rotation: 0,
+  tags: {},
+});
+
+/** A host whose model space overlays the example's as the xref BASE, which a sheet shows. */
+function baseOverlay(): DrawingRead {
+  return {
     ...read,
     xrefs: [{ name: "BASE", path: "base.dwg", overlay: true }],
-    model: {
-      ...read.model,
-      entities: [
-        {
-          kind: "insert",
-          handle: "F00",
-          layer: "0",
-          block: "BASE",
-          at: [0, 0],
-          scale: [1, 1],
-          rotation: 0,
-          tags: {},
-        },
-      ],
-      drawOrder: [],
-    },
+    model: { ...read.model, entities: [insertOf("BASE", "F00")], drawOrder: [] },
   };
+}
+
+test("an xref at the top of a space is a run of its own, a fragment for each of its entities", () => {
+  const host = baseOverlay();
 
   for (const layout of [undefined, "C-101"]) {
     const picture = readPicture(host, { images, xrefs: { BASE: read }, ...(layout && { layout }) });
@@ -270,6 +270,31 @@ test("an xref at the top of a space is a run of its own, a fragment for each of 
   }
 });
 
+/** A sheet that shows the first ten by eight units of model space. */
+function clipLayout(): ReadLayout {
+  const sheet = read.layouts[0]!;
+
+  return {
+    ...sheet,
+    name: "SHEET",
+    viewports: [
+      {
+        ...sheet.viewports[0]!,
+        center: [5, 4],
+        width: 10,
+        height: 8,
+        viewCenter: [5, 4],
+        viewHeight: 8,
+        ratio: 1,
+        twist: 0,
+        on: true,
+        frozenLayers: [],
+      },
+    ],
+    entities: [],
+  };
+}
+
 test("an insert's clip hides what lies wholly outside it", async () => {
   const d = createDrawing({ units: "in" });
   d.line([1, 1], [2, 2]);
@@ -278,53 +303,14 @@ test("an insert's clip hides what lies wholly outside it", async () => {
   d.line([11, 1], [12, 1]);
   const base = await readDXF(toDXF(d.build()), { geometry: true });
 
-  const outline: Point[] = [
-    [0, 0],
-    [10, 0],
-    [10, 10],
-    [0, 10],
-  ];
-
-  const insert: ReadEntity = {
-    kind: "insert",
-    handle: "F00",
-    layer: "0",
-    block: "BASE",
-    at: [0, 0],
-    scale: [1, 1],
-    rotation: 0,
-    tags: {},
-    clip: { outline },
-  };
-
-  const sheet = read.layouts[0]!;
-  const viewport = sheet.viewports[0]!;
+  const outline = square(0);
+  const insert: ReadInsert = { ...insertOf("BASE", "F00"), clip: { outline } };
 
   const host: DrawingRead = {
     ...base,
     xrefs: [{ name: "BASE", path: "base.dwg", overlay: false }],
     model: { ...base.model, entities: [insert], drawOrder: [] },
-    layouts: [
-      {
-        ...sheet,
-        name: "SHEET",
-        viewports: [
-          {
-            ...viewport,
-            center: [5, 4],
-            width: 10,
-            height: 8,
-            viewCenter: [5, 4],
-            viewHeight: 8,
-            ratio: 1,
-            twist: 0,
-            on: true,
-            frozenLayers: [],
-          },
-        ],
-        entities: [],
-      },
-    ],
+    layouts: [clipLayout()],
   };
 
   const svg = readPicture(host, { layout: "SHEET", xrefs: { BASE: base } }).svg;
@@ -389,72 +375,19 @@ test("an insert's clip is read once as the walk enters it, not again for each en
     anonymous: false,
     attributeDefinitions: [],
     other: {},
-    entities:
-      k + 1 < depth
-        ? [
-            {
-              kind: "insert",
-              layer: "0",
-              block: `B${k + 1}`,
-              at: [0, 0],
-              scale: [1, 1],
-              rotation: 0,
-              tags: {},
-            },
-          ]
-        : lines,
+    entities: k + 1 < depth ? [insertOf(`B${k + 1}`)] : lines,
   });
 
-  const insert: ReadEntity = {
-    kind: "insert",
-    handle: "F00",
-    layer: "0",
-    block: "B0",
-    at: [0, 0],
-    scale: [1, 1],
-    rotation: 0,
-    tags: {},
-    clip: {
-      outline: [
-        [0, 0],
-        [10, 0],
-        [10, 10],
-        [0, 10],
-      ],
-    },
-  };
-
-  const sheet = read.layouts[0]!;
-  const viewport = sheet.viewports[0]!;
+  const insert: ReadInsert = { ...insertOf("B0", "F00"), clip: { outline: square(0) } };
 
   const host: DrawingRead = {
     ...read,
     blocks: Array.from({ length: depth }, (_, k) => block(k)),
     model: { ...read.model, entities: [insert], drawOrder: [] },
-    layouts: [
-      {
-        ...sheet,
-        name: "SHEET",
-        viewports: [
-          {
-            ...viewport,
-            center: [5, 4],
-            width: 10,
-            height: 8,
-            viewCenter: [5, 4],
-            viewHeight: 8,
-            ratio: 1,
-            twist: 0,
-            on: true,
-            frozenLayers: [],
-          },
-        ],
-        entities: [],
-      },
-    ],
+    layouts: [clipLayout()],
   };
 
-  const { svg } = within(timeLimit(3000), () => readPicture(host, { layout: "SHEET" }));
+  const { svg } = within(3000, () => readPicture(host, { layout: "SHEET" }));
   assert.match(svg, /<line /);
 });
 
@@ -863,7 +796,7 @@ test("a handle the readers do not make keys nothing and scopes no id", () => {
     model: { ...read.model, entities, drawOrder: [long(0), long(1)] },
   };
 
-  const picture = within(timeLimit(4000), () => readPicture(hostile));
+  const picture = within(4000, () => readPicture(hostile));
   assert.doesNotMatch(picture.svg, /<script/);
   assert.equal(joinPicture(picture.pieces, picture.defs), picture.svg);
 });
@@ -910,19 +843,7 @@ test("blocks whose handles collide after canonicalizing keep their own names", (
     blocks: [block("00a", "SECOND", 2), block("A", "FIRST", 0)],
     model: {
       ...read.model,
-      entities: [
-        {
-          kind: "insert",
-          handle: "E",
-          layer: "0",
-          block: "FIRST",
-          blockHandle: "A",
-          at: [0, 0],
-          scale: [1, 1],
-          rotation: 0,
-          tags: {},
-        },
-      ],
+      entities: [{ ...insertOf("FIRST", "E"), blockHandle: "A" }],
     },
   };
 
@@ -947,70 +868,42 @@ test("xrefs given as a cycle, or shared by many, are converted once and draw", (
     shared = { BASE: node, OTHER: node };
   }
 
-  within(timeLimit(2000), () => readPicture(host, { xrefs: shared }));
+  within(2000, () => readPicture(host, { xrefs: shared }));
 });
 
 test("a viewport freezes an xref's layer by the name its host holds it by", () => {
   const sheet = read.layouts[0]!;
 
-  const host: DrawingRead = {
-    ...read,
-    xrefs: [{ name: "BASE", path: "base.dwg", overlay: true }],
-    model: {
-      ...read.model,
-      entities: [
+  const visible = (frozenLayers: string[]) => {
+    const host: DrawingRead = {
+      ...baseOverlay(),
+      layouts: [
         {
-          kind: "insert",
-          handle: "F00",
-          layer: "0",
-          block: "BASE",
-          at: [0, 0],
-          scale: [1, 1],
-          rotation: 0,
-          tags: {},
+          ...sheet,
+          viewports: sheet.viewports.map((v) => ({ ...v, frozenLayers })),
+          entities: [],
         },
       ],
-      drawOrder: [],
-    },
-    layouts: [
-      {
-        ...sheet,
-        viewports: sheet.viewports.map((v) => ({
-          ...v,
-          frozenLayers: read.layers.map((l) => `BASE|${l.name}`),
-        })),
-        entities: [],
-      },
-    ],
+    };
+
+    return readPicture(host, { layout: sheet.name, xrefs: { BASE: read } }).svg;
   };
 
-  const svg = readPicture(host, { layout: sheet.name, xrefs: { BASE: read } }).svg;
-  assert.doesNotMatch(svg, /data-layer="BASE\|/);
+  assert.match(visible([]), /data-layer="BASE\|/);
+  assert.doesNotMatch(visible(read.layers.map((l) => `BASE|${l.name}`)), /data-layer="BASE\|/);
 });
 
 test("an xref's own attachment draws from the reads given, and a mirrored fitted text spans its points", () => {
-  const insertOf = (block: string) =>
-    ({
-      kind: "insert",
-      handle: "F0" + block.length,
-      layer: "0",
-      block,
-      at: [0, 0],
-      scale: [1, 1],
-      rotation: 0,
-      tags: {},
-    }) as const;
-
   const base: DrawingRead = {
     ...read,
     xrefs: [{ name: "SURVEY", path: "survey.dwg", overlay: false }],
-    model: { ...read.model, entities: [insertOf("SURVEY")], drawOrder: [] },
+    model: { ...read.model, entities: [insertOf("SURVEY", "F06")], drawOrder: [] },
   };
 
   const host: DrawingRead = {
     ...read,
     xrefs: [{ name: "BASE", path: "base.dwg", overlay: false }],
-    model: { ...read.model, entities: [insertOf("BASE")], drawOrder: [] },
+    model: { ...read.model, entities: [insertOf("BASE", "F04")], drawOrder: [] },
   };
 
   const pool: Pool = {};
@@ -1050,21 +943,30 @@ test("an xref's own attachment draws from the reads given, and a mirrored fitted
 });
 
 test("a faded image, clipped or not, is drawn faded and plots", () => {
-  const faded: DrawingRead = {
-    ...read,
-    layouts: read.layouts.map((l) => ({
-      ...l,
-      entities: l.entities!.map((e) =>
-        e.kind === "image"
-          ? { ...e, fade: 50, clip: [e.at, [e.at[0] + 1, e.at[1] + 1]] satisfies Point[] }
-          : e,
-      ),
-    })),
-  };
+  for (const clipped of [true, false]) {
+    const faded: DrawingRead = {
+      ...read,
+      layouts: read.layouts.map((l) => ({
+        ...l,
+        entities: l.entities!.map((e) => {
+          if (e.kind !== "image") return e;
 
-  const sheet = readPicture(faded, { images, layout: "C-101" }).svg;
-  assert.match(sheet, /<g opacity="0\.50196"><g clip-path=/);
-  assert.ok(svgToPDF([sheet]).length > 1000);
+          if (!clipped) return { ...e, fade: 50 };
+
+          return { ...e, fade: 50, clip: [e.at, [e.at[0] + 1, e.at[1] + 1]] satisfies Point[] };
+        }),
+      })),
+    };
+
+    const sheet = readPicture(faded, { images, layout: "C-101" }).svg;
+
+    if (clipped) assert.match(sheet, /<g opacity="0\.50196"><g clip-path=/);
+    else assert.match(sheet, /<g opacity="0\.50196"><use /);
+
+    const pdf = svgToPDF([sheet]);
+    assert.ok(pdf.length > 1000);
+    assert.match(Buffer.from(pdf).toString("latin1"), /\/CA 0\.50196 \/ca 0\.50196/);
+  }
 });
 
 test("an xref draws its own images, given beside its read", () => {
@@ -1073,18 +975,7 @@ test("an xref draws its own images, given beside its read", () => {
     xrefs: [{ name: "BASE", path: "base.dwg", overlay: true }],
     layouts: read.layouts.map((l) => ({
       ...l,
-      entities: [
-        {
-          kind: "insert",
-          handle: "F00",
-          layer: "0",
-          block: "BASE",
-          at: [0, 0],
-          scale: [1, 1],
-          rotation: 0,
-          tags: {},
-        },
-      ],
+      entities: [insertOf("BASE", "F00")],
     })),
   };
 
@@ -1107,19 +998,7 @@ test("an xref draws its own images, given beside its read", () => {
 test("an xref insert drawn with its attributes keeps the definitions the xref uses", async () => {
   const d = createDrawing({ units: "ft" });
 
-  const square: Point[] = [
-    [0, 0],
-    [10, 0],
-    [10, 10],
-    [0, 10],
-  ];
-
-  const colors = [
-    [255, 0, 0],
-    [0, 0, 255],
-  ] as const;
-
-  d.hatch([{ points: square }], { gradient: { name: "linear", colors } });
+  d.hatch([{ points: square(0) }], { gradient });
   const base = await readDXF(toDXF(d.build()), { geometry: true });
   const h = createDrawing({ units: "ft" });
   h.block("TAGGED", {}, () => h.attribute("TAG", [0, 0], { value: "T", height: 1 }));

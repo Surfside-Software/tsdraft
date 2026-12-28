@@ -1141,12 +1141,14 @@ test("a copy that would take a handle past sixteen digits is refused", async () 
 test("a copy of an image and of a viewport is refused, and the writer refuses what lintEdit does", async () => {
   const bytes = bytesOf(toDXF(sheet));
   const read = await dxfEditor.read(bytes);
-  const image = read.model.entities!.find((e) => e.kind === "image");
-  const viewport = read.layouts[0]!.viewports[0]!.handle!;
+  const layout = read.layouts.find((l) => l.name === "C-101");
+  assert.ok(layout);
+  const image = layout.entities!.find((e) => e.kind === "image")?.handle;
+  const viewport = layout.viewports[0]?.handle;
+  assert.ok(image && viewport);
+  assert.notEqual(image, viewport);
 
-  const handles = [...(image?.handle === undefined ? [] : [image.handle]), viewport];
-
-  for (const h of handles) {
+  for (const h of [image, viewport]) {
     const edit = editOf(bytes, { statements: [copy([h], { by: [1, 0] })] });
     assert.deepEqual(
       lintEdit(edit, read).map((x) => x.rule),

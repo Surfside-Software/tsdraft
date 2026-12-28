@@ -18,7 +18,7 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
-import { inScratch } from "./scratch.ts";
+import { alive, inScratch } from "./scratch.ts";
 import { Builder, type Outcome } from "../src/build.ts";
 import { librarySteps } from "../src/warmup.ts";
 
@@ -66,20 +66,22 @@ function settled(builder: Builder): Promise<void> {
   return Promise.race([builder.warmed(), stuck]).finally(() => clearTimeout(timer));
 }
 
-/** Settles once `path` exists. */
-function appeared(path: string): Promise<void> {
+/** Waits for a file of at least `length` characters. Watch first so a write cannot be missed. */
+function waitForFile(path: string, length = 0, watchers?: Set<FSWatcher>): Promise<void> {
   return new Promise((resolve) => {
-    const watcher = watch(dirname(path), () => {
-      if (existsSync(path)) {
-        watcher.close();
-        resolve();
-      }
-    });
+    const check = () => {
+      if (!existsSync(path)) return;
 
-    if (existsSync(path)) {
+      if (length > 0 && readFileSync(path, "utf8").length < length) return;
+
       watcher.close();
+      watchers?.delete(watcher);
       resolve();
-    }
+    };
+
+    const watcher = watch(dirname(path), check);
+    watchers?.add(watcher);
+    check();
   });
 }
 
@@ -333,13 +335,13 @@ test("a link in the command's own library that is pointed elsewhere is followed 
     );
   }));
 
+// A warm-up draws a sheet with this layer, so it never finishes.
+const STUCK_WARMUP =
+  'while (given[0].layers.some((layer) => layer.name === "C-SETB")); return draw(...given);';
+
 test("a warm-up that does not end costs no build, and its library is not loaded ahead again", () =>
   inScratch(async (dir) => {
-    // It never returns for the sheet a waiting process draws, which has this layer.
-    const own = await ownCommand(
-      dir,
-      'while (given[0].layers.some((layer) => layer.name === "C-SETB")); return draw(...given);',
-    );
+    const own = await ownCommand(dir, STUCK_WARMUP);
 
     const builder = new own.Builder({ timeout: 30_000, warm: true, warmDeadline: 300 });
 
@@ -549,7 +551,7 @@ return draw(...given);`,
       try {
         outcomes.push((await builder.build(own.file, root))!);
         // The parent sets the deadline before it asks for the warm-up that marks `begun`.
-        await appeared(begun);
+        await waitForFile(begun);
         t.mock.timers.tick(WAITING.warmDeadline);
         writeFileSync(open, "");
         await builder.warmed();
@@ -599,7 +601,7 @@ return draw(...given);`,
         assert.equal((await builder.build(own.file, root))?.ok, true);
 
         for (const mark of begun) {
-          await appeared(mark);
+          await waitForFile(mark);
           schedule.mock.resetCalls();
           const next = builder.build(own.file, root);
           t.mock.timers.tick(WAITING.warmDeadline);
@@ -652,22 +654,6 @@ test(
         watchers.clear();
       };
 
-      /** Settles once `n` warm-ups have begun. `unwatch` stops every wait still open. */
-      const started = (n: number) =>
-        new Promise<void>((resolve) => {
-          const check = () => {
-            if (existsSync(begun) && readFileSync(begun, "utf8").length >= n) {
-              watcher.close();
-              watchers.delete(watcher);
-              resolve();
-            }
-          };
-
-          const watcher = watch(dir, check);
-          watchers.add(watcher);
-          check();
-        });
-
       const none = join(dir, "none.ts");
       writeFileSync(none, "export default null;\n");
       t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -676,12 +662,12 @@ test(
       try {
         // A build that fails leaves the builder with no library to load ahead.
         await builder.build(none, root);
-        await started(1);
+        await waitForFile(begun, 1, watchers);
         t.mock.timers.tick(WAITING.warmDeadline);
 
         const next = await Promise.race([
           builder.warmed().then(() => "rests"),
-          started(2).then(() => "warms again"),
+          waitForFile(begun, 2, watchers).then(() => "warms again"),
         ]);
 
         unwatch();
@@ -717,20 +703,6 @@ if (given[0].layers.some((layer) => layer.name === "C-SETB")) {
 }
 return draw(...given);`,
       );
-
-      /** Settles once `n` warm-ups have begun. */
-      const begunBy = (n: number) =>
-        new Promise<void>((resolve) => {
-          const check = () => {
-            if (existsSync(begun) && readFileSync(begun, "utf8").length >= n) {
-              watcher.close();
-              resolve();
-            }
-          };
-
-          const watcher = watch(dir, check);
-          check();
-        });
 
       // A drawing of another copy of the library, built once a second warm-up has begun.
       const other = join(dir, "other.ts");
@@ -771,7 +743,7 @@ export default d.build();
         opens(2);
         // The library's first miss.
         outcomes.push((await builder.build(own.file, root))!);
-        await begunBy(3);
+        await waitForFile(begun, 3);
         t.mock.timers.tick(WAITING.warmDeadline);
         opens(3, 4);
         await builder.warmed();
@@ -804,10 +776,7 @@ test(
   { skip: prlimit ? false : "needs prlimit, to keep the killed command from leaving a core" },
   () =>
     inScratch(async (dir) => {
-      const own = await ownCommand(
-        dir,
-        'while (given[0].layers.some((layer) => layer.name === "C-SETB")); return draw(...given);',
-      );
+      const own = await ownCommand(dir, STUCK_WARMUP);
 
       const parent = join(dir, "parent.mjs");
       const builder = pathToFileURL(join(dir, "cli/src/build.ts")).href;
@@ -824,31 +793,37 @@ setInterval(() => {}, 1_000);
 
       const command = spawn("prlimit", ["--core=1:1", "--", process.execPath, parent], {
         stdio: ["ignore", "pipe", "inherit"],
+        // Allow the build's 30 seconds, but stop before the warm-up's own deadline.
+        timeout: 45_000,
+        killSignal: "SIGKILL",
       });
 
-      await new Promise<void>((resolve) =>
-        command.stdout.on("data", (b: Buffer) => b.toString().includes("looping") && resolve()),
-      );
+      let children: number[];
 
-      const children = spawnSync("ps", ["-o", "pid=", "--ppid", String(command.pid)], {
-        encoding: "utf8",
-      })
-        .stdout.split("\n")
-        .filter((line) => line.trim() !== "")
-        .map(Number);
+      try {
+        await new Promise<void>((resolve, reject) => {
+          let output = "";
 
-      assert.equal(children.length, 2);
-      command.kill("SIGKILL");
+          command.once("error", reject);
+          command.once("exit", (code, signal) =>
+            reject(new Error(`The command ended before the warm-up started (${signal ?? code})`)),
+          );
+          command.stdout.on("data", (b: Buffer) => {
+            output += b.toString();
 
-      const alive = (pid: number) => {
-        try {
-          process.kill(pid, 0);
+            if (output.includes("looping")) resolve();
+          });
+        });
 
-          return true;
-        } catch {
-          return false;
-        }
-      };
+        children = spawnSync("ps", ["-o", "pid=", "--ppid", String(command.pid)], {
+          encoding: "utf8",
+        })
+          .stdout.split("\n")
+          .filter((line) => line.trim() !== "")
+          .map(Number);
+      } finally {
+        command.kill("SIGKILL");
+      }
 
       const until = Date.now() + 3_000;
 
@@ -859,6 +834,7 @@ setInterval(() => {}, 1_000);
       const left = children.filter(alive);
 
       for (const pid of left) process.kill(pid, "SIGKILL");
+      assert.equal(children.length, 2);
       assert.deepEqual(left, []);
     }),
 );

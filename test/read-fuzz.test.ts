@@ -3,11 +3,32 @@ import { test } from "node:test";
 import { MTEXT_CHARACTERS, SAT_CHARACTERS } from "../src/read/entities.ts";
 import { READ_LIMITS, readDXFWithin } from "../src/read/dxf.ts";
 import { GroupReader } from "../src/read/groups.ts";
-import { fuzz, seedFiles } from "./read-fuzz.ts";
+import { fuzz, mutate, seedFiles } from "./read-fuzz.ts";
 import { timeLimit, within } from "./time-limit.ts";
 
 async function* chunks(bytes: Uint8Array, size: number): AsyncGenerator<Uint8Array> {
   for (let i = 0; i < bytes.length; i += size) yield bytes.subarray(i, i + size);
+}
+
+for (const chosen of [0, 1, 2]) {
+  test(`a record deletion removes only record ${chosen}`, () => {
+    const records = ["A", "B", "C"].map((name) => `0\r\n${name}\r\n1\r\nvalue\r\n`);
+    // Choose group mutations, one step, a record deletion, and the chosen record.
+    const choices = [0.5, 0, 0.5, 6 / 12, 0.75, (chosen + 0.5) / 3, 0];
+    let at = 0;
+
+    const next = () => {
+      const value = choices[at++];
+      assert.ok(value !== undefined, "the single deletion used its expected choices");
+
+      return value;
+    };
+
+    const bytes = new TextEncoder().encode(records.join(""));
+    const result = mutate(bytes, next);
+    assert.equal(new TextDecoder().decode(result), records.filter((_, i) => i !== chosen).join(""));
+    assert.equal(at, choices.length);
+  });
 }
 
 test("readDXF gives a sound read or a ReadError for each bent file, within its time", async () => {
