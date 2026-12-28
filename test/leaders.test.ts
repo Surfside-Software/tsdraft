@@ -108,6 +108,15 @@ test("a leader style and a leader are checked as literals and when the code runs
     () => d.leader("A", { style: "NOTES", at, to: [0, 0], toFarSide: [] }),
     /needs a shaft/,
   );
+
+  for (const toFarSide of [null, 4, "tip", [null], [{}]]) {
+    assert.throws(
+      // @ts-expect-error: the far side needs a point or a list of shafts too.
+      () => d.leader("A", { style: "NOTES", at, to: [0, 0], toFarSide }),
+      /farShafts: .*needs a shaft/,
+    );
+  }
+
   // A value names an attribute of the block, and a style's block is one the drawing defines.
   assert.throws(
     () => d.leader({ block: "TAG", attributes: { NUM: "7" } }, { style: "NOTES", at, to: [0, 0] }),

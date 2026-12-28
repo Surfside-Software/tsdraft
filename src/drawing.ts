@@ -280,6 +280,7 @@ import {
   HATCH_LOOP_POINTS,
   controlSplineProblems,
   SPLINE_DEGREE_MOST,
+  SPLINE_ITEMS,
   ellipseProblems,
   fitSplineProblems,
   type ControlPoints,
@@ -5453,15 +5454,9 @@ export class DrawingBuilder<
           "geometry",
           capitalized(controlSplineProblems({ controlPoints: given, degree, knots: [] })[0]!),
         );
-      const wrapped = closed && o.knots === undefined;
+      const { knots: givenKnots, weights: givenWeights } = o;
+      const wrapped = closed && givenKnots === undefined;
       const points = wrapped ? [...given, ...given.slice(0, p)] : given;
-
-      // SAFETY: `controlSplineProblems` below refuses knots and weights of another type before
-      // the spline is made.
-      const [givenKnots, givenWeights] = [
-        o.knots as readonly number[] | undefined,
-        o.weights as readonly number[] | undefined,
-      ];
 
       const knots: readonly number[] =
         givenKnots ??
@@ -5471,12 +5466,11 @@ export class DrawingBuilder<
               Math.min(Math.max(i - p, 0), points.length - p),
             ));
 
+      // Leave a malformed or oversized list for the rule to refuse without copying it.
       const weights =
-        givenWeights === undefined
-          ? undefined
-          : wrapped
-            ? [...givenWeights, ...givenWeights.slice(0, p)]
-            : givenWeights;
+        wrapped && Array.isArray(givenWeights) && givenWeights.length <= SPLINE_ITEMS
+          ? [...givenWeights, ...givenWeights.slice(0, p)]
+          : givenWeights;
 
       const [problem] = controlSplineProblems({
         controlPoints: points,
@@ -7590,9 +7584,8 @@ export class DrawingBuilder<
       if (o.textHeight !== undefined) own = { ...own, textHeight: o.textHeight };
     }
 
-    // `leaderShaftsProblem` has found the shafts to be lists of points.
-    const copied = (list: unknown): Point[][] =>
-      Array.isArray(list) ? list.map((shaft: readonly Point[]) => shaft.map(pt)) : [];
+    const copied = (list: readonly (readonly Point[])[]): Point[][] =>
+      list.map((shaft) => shaft.map(pt));
 
     const leader: Writable<Partial<Leader>> = {};
     leader.kind = "leader";
@@ -7635,13 +7628,16 @@ export class DrawingBuilder<
 
     if (o.shaft !== undefined) leader.shaft = o.shaft;
 
-    if (far !== undefined) leader.farShafts = copied(far);
+    if (far !== undefined) leader.farShafts = far;
     // SAFETY: it holds each field a leader must have, set above.
     const made = leader as Leader;
 
     const ownProblem = leaderOwnProblem(made, written(style.scale ?? 1));
 
     if (ownProblem) refuse("leader", ownProblem);
+
+    // Only now has the rule checked that each far shaft is a list of points.
+    if (far !== undefined) leader.farShafts = copied(far);
     const styleName = made.textStyle ?? style.textStyle;
 
     const textStyle =
@@ -9679,7 +9675,7 @@ function titleBlockValues(
  * shaft, which `leaderShaftsProblem` refuses.
  */
 function shaftsOf(to: unknown) {
-  if (!Array.isArray(to)) return undefined;
+  if (!Array.isArray(to)) return [];
 
   if (isNumber(to[0])) return [[to]];
 

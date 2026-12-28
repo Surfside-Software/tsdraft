@@ -2695,6 +2695,9 @@ export function controlSplineProblems(spline: ControlFields): string[] {
     return [SPLINE_DEGREE];
   }
 
+  if (!Array.isArray(knots)) return [SPLINE_KNOT_COUNT];
+
+  if (weights !== undefined && !Array.isArray(weights)) return [SPLINE_WEIGHTS];
   const n = points.length;
 
   if (
@@ -2713,7 +2716,7 @@ export function controlSplineProblems(spline: ControlFields): string[] {
   if (problem) out.push(problem);
 
   if (knots.length !== n + degree + 1) out.push(SPLINE_KNOT_COUNT);
-  else if (!knots.every(Number.isFinite)) out.push("its knots must be finite numbers");
+  else if (!each(knots, isFiniteNumber)) out.push("its knots must be finite numbers");
   else {
     const large = knots.map(magnitudeProblem).find((p) => p !== undefined);
 
@@ -2735,7 +2738,7 @@ export function controlSplineProblems(spline: ControlFields): string[] {
   if (
     weights !== undefined &&
     (weights.length !== n ||
-      !weights.every((w) => Number.isFinite(w) && written(w) > 0 && !isTooLarge(w)))
+      !each(weights, (w): w is number => isFiniteNumber(w) && written(w) > 0 && !isTooLarge(w)))
   ) {
     out.push(SPLINE_WEIGHTS);
   }
