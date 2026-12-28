@@ -32,7 +32,7 @@ interface Records {
   groups(i: number): HeldGroup[];
 }
 
-function recordsOf(bytes: Uint8Array, doc: DxfDocument): Records {
+export function recordsOf(bytes: Uint8Array, doc: DxfDocument): Records {
   const byHandle = new Map<string, number>();
   const twice = new Set<string>();
 
@@ -75,7 +75,7 @@ function recordsOf(bytes: Uint8Array, doc: DxfDocument): Records {
 }
 
 /** The value of a record's first group of a code outside its braces and extended data. */
-function firstOf(groups: readonly HeldGroup[], code: number): string | undefined {
+export function firstOf(groups: readonly HeldGroup[], code: number): string | undefined {
   let braces = false;
 
   for (const g of groups) {
@@ -113,7 +113,7 @@ function dictionaryEntry(r: Records, i: number, name: string): string | undefine
 }
 
 /** The records that follow an insert with attributes or a 2D polyline, its own up to its SEQEND. */
-function followers(r: Records, i: number): number[] {
+export function followers(r: Records, i: number): number[] {
   const kind = r.kind(i);
 
   if (kind !== "INSERT" && kind !== "POLYLINE") return [];
@@ -209,7 +209,7 @@ function pictureOf(
 }
 
 /** The records owned by each record, by the owner's place. */
-function ownedBy(r: Records): Map<number, number[]> {
+export function ownedBy(r: Records): Map<number, number[]> {
   const out = new Map<number, number[]>();
 
   for (let i = 0; i < r.doc.count; i++) {

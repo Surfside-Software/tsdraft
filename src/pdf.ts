@@ -1,6 +1,8 @@
 // A drawing's layouts as a PDF: a page for each sheet, made from the picture `toSVG` draws of
 // it. `toSVG` holds every rule of what a sheet plots, so this file decides nothing about the
 // drawing: it turns the elements of that picture into the operators of a page.
+import { compose, type Matrix } from "./matrix.ts";
+import { joinBytes } from "./bytes.ts";
 import type { XrefDrawings } from "./blocks.ts";
 import type { Drawing } from "./drawing.ts";
 import { GRADIENT_STOPS } from "./fills.ts";
@@ -8,7 +10,7 @@ import { FONT_METRICS, FONT_METRICS_RANGES, type FontMetrics } from "./font-metr
 import { capHeightOf } from "./fonts.ts";
 import { boldFontKey, embeddable, standIn, type Face } from "./pdf-faces.ts";
 import { paperInfo } from "./papers.ts";
-import { Sha256 } from "./sha256.ts";
+import { Sha256, sha256 } from "./sha256.ts";
 import { filled } from "./shape.ts";
 import type { ShxFiles } from "./shapes.ts";
 import { SHEET_PICTURE, toSVG, type SvgOptions } from "./svg.ts";
@@ -184,22 +186,7 @@ export function svgToPDF(
   return pdf.finish();
 }
 
-/** A map of the plane, as SVG's `matrix(a b c d e f)` and a PDF's `cm` hold one. */
-type Matrix = readonly [number, number, number, number, number, number];
-
 const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
-
-/** The map that applies `inner` and then `outer`. */
-function compose(outer: Matrix, inner: Matrix): Matrix {
-  return [
-    outer[0] * inner[0] + outer[2] * inner[1],
-    outer[1] * inner[0] + outer[3] * inner[1],
-    outer[0] * inner[2] + outer[2] * inner[3],
-    outer[1] * inner[2] + outer[3] * inner[3],
-    outer[0] * inner[4] + outer[2] * inner[5] + outer[4],
-    outer[1] * inner[4] + outer[3] * inner[5] + outer[5],
-  ];
-}
 
 function apply(m: Matrix, x: number, y: number): [number, number] {
   return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
@@ -590,7 +577,7 @@ class Embedded {
 
 /** The six capitals that name a subset of a font, from a hash of the subset's bytes. */
 function subsetTag(program: Uint8Array): string {
-  const hex = new Sha256().update(program).digest();
+  const hex = sha256(program);
   let tag = "";
 
   for (let i = 0; i < 6; i++) {
@@ -667,6 +654,17 @@ class Content {
     }
   }
 
+  /** Adds the operators of a path, a line for each piece, with each point as `at` writes it. */
+  path(pieces: readonly Piece[], at: (point: readonly [number, number]) => string): void {
+    for (const piece of pieces) {
+      if (piece.kind === "move") this.add(`${at(piece.to)} m`);
+      else if (piece.kind === "line") this.add(`${at(piece.to)} l`);
+      else if (piece.kind === "curve") {
+        this.add(`${at(piece.c1)} ${at(piece.c2)} ${at(piece.to)} c`);
+      } else this.add("h");
+    }
+  }
+
   private flush(): void {
     if (this.lines.length === 0) return;
     const bytes = ascii(`${this.lines.join("\n")}\n`);
@@ -678,15 +676,8 @@ class Content {
 
   bytes(): Uint8Array {
     this.flush();
-    const out = new Uint8Array(this.length);
-    let at = 0;
 
-    for (const chunk of this.chunks) {
-      out.set(chunk, at);
-      at += chunk.length;
-    }
-
-    return out;
+    return joinBytes(this.chunks, this.length);
   }
 }
 
@@ -1115,8 +1106,7 @@ class PdfWriter {
   private imageObject(bytes: Uint8Array, opaque: boolean): string | undefined {
     let digest = this.digests.get(bytes);
 
-    if (digest === undefined)
-      this.digests.set(bytes, (digest = new Sha256().update(bytes).digest()));
+    if (digest === undefined) this.digests.set(bytes, (digest = sha256(bytes)));
     const key = `${digest}${opaque ? "/opaque" : ""}`;
     const known = this.imageNames.get(key);
 
@@ -1376,13 +1366,7 @@ class PdfWriter {
         return [x, y].map(num).join(" ");
       };
 
-      for (const piece of pieces) {
-        if (piece.kind === "move") content.add(`${p(piece.to)} m`);
-        else if (piece.kind === "line") content.add(`${p(piece.to)} l`);
-        else if (piece.kind === "curve") {
-          content.add(`${p(piece.c1)} ${p(piece.c2)} ${p(piece.to)} c`);
-        } else content.add("h");
-      }
+      content.path(pieces, p);
 
       const rule = state.evenOdd ? "*" : "";
       content.add(
@@ -1405,11 +1389,11 @@ class PdfWriter {
         break;
       }
 
-      const [, closing, tag, attributeText, selfClosing, between] = match;
+      const [, closing, tag, attributeText, selfClosing, between = ""] = match;
 
       if (tag === undefined) {
-        if (text) text.value += unescape(between ?? "", `picture ${page}`);
-        else if ((between ?? "").trim() !== "")
+        if (text) text.value += unescape(between, `picture ${page}`);
+        else if (between.trim() !== "")
           throw refuse("text outside a text element", `picture ${page}`);
         continue;
       }
@@ -1864,13 +1848,7 @@ class PdfWriter {
               return placed.map(num).join(" ");
             };
 
-            for (const piece of rect.pieces) {
-              if (piece.kind === "move") content.add(`${p(piece.to)} m`);
-              else if (piece.kind === "line") content.add(`${p(piece.to)} l`);
-              else if (piece.kind === "curve")
-                content.add(`${p(piece.c1)} ${p(piece.c2)} ${p(piece.to)} c`);
-              else content.add("h");
-            }
+            content.path(rect.pieces, p);
 
             content.add(rect.evenOdd ? "W* n" : "W n");
             openClip(outline);
@@ -2038,13 +2016,7 @@ class PdfWriter {
           return [x, y].map(num).join(" ");
         };
 
-        for (const piece of pathPieces(element.d ?? "", where(tag), stretchOf(inherited.matrix))) {
-          if (piece.kind === "move") content.add(`${p(piece.to)} m`);
-          else if (piece.kind === "line") content.add(`${p(piece.to)} l`);
-          else if (piece.kind === "curve")
-            content.add(`${p(piece.c1)} ${p(piece.c2)} ${p(piece.to)} c`);
-          else content.add("h");
-        }
+        content.path(pathPieces(element.d ?? "", where(tag), stretchOf(inherited.matrix)), p);
 
         content.add(rule === "evenodd" ? "W* n" : "W n");
         content.add(`${m.map((v, i) => (i < 4 ? real(v, 9) : num(v))).join(" ")} cm`);
@@ -2149,13 +2121,7 @@ class PdfWriter {
 
     const contentObject = this.reserve();
     const pageObject = this.reserve();
-    const raw = content.bytes();
-    const stream = this.deflate ? this.deflate(raw) : raw;
-    this.object(
-      contentObject,
-      `<< /Length ${stream.length}${this.deflate ? " /Filter /FlateDecode" : ""} >>`,
-      stream,
-    );
+    this.stream(contentObject, content.bytes());
 
     const fontList = [...fonts].map(
       ([face, key]) => `/${key} ${"codes" in face ? face.object : this.faceObject(face)} 0 R`,
@@ -2464,15 +2430,8 @@ class PdfWriter {
         `trailer\n<< /Size ${this.next} /Root ${this.catalog} 0 R /Info ${info} 0 R /ID [<${id}> <${id}>] >>\nstartxref\n${start}\n%%EOF\n`,
       ),
     );
-    const out = new Uint8Array(this.offset);
-    let at = 0;
 
-    for (const part of this.parts) {
-      out.set(part, at);
-      at += part.length;
-    }
-
-    return out;
+    return joinBytes(this.parts, this.offset);
   }
 }
 

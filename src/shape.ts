@@ -220,6 +220,20 @@ export function slotProblem(at: string, index: number): string {
 }
 
 /**
+ * Every entity of a drawing: model space, each layout, then each block, each list read up to its
+ * first empty slot.
+ */
+export function* drawingEntities(drawing: Drawing): Generator<Entity> {
+  const lists: (readonly Entity[] | undefined)[] = [
+    drawing.entities,
+    ...filled(drawing.layouts ?? []).map((layout) => layout.entities),
+    ...filled(drawing.blocks ?? []).map((block) => block.entities),
+  ];
+
+  for (const list of lists) yield* filled(list ?? []);
+}
+
+/**
  * The items of a list up to its first empty slot, where `lint` stops it, or none when it is not
  * a list. A list with no empty slot is given itself, so `callOf` finds its calls.
  */

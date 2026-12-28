@@ -1,12 +1,7 @@
 // `inspectText` for a file a reader read: what an edit adds or moves is held against the firm's
 // text and against itself, as the file's picture draws both.
 import type { Entity, Units } from "./drawing.ts";
-import {
-  inspectTextConcerning,
-  inspectTextWith,
-  type TextOccurrence,
-  type TextWarning,
-} from "./inspect.ts";
+import { inspectTextConcerning, type TextOccurrence, type TextWarning } from "./inspect.ts";
 import type { PaperScale } from "./paper.ts";
 import type { DrawingRead } from "./read/model.ts";
 import { pictureDrawing, UNITS, type UnderlayPageSizes, type XrefReads } from "./read/picture.ts";
@@ -165,7 +160,7 @@ export function inspectReadTextWith(
 
   const found =
     options.handles === undefined
-      ? inspectTextWith(scaled, checked, {
+      ? inspectTextConcerning(scaled, checked, undefined, {
           tipHandle,
           ...sizes,
           noteOf,

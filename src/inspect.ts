@@ -123,20 +123,9 @@ export interface TextWarning extends Partial<TextOccurrence> {
 }
 
 /** A text warning as it is made, a field at a time in the order it is given out. */
-interface WarningMade {
-  rule: TextRule;
-  severity: "warning";
-  message: string;
-  layout?: string;
-  viewport?: number;
-  entity?: number;
-  attribute?: string;
-  id?: string;
-  layer?: string;
-  bounds?: { readonly min: Point; readonly max: Point };
-  other?: TextOccurrence;
-  call?: CallSite;
-}
+type WarningMade = {
+  -readonly [K in keyof Omit<TextWarning, "overHandle">]: TextWarning[K];
+};
 
 export interface InspectOptions {
   /**
@@ -334,15 +323,6 @@ interface Shaft extends Placed {
   readonly endPoints: boolean;
   /** Whether its note may be at either end, as a leader of lines has: it has no tip of its own. */
   readonly either: boolean;
-}
-
-/** One straight piece of a leader's shaft. */
-interface Piece {
-  /** The index of its shaft. */
-  readonly shaft: number;
-  readonly from: Point;
-  readonly to: Point;
-  readonly box: Box;
 }
 
 /** One tip of a top-level leader. The same arrow may appear on several sheets. */
@@ -615,27 +595,15 @@ export type TextConcerns = (layout: string | undefined, at: TextOccurrence) => b
  * concern the caller. A text gets a warning for each text before it that it overlaps and each
  * leader through it, where the text or the other concerns the caller, so a warning the caller
  * wants is never hidden by another; the rules about the text alone warn only for a text that
- * concerns it.
+ * concerns it. Without `concerns`, every text does.
  */
 export function inspectTextConcerning(
   drawing: Drawing,
   options: InspectOptions,
-  concerns: TextConcerns,
+  concerns: TextConcerns | undefined,
   judged: InternalChecks = {},
 ): TextWarning[] {
   return inspectWithin(drawing, options, MAX_WORK, concerns, judged);
-}
-
-/**
- * Internal, not part of the library's interface: `inspectText` with checks of its own, for every
- * text, as `inspectReadText` without handles asks for an old leader's note by its read.
- */
-export function inspectTextWith(
-  drawing: Drawing,
-  options: InspectOptions,
-  judged: InternalChecks,
-): TextWarning[] {
-  return inspectWithin(drawing, options, MAX_WORK, undefined, judged);
 }
 
 /** Internal, not part of the library's interface: checks only an edit's render asks for. */
@@ -723,7 +691,9 @@ export interface ObstacleShaft {
   readonly either: boolean;
 }
 
+/** One straight piece of a leader's shaft. */
 export interface ObstaclePiece {
+  /** The index of its shaft. */
   readonly shaft: number;
   readonly from: Point;
   readonly to: Point;
@@ -1152,6 +1122,21 @@ export function inspectWithin(
     return lineSteps - linePooled;
   };
 
+  /** Pays for a step of a walk of linework: its own free steps first, then the pool's. */
+  const lineStepper = (): ((cost: number) => boolean) => {
+    let free = FREE;
+
+    return (cost) => {
+      if (capped) return false;
+      const own = Math.min(free, cost);
+      free -= own;
+      const pooled = Math.min(linePool(), cost - own);
+      linePooled += pooled;
+
+      return own + pooled === cost || walk(cost - own - pooled);
+    };
+  };
+
   /** Boxes an insert where it is placed, from the box of its block, kept for the call. */
   let placedBoxer: Boxer | undefined;
 
@@ -1291,7 +1276,7 @@ export function inspectWithin(
     let texts: PlacedText[] = [];
     const outlines: Outline[] = [];
     const shafts: Shaft[] = [];
-    const pieces: Piece[] = [];
+    const pieces: ObstaclePiece[] = [];
     /** The places of leaders kept so far. */
     let leaders = 0;
     /** The places of entities that kept texts so far. */
@@ -1575,14 +1560,7 @@ export function inspectWithin(
       }
     };
 
-    // A text whose value is no string, which `lint` refuses, draws nothing.
-    const wanted = (e: Exclude<Entity, Insert>): boolean =>
-      e.kind === "text" || e.kind === "paragraph"
-        ? isString(e.value) && !blank(e.value)
-        : isDimension(e) ||
-          e.kind === "leader" ||
-          e.kind === "table" ||
-          (e.kind === "polyline" && e.closed && Array.isArray(e.points) && e.points.length > 2);
+    const wanted = (e: Exclude<Entity, Insert>): boolean => mayKeep(e, blank);
 
     const where = layout === undefined ? "model space" : `layout ${shown(layout)}`;
 
@@ -2212,17 +2190,21 @@ export function inspectWithin(
      * which one that does not searches: it looks at nothing else, so the firm's own crowded
      * texts and leaders cost nothing near each other.
      */
-    const nearConcernedText = concernedGrid(
-      texts.map((t) => t.box),
-      textConcerned,
-      spend,
-    );
+    const nearConcernedText = textConcerned
+      ? concernedGrid(
+          texts.map((t) => t.box),
+          textConcerned,
+          spend,
+        )
+      : nearText;
 
-    const nearConcernedPiece = concernedGrid(
-      pieces.map((p) => p.box),
-      shaftConcerned && pieces.map((p) => shaftConcerned[p.shaft]!),
-      spend,
-    );
+    const nearConcernedPiece = shaftConcerned
+      ? concernedGrid(
+          pieces.map((p) => p.box),
+          pieces.map((p) => shaftConcerned[p.shaft]!),
+          spend,
+        )
+      : nearPiece;
 
     /**
      * For each text, the box a leader may point into it by: around every line its entity's place
@@ -2241,11 +2223,6 @@ export function inspectWithin(
       first = last;
     }
 
-    /**
-     * The earliest piece of a leader's shaft that passes through the text, of a leader that does
-     * not point into its paragraph, nor end in it with no note of its own, and whose note it is
-     * not; of a leader that concerns the caller unless the text does.
-     */
     /**
      * Under a plot scale, the note of each shaft of a leader with no note of its own, by the shaft,
      * as a sheet's old leader names it: the text it names, or else, of the texts that concern the
@@ -2851,17 +2828,7 @@ export function inspectWithin(
             : placed.box;
 
         if (placed.sure && (reached === undefined || !meets(reached, all))) return;
-        let free = FREE;
-
-        const step = (cost: number): boolean => {
-          if (capped) return false;
-          const own = Math.min(free, cost);
-          free -= own;
-          const pooled = Math.min(linePool(), cost - own);
-          linePooled += pooled;
-
-          return own + pooled === cost || walk(cost - own - pooled);
-        };
+        const step = lineStepper();
 
         const walked = (draw: SymbolDraw): void => {
           eachDrawn(
@@ -2919,17 +2886,7 @@ export function inspectWithin(
           } else for (const [drawn, matrix] of pieces) if (!capped) lines(drawn, by, matrix);
         };
 
-        let free = FREE;
-
-        const step = (cost: number): boolean => {
-          if (capped) return false;
-          const ownSteps = Math.min(free, cost);
-          free -= ownSteps;
-          const pooled = Math.min(linePool(), cost - ownSteps);
-          linePooled += pooled;
-
-          return ownSteps + pooled === cost || walk(cost - ownSteps - pooled);
-        };
+        const step = lineStepper();
 
         at.insert = false;
         at.space = "the file drawn over";
@@ -3255,29 +3212,7 @@ function looked(
 ): Looked {
   let steps = 0;
 
-  /** Whether the checks may keep an entity that is no insert, as `wanted` judges it. */
-  const kept = (e: Exclude<Entity, Insert>): boolean => {
-    switch (e.kind) {
-      case "text":
-      case "paragraph":
-        return isString(e.value) && !blank(e.value);
-      case "polyline":
-        return Boolean(e.closed) && Array.isArray(e.points) && e.points.length > 2;
-      case "linear-dimension":
-      case "aligned-dimension":
-      case "radius-dimension":
-      case "diameter-dimension":
-      case "jogged-radius-dimension":
-      case "angular-dimension":
-      case "arc-length-dimension":
-      case "ordinate-dimension":
-      case "leader":
-      case "table":
-        return true;
-      default:
-        return false;
-    }
-  };
+  const kept = (e: Exclude<Entity, Insert>): boolean => mayKeep(e, blank);
 
   /** A drawing's blocks, or an xref's model space, with what the checks keep and its inserts. */
   interface Read {
@@ -4976,15 +4911,29 @@ function within(box: readonly Point[], polygon: readonly Point[]): boolean {
 }
 
 /**
+ * Whether the checks may keep an entity that is no insert: a text that is not blank, a dimension,
+ * a leader, a table, or an outline. A text whose value is no string, which `lint` refuses, draws
+ * nothing.
+ */
+function mayKeep(e: Exclude<Entity, Insert>, blank: (value: string) => boolean): boolean {
+  if (e.kind === "text" || e.kind === "paragraph") return isString(e.value) && !blank(e.value);
+
+  if (e.kind === "polyline") {
+    return Boolean(e.closed) && Array.isArray(e.points) && e.points.length > 2;
+  }
+
+  return isDimension(e) || e.kind === "leader" || e.kind === "table";
+}
+
+/**
  * A grid of the boxes `flags` marks alone, which gives each by its index among all of them, below
- * `below`. Without `flags`, the grid of every box.
+ * `below`.
  */
 function concernedGrid(
   boxes: readonly Box[],
-  flags: readonly boolean[] | undefined,
+  flags: readonly boolean[],
   spend: (cost: number) => boolean,
 ): (box: Box, found: (index: number) => void, below?: number) => void {
-  if (flags === undefined) return grid(boxes, spend);
   const picked = boxes.flatMap((_, i) => (flags[i] ? [i] : []));
 
   const near = grid(

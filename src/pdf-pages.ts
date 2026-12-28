@@ -108,7 +108,6 @@ const KEYS = [
   "BitsPerComponent",
   "Colors",
   "Columns",
-  "Count",
   "CropBox",
   "DecodeParms",
   "Encrypt",
@@ -388,16 +387,16 @@ class Lexer {
 
           value = { dict };
         } else value = top.items;
-      } else if (kind === TOKEN.word && this.is("R") && stack.length > 0) {
+      } else if (this.is("R") && stack.length > 0) {
         const items = stack[stack.length - 1]!.items;
         const [n, g] = items.slice(-2);
 
         if (items.length < 2 || !isInt(n) || !isInt(g)) return undefined;
         items.length -= 2;
         value = { ref: n, gen: g };
-      } else if (kind === TOKEN.word && this.is("true")) value = true;
-      else if (kind === TOKEN.word && this.is("false")) value = false;
-      else if (kind === TOKEN.word && this.is("null")) value = null;
+      } else if (this.is("true")) value = true;
+      else if (this.is("false")) value = false;
+      else if (this.is("null")) value = null;
       else return undefined;
 
       if (stack.length === 0) return value;
@@ -525,7 +524,7 @@ class PdfFile {
       for (;;) {
         const kind = lexer.next();
 
-        if (kind === TOKEN.word && lexer.is("trailer")) break;
+        if (lexer.is("trailer")) break;
         const start = lexer.number;
 
         if (kind !== TOKEN.number || !isInt(start) || lexer.next() !== TOKEN.number)
@@ -1037,9 +1036,8 @@ function headerAt(bytes: Uint8Array, i: number): { number: number; start: number
   const end = j + 1;
 
   if (skip(DIGIT, 11) === 0 || (j >= 0 && REGULAR(bytes[j]!))) return undefined;
-  const number = Number(latin1(bytes, j + 1, end));
 
-  return Number.isSafeInteger(number) ? { number, start: j + 1 } : undefined;
+  return { number: Number(latin1(bytes, j + 1, end)), start: j + 1 };
 }
 
 /** A stream's bytes with its PNG predictor undone, row by row. */

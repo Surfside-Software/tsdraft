@@ -87,6 +87,7 @@ import {
   xrefPathProblem,
   zeroSuppressionProblem,
   zerosOfUnitsProblem,
+  capitalized,
 } from "../rules.ts";
 import { canonical } from "../json.ts";
 import { PLAIN_OBJECT } from "../shape.ts";
@@ -1236,7 +1237,7 @@ export function readDocument(document: unknown, problems: Problem[]): boolean {
           if (field.required) {
             add(
               at(path, name),
-              `${capital(node.what)} must have the field ${JSON.stringify(name)}`,
+              `${capitalized(node.what)} must have the field ${JSON.stringify(name)}`,
             );
           } else if (field.root && alone) {
             add(
@@ -1274,8 +1275,6 @@ function isFiniteNumbers(value: unknown): value is readonly number[] {
 
   return true;
 }
-
-const capital = (what: string): string => what.charAt(0).toUpperCase() + what.slice(1);
 
 /** A plain object of a document, or of a standard, by its fields. */
 export type Fields = { readonly [key: string]: StandardValue | undefined };
@@ -1471,7 +1470,7 @@ export function standardSchema(version: string): Schema {
       .filter(([, field]) => field.root)
       .map(([name]) => name);
 
-    let schema: Schema = { type: "object", description: capital(node.what), properties };
+    let schema: Schema = { type: "object", description: capitalized(node.what), properties };
 
     if (required.length) schema = { ...schema, required };
 

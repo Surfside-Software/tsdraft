@@ -1,5 +1,6 @@
 // Where an insert puts its block: the matrix that places the block's entities, the text each
 // attribute of an insert is, and a walk over everything a drawing draws through its inserts.
+import { compose, type Matrix } from "./matrix.ts";
 import { alphaOf, entityTransparencyProblem } from "./transparency.ts";
 import type {
   AttributeDefinition,
@@ -16,7 +17,7 @@ import type {
   Xref,
 } from "./drawing.ts";
 import { isRgb } from "./colors.ts";
-import { keyHandle } from "./handles.ts";
+import { handleNameKey, keyHandle } from "./handles.ts";
 import { layerKey } from "./layers.ts";
 import { STANDARD_FONT } from "./fonts.ts";
 import { readableFifteenDigits, written } from "./format.ts";
@@ -32,18 +33,7 @@ import {
 import { filled } from "./shape.ts";
 import { isKeyed, isNumber, isObjectOrArray, isString } from "./guards.ts";
 
-/** A map of the plane: `x' = a x + c y + e` and `y' = b x + d y + f`. */
-export type Matrix = readonly [a: number, b: number, c: number, d: number, e: number, f: number];
-
-/**
- * A block's name as its handles are keyed: A to Z in lower case and nothing else changed, as
- * `idKey` treats an id. Two names with one key are one block to the leading CAD app, so the
- * duplicate rule refuses the second. No table that can grow is part of
- * this, and it must never change.
- */
-function blockKey(name: string): string {
-  return name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-}
+export { compose, type Matrix } from "./matrix.ts";
 
 /** The handles of a block's record and of the two objects that open and close its definition. */
 export interface BlockHandles {
@@ -57,7 +47,7 @@ export interface BlockHandles {
  * in a DXF, for a name the block rules have passed.
  */
 export function blockHandles(name: string): BlockHandles {
-  const key = blockKey(name);
+  const key = handleNameKey(name);
 
   return {
     record: keyHandle(`block:${key}`),
@@ -72,7 +62,7 @@ export function blockHandles(name: string): BlockHandles {
  * hold any two tags that differ at all.
  */
 export function definitionHandle(block: string, tag: string): string {
-  return keyHandle(`attdef:${blockKey(block)}/${tag}`);
+  return keyHandle(`attdef:${handleNameKey(block)}/${tag}`);
 }
 
 /** The handle of an insert's attribute, for an id and a tag the rules have passed. */
@@ -174,20 +164,6 @@ export function insertMatrix(
     d,
     insert.at[0] - a * base[0] - c * base[1],
     insert.at[1] - b * base[0] - d * base[1],
-  ];
-}
-
-/** The matrix that applies `inner` and then `outer`. */
-export function compose(outer: Matrix, inner: Matrix): Matrix {
-  const [a, b, c, d, e, f] = outer;
-
-  return [
-    a * inner[0] + c * inner[1],
-    b * inner[0] + d * inner[1],
-    a * inner[2] + c * inner[3],
-    b * inner[2] + d * inner[3],
-    a * inner[4] + c * inner[5] + e,
-    b * inner[4] + d * inner[5] + f,
   ];
 }
 
@@ -1204,12 +1180,9 @@ export function eachDrawn(
       const item: unknown = at.items[at.next++];
 
       // An item that is no object, which `lint` reports, draws nothing.
-      if (!isEntity(item)) {
-        if (!spend(1)) return false;
-        continue;
-      }
-
       if (!spend(1)) return false;
+
+      if (!isEntity(item)) continue;
 
       if (
         cull?.(item, { matrix: at.matrix, inside, inner: at.inner, layer: layerOf(item.layer) }) ===

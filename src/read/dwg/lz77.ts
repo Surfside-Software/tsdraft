@@ -72,7 +72,7 @@ export function decompressInto(
   const literalLength = (): number => {
     const b = byte();
 
-    if (b >= 0x01 && b <= 0x0e) return b + 3;
+    if (b >= 0x01 && b <= 0x0f) return b + 3;
 
     if ((b & 0xf0) !== 0) {
       ip--;
@@ -80,20 +80,8 @@ export function decompressInto(
       return 0;
     }
 
-    if (b === 0x0f) return 0x12;
-    let total = 0x0f;
-
-    for (;;) {
-      const n = byte();
-
-      if (n === 0) total += 0xff;
-      else {
-        total += n;
-        break;
-      }
-    }
-
-    return total + 3;
+    // A zero starts a long length past the 15 a byte holds.
+    return 0x12 + longLength();
   };
 
   const longLength = (): number => {

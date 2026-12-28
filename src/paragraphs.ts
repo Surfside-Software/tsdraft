@@ -737,13 +737,7 @@ type WordPart =
       key: string;
       format: RunFormat;
     }
-  | {
-      readonly kind: "stack";
-      readonly form: StackForm;
-      readonly face: Face;
-      readonly value: string;
-      readonly format: RunFormat;
-    };
+  | Omit<Stacked, "x">;
 
 /** The parts of a word or of the spaces before it, kept from word to word to be used again. */
 interface Parts {
@@ -808,13 +802,9 @@ function resolve(pieces: readonly ParagraphPiece[], height: number): Resolved[] 
   /** True once a code has had `x`: the codes after it are in heights too. */
   let heights = false;
 
-  const finish = (): void => {
-    out.push(current);
-  };
-
   for (const piece of pieces) {
     if (piece.kind === "break") {
-      finish();
+      out.push(current);
       continue;
     }
 
@@ -849,7 +839,7 @@ function resolve(pieces: readonly ParagraphPiece[], height: number): Resolved[] 
     };
   }
 
-  finish();
+  out.push(current);
 
   return out;
 }
@@ -928,15 +918,6 @@ interface Columns {
   readonly key: string;
 }
 
-/** A paragraph's columns as the layout reads them, or undefined for one column. */
-/** A paragraph's columns, or undefined where it has none, or none an object gives. */
-function columnsGiven(paragraph: ParagraphToMeasure): ParagraphColumns | undefined {
-  // A paragraph made by hand may give columns of any type.
-  const c = paragraph.columns;
-
-  return isObjectOrArray(c) ? c : undefined;
-}
-
 /** Reads a list of heights as the layout takes them: by its items alone, up to the most. */
 function readHeights(given: readonly unknown[]): readonly number[] {
   const n = Math.min(given.length, PARAGRAPH_COLUMNS_MOST);
@@ -959,9 +940,10 @@ function columnsOf(
   height: number,
   read: (given: readonly unknown[]) => readonly number[] = readHeights,
 ): Columns | undefined {
-  const c = columnsGiven(paragraph);
+  // A paragraph made by hand may give columns of any type.
+  const c = paragraph.columns;
 
-  if (c === undefined) return undefined;
+  if (!isObjectOrArray(c)) return undefined;
   const gutter = Math.max(written(finite(paragraphGutter(c, height), 0)), 0);
   const given: unknown = c.heights;
 
@@ -1035,9 +1017,6 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
 
     return tall >= PROPERTY_MOST ? PROPERTY_MOST : Number.MIN_VALUE;
   };
-
-  const alongOf = (format: RunFormat): number =>
-    sizeOf(format) * (format.widthFactor ?? widthFactor);
 
   const leanOf = (format: RunFormat): number => {
     if (format.obliqueAngle === undefined) return lean;
@@ -1121,7 +1100,7 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
   /** How far from the left of the box a line's words may reach. */
   const limitOf = (p: Resolved): number => (given > 0 ? given - p.right : Infinity);
 
-  let lines: Line[] = [];
+  const lines: Line[] = [];
   let paragraph = 0;
   /** True after a `\N`, until the line it starts. */
   let nextColumn = false;
@@ -1250,14 +1229,7 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
 
         if (into) {
           into.at ??= at;
-          into.items.push({
-            kind: "stack",
-            x,
-            form: part.form,
-            face: part.face,
-            value: part.value,
-            format: part.format,
-          });
+          into.items.push({ ...part, x });
         }
 
         reach = x + part.form.ink + pen.gap;
@@ -1272,8 +1244,8 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
 
       const { face } = part;
       const { source: value, to } = part;
-      const along = alongOf(part.format);
       const size = sizeOf(part.format);
+      const along = size * (part.format.widthFactor ?? widthFactor);
       let run: Built | undefined;
 
       if (into && key === part.key) {
@@ -1510,14 +1482,7 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
 
   const endWord = (): void => {
     if (word.count === 0) return;
-    trial.x = pen.x;
-    trial.key = pen.key;
-    trial.ink = pen.ink;
-    trial.leaned = pen.leaned;
-    trial.tab = pen.tab;
-    trial.gap = pen.gap;
-    trial.started = pen.started;
-    trial.tabbed = pen.tabbed;
+    copyPen();
     place(spaces, trial);
 
     // A leaned word reaches past its ink by twice its last character's lean.
@@ -1570,29 +1535,6 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
       kept.format = format;
     } else into.items[into.count] = { kind: "characters", source, from, to, face, key, format };
     into.count++;
-  };
-
-  /** Breaks the value into lines. */
-  const build = (): void => {
-    lines = [];
-    paragraph = 0;
-    line = newLine(true);
-    limit = limitOf(properties[0] ?? UNSET);
-    pen.x = 0;
-    pen.key = undefined;
-    pen.ink = 0;
-    pen.leaned = 0;
-    pen.tab = undefined;
-    pen.gap = 0;
-    pen.started = false;
-    pen.tabbed = false;
-    word.count = 0;
-    spaces.count = 0;
-    words = 0;
-
-    for (const piece of parsed.pieces) breakPiece(piece);
-    endWord();
-    endLine();
   };
 
   const breakPiece = (piece: ParagraphPiece): void => {
@@ -1693,7 +1635,9 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
     if (value.length > from) append(word, value, from, value.length, format, face, key);
   };
 
-  build();
+  for (const piece of parsed.pieces) breakPiece(piece);
+  endWord();
+  endLine();
 
   if (lean !== 0 && [...faces.values()].some((face) => face.shx)) approximate = true;
 
@@ -1942,8 +1886,7 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
   /** The width of the box: of all its columns and the gutters between them. */
   const boxWidth = given + (columns ? (columnCount - 1) * (given + columns.gutter) : 0);
 
-  const boxLeft =
-    given > 0 ? (align === "center" ? -boxWidth / 2 : align === "right" ? -boxWidth : 0) : 0;
+  const boxLeft = given > 0 ? leftOf(align, boxWidth) : 0;
 
   const ink: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
 
@@ -1995,10 +1938,10 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
     size: number,
     face: Face,
     top: number,
-    factor: number = widthFactor,
-    leaning: number = lean,
-    angle: number = obliqueAngle,
-    color: number | undefined = undefined,
+    factor: number,
+    leaning: number,
+    angle: number,
+    color: number | undefined,
   ) => {
     if (value === "") return undefined;
     let advance = 0;

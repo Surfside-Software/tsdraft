@@ -1,13 +1,13 @@
 // Images: where an image's pixels go, its clip as the file holds it, the outline its frame
 // draws, and the definition each file is written as. The writers, the plot, the extents and the
 // readers all take an image from here, from the numbers as they are written.
-import type { Drawing, Entity, Image, Point } from "./drawing.ts";
+import type { Drawing, Image, Point } from "./drawing.ts";
 import { written } from "./format.ts";
 import { keyHandle } from "./handles.ts";
 import { layerKey } from "./layers.ts";
 import { imagePixelsProblem } from "./rules.ts";
 import { sha256Text } from "./sha256.ts";
-import { drawableClip, filled, isFinitePoint, KEYED } from "./shape.ts";
+import { drawableClip, isFinitePoint, KEYED, drawingEntities } from "./shape.ts";
 import { isNumber, isString } from "./guards.ts";
 
 /**
@@ -16,6 +16,44 @@ import { isNumber, isString } from "./guards.ts";
  */
 export function exactKey(text: string): string {
   return text.length <= KEYED ? `=${text}` : `#${sha256Text(text)}`;
+}
+
+/** The name of a file without its folders and its extension. A leading dot starts a name. */
+export function fileStem(path: string): string {
+  const file = path.slice(path.lastIndexOf("/") + 1);
+  const dot = file.lastIndexOf(".");
+
+  return dot > 0 ? file.slice(0, dot) : file;
+}
+
+/**
+ * Gives each definition a name no earlier one took, compared as the leading CAD app compares names:
+ * `spell` writes the name alone, or with a number from 2 up.
+ */
+export function nameTaker(): (spell: (n?: number) => string) => string {
+  const keyOf = (name: string): string => exactKey(layerKey(name));
+  const taken = new Set<string>();
+  // The next number to try after each name taken, so that many files of one name are named in
+  // time in proportion to their count.
+  const next = new Map<string, number>();
+
+  return (spell) => {
+    let name = spell();
+    const key = keyOf(name);
+
+    if (taken.has(key)) {
+      // Every number below the one kept was taken, and stays taken.
+      let n = next.get(key) ?? 2;
+
+      while (taken.has(keyOf(spell(n)))) n++;
+      name = spell(n);
+      next.set(key, n + 1);
+    }
+
+    taken.add(keyOf(name));
+
+    return name;
+  };
 }
 
 /**
@@ -269,32 +307,15 @@ export const IMAGE_VARIABLES = "ACAD_IMAGE_VARS";
 export function imageDefinitions(images: Iterable<Image>): ImageDefinition[] {
   // Keyed exactly, since a path may be long and a lost key would write a file twice.
   const byPath = new Map<string, ImageDefinition>();
-  const taken = new Set<string>();
-  // The next number to try after each name taken, so that many files of one name are named in
-  // time in proportion to their count.
-  const next = new Map<string, number>();
+  const nameOf = nameTaker();
 
   for (const image of images) {
     const path = imagePathKey(image.path);
     const key = exactKey(path);
 
     if (byPath.has(key)) continue;
-    const file = path.slice(path.lastIndexOf("/") + 1);
-    const dot = file.lastIndexOf(".");
-    const base = (dot > 0 ? file.slice(0, dot) : file) || "image";
-    const baseKey = exactKey(layerKey(base));
-    let name = base;
-
-    if (taken.has(baseKey)) {
-      // Every number below the one kept was taken, and stays taken.
-      let n = next.get(baseKey) ?? 2;
-
-      while (taken.has(exactKey(layerKey(`${base}${n}`)))) n++;
-      name = `${base}${n}`;
-      next.set(baseKey, n + 1);
-    }
-
-    taken.add(exactKey(layerKey(name)));
+    const base = fileStem(path) || "image";
+    const name = nameOf((n) => `${base}${n ?? ""}`);
     byPath.set(key, {
       name,
       path: image.path,
@@ -311,15 +332,7 @@ export function imageDefinitions(images: Iterable<Image>): ImageDefinition[] {
  * layout, then each block, each list read up to its first empty slot.
  */
 export function* drawingImages(drawing: Drawing): Generator<Image> {
-  const lists: (readonly Entity[] | undefined)[] = [
-    drawing.entities,
-    ...filled(drawing.layouts ?? []).map((layout) => layout.entities),
-    ...filled(drawing.blocks ?? []).map((block) => block.entities),
-  ];
-
-  for (const list of lists) {
-    for (const e of filled(list ?? [])) if (e.kind === "image") yield e;
-  }
+  for (const e of drawingEntities(drawing)) if (e.kind === "image") yield e;
 }
 
 /** RASTERVARIABLES' units of a drawing's units, as the leading CAD app saves them. */

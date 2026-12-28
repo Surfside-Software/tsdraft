@@ -11,6 +11,7 @@ import {
   isObjectOrArray,
   isRecord,
   isString,
+  isFiniteNumber,
 } from "./guards.ts";
 import type { XrefProblem } from "./blocks.ts";
 import type {
@@ -2477,9 +2478,6 @@ function each<T>(
   return true;
 }
 
-const isFiniteNumber = (value: unknown): value is number =>
-  isNumber(value) && Number.isFinite(value);
-
 /**
  * The B-spline a spline draws, or undefined for one of the wrong shape or that `lint` refuses,
  * which the pictures and the extents leave out. A spline through fit points is the one
@@ -4340,7 +4338,7 @@ interface PatternChoiceFields {
 }
 
 /** A hatch's gradient, each field as given. */
-interface GradientFields {
+export interface GradientFields {
   readonly name?: unknown;
   readonly angle?: unknown;
   readonly centered?: unknown;
@@ -6788,4 +6786,9 @@ export function tableTextsProblem(
   }
 
   return undefined;
+}
+
+/** A problem as a sentence of its own, with its first letter as a capital. */
+export function capitalized(problem: string): string {
+  return problem.charAt(0).toUpperCase() + problem.slice(1);
 }

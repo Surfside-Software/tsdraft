@@ -56,8 +56,6 @@ import type {
   Insert,
   Layout,
   Leader,
-  ParagraphAlign,
-  ParagraphVerticalAlign,
   Table,
   TableStyle,
   LeaderStyle,
@@ -1580,7 +1578,7 @@ function writeParagraphAttribute(
   const mirrored = placed?.mirrored === true;
   const height = placed?.height ?? definition.height;
   const rotation = placed?.rotation ?? definition.rotation;
-  const valign = TEXT_VALIGN_OF[definition.valign ?? "top"];
+  const valign = definition.valign ?? "top";
   const [sx, sy] = attributeTextStart(definition, style, placed);
   const start = [fifteenDigits(sx), fifteenDigits(sy)] as const;
   writeTextFields(
@@ -1630,7 +1628,6 @@ function writeParagraphAttribute(
   g(44, definition.lineSpacing ?? 1);
 }
 
-/** A number with the 16 significant digits the leading CAD app saves a parameter with, and no exponent. */
 /**
  * Writes a spline as the leading CAD app saves one. Through fit points: the cubic `fitSpline`
  * fits, then the points, a closed one with its first point again at the end and the tangent where
@@ -1726,9 +1723,6 @@ function writeSpline(g: Group, e: Spline, begin: () => void): void {
     if (held.weights) g(41, worked ? sixteenDigits(held.weights[i]!) : held.weights[i]!);
   });
 }
-
-/** The vertical justification of the text a paragraph attribute would be as a line. */
-const TEXT_VALIGN_OF = { top: "top", middle: "middle", bottom: "bottom" } as const;
 
 /**
  * An entity's own color, after its linetype: group 62, and 420 for a true color; and its
@@ -2149,8 +2143,7 @@ const ANGLE_ZERO_CODES = { leading: 1, trailing: 2, both: 3 } as const;
 const FRACTION_CODES = { stacked: 0, diagonal: 1, inline: 2 } as const;
 
 /**
- * Writes a dimension. It names no block of its picture: the leading CAD app draws the picture when
- * it reads the file, from the dimension's points and its style.
+ * Writes a dimension, with the block of its picture where it has one.
  */
 function writeDimension(
   g: Group,
@@ -2491,21 +2484,21 @@ function writePicture(g: Group, { name, picture, handles, layer, textStyle, mask
 }
 
 /**
- * Writes the value of an MTEXT, which the leading CAD app decodes once: in groups 3 of
- * `TEXT_CHUNK` characters, and the rest in group 1, with a tab as `^I`.
+ * Writes the value of an MTEXT or of a table's cell, which the leading CAD app decodes once: in
+ * groups `more` of `TEXT_CHUNK` characters, and the rest in group `last`, with a tab as `^I`.
  */
-function writeMtextValue(g: Group, value: string): void {
+function writeMtextValue(g: Group, value: string, last = 1, more = 3): void {
   const text = dxfOnce(value).replaceAll("\t", "^I");
   let at = 0;
 
   while (text.length - at > TEXT_CHUNK) {
     // A caret and what it escapes stay in one group.
     const end = text[at + TEXT_CHUNK - 1] === "^" ? at + TEXT_CHUNK - 1 : at + TEXT_CHUNK;
-    g(3, text.slice(at, end));
+    g(more, text.slice(at, end));
     at = end;
   }
 
-  g(1, text.slice(at));
+  g(last, text.slice(at));
 }
 
 /** What a dimension reads, as the DXF writes it: the length times the style's measurement scale. */
@@ -3517,11 +3510,6 @@ function writeArrowheadStroke(
   });
 }
 
-/** Group 170's code of each place in a cell: 1 to 3 along the top, 4 to 6 the middle, 7 to 9 the bottom. */
-function cellAlignment(align: ParagraphAlign, valign: ParagraphVerticalAlign): number {
-  return paragraphAttachment({ align, valign });
-}
-
 /** Writes a table style as the leading CAD app saves one: its margins, then a cell style for each kind of row. */
 function writeTableStyle(
   g: Group,
@@ -3553,7 +3541,7 @@ function writeTableStyle(
     const cell = cellStyleOf(style, kind);
     g(7, dxfOnce(cell.textStyle ?? STANDARD_TEXT_STYLE));
     g(140, cell.textHeight);
-    g(170, cellAlignment(cell.align, cell.valign));
+    g(170, paragraphAttachment(cell));
     g(62, cell.color ?? 0); // by block
     g(63, cell.fill ?? 7);
     g(283, cell.fill === undefined ? 0 : 1);
@@ -3750,7 +3738,10 @@ function writeTableGroups(
         flags |= CELL_ALIGNMENT;
         overrides.push([
           170,
-          cellAlignment(content.align ?? own.align, content.valign ?? own.valign),
+          paragraphAttachment({
+            align: content.align ?? own.align,
+            valign: content.valign ?? own.valign,
+          }),
         ]);
       }
 
@@ -3794,10 +3785,10 @@ function writeTableGroups(
       } else {
         g(93, 4);
         g(90, 4); // a string
-        writeCellText(g, 1, 2, text);
+        writeMtextValue(g, text, 1, 2);
         g(94, 0);
         g(300, "");
-        writeCellText(g, 302, 303, text);
+        writeMtextValue(g, text, 302, 303);
       }
 
       g(304, "ACVALUE_END");
@@ -3812,24 +3803,6 @@ const CELL_ALIGNMENT = 0x1;
 const CELL_FILL = 0x6;
 const CELL_COLOR = 0x8;
 const CELL_TEXT_HEIGHT = 0x20;
-
-/**
- * Writes a cell's text as an MTEXT's is written, its carets and tabs escaped: whole in `last` up
- * to 250 characters, and in pieces of 250 in `more` before it past that, a caret kept with what it
- * escapes.
- */
-function writeCellText(g: Group, last: number, more: number, value: string): void {
-  const text = dxfOnce(value).replaceAll("\t", "^I");
-  let at = 0;
-
-  while (text.length - at > TEXT_CHUNK) {
-    const end = text[at + TEXT_CHUNK - 1] === "^" ? at + TEXT_CHUNK - 1 : at + TEXT_CHUNK;
-    g(more, text.slice(at, end));
-    at = end;
-  }
-
-  g(last, text.slice(at));
-}
 
 /** Where a dimension is, with its id and its layout when it has them. */
 function dimensionPlace(

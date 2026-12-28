@@ -51,6 +51,11 @@ const MARK: Fields = {
 
 const strings: Type = { list: "string" };
 
+/** A list of records of the file, each with its handle where it has one, its name and `fields`. */
+const namedRecords = (fields: Fields): Type => ({
+  list: { fields: { "handle?": "string", name: "string", ...fields } },
+});
+
 const LAYER_CENSUS: Fields = {
   kinds: counts,
   ownColor: "count",
@@ -162,6 +167,17 @@ const DIMENSION_STYLE: Fields = {
 };
 
 const OVERRIDES: Type = { fields: DIMENSION_STYLE };
+
+/** What every dimension ends with, whatever it measures. */
+const DIMENSION_END: Fields = {
+  "measurement?": "number",
+  "text?": "string",
+  "textBelow?": "string",
+  style: "string",
+  "block?": "string",
+  "blockHandle?": "string",
+  "overrides?": OVERRIDES,
+};
 
 const SHAFT: Type = { oneOf: ["straight", "curved", "none"] };
 
@@ -362,13 +378,7 @@ const ENTITY: EntityFields = {
     "angle?": "number",
     textAt: "point",
     "placed?": "boolean",
-    "measurement?": "number",
-    "text?": "string",
-    "textBelow?": "string",
-    style: "string",
-    "block?": "string",
-    "blockHandle?": "string",
-    "overrides?": OVERRIDES,
+    ...DIMENSION_END,
   },
   "radial-dimension": {
     ...BASE,
@@ -380,13 +390,7 @@ const ENTITY: EntityFields = {
     "jog?": "point",
     textAt: "point",
     "placed?": "boolean",
-    "measurement?": "number",
-    "text?": "string",
-    "textBelow?": "string",
-    style: "string",
-    "block?": "string",
-    "blockHandle?": "string",
-    "overrides?": OVERRIDES,
+    ...DIMENSION_END,
   },
   "arc-length-dimension": {
     ...BASE,
@@ -399,13 +403,7 @@ const ENTITY: EntityFields = {
     textAt: "point",
     "placed?": "boolean",
     "partial?": "boolean",
-    "measurement?": "number",
-    "text?": "string",
-    "textBelow?": "string",
-    style: "string",
-    "block?": "string",
-    "blockHandle?": "string",
-    "overrides?": OVERRIDES,
+    ...DIMENSION_END,
   },
   "ordinate-dimension": {
     ...BASE,
@@ -416,13 +414,7 @@ const ENTITY: EntityFields = {
     leaderEnd: "point",
     textAt: "point",
     "placed?": "boolean",
-    "measurement?": "number",
-    "text?": "string",
-    "textBelow?": "string",
-    style: "string",
-    "block?": "string",
-    "blockHandle?": "string",
-    "overrides?": OVERRIDES,
+    ...DIMENSION_END,
   },
   "angular-dimension": {
     ...BASE,
@@ -436,13 +428,7 @@ const ENTITY: EntityFields = {
     at: "point",
     textAt: "point",
     "placed?": "boolean",
-    "measurement?": "number",
-    "text?": "string",
-    "textBelow?": "string",
-    style: "string",
-    "block?": "string",
-    "blockHandle?": "string",
-    "overrides?": OVERRIDES,
+    ...DIMENSION_END,
   },
   multileader: {
     ...BASE,
@@ -696,204 +682,138 @@ const DRAWING_READ: Fields = {
       "wipeoutFrame?": "number",
     },
   },
-  layers: {
-    list: {
-      fields: {
-        "handle?": "string",
-        name: "string",
-        "color?": "number",
-        "trueColor?": "number",
-        "linetype?": "string",
-        "lineweight?": "number",
-        on: "boolean",
-        frozen: "boolean",
-        locked: "boolean",
-        plot: "boolean",
-        xref: "boolean",
+  layers: namedRecords({
+    "color?": "number",
+    "trueColor?": "number",
+    "linetype?": "string",
+    "lineweight?": "number",
+    on: "boolean",
+    frozen: "boolean",
+    locked: "boolean",
+    plot: "boolean",
+    xref: "boolean",
+  }),
+  linetypes: namedRecords({
+    "description?": "string",
+    pattern: { list: "number" },
+    complex: "boolean",
+    "marks?": {
+      list: {
+        either: [
+          { ...MARK, text: "string", style: "string", height: "number" },
+          { ...MARK, glyph: "number", file: "string", scale: "number" },
+        ],
+        named: "a linetype's mark",
       },
     },
-  },
-  linetypes: {
-    list: {
-      fields: {
-        "handle?": "string",
-        name: "string",
-        "description?": "string",
-        pattern: { list: "number" },
-        complex: "boolean",
-        "marks?": {
-          list: {
-            either: [
-              { ...MARK, text: "string", style: "string", height: "number" },
-              { ...MARK, glyph: "number", file: "string", scale: "number" },
-            ],
-            named: "a linetype's mark",
-          },
+  }),
+  textStyles: namedRecords({
+    "font?": "string",
+    "bigFont?": "string",
+    "family?": "string",
+    "height?": "number",
+    "widthFactor?": "number",
+    "oblique?": "number",
+    annotative: "boolean",
+    glyphFile: "boolean",
+  }),
+  dimensionStyles: namedRecords({
+    annotative: "boolean",
+    ...DIMENSION_STYLE,
+  }),
+  "leaderStyles?": namedRecords({
+    "textStyle?": "string",
+    textHeight: "number",
+    arrowSize: "number",
+    "arrowheadBlock?": "string",
+    landing: "number",
+    gap: "number",
+    scale: "number",
+    attachment: "number",
+    frame: "boolean",
+    direction: "number",
+    "shaft?": SHAFT,
+    "dogleg?": "boolean",
+  }),
+  tableStyles: namedRecords({
+    horizontalMargin: "number",
+    verticalMargin: "number",
+    title: TABLE_CELL_STYLE,
+    header: TABLE_CELL_STYLE,
+    data: TABLE_CELL_STYLE,
+  }),
+  blocks: namedRecords({
+    base: "point",
+    anonymous: "boolean",
+    "stateOf?": "string",
+    attributeDefinitions: {
+      list: {
+        fields: {
+          ...PLACEMENT,
+          "handle?": "string",
+          tag: "string",
+          "prompt?": "string",
+          "default?": "string",
+          layer: "string",
+          invisible: "boolean",
+          constant: "boolean",
+          "paragraph?": ATTRIBUTE_PARAGRAPH,
         },
       },
     },
-  },
-  textStyles: {
-    list: {
-      fields: {
-        "handle?": "string",
-        name: "string",
-        "font?": "string",
-        "bigFont?": "string",
-        "family?": "string",
-        "height?": "number",
-        "widthFactor?": "number",
-        "oblique?": "number",
-        annotative: "boolean",
-        glyphFile: "boolean",
-      },
-    },
-  },
-  dimensionStyles: {
-    list: {
-      fields: {
-        "handle?": "string",
-        name: "string",
-        annotative: "boolean",
-        ...DIMENSION_STYLE,
-      },
-    },
-  },
-  "leaderStyles?": {
-    list: {
-      fields: {
-        "handle?": "string",
-        name: "string",
-        "textStyle?": "string",
-        textHeight: "number",
-        arrowSize: "number",
-        "arrowheadBlock?": "string",
-        landing: "number",
-        gap: "number",
-        scale: "number",
-        attachment: "number",
-        frame: "boolean",
-        direction: "number",
-        "shaft?": SHAFT,
-        "dogleg?": "boolean",
-      },
-    },
-  },
-  tableStyles: {
-    list: {
-      fields: {
-        "handle?": "string",
-        name: "string",
-        horizontalMargin: "number",
-        verticalMargin: "number",
-        title: TABLE_CELL_STYLE,
-        header: TABLE_CELL_STYLE,
-        data: TABLE_CELL_STYLE,
-      },
-    },
-  },
-  blocks: {
-    list: {
-      fields: {
-        "handle?": "string",
-        name: "string",
-        base: "point",
-        anonymous: "boolean",
-        "stateOf?": "string",
-        attributeDefinitions: {
-          list: {
-            fields: {
-              ...PLACEMENT,
-              "handle?": "string",
-              tag: "string",
-              "prompt?": "string",
-              "default?": "string",
-              layer: "string",
-              invisible: "boolean",
-              constant: "boolean",
-              "paragraph?": ATTRIBUTE_PARAGRAPH,
-            },
-          },
-        },
-        entities: { list: "entity" },
-        "drawOrder?": strings,
-        other: counts,
-      },
-    },
-  },
-  xrefs: {
-    list: {
-      fields: {
-        "handle?": "string",
-        name: "string",
-        path: "string",
-        "paths?": "number",
-        overlay: "boolean",
-      },
-    },
-  },
-  images: {
-    list: {
-      fields: {
-        "handle?": "string",
-        name: "string",
-        path: "string",
-        pixels: "point",
-        loaded: "boolean",
-        images: "count",
-      },
-    },
-  },
-  underlays: {
-    list: {
-      fields: {
-        "handle?": "string",
-        name: "string",
-        path: "string",
-        page: "string",
-        underlays: "count",
-      },
-    },
-  },
+    entities: { list: "entity" },
+    "drawOrder?": strings,
+    other: counts,
+  }),
+  xrefs: namedRecords({
+    path: "string",
+    "paths?": "number",
+    overlay: "boolean",
+  }),
+  images: namedRecords({
+    path: "string",
+    pixels: "point",
+    loaded: "boolean",
+    images: "count",
+  }),
+  underlays: namedRecords({
+    path: "string",
+    page: "string",
+    underlays: "count",
+  }),
   "underlayFrame?": { oneOf: [false, "screen"] },
   model: { fields: SPACE },
-  layouts: {
-    list: {
-      fields: {
-        "handle?": "string",
-        name: "string",
-        tab: "number",
-        "media?": "string",
-        "plotter?": "string",
-        "paperSize?": "point",
-        "paperUnits?": "number",
-        "plotScale?": "number",
-        "plotStyleTable?": "string",
-        plotRotation: "number",
-        viewports: {
-          list: {
-            fields: {
-              "handle?": "string",
-              layer: "string",
-              center: "point",
-              width: "number",
-              height: "number",
-              viewCenter: "point",
-              viewHeight: "number",
-              ratio: "number",
-              twist: "number",
-              on: "boolean",
-              frozenLayers: strings,
-              turnedView: "boolean",
-              "clipBy?": "string",
-            },
-          },
+  layouts: namedRecords({
+    tab: "number",
+    "media?": "string",
+    "plotter?": "string",
+    "paperSize?": "point",
+    "paperUnits?": "number",
+    "plotScale?": "number",
+    "plotStyleTable?": "string",
+    plotRotation: "number",
+    viewports: {
+      list: {
+        fields: {
+          "handle?": "string",
+          layer: "string",
+          center: "point",
+          width: "number",
+          height: "number",
+          viewCenter: "point",
+          viewHeight: "number",
+          ratio: "number",
+          twist: "number",
+          on: "boolean",
+          frozenLayers: strings,
+          turnedView: "boolean",
+          "clipBy?": "string",
         },
-        inserts: { list: { fields: INSERT } },
-        ...SPACE,
       },
     },
-  },
+    inserts: { list: { fields: INSERT } },
+    ...SPACE,
+  }),
   fields: {
     list: {
       fields: {
@@ -985,6 +905,12 @@ export function checkDrawingRead(value: unknown): string[] {
     if (problems.length < MAX_PROBLEMS) problems.push(`${at || "the read"} ${problem}`);
   };
 
+  const numbersOf = (list: readonly unknown[] | undefined, count: 2 | 3, at: string): void => {
+    if (list?.length !== count || !list.every((n) => isNumber(n) && Number.isFinite(n))) {
+      say(at, `must be ${count === 2 ? "two" : "three"} finite numbers`);
+    }
+  };
+
   const check = (v: unknown, type: Type, at: string): void => {
     if (problems.length >= MAX_PROBLEMS) return;
 
@@ -1023,20 +949,10 @@ export function checkDrawingRead(value: unknown): string[] {
         }
 
         return;
-      case "point3": {
-        const xyz = plainList(v, 3);
-
-        if (
-          xyz === undefined ||
-          xyz.length !== 3 ||
-          !xyz.every((n) => isNumber(n) && Number.isFinite(n))
-        ) {
-          say(at, "must be three finite numbers");
-        }
+      case "point3":
+        numbersOf(plainList(v, 3), 3, at);
 
         return;
-      }
-
       case "corners": {
         const pair = plainList(v, 2);
 
@@ -1046,19 +962,10 @@ export function checkDrawingRead(value: unknown): string[] {
         return;
       }
 
-      case "point": {
-        const xy = plainList(v);
-
-        if (
-          xy === undefined ||
-          xy.length !== 2 ||
-          !xy.every((n) => isNumber(n) && Number.isFinite(n))
-        ) {
-          say(at, "must be two finite numbers");
-        }
+      case "point":
+        numbersOf(plainList(v, 2), 2, at);
 
         return;
-      }
     }
 
     if ("literal" in type) {

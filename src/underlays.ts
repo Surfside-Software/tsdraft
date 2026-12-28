@@ -1,12 +1,11 @@
 // PDF underlays: where a page goes, its clip as the file holds it, the outline its frame draws,
 // the colors it plots in, and the definition each page is written as. The writers, the plot, the
 // extents and the readers all take an underlay from here, from the numbers as they are written.
-import type { Drawing, Entity, Point, Underlay } from "./drawing.ts";
+import type { Drawing, Point, Underlay } from "./drawing.ts";
 import { written } from "./format.ts";
 import { keyHandle } from "./handles.ts";
-import { exactKey } from "./images.ts";
-import { layerKey } from "./layers.ts";
-import { drawableClip, filled, isFinitePoint } from "./shape.ts";
+import { exactKey, fileStem, nameTaker } from "./images.ts";
+import { drawableClip, isFinitePoint, drawingEntities } from "./shape.ts";
 import { isNumber, isString } from "./guards.ts";
 
 /**
@@ -237,9 +236,7 @@ export function underlayFrameValue(frame: Drawing["underlayFrame"]): 0 | 1 | 2 {
  */
 export function underlayDefinitions(underlays: Iterable<Underlay>): UnderlayDefinition[] {
   const byKey = new Map<string, UnderlayDefinition>();
-  const taken = new Set<string>();
-  // The next number to try after each name taken, so many files of one name are named in time.
-  const next = new Map<string, number>();
+  const nameOf = nameTaker();
 
   for (const underlay of underlays) {
     const path = underlayPathKey(underlay.path);
@@ -247,22 +244,12 @@ export function underlayDefinitions(underlays: Iterable<Underlay>): UnderlayDefi
     const key = exactKey(`${page}|${path}`);
 
     if (byKey.has(key)) continue;
-    const file = path.slice(path.lastIndexOf("/") + 1);
-    const dot = file.lastIndexOf(".");
-    const base = (dot > 0 ? file.slice(0, dot) : file) || "underlay";
-    const nameOf = (stem: string) => `${stem} - ${page}`;
-    const baseKey = exactKey(layerKey(nameOf(base)));
-    let name = nameOf(base);
+    const base = fileStem(path) || "underlay";
 
-    if (taken.has(baseKey)) {
-      let n = next.get(baseKey) ?? 2;
+    const name = nameOf((n) =>
+      n === undefined ? `${base} - ${page}` : `${base} (${n}) - ${page}`,
+    );
 
-      while (taken.has(exactKey(layerKey(nameOf(`${base} (${n})`))))) n++;
-      name = nameOf(`${base} (${n})`);
-      next.set(baseKey, n + 1);
-    }
-
-    taken.add(exactKey(layerKey(name)));
     byKey.set(key, {
       name,
       path: underlay.path,
@@ -279,15 +266,7 @@ export function underlayDefinitions(underlays: Iterable<Underlay>): UnderlayDefi
  * layout, then each block, each list read up to its first empty slot.
  */
 export function* drawingUnderlays(drawing: Drawing): Generator<Underlay> {
-  const lists: (readonly Entity[] | undefined)[] = [
-    drawing.entities,
-    ...filled(drawing.layouts ?? []).map((layout) => layout.entities),
-    ...filled(drawing.blocks ?? []).map((block) => block.entities),
-  ];
-
-  for (const list of lists) {
-    for (const e of filled(list ?? [])) if (e.kind === "underlay") yield e;
-  }
+  for (const e of drawingEntities(drawing)) if (e.kind === "underlay") yield e;
 }
 
 /**

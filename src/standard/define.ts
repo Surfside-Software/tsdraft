@@ -7,7 +7,7 @@ import { layerAuditKey, layerKey } from "../layers.ts";
 import { DrawingError, type Diagnostic } from "../lint.ts";
 import { paperInfo } from "../papers.ts";
 import { written } from "../format.ts";
-import { idKey, isStandardLeaderStyle, layerTwinProblem, shown } from "../rules.ts";
+import { capitalized, idKey, isStandardLeaderStyle, layerTwinProblem, shown } from "../rules.ts";
 import { PLAIN_OBJECT } from "../shape.ts";
 import { sha256Text } from "../sha256.ts";
 import { BUILT_IN_DOCUMENT, BUILT_IN_SPECIFIER } from "./default.ts";
@@ -544,7 +544,7 @@ function resolve<F extends Readonly<Record<string, unknown>>>(
     for (const [name, other] of shared.get(i) ?? []) {
       add(
         path,
-        `${capital(styleName(name))} and ${styleName(other)} have names that the leading CAD app takes for one dimension style. Rename the style or the scale`,
+        `${capitalized(styleName(name))} and ${styleName(other)} have names that the leading CAD app takes for one dimension style. Rename the style or the scale`,
       );
     }
   });
@@ -578,7 +578,7 @@ function resolve<F extends Readonly<Record<string, unknown>>>(
           scale < 0
             ? `${path}.layoutName`
             : `${path}.scaleNames[${JSON.stringify(Object.keys(dimensionStyles[i]![1].scaleNames!).find((id) => idKey(id) === idKey(scaleIds[scale]!))!)}]`,
-          `${capital(styleName(where))} and ${styleName(other)} have names that the leading CAD app takes for one dimension style, ${shown(name)}. Give one another name`,
+          `${capitalized(styleName(where))} and ${styleName(other)} have names that the leading CAD app takes for one dimension style, ${shown(name)}. Give one another name`,
         );
       }
     }
@@ -608,7 +608,7 @@ function resolve<F extends Readonly<Record<string, unknown>>>(
     for (const [name, other] of sharedLeaderNames.get(i) ?? []) {
       add(
         path,
-        `${capital(leaderStyleName(name))} and ${leaderStyleName(other)} have names that the leading CAD app takes for one leader style. Use a different styleName for one of them`,
+        `${capitalized(leaderStyleName(name))} and ${leaderStyleName(other)} have names that the leading CAD app takes for one leader style. Use a different styleName for one of them`,
       );
     }
   });
@@ -1162,8 +1162,6 @@ function boxIn(
     add(path, `The box reaches past ${what}, [${outer.join(", ")}]`);
   }
 }
-
-const capital = (what: string): string => what.charAt(0).toUpperCase() + what.slice(1);
 
 /**
  * A dimension style's or a leader style's name in the leading CAD app: its style's index, and its

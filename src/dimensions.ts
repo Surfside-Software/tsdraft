@@ -33,7 +33,7 @@ import {
   type ParagraphToMeasure,
 } from "./paragraphs.ts";
 import { heldNumber, written } from "./format.ts";
-import { keyHandle } from "./handles.ts";
+import { handleNameKey, keyHandle } from "./handles.ts";
 import { layerKey } from "./layers.ts";
 import { direction } from "./polylines.ts";
 import {
@@ -112,19 +112,9 @@ export function isRadial(dimension: { readonly kind: string }): dimension is Rad
   );
 }
 
-/**
- * A dimension style's name as its handle is keyed: A to Z in lower case and nothing else
- * changed, as `idKey` treats an id. The leading CAD app takes two names with one key for one style,
- * so the duplicate rule refuses the second. No table that can grow is part of
- * this, and it must never change.
- */
-function dimensionStyleKey(name: string): string {
-  return name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-}
-
 /** `dimensionStyleHandle` for a name the dimension style rules have passed. */
 export function validDimensionStyleHandle(name: string): string {
-  return keyHandle(`dimension-style:${dimensionStyleKey(name)}`);
+  return keyHandle(`dimension-style:${handleNameKey(name)}`);
 }
 
 /**
@@ -180,7 +170,7 @@ export function validDimensionPictureHandles(place: DimensionPlace): DimensionPi
   const who =
     place.id !== undefined
       ? idKey(place.id)
-      : `@${place.layout === undefined ? "" : dimensionStyleKey(place.layout)}/${place.index}`;
+      : `@${place.layout === undefined ? "" : handleNameKey(place.layout)}/${place.index}`;
 
   const handle = (part: string): string => keyHandle(`dimension-picture:${who}/${part}`);
 
@@ -274,7 +264,7 @@ export function findDimensionStyle(
  * the ones `blockHandles` gives its name.
  */
 export function arrowheadEntityHandle(block: string): string {
-  return keyHandle(`arrowhead:${dimensionStyleKey(block)}`);
+  return keyHandle(`arrowhead:${handleNameKey(block)}`);
 }
 
 /**
@@ -891,6 +881,109 @@ function shiftPoint(point: Point, by: Point, distance: number): Point {
   return [point[0] + by[0] * distance, point[1] + by[1] * distance];
 }
 
+/** Lays out a dimension's text as the paragraph its picture holds, centered on the middle of its box. */
+function layoutLabel(
+  value: string,
+  height: number,
+  textStyle: DimensionFont | undefined,
+): ParagraphLayout {
+  return layoutDimensionText({
+    value,
+    height,
+    font: textStyle?.font ?? STANDARD_FONT,
+    widthFactor: written(textStyle?.widthFactor ?? 1),
+    obliqueAngle: written(textStyle?.obliqueAngle ?? 0),
+    align: "center",
+    valign: "middle",
+  });
+}
+
+function boxHeight(layout: ParagraphLayout): number {
+  return layout.frame[3] - layout.frame[1];
+}
+
+function widest(layout: ParagraphLayout): number {
+  return layout.lines.reduce((most, line) => Math.max(most, line.end - line.start), 0);
+}
+
+/** The texts above and below a dimension line, laid out, and the wider of their widths. */
+function layoutLabels(
+  above: string,
+  below: string | undefined,
+  height: number,
+  textStyle: DimensionFont | undefined,
+) {
+  const topLayout = layoutLabel(mtextOfLabel(above), height, textStyle);
+
+  // An empty text below still takes its place, and a missing one takes none.
+  const belowLayout =
+    below === undefined
+      ? undefined
+      : layoutLabel(below === "" ? "" : mtextOfLabel(below), height, textStyle);
+
+  const textWidth = Math.max(widest(topLayout), belowLayout ? widest(belowLayout) : 0);
+
+  return { topLayout, belowLayout, textWidth };
+}
+
+/** What the arrowheads of a dimension's arc share: `polar` gives the arc's point at an angle. */
+interface ArcArrows {
+  readonly polar: (degrees: number) => Point;
+  readonly size: number;
+  readonly chord: number;
+  readonly info: ReturnType<typeof arrowheadInfo>;
+  readonly arrowheads: Point[][];
+  readonly arrowheadEntities: ArrowheadEntity[];
+}
+
+/** Adds an arrowhead at the arc's end at `degrees`, pointing on round the circle as `turn` says. */
+function addArcArrow(arc: ArcArrows, degrees: number, turn: 1 | -1): void {
+  const { polar, size, chord, info, arrowheads, arrowheadEntities } = arc;
+  const stroke = info?.stroke;
+
+  if (!(size > 0)) return;
+  const tip = polar(degrees);
+
+  if (stroke) {
+    const pointing = (((degrees + turn * 90) % 360) + 360) % 360;
+    const way = direction(pointing);
+    arrowheadEntities.push({
+      kind: "insert",
+      block: info.block!,
+      at: tip,
+      rotation: pointing,
+      scale: size,
+    });
+
+    const halfStroke = shiftPoint(
+      shiftPoint([0, 0], way, stroke.to[0] * size),
+      [-way[1], way[0]],
+      stroke.to[1] * size,
+    );
+
+    const wide = (stroke.width * size) / 2 / Math.SQRT2;
+    const edge: Point = [(way[0] + way[1]) * wide, (way[1] - way[0]) * wide];
+    arrowheads.push([
+      [tip[0] - halfStroke[0] + edge[0], tip[1] - halfStroke[1] + edge[1]],
+      [tip[0] + halfStroke[0] + edge[0], tip[1] + halfStroke[1] + edge[1]],
+      [tip[0] + halfStroke[0] - edge[0], tip[1] + halfStroke[1] - edge[1]],
+      [tip[0] - halfStroke[0] - edge[0], tip[1] - halfStroke[1] - edge[1]],
+    ]);
+
+    return;
+  }
+
+  const base = polar(degrees - turn * chord);
+  const length = Math.hypot(tip[0] - base[0], tip[1] - base[1]);
+  const way: Point = [(tip[0] - base[0]) / length, (tip[1] - base[1]) / length];
+  const left: Point = [-way[1], way[0]];
+  arrowheads.push([tip, shiftPoint(base, left, size / 6), shiftPoint(base, left, -size / 6)]);
+  arrowheadEntities.push({
+    kind: "solid",
+    corners: [shiftPoint(base, left, size / 6), shiftPoint(base, left, -size / 6), tip],
+  });
+}
+
 /** The elbow must clear both a mark and the extension line before a leader is drawn. */
 function leaderClearance(sizes: DimensionSizes, halfHeight: number): number {
   return sizes.textGap + Math.max(sizes.arrowSize, sizes.extensionBeyond + halfHeight);
@@ -1058,7 +1151,6 @@ function pictureAtStyle(
   const offsetTo = (point: Point, through: Point): number =>
     (through[0] - point[0]) * across[0] + (through[1] - point[1]) * across[1];
 
-  const move = shiftPoint;
   const movement = dimensionTextMove(style);
 
   const at: Point | undefined =
@@ -1071,14 +1163,18 @@ function pictureAtStyle(
     at && movement === "line"
       ? at
       : aligned
-        ? move(to, across, written(dimension.offset))
+        ? shiftPoint(to, across, written(dimension.offset))
         : [written(dimension.line[0]), written(dimension.line[1])];
 
-  const foot = move(to, across, offsetTo(to, through));
+  const foot = shiftPoint(to, across, offsetTo(to, through));
   const definitionPoint: Point = [coordinate(foot[0]), coordinate(foot[1])];
 
   const sizes = dimensionSizes(style);
-  const feet = [from, to].map((point) => move(point, extension, offsetTo(point, definitionPoint)));
+
+  const feet = [from, to].map((point) =>
+    shiftPoint(point, extension, offsetTo(point, definitionPoint)),
+  );
+
   const first = feet[0]!;
   const second = feet[1]!;
 
@@ -1086,8 +1182,8 @@ function pictureAtStyle(
     const side = offsetTo(point, definitionPoint) >= 0 ? 1 : -1;
 
     return [
-      move(point, across, side * sizes.extensionOffset),
-      move(feet[i]!, across, side * sizes.extensionBeyond),
+      shiftPoint(point, across, side * sizes.extensionOffset),
+      shiftPoint(feet[i]!, across, side * sizes.extensionBeyond),
     ];
   });
 
@@ -1110,32 +1206,15 @@ function pictureAtStyle(
   const above: Point = rotation % 90 === 0 ? [-quarter[1], quarter[0]] : up;
   const middle: Point = [(first[0] + second[0]) / 2, (first[1] + second[1]) / 2];
   const [aboveText, belowText] = dimensionTexts(dimension, measurement, style);
-  // Each text is laid out as the paragraph the picture holds, centered on the middle of its box.
-  const font = textStyle?.font ?? STANDARD_FONT;
 
-  const lay = (value: string): ParagraphLayout =>
-    layoutDimensionText({
-      value,
-      height: sizes.textHeight,
-      font,
-      widthFactor: written(textStyle?.widthFactor ?? 1),
-      obliqueAngle: written(textStyle?.obliqueAngle ?? 0),
-      align: "center",
-      valign: "middle",
-    });
-
-  const boxHeight = (layout: ParagraphLayout): number => layout.frame[3] - layout.frame[1];
-
-  const widest = (layout: ParagraphLayout): number =>
-    layout.lines.reduce((most, line) => Math.max(most, line.end - line.start), 0);
-
-  const topLayout = lay(mtextOfLabel(aboveText));
-
-  const belowLayout =
-    belowText === undefined ? undefined : lay(belowText === "" ? "" : mtextOfLabel(belowText));
+  const { topLayout, belowLayout, textWidth } = layoutLabels(
+    aboveText,
+    belowText,
+    sizes.textHeight,
+    textStyle,
+  );
 
   const centered = style.textPlacement === "centered";
-  const textWidth = Math.max(widest(topLayout), belowLayout ? widest(belowLayout) : 0);
 
   const placed =
     at &&
@@ -1174,8 +1253,14 @@ function pictureAtStyle(
           rotation: ((turned % 360) + 360) % 360,
           scale: size,
         });
+
         // The block's stroke runs from one corner of a square around the point to the other.
-        const half = move(move([0, 0], run, stroke.to[0] * size), side, stroke.to[1] * size);
+        const half = shiftPoint(
+          shiftPoint([0, 0], run, stroke.to[0] * size),
+          side,
+          stroke.to[1] * size,
+        );
+
         const wide = (stroke.width * size) / 2 / Math.SQRT2;
         const edge: Point = [(run[0] - side[0]) * wide, (run[1] - side[1]) * wide];
         arrowheads.push([
@@ -1185,12 +1270,12 @@ function pictureAtStyle(
           [tip[0] - half[0] - edge[0], tip[1] - half[1] - edge[1]],
         ]);
       } else {
-        const base = move(tip, run, inward * (outward ? -size : size));
-        arrowheads.push([tip, move(base, side, size / 6), move(base, side, -size / 6)]);
+        const base = shiftPoint(tip, run, inward * (outward ? -size : size));
+        arrowheads.push([tip, shiftPoint(base, side, size / 6), shiftPoint(base, side, -size / 6)]);
         // The leading CAD app gives the corner to the left of the direction measured first.
         arrowheadEntities.push({
           kind: "solid",
-          corners: [move(base, across, size / 6), move(base, across, -size / 6), tip],
+          corners: [shiftPoint(base, across, size / 6), shiftPoint(base, across, -size / 6), tip],
         });
       }
     }
@@ -1200,19 +1285,22 @@ function pictureAtStyle(
   const shortTicks = outward && (placed || (textOut && movement === "leader"));
   const reach = tick ? (shortTicks ? size : sizes.lineExtension) : outward ? 2 * size : -size;
 
-  const dimensionLine: [Point, Point] = [move(first, run, -reach), move(second, run, reach)];
+  const dimensionLine: [Point, Point] = [
+    shiftPoint(first, run, -reach),
+    shiftPoint(second, run, reach),
+  ];
 
   // A text centered in the line sits on it, unless words below take the other side: then each
   // stands a gap off the line, as a text above it does.
   let textMiddle =
     centered && belowLayout === undefined
       ? middle
-      : move(middle, above, sizes.textGap + boxHeight(topLayout) / 2);
+      : shiftPoint(middle, above, sizes.textGap + boxHeight(topLayout) / 2);
 
   let textPoint = belowLayout === undefined ? textMiddle : middle;
 
   const belowMiddle =
-    belowLayout && move(middle, above, -(sizes.textGap + boxHeight(belowLayout) / 2));
+    belowLayout && shiftPoint(middle, above, -(sizes.textGap + boxHeight(belowLayout) / 2));
 
   // Outward marks have a short line outside each end. Closed arrows take its first half.
   const base = !tick && outward ? size : 0;
@@ -1221,9 +1309,9 @@ function pictureAtStyle(
   const onLine = textOut && movement === "line";
 
   if (!placed && outward) {
-    dimensionLines.push([move(first, run, -base), dimensionLine[0]]);
+    dimensionLines.push([shiftPoint(first, run, -base), dimensionLine[0]]);
 
-    if (!onLine) dimensionLines.push([move(second, run, base), dimensionLine[1]]);
+    if (!onLine) dimensionLines.push([shiftPoint(second, run, base), dimensionLine[1]]);
   }
 
   const leader: (readonly [Point, Point])[] = [];
@@ -1236,14 +1324,17 @@ function pictureAtStyle(
   } else if (onLine) {
     // Continue from the second point in the order measured, even when the text reads back.
     const tail = size * (outward ? 2 : 1);
-    const center = move(second, run, tail + sizes.textGap + textWidth / 2);
-    textMiddle = centered ? center : move(center, above, sizes.textGap + boxHeight(topLayout) / 2);
+    const center = shiftPoint(second, run, tail + sizes.textGap + textWidth / 2);
+    textMiddle = centered
+      ? center
+      : shiftPoint(center, above, sizes.textGap + boxHeight(topLayout) / 2);
     textPoint = textMiddle;
     const end = tail + (centered ? 0 : textWidth + 2 * sizes.textGap);
 
     if (!outward) dimensionLines.push([inner[0], tick ? second : inner[1]]);
 
-    if (end > base) dimensionLines.push([move(second, run, base), move(second, run, end)]);
+    if (end > base)
+      dimensionLines.push([shiftPoint(second, run, base), shiftPoint(second, run, end)]);
 
     if (outward) dimensionLines.push(inner);
   } else if (textOut) {
@@ -1259,11 +1350,11 @@ function pictureAtStyle(
     );
 
     if (movement === "free") {
-      textPoint = move(middle, away, rise);
+      textPoint = shiftPoint(middle, away, rise);
       textMiddle = textPoint;
       dimensionLines.push(inner);
     } else {
-      const elbow = move(move(middle, away, rise), quarter, 0.3 * rise);
+      const elbow = shiftPoint(shiftPoint(middle, away, rise), quarter, 0.3 * rise);
 
       // At zero gap the elbow can lie exactly on the clearance boundary. Compare the
       // two ordinates in the dimension's own frame, where the leading CAD app lifts it.
@@ -1284,19 +1375,22 @@ function pictureAtStyle(
       if (lifted) {
         leader.push([middle, elbow]);
 
-        if (landing > 0) leader.push([elbow, move(elbow, quarter, landing)]);
+        if (landing > 0) leader.push([elbow, shiftPoint(elbow, quarter, landing)]);
       }
 
-      const start = move(elbow, quarter, centered ? landing + sizes.textGap : sizes.textGap);
-      textPoint = centered ? start : move(start, above, sizes.textGap + half);
-      textMiddle = lifted ? move(textPoint, quarter, textWidth / 2) : textPoint;
+      const start = shiftPoint(elbow, quarter, centered ? landing + sizes.textGap : sizes.textGap);
+      textPoint = centered ? start : shiftPoint(start, above, sizes.textGap + half);
+      textMiddle = lifted ? shiftPoint(textPoint, quarter, textWidth / 2) : textPoint;
       // A leader draws the line between outward ticks a second time.
       dimensionLines.push(inner, ...(outward && lifted ? [inner] : []));
     }
   } else if (centered) {
     // The line breaks a gap either side of the wider text.
     const half = sizes.textGap + textWidth / 2;
-    dimensionLines.push([inner[0], move(middle, run, -half)], [inner[1], move(middle, run, half)]);
+    dimensionLines.push(
+      [inner[0], shiftPoint(middle, run, -half)],
+      [inner[1], shiftPoint(middle, run, half)],
+    );
   } else dimensionLines.push(inner);
   const textStyleName = style.textStyle;
 
@@ -1304,7 +1398,7 @@ function pictureAtStyle(
     styledLabel(
       {
         value,
-        at: move(at, above, layout.lines[0]?.baseline ?? 0),
+        at: shiftPoint(at, above, layout.lines[0]?.baseline ?? 0),
         height: sizes.textHeight,
         rotation,
         direction: quarter,
@@ -1409,39 +1503,18 @@ function ordinatePicture(
       ? [feature[0] + off, feature[1] + along[1] * t]
       : [feature[0] + along[0] * t, feature[1] + off];
 
-  const move = (point: Point, by: Point, distance: number): Point => [
-    point[0] + by[0] * distance,
-    point[1] + by[1] * distance,
-  ];
-
   const rotation = x ? 90 : 0;
   const direction: Point = x ? [0, 1] : [1, 0];
   const above: Point = x ? [-1, 0] : [0, 1];
   const [aboveText, belowText] = dimensionTexts(dimension, measurement, style);
-  const font = textStyle?.font ?? STANDARD_FONT;
 
-  const lay = (value: string): ParagraphLayout =>
-    layoutDimensionText({
-      value,
-      height: sizes.textHeight,
-      font,
-      widthFactor: written(textStyle?.widthFactor ?? 1),
-      obliqueAngle: written(textStyle?.obliqueAngle ?? 0),
-      align: "center",
-      valign: "middle",
-    });
+  const { topLayout, belowLayout, textWidth } = layoutLabels(
+    aboveText,
+    belowText,
+    sizes.textHeight,
+    textStyle,
+  );
 
-  const boxHeight = (layout: ParagraphLayout): number => layout.frame[3] - layout.frame[1];
-
-  const widest = (layout: ParagraphLayout): number =>
-    layout.lines.reduce((most, line) => Math.max(most, line.end - line.start), 0);
-
-  const topLayout = lay(mtextOfLabel(aboveText));
-
-  const belowLayout =
-    belowText === undefined ? undefined : lay(belowText === "" ? "" : mtextOfLabel(belowText));
-
-  const textWidth = Math.max(widest(topLayout), belowLayout ? widest(belowLayout) : 0);
   const centered = style.textPlacement === "centered";
   const gap = sizes.textGap;
   const reach = gap + textWidth / 2;
@@ -1453,8 +1526,8 @@ function ordinatePicture(
       : [heldNumber(dimension.textAt[0]), heldNumber(dimension.textAt[1])];
 
   // With words below, the supplied point lies between the two lines.
-  const point = placed ? move(placed, above, -rise) : move(leader.end, along, reach);
-  const end = follows ? move(point, along, -reach) : leader.end;
+  const point = placed ? shiftPoint(placed, above, -rise) : shiftPoint(leader.end, along, reach);
+  const end = follows ? shiftPoint(point, along, -reach) : leader.end;
   const length = follows ? leader.length - reach : leader.length;
   const side = x ? 0 : 1;
   const jogged = Math.abs(end[side] - feature[side]) > 1e-10 * Math.abs(feature[side]);
@@ -1462,12 +1535,12 @@ function ordinatePicture(
   const size = sizes.arrowSize;
   // A point that lies a distance from the end is placed from the end, and one on the feature's
   // line from where the end stands across from it, which a far feature's arithmetic could lose.
-  const past = move(end, along, free || centered ? 0 : gap + textWidth);
-  const jogEnd = move(end, along, -2 * size);
+  const past = shiftPoint(end, along, free || centered ? 0 : gap + textWidth);
+  const jogEnd = shiftPoint(end, along, -2 * size);
 
   const jogStart =
     length - 4 * size >= 2 * size
-      ? move(x ? [feature[0], end[1]] : [end[0], feature[1]], along, -4 * size)
+      ? shiftPoint(x ? [feature[0], end[1]] : [end[0], feature[1]], along, -4 * size)
       : at(2 * size, 0);
 
   const extensionLines: (readonly [Point, Point])[] = !jogged
@@ -1479,17 +1552,17 @@ function ordinatePicture(
       ];
 
   const textMiddle = belowLayout
-    ? move(point, above, gap + boxHeight(topLayout) / 2)
-    : (placed ?? move(point, above, rise));
+    ? shiftPoint(point, above, gap + boxHeight(topLayout) / 2)
+    : (placed ?? shiftPoint(point, above, rise));
 
-  const belowMiddle = belowLayout && move(point, above, -(gap + boxHeight(belowLayout) / 2));
+  const belowMiddle = belowLayout && shiftPoint(point, above, -(gap + boxHeight(belowLayout) / 2));
   const textStyleName = style.textStyle;
 
   const label = (value: string, middle: Point, layout: ParagraphLayout): DimensionLabel =>
     styledLabel(
       {
         value,
-        at: move(middle, above, layout.lines[0]?.baseline ?? 0),
+        at: shiftPoint(middle, above, layout.lines[0]?.baseline ?? 0),
         height: sizes.textHeight,
         rotation,
         direction,
@@ -1579,12 +1652,7 @@ function radialPicture(
 
   const left: Point = [-u[1], u[0]];
 
-  const move = (from: Point, by: Point, distance: number): Point => [
-    from[0] + by[0] * distance,
-    from[1] + by[1] * distance,
-  ];
-
-  const at = (distance: number): Point => move(center, u, distance);
+  const at = (distance: number): Point => shiftPoint(center, u, distance);
   const sizes = dimensionSizes(style);
   const size = sizes.arrowSize;
   const gap = sizes.textGap;
@@ -1598,30 +1666,13 @@ function radialPicture(
     radialFormat(dimension, style),
   );
 
-  const font = textStyle?.font ?? STANDARD_FONT;
+  const { topLayout, belowLayout, textWidth } = layoutLabels(
+    aboveText,
+    belowText,
+    sizes.textHeight,
+    textStyle,
+  );
 
-  const lay = (value: string): ParagraphLayout =>
-    layoutDimensionText({
-      value,
-      height: sizes.textHeight,
-      font,
-      widthFactor: written(textStyle?.widthFactor ?? 1),
-      obliqueAngle: written(textStyle?.obliqueAngle ?? 0),
-      align: "center",
-      valign: "middle",
-    });
-
-  const boxHeight = (layout: ParagraphLayout): number => layout.frame[3] - layout.frame[1];
-
-  const widest = (layout: ParagraphLayout): number =>
-    layout.lines.reduce((most, line) => Math.max(most, line.end - line.start), 0);
-
-  const topLayout = lay(mtextOfLabel(aboveText));
-
-  const belowLayout =
-    belowText === undefined ? undefined : lay(belowText === "" ? "" : mtextOfLabel(belowText));
-
-  const textWidth = Math.max(widest(topLayout), belowLayout ? widest(belowLayout) : 0);
   const centered = style.textPlacement === "centered";
 
   const lines: (readonly [Point, Point])[] = [];
@@ -1643,8 +1694,8 @@ function radialPicture(
         scale: size,
       });
 
-      const half = move(
-        move([0, 0], way, stroke.to[0] * size),
+      const half = shiftPoint(
+        shiftPoint([0, 0], way, stroke.to[0] * size),
         [-way[1], way[0]],
         stroke.to[1] * size,
       );
@@ -1661,12 +1712,12 @@ function radialPicture(
       return;
     }
 
-    const base = move(tip, way, -size);
-    arrowheads.push([tip, move(base, left, size / 6), move(base, left, -size / 6)]);
+    const base = shiftPoint(tip, way, -size);
+    arrowheads.push([tip, shiftPoint(base, left, size / 6), shiftPoint(base, left, -size / 6)]);
     // The leading CAD app gives the corner to the left of the way out from the center first.
     arrowheadEntities.push({
       kind: "solid",
-      corners: [move(base, left, size / 6), move(base, left, -size / 6), tip],
+      corners: [shiftPoint(base, left, size / 6), shiftPoint(base, left, -size / 6), tip],
     });
   };
 
@@ -1703,8 +1754,8 @@ function radialPicture(
         ? 0
         : ((center[0] - jog[0]) * u[1] - (center[1] - jog[1]) * u[0]) / denominator;
 
-    const near = move(jog, across, t);
-    const far = move(jog, across, -t);
+    const near = shiftPoint(jog, across, t);
+    const far = shiftPoint(jog, across, -t);
     const end = at(radius - reach);
     // A tick's line runs on past the arc by the style's DIMDLE, one arrow size unless the style
     // says otherwise, and a level text's break widens by as much toward the center. The text keeps its place.
@@ -1730,7 +1781,7 @@ function radialPicture(
       );
     } else {
       lines.push([near, at(radius - reach + beyond)]);
-      textMiddle = move(lineMiddle, above, gap + half);
+      textMiddle = shiftPoint(lineMiddle, above, gap + half);
     }
   } else if (inside) {
     // A text placed inside: one line from beyond it to the arrowhead, which points out. The text
@@ -1741,7 +1792,7 @@ function radialPicture(
     // A diameter's placed text inside takes one arrowhead too, at its point.
     lines.push(ends);
     arrow(point, false);
-    textMiddle = centered ? lineMiddle : move(lineMiddle, above, gap + half);
+    textMiddle = centered ? lineMiddle : shiftPoint(lineMiddle, above, gap + half);
   } else {
     // Outside: the arrowhead points in at the circle, and the line runs out past the text.
     const out = placed === undefined ? radius + 2 * size + gap + textWidth / 2 : written(placed);
@@ -1753,12 +1804,12 @@ function radialPicture(
       const lower = !centered && u[1] < 0 ? 2 * half : 0;
       const elbow = at(radius + 2 * size + lower);
       const level: Point = u[0] < 0 ? [-1, 0] : [1, 0];
-      const landing = move(elbow, level, size);
+      const landing = shiftPoint(elbow, level, size);
       lines.push([landing, elbow], [elbow, at(radius + reach)]);
       rotation = 0;
       quarter = [1, 0];
       above = [0, 1];
-      lineMiddle = move(landing, level, gap + textWidth / 2);
+      lineMiddle = shiftPoint(landing, level, gap + textWidth / 2);
       textMiddle = lineMiddle;
     } else if (centered) {
       lines.push([at(radius + 2 * size), at(radius + reach)]);
@@ -1767,7 +1818,7 @@ function radialPicture(
     } else {
       lines.push([at(out + textWidth / 2 + gap), at(radius + reach)]);
       lineMiddle = at(out);
-      textMiddle = move(lineMiddle, above, gap + half);
+      textMiddle = shiftPoint(lineMiddle, above, gap + half);
     }
 
     // A diameter's line runs across, with a tail past an arrowhead at the far point, and none
@@ -1783,7 +1834,9 @@ function radialPicture(
     if (dimension.kind === "diameter-dimension") arrow(opposite, false);
   }
 
-  const belowMiddle = belowLayout && move(lineMiddle, above, -(gap + boxHeight(belowLayout) / 2));
+  const belowMiddle =
+    belowLayout && shiftPoint(lineMiddle, above, -(gap + boxHeight(belowLayout) / 2));
+
   // A placed text, and one with words below, is held by its point on the line.
   const textPoint = belowLayout === undefined && placed === undefined ? textMiddle : lineMiddle;
   const textStyleName = style.textStyle;
@@ -1792,7 +1845,7 @@ function radialPicture(
     styledLabel(
       {
         value,
-        at: move(middle, above, layout.lines[0]?.baseline ?? 0),
+        at: shiftPoint(middle, above, layout.lines[0]?.baseline ?? 0),
         height: sizes.textHeight,
         rotation,
         direction: quarter,
@@ -1978,11 +2031,6 @@ function angularPicture(
     return [vertex[0] + x * distance, vertex[1] + y * distance];
   };
 
-  const move = (from: Point, by: Point, distance: number): Point => [
-    from[0] + by[0] * distance,
-    from[1] + by[1] * distance,
-  ];
-
   const sizes = dimensionSizes(style);
   const size = sizes.arrowSize;
   const gap = sizes.textGap;
@@ -2004,27 +2052,9 @@ function angularPicture(
   const extensionLines = [extension(start, first), extension(end, second)];
 
   const [aboveText, belowText] = angularTexts(dimension, measurement, style);
-  const font = textStyle?.font ?? STANDARD_FONT;
-
-  const lay = (value: string): ParagraphLayout =>
-    layoutDimensionText({
-      value,
-      height: sizes.textHeight,
-      font,
-      widthFactor: written(textStyle?.widthFactor ?? 1),
-      obliqueAngle: written(textStyle?.obliqueAngle ?? 0),
-      align: "center",
-      valign: "middle",
-    });
-
-  const boxHeight = (layout: ParagraphLayout): number => layout.frame[3] - layout.frame[1];
-
-  const widest = (layout: ParagraphLayout): number =>
-    layout.lines.reduce((most, line) => Math.max(most, line.end - line.start), 0);
-
   // Words below the arc are a second line of the one text, which stands on the arc.
   const value = belowText === undefined ? aboveText : `${aboveText}\\P${belowText}`;
-  const layout = lay(mtextOfLabel(value));
+  const layout = layoutLabel(mtextOfLabel(value), sizes.textHeight, textStyle);
   const textWidth = widest(layout);
   const half = boxHeight(layout) / 2;
   const centered = style.textPlacement === "centered";
@@ -2074,58 +2104,22 @@ function angularPicture(
   }
 
   textMiddle =
-    centered || belowText !== undefined ? lineMiddle : move(lineMiddle, above, gap + half);
+    centered || belowText !== undefined ? lineMiddle : shiftPoint(lineMiddle, above, gap + half);
 
   const arrowheads: Point[][] = [];
   const arrowheadEntities: ArrowheadEntity[] = [];
 
-  /** An arrowhead at the arc's end at `degrees`, pointing on round the circle the way `turn` says. */
-  const arrow = (degrees: number, turn: 1 | -1): void => {
-    if (!(size > 0)) return;
-    const tip = polar(degrees, radius);
-
-    if (tick) {
-      const pointing = (((degrees + turn * 90) % 360) + 360) % 360;
-      const way = direction(pointing);
-      arrowheadEntities.push({
-        kind: "insert",
-        block: info!.block!,
-        at: tip,
-        rotation: pointing,
-        scale: size,
-      });
-
-      const halfStroke = move(
-        move([0, 0], way, stroke.to[0] * size),
-        [-way[1], way[0]],
-        stroke.to[1] * size,
-      );
-
-      const wide = (stroke.width * size) / 2 / Math.SQRT2;
-      const edge: Point = [(way[0] + way[1]) * wide, (way[1] - way[0]) * wide];
-      arrowheads.push([
-        [tip[0] - halfStroke[0] + edge[0], tip[1] - halfStroke[1] + edge[1]],
-        [tip[0] + halfStroke[0] + edge[0], tip[1] + halfStroke[1] + edge[1]],
-        [tip[0] + halfStroke[0] - edge[0], tip[1] + halfStroke[1] - edge[1]],
-        [tip[0] - halfStroke[0] - edge[0], tip[1] - halfStroke[1] - edge[1]],
-      ]);
-
-      return;
-    }
-
-    const base = polar(degrees - turn * chord, radius);
-    const length = Math.hypot(tip[0] - base[0], tip[1] - base[1]);
-    const way: Point = [(tip[0] - base[0]) / length, (tip[1] - base[1]) / length];
-    const left: Point = [-way[1], way[0]];
-    arrowheads.push([tip, move(base, left, size / 6), move(base, left, -size / 6)]);
-    arrowheadEntities.push({
-      kind: "solid",
-      corners: [move(base, left, size / 6), move(base, left, -size / 6), tip],
-    });
+  const arrows: ArcArrows = {
+    polar: (degrees) => polar(degrees, radius),
+    size,
+    chord,
+    info,
+    arrowheads,
+    arrowheadEntities,
   };
 
-  arrow(start, flipped ? 1 : -1);
-  arrow(end, flipped ? -1 : 1);
+  addArcArrow(arrows, start, flipped ? 1 : -1);
+  addArcArrow(arrows, end, flipped ? -1 : 1);
 
   const textStyleName = style.textStyle;
 
@@ -2133,7 +2127,7 @@ function angularPicture(
     styledLabel(
       {
         value,
-        at: move(at, above, layout.lines[0]?.baseline ?? 0),
+        at: shiftPoint(at, above, layout.lines[0]?.baseline ?? 0),
         height: sizes.textHeight,
         rotation,
         direction: quarter,
@@ -2337,18 +2331,13 @@ interface ArcLengthOwnArc {
 function arcLengthOwnArc(dimension: ArcLengthDimension): ArcLengthOwnArc {
   const { center, radius, start, sweep, first, second, reach } = arcLengthArc(dimension);
 
-  const move = (from: Point, by: Point, distance: number): Point => [
-    from[0] + by[0] * distance,
-    from[1] + by[1] * distance,
-  ];
-
   const bisector = direction(start + sweep / 2);
   const out = reach > radius ? 1 : -1;
   // The leading CAD app takes a sweep within a millionth of a radian of a right angle as one.
   const parallel = sweep < RIGHT_ANGLE_UNDER;
 
   const [arcCenter, arcRadius]: [Point, number] =
-    parallel && out < 0 ? [move(center, bisector, reach - radius), radius] : [center, reach];
+    parallel && out < 0 ? [shiftPoint(center, bisector, reach - radius), radius] : [center, reach];
 
   const angleAbout = (q: Point): number => {
     const a = Math.atan2(q[1] - arcCenter[1], q[0] - arcCenter[0]) / RADIANS;
@@ -2364,12 +2353,12 @@ function arcLengthOwnArc(dimension: ArcLengthDimension): ArcLengthOwnArc {
       return [center[0] + x * reach, center[1] + y * reach];
     }
 
-    if (out < 0) return move(p, bisector, reach - radius);
+    if (out < 0) return shiftPoint(p, bisector, reach - radius);
     // Along the bisector from the end to the circle about the center through the point.
     const along = (p[0] - center[0]) * bisector[0] + (p[1] - center[1]) * bisector[1];
     const square = (p[0] - center[0]) ** 2 + (p[1] - center[1]) ** 2;
 
-    return move(p, bisector, -along + Math.sqrt(along * along - square + reach * reach));
+    return shiftPoint(p, bisector, -along + Math.sqrt(along * along - square + reach * reach));
   };
 
   const [footStart, footEnd] = [foot(first, start), foot(second, start + sweep)];
@@ -2405,11 +2394,6 @@ function arcLengthPicture(
 
   const measurement = radius * sweep * RADIANS;
 
-  const move = (from: Point, by: Point, distance: number): Point => [
-    from[0] + by[0] * distance,
-    from[1] + by[1] * distance,
-  ];
-
   const sizes = dimensionSizes(style);
   const size = sizes.arrowSize;
   const gap = sizes.textGap;
@@ -2424,7 +2408,7 @@ function arcLengthPicture(
     const way: Point =
       length > 0 ? [(q[0] - p[0]) / length, (q[1] - p[1]) / length] : direction(start);
 
-    return [move(p, way, sizes.extensionOffset), move(q, way, sizes.extensionBeyond)];
+    return [shiftPoint(p, way, sizes.extensionOffset), shiftPoint(q, way, sizes.extensionBeyond)];
   };
 
   const extensionLines = [extension(first, footStart), extension(second, footEnd)];
@@ -2436,7 +2420,7 @@ function arcLengthPicture(
     return [arcCenter[0] + x * distance, arcCenter[1] + y * distance];
   };
 
-  const [aboveText, belowText] = arcLengthTexts(dimension, measurement, style);
+  const [aboveText, belowText] = dimensionTexts(dimension, measurement, style);
   const font = textStyle?.font ?? STANDARD_FONT;
   const value = belowText === undefined ? aboveText : `${aboveText}\\P${belowText}`;
 
@@ -2509,10 +2493,11 @@ function arcLengthPicture(
   }
 
   const textMiddle =
-    centered || belowText !== undefined ? lineMiddle : move(lineMiddle, above, gap + half);
+    centered || belowText !== undefined ? lineMiddle : shiftPoint(lineMiddle, above, gap + half);
 
   // The arc symbol, in the text's own frame: x along it from its middle, y up it.
-  const inText = (x: number, y: number): Point => move(move(textMiddle, quarter, x), above, y);
+  const inText = (x: number, y: number): Point =>
+    shiftPoint(shiftPoint(textMiddle, quarter, x), above, y);
 
   if (symbol === "before") {
     dimensionArcs.push({
@@ -2535,52 +2520,17 @@ function arcLengthPicture(
   const arrowheads: Point[][] = [];
   const arrowheadEntities: ArrowheadEntity[] = [];
 
-  const arrow = (degrees: number, turn: 1 | -1): void => {
-    if (!(size > 0)) return;
-    const tip = polar(degrees, arcRadius);
-
-    if (tick) {
-      const pointing = (((degrees + turn * 90) % 360) + 360) % 360;
-      const way = direction(pointing);
-      arrowheadEntities.push({
-        kind: "insert",
-        block: info!.block!,
-        at: tip,
-        rotation: pointing,
-        scale: size,
-      });
-
-      const halfStroke = move(
-        move([0, 0], way, stroke.to[0] * size),
-        [-way[1], way[0]],
-        stroke.to[1] * size,
-      );
-
-      const wide = (stroke.width * size) / 2 / Math.SQRT2;
-      const edge: Point = [(way[0] + way[1]) * wide, (way[1] - way[0]) * wide];
-      arrowheads.push([
-        [tip[0] - halfStroke[0] + edge[0], tip[1] - halfStroke[1] + edge[1]],
-        [tip[0] + halfStroke[0] + edge[0], tip[1] + halfStroke[1] + edge[1]],
-        [tip[0] + halfStroke[0] - edge[0], tip[1] + halfStroke[1] - edge[1]],
-        [tip[0] - halfStroke[0] - edge[0], tip[1] - halfStroke[1] - edge[1]],
-      ]);
-
-      return;
-    }
-
-    const base = polar(degrees - turn * chord, arcRadius);
-    const length = Math.hypot(tip[0] - base[0], tip[1] - base[1]);
-    const way: Point = [(tip[0] - base[0]) / length, (tip[1] - base[1]) / length];
-    const left: Point = [-way[1], way[0]];
-    arrowheads.push([tip, move(base, left, size / 6), move(base, left, -size / 6)]);
-    arrowheadEntities.push({
-      kind: "solid",
-      corners: [move(base, left, size / 6), move(base, left, -size / 6), tip],
-    });
+  const arrows: ArcArrows = {
+    polar: (degrees) => polar(degrees, arcRadius),
+    size,
+    chord,
+    info,
+    arrowheads,
+    arrowheadEntities,
   };
 
-  arrow(arcStart, flipped ? 1 : -1);
-  arrow(arcEnd, flipped ? -1 : 1);
+  addArcArrow(arrows, arcStart, flipped ? 1 : -1);
+  addArcArrow(arrows, arcEnd, flipped ? -1 : 1);
 
   const textStyleName = style.textStyle;
   const at: Point = [written(dimension.at[0]), written(dimension.at[1])];
@@ -2598,7 +2548,7 @@ function arcLengthPicture(
     label: styledLabel(
       {
         value,
-        at: move(textMiddle, above, layout.lines[0]?.baseline ?? 0),
+        at: shiftPoint(textMiddle, above, layout.lines[0]?.baseline ?? 0),
         height: sizes.textHeight,
         rotation,
         direction: quarter,
@@ -2747,15 +2697,6 @@ function ordinateDrawnProblem(
   }
 
   return pictureNumbersProblem(picture);
-}
-
-/** What an arc length dimension draws above its arc and below it, as `dimensionTexts` for a line. */
-function arcLengthTexts(
-  dimension: ArcLengthDimension,
-  length: number,
-  style: DimensionStyle,
-): readonly [above: string, below: string | undefined] {
-  return dimensionTexts(dimension, length, style);
 }
 
 /**

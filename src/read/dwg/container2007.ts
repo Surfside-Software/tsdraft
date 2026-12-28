@@ -13,6 +13,7 @@ import {
   type PageRef,
   type Section,
   type SystemPage,
+  Budget,
 } from "./container.ts";
 import { decompress2007 } from "./lz77-2007.ts";
 
@@ -49,21 +50,6 @@ const u64 = (view: DataView, at: number, what: string): number => {
 
   return Number(n);
 };
-
-/** The bytes decompression may still write: the same budget as `./container.ts` keeps. */
-class Budget {
-  left: number;
-  constructor(file: Uint8Array, limits: ContainerLimits) {
-    this.left = Math.min(limits.bytes, Math.floor(file.length * limits.ratio));
-  }
-  take(n: number, what: string): void {
-    if (!(n <= this.left))
-      throw new ReadError(
-        `${what} states ${n} bytes, past the ${this.left} bytes a read of this file may decompress`,
-      );
-    this.left -= n;
-  }
-}
 
 const expand = (stored: Uint8Array, size: number, what: string): Uint8Array => {
   try {
@@ -280,8 +266,7 @@ export function readContainer2007(
     const refs: { offset: number; number: number; size: number; stored: number }[] = [];
 
     for (let p = 0; p < pageCount; p++, o += 56) {
-      const g = (k: number) => u64(sm, o + k * 8, "section map");
-      refs.push({ offset: g(0), number: g(2), size: g(3), stored: g(4) });
+      refs.push({ offset: at(0), number: at(2), size: at(3), stored: at(4) });
     }
 
     if (name === "" && size === 0) continue;

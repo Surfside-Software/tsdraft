@@ -2,6 +2,7 @@
 // and `--reader` names none: the edit, the read and the structure check the job's checks need. A
 // file's document is read once for each array of its bytes and kept while their SHA-256 is the one
 // it was read at, so bytes changed in place are read again.
+import { joinBytes } from "../../bytes.ts";
 import { canonicalHandle } from "../../edit/model.ts";
 import type { DrawingRead, ReadPart } from "../../read/model.ts";
 import type { FileEditor, RecordLinks } from "../../edit/checks.ts";
@@ -119,8 +120,11 @@ export const editor: FileEditor = {
         ...(opaque && { pages: s.pages.map((p) => [p.startOffset, p.dataSize]) }),
       };
 
-      const data = opaque ? joined(s.pages.map((p) => p.stored)) : s.data;
-      out.set(`section ${s.name}`, joined([new TextEncoder().encode(JSON.stringify(how)), data]));
+      const data = opaque ? joinBytes(s.pages.map((p) => p.stored)) : s.data;
+      out.set(
+        `section ${s.name}`,
+        joinBytes([new TextEncoder().encode(JSON.stringify(how)), data]),
+      );
     }
 
     return out;
@@ -241,18 +245,6 @@ function dictionaryEntries(records: Records, i: number): Record<string, string> 
 
     if (key !== undefined) out[name] = hexOf(key);
   });
-
-  return out;
-}
-
-function joined(parts: readonly Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let at = 0;
-
-  for (const p of parts) {
-    out.set(p, at);
-    at += p.length;
-  }
 
   return out;
 }

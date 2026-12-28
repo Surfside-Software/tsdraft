@@ -13,7 +13,8 @@ import type { Decoded, Records } from "./edit-records.ts";
 import type { Erasure } from "./edit-erase.ts";
 import { checkBlockOf, handles } from "./edit-move.ts";
 import { polylineFace, transformRecord } from "./edit-transform.ts";
-import { facing, type Facing } from "../../read/dwg/entities.ts";
+import { facing } from "../../read/dwg/entities.ts";
+import type { Facing } from "../../read/records.ts";
 import { EXTRA_TYPE } from "../../read/dwg/schemas.ts";
 
 type Point = readonly [number, number];

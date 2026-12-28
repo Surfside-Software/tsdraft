@@ -29,7 +29,7 @@ import type {
   TextStyle,
 } from "./drawing.ts";
 import { written } from "./format.ts";
-import { keyHandle } from "./handles.ts";
+import { handleNameKey, keyHandle } from "./handles.ts";
 import { layerKey } from "./layers.ts";
 import { outlineOf } from "./leader-outline.ts";
 import { layoutParagraph, paragraphInStyle, placer } from "./paragraphs.ts";
@@ -42,17 +42,9 @@ import {
 import { filled } from "./shape.ts";
 import { isString } from "./guards.ts";
 
-/**
- * A leader style's name as its handle is keyed: A to Z in lower case and nothing else changed,
- * as `idKey` treats an id. No table that can grow is part of this, and it must never change.
- */
-function leaderStyleKey(name: string): string {
-  return name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-}
-
 /** `leaderStyleHandle` for a name the leader style rules have passed. */
 export function validLeaderStyleHandle(name: string): string {
-  return keyHandle(`leader-style:${leaderStyleKey(name)}`);
+  return keyHandle(`leader-style:${handleNameKey(name)}`);
 }
 
 /**
@@ -113,7 +105,7 @@ export function leaderArrowheadHandles(arrowhead: LeaderArrowhead):
   return {
     ...blockHandles(block),
     strokes: (info.strokes ?? []).map((_, i) =>
-      i === 0 ? arrowheadEntityHandle(block) : keyHandle(`arrowhead:${leaderStyleKey(block)}/${i}`),
+      i === 0 ? arrowheadEntityHandle(block) : keyHandle(`arrowhead:${handleNameKey(block)}/${i}`),
     ),
   };
 }

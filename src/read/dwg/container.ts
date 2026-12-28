@@ -114,7 +114,7 @@ export const MOST_PAGES = 1 << 22;
 export const MOST_SECTIONS = 1024;
 
 /** The bytes decompression may still write, which each map and section is held to first. */
-class Budget {
+export class Budget {
   left: number;
   constructor(file: Uint8Array, limits: ContainerLimits) {
     this.left = Math.min(limits.bytes, Math.floor(file.length * limits.ratio));

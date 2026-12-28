@@ -33,7 +33,7 @@ export function pointSize(style: PointStyle): number {
 export function pointStyleOf(pdmode?: number, pdsize?: number): PointStyle {
   const mode = Number.isInteger(pdmode) ? pdmode! : 0;
   const figure = mode & 31;
-  const known = mode >= 0 && mode <= 100 && (mode & ~(31 | 32 | 64)) === 0 && figure <= 4;
+  const known = mode >= 0 && mode <= 100 && figure <= 4;
   const size = Number.isFinite(pdsize) ? pdsize! : 0;
 
   const figured: PointStyle = { figure: known ? POINT_FIGURES[figure]! : "dot" };

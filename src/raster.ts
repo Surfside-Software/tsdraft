@@ -2,6 +2,8 @@
 // file is untrusted input: every length and count is held to the bytes before it is read, a
 // decode is held to the samples the header gives, and a file that is not read is answered with
 // undefined, never a throw.
+import { crc32, pageChecksum } from "./read/dwg/checksum.ts";
+import { joinBytes } from "./bytes.ts";
 
 /** What a raster file is, from its header. */
 export type RasterInfo = PngInfo | JpegInfo;
@@ -134,13 +136,7 @@ function pngInfo(bytes: Uint8Array): PngInfo | undefined {
     return undefined;
   }
 
-  const joined = new Uint8Array(length);
-  let to = 0;
-
-  for (const part of data) {
-    joined.set(part, to);
-    to += part.length;
-  }
+  const joined = joinBytes(data, length);
 
   return {
     kind: "png",
@@ -207,22 +203,7 @@ function jpegInfo(bytes: Uint8Array): JpegInfo | undefined {
 
 /** A byte string's Adler-32, the checksum a zlib stream ends with. */
 export function adler32(bytes: Uint8Array): number {
-  let a = 1;
-  let b = 0;
-
-  for (let at = 0; at < bytes.length;) {
-    const end = Math.min(at + 5552, bytes.length);
-
-    for (; at < end; at++) {
-      a += bytes[at]!;
-      b += a;
-    }
-
-    a %= 65521;
-    b %= 65521;
-  }
-
-  return ((b << 16) | a) >>> 0;
+  return pageChecksum(1, bytes);
 }
 
 const LENGTH_BASE = [
@@ -558,7 +539,7 @@ export function pngPixels(info: PngInfo): PngPixels | undefined {
 
   if (raw === undefined || raw.length < total) return undefined;
   const tRNS = info.transparency;
-  const alpha = color === 4 || color === 6 || tRNS !== undefined;
+  const alpha = hasAlpha(info);
   const channels = color === 0 ? (alpha ? 2 : 1) : color === 4 ? 2 : alpha ? 4 : 3;
   const out = new Uint8Array(width * height * channels);
   const bpp = Math.max(1, bits >> 3);
@@ -684,7 +665,7 @@ export function base64Length(bytes: number): number {
  * PDF holds any other as its own data.
  */
 export function plotDecodes(info: PngInfo): boolean {
-  return info.interlaced || info.color === 4 || info.color === 6 || info.transparency !== undefined;
+  return info.interlaced || hasAlpha(info);
 }
 
 /** The bytes of base 64, or undefined for text that is not. */
@@ -738,15 +719,8 @@ export function withoutExif(bytes: Uint8Array): Uint8Array {
 
   if (!dropped) return bytes;
   keep.push(bytes.subarray(at));
-  const out = new Uint8Array(keep.reduce((sum, part) => sum + part.length, 0));
-  let to = 0;
 
-  for (const part of keep) {
-    out.set(part, to);
-    to += part.length;
-  }
-
-  return out;
+  return joinBytes(keep);
 }
 
 /** True when a PNG holds transparency: an alpha channel, or a tRNS chunk. */
@@ -755,15 +729,6 @@ export function hasAlpha(info: RasterInfo): boolean {
     info.kind === "png" && (info.color === 4 || info.color === 6 || info.transparency !== undefined)
   );
 }
-
-/** The CRC of PNG's chunks, of each byte. */
-const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
-  let c = n;
-
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-
-  return c >>> 0;
-});
 
 /** True when a PNG's data is stored without compression, as `opaquePng` writes it. */
 export function uncompressed(info: PngInfo): boolean {
@@ -800,7 +765,7 @@ export function opaquePng(info: PngInfo, bytes: Uint8Array): Uint8Array | undefi
       at = end;
     }
 
-    return concat(kept);
+    return joinBytes(kept);
   }
 
   const pixels = pngPixels(info);
@@ -848,28 +813,13 @@ export function storedPng(
     to += 5 + part.length;
   }
 
-  // Adler-32 of the data, its two sums kept under 65,521 every 5,552 bytes.
-  let [a, b] = [1, 0];
-
-  for (let i = 0; i < raw.length;) {
-    const end = Math.min(raw.length, i + 5552);
-
-    for (; i < end; i++) {
-      a += raw[i]!;
-      b += a;
-    }
-
-    a %= 65_521;
-    b %= 65_521;
-  }
-
-  zlib.set([b >> 8, b & 255, a >> 8, a & 255], to);
+  new DataView(zlib.buffer).setUint32(to, adler32(raw));
   const header = new Uint8Array(13);
   header.set([width >>> 24, (width >>> 16) & 255, (width >>> 8) & 255, width & 255]);
   header.set([height >>> 24, (height >>> 16) & 255, (height >>> 8) & 255, height & 255], 4);
   header.set([8, ({ 1: 0, 2: 4, 3: 2, 4: 6 } as const)[channels], 0, 0, 0], 8);
 
-  return concat([
+  return joinBytes([
     new Uint8Array(PNG_SIGNATURE),
     chunk("IHDR", header),
     chunk("IDAT", zlib),
@@ -885,24 +835,7 @@ function chunk(type: string, data: Uint8Array): Uint8Array {
 
   for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
   out.set(data, 8);
-  let c = 0xffffffff;
-
-  for (let i = 4; i < 8 + length; i++) c = CRC_TABLE[(c ^ out[i]!) & 255]! ^ (c >>> 8);
-  c = (c ^ 0xffffffff) >>> 0;
-  out.set([c >>> 24, (c >>> 16) & 255, (c >>> 8) & 255, c & 255], 8 + length);
-
-  return out;
-}
-
-/** The parts one after another. */
-function concat(parts: readonly Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let to = 0;
-
-  for (const part of parts) {
-    out.set(part, to);
-    to += part.length;
-  }
+  new DataView(out.buffer).setUint32(8 + length, crc32(0, out, 4, 8 + length));
 
   return out;
 }

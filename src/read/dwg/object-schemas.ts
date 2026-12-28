@@ -353,108 +353,88 @@ const DIMENSION_DATA: readonly Field[] = [
   f("blockInsertion", "2RD"),
 ];
 
+/** A dimension's layout: what every kind starts with, its own fields, then its style and its block. */
+const dimensionFields = (...own: Field[]): readonly Field[] =>
+  entity(...DIMENSION_DATA, ...own, f("style", "H"), f("block", "H"));
+
 /** A linear dimension (spec 20.4.24): it measures along `rotation`, whatever line its points make. */
-export const DIMENSION_LINEAR_FIELDS = entity(
-  ...DIMENSION_DATA,
+export const DIMENSION_LINEAR_FIELDS = dimensionFields(
   f("firstPoint", "3BD"),
   f("secondPoint", "3BD"),
   f("definitionPoint", "3BD"),
   f("extensionLineRotation", "BD"),
   f("rotation", "BD"),
-  f("style", "H"),
-  f("block", "H"),
 );
 
 /** An aligned dimension (spec 20.4.25): it measures along the line its two points make. */
-export const DIMENSION_ALIGNED_FIELDS = entity(
-  ...DIMENSION_DATA,
+export const DIMENSION_ALIGNED_FIELDS = dimensionFields(
   f("firstPoint", "3BD"),
   f("secondPoint", "3BD"),
   f("definitionPoint", "3BD"),
   f("extensionLineRotation", "BD"),
-  f("style", "H"),
-  f("block", "H"),
 );
 
 /**
  * An ordinate dimension (spec 20.4.23): its origin, its feature and its leader's end, and in its
  * second flags 1 where it gives X, 64 of DXF group 70.
  */
-export const DIMENSION_ORDINATE_FIELDS = entity(
-  ...DIMENSION_DATA,
+export const DIMENSION_ORDINATE_FIELDS = dimensionFields(
   f("origin", "3BD"),
   f("feature", "3BD"),
   f("leaderEnd", "3BD"),
   f("flags2", "RC"),
-  f("style", "H"),
-  f("block", "H"),
 );
 
 /**
  * An angular dimension by three points (spec 20.4.26): a point of its arc, a point of each of its
  * lines, and the vertex where they meet.
  */
-export const DIMENSION_ANG3PT_FIELDS = entity(
-  ...DIMENSION_DATA,
+export const DIMENSION_ANG3PT_FIELDS = dimensionFields(
   f("arcPoint", "3BD"),
   f("firstPoint", "3BD"),
   f("secondPoint", "3BD"),
   f("vertex", "3BD"),
-  f("style", "H"),
-  f("block", "H"),
 );
 
 /**
  * An angular dimension by two lines (spec 20.4.27): a point of its arc in its plane, the two points
  * of its first line, and the two of its second.
  */
-export const DIMENSION_ANG2LN_FIELDS = entity(
-  ...DIMENSION_DATA,
+export const DIMENSION_ANG2LN_FIELDS = dimensionFields(
   f("arcPoint", "2RD"),
   f("firstStart", "3BD"),
   f("firstEnd", "3BD"),
   f("secondStart", "3BD"),
   f("secondEnd", "3BD"),
-  f("style", "H"),
-  f("block", "H"),
 );
 
 /** A radius dimension (spec 20.4.28): its center, the point of its circle, and a leader length. */
-export const DIMENSION_RADIUS_FIELDS = entity(
-  ...DIMENSION_DATA,
+export const DIMENSION_RADIUS_FIELDS = dimensionFields(
   f("definitionPoint", "3BD"),
   f("chordPoint", "3BD"),
   f("leaderLength", "BD"),
-  f("style", "H"),
-  f("block", "H"),
 );
 
 /**
  * A diameter dimension (spec 20.4.29): the point of its circle its text stands by, the point
  * opposite, and a leader length.
  */
-export const DIMENSION_DIAMETER_FIELDS = entity(
-  ...DIMENSION_DATA,
+export const DIMENSION_DIAMETER_FIELDS = dimensionFields(
   f("chordPoint", "3BD"),
   f("definitionPoint", "3BD"),
   f("leaderLength", "BD"),
-  f("style", "H"),
-  f("block", "H"),
 );
 
 /**
  * A jogged radius dimension, of the class LARGE_RADIAL_DIMENSION (spec 20.4.30): its center, the
  * point of its arc, a value of 0, where its line starts and the middle of its jog.
  */
-export const LARGE_RADIAL_DIMENSION_FIELDS = entity(
-  ...DIMENSION_DATA,
+export const LARGE_RADIAL_DIMENSION_FIELDS = dimensionFields(
   f("definitionPoint", "3BD"),
   f("chordPoint", "3BD"),
   f("leaderLength", "BD"),
   f("start", "3BD"),
   f("jog", "3BD"),
-  f("style", "H"),
-  f("block", "H"),
 );
 
 /**
@@ -462,8 +442,7 @@ export const LARGE_RADIAL_DIMENSION_FIELDS = entity(
  * arc's two ends and its center, whether it measures part of the arc, the arc's angles, whether it
  * has a leader, and the leader's two points.
  */
-export const ARC_DIMENSION_FIELDS = entity(
-  ...DIMENSION_DATA,
+export const ARC_DIMENSION_FIELDS = dimensionFields(
   f("definitionPoint", "3BD"),
   f("firstPoint", "3BD"),
   f("secondPoint", "3BD"),
@@ -474,8 +453,6 @@ export const ARC_DIMENSION_FIELDS = entity(
   f("hasLeader", "B"),
   f("leaderStart", "3BD"),
   f("leaderEnd", "3BD"),
-  f("style", "H"),
-  f("block", "H"),
 );
 
 /** A filled shape of three or four corners (spec 20.4.35), such as a closed arrowhead. */

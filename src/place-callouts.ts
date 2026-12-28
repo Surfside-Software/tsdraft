@@ -27,7 +27,7 @@ import { editedRead } from "./edit/edited.ts";
 import { placeId } from "./edit/replaced.ts";
 import { editSpaceOf } from "./edit/spaces.ts";
 import { STANDARD_FONT, STANDARD_TEXT_STYLE } from "./fonts.ts";
-import { written } from "./format.ts";
+import { sameWritten, written } from "./format.ts";
 import { isBoolean, isNumber, isObjectOrArray, isRecord, isString } from "./guards.ts";
 import {
   boxOf,
@@ -3896,11 +3896,6 @@ function layerAliasesFor(d: Drawing, tables: FileTables, read: DrawingRead): Map
 /** A point as the writers write it, as a key. */
 function writtenKey(p: Point): string {
   return `${written(p[0])},${written(p[1])}`;
-}
-
-/** Whether two points are one as the writers write them. */
-function sameWritten(a: Point, b: Point): boolean {
-  return written(a[0]) === written(b[0]) && written(a[1]) === written(b[1]);
 }
 
 /** Whether an entry of the list is a label: one with `kind: "label"`. */

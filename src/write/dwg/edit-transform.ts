@@ -7,7 +7,8 @@ import { seenFromBelow, type Applied } from "../../edit/transform.ts";
 import { mirrorRecord } from "./edit-mirror.ts";
 import { isNumber } from "./guards.ts";
 import { fieldOf, type Rec, type Value } from "../../read/dwg/schema.ts";
-import { facing, type Facing } from "../../read/dwg/entities.ts";
+import { facing } from "../../read/dwg/entities.ts";
+import type { Facing } from "../../read/records.ts";
 import { OLE_MOST } from "../../read/dwg/schemas.ts";
 
 /** An angle in degrees from 0 up to 360, as the core's `degrees360` gives it. */

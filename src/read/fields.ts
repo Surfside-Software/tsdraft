@@ -18,6 +18,21 @@ export const FIELD_STRING = 4096;
  */
 export const FIELD_CHARS = 4_000_000;
 
+/** What a reader finds of the text of an `MTEXT`'s fields, and the work it took. */
+export interface FieldTextFound {
+  /** None where it shows none, `"not kept"` where the reader cannot keep it. */
+  readonly text: ReadFieldText | "not kept" | undefined;
+  readonly work: number;
+  /** True where `FIELD_CHARS` ran out first. */
+  readonly spent?: boolean;
+}
+
+/** Gives an `MTEXT` the reader made the text of its fields, before the read is given out. */
+export function setFieldText(e: ReadMtext, text: ReadFieldText | "not kept"): void {
+  // SAFETY: the reader made the entity, and finishes it here before the read is given out.
+  (e as { fieldText?: ReadFieldText | "not kept" }).fieldText = text;
+}
+
 /** The longest file or layout name a field shows. */
 export const FIELD_NAME = 255;
 
