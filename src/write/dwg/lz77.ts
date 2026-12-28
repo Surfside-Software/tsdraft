@@ -285,17 +285,20 @@ export function parse(data: Uint8Array, options: CompressOptions = {}): Token[] 
 
     if (count === 0) continue;
 
-    if (bestLen >= nice) {
+    const distance = candDist[count - 1];
+
+    const longCost = bestLen >= nice && distance !== undefined ? matchCost(bestLen, distance) : 0;
+
+    if (distance !== undefined && longCost !== 0) {
       // Long enough: take all of it from here, and do not start matches inside it.
-      const dist = candDist[count - 1]!;
-      const c = reach + matchCost(bestLen, dist);
+      const c = reach + longCost;
       const end = i + bestLen;
 
       if (c < cost[end]!) {
         cost[end] = c;
         fromLit[end] = reachLit;
         fromLen[end] = bestLen;
-        fromDist[end] = dist;
+        fromDist[end] = distance;
       }
 
       skipUntil = end;
