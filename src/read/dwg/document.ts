@@ -2,7 +2,7 @@
 // owner, type, byte range and references together so the reader can follow links by handle.
 import { handleText } from "../model.ts";
 import type { Eed, Field, Rec } from "./schema.ts";
-import { f, fieldOf, isHandle, num, R2010, R2013 } from "./schema.ts";
+import { f, fieldOf, isHandle, num, R2004, R2010, R2013 } from "./schema.ts";
 import { BitReader, Malformed } from "./bits.ts";
 import { GROWTH_WORDS, RECORD_WORDS, type DecodeBudget } from "./decode.ts";
 import type { Container } from "./container.ts";
@@ -497,7 +497,7 @@ export const XRECORD_START: readonly Field[] = [
   f("handle", "XH"),
   f("eed", "EED"),
   f("reactorCount", "BL"),
-  f("noXDictionary", "B"),
+  f("noXDictionary", "B", { from: R2004 }),
   f("hasDataStoreData", "B", { from: R2013 }),
   f("size", "BL"),
   f("data", "RC", { count: (r) => num(r, "size") }),
