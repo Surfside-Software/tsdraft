@@ -214,6 +214,22 @@ test("the curves refuse a spline of a degree or lists lint refuses, in time in p
       ),
     (e) => e instanceof DrawingError && /degree/.test(e.message),
   );
+
+  for (const closed of [false, true]) {
+    for (const weights of [null, 4, "111", { length: 3 }]) {
+      assert.throws(
+        // @ts-expect-error: weights are a list, even when the spline repeats them to close.
+        () => createDrawing().controlSpline(points, { degree: 2, closed, weights }),
+        (e) => e instanceof DrawingError && /one weight/.test(e.message),
+      );
+    }
+  }
+
+  assert.throws(
+    // @ts-expect-error: a string the length of the knots is no list of knots.
+    () => createDrawing().controlSpline(points, { degree: 2, knots: "000111" }),
+    (e) => e instanceof DrawingError && /knots/.test(e.message),
+  );
 });
 
 test("readDXF gives back each curve as it was drawn, and one seen from below as it draws", async () => {

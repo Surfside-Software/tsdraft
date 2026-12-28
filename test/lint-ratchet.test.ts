@@ -30,7 +30,7 @@ const PINNED = new Map([
       ["cli/src/program.ts", 12],
       ["cli/src/worker/exports.ts", 6],
       ["src/colors.ts", 1],
-      ["src/drawing.ts", 32],
+      ["src/drawing.ts", 31],
       ["src/edit/change-shape.ts", 3],
       ["src/edit/model.ts", 3],
       ["src/json.ts", 3],
