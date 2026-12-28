@@ -1,13 +1,12 @@
 // Local coordinates are those of the north end frame. X on this view
 // is Y on the building plan. Heights are from the finished house floor.
-import {d,box,line,loop,ring,dot,ink,mid,white,light,hrect,U,R,M,B,
-  arrow,para,noteBlock,view,model,surface,fmt,schedule,annotated,
-  sub,divide,pale,edge,blue,steel,center,dashed,type Point} from "./common.mts";
+import {d,box,line,loop,ring,dot,ink,mid,white,light,R,M,B,para,view,model,surface,pale,edge,
+ dashed,type Point} from "./common.mts";
 import {detailName} from "../structure/drawing.mts";
-const A=R.attic,[a,b,sill,head]=A.extents;
+const [a,b,sill,head]=R.attic.extents;
 const truss=M.frames.at(-1)!;
 const ys=truss.nodes;
-const [lo,hi]=[4+4/12,8+2/12];
+const lo=4+4/12;
 const belt=B.wall.head/12+B.beams.TB2[1]/12;
 const gage=(p:Point,q:Point,depth:number)=>{
   const [ux,uz]=[q[0]-p[0],q[1]-p[1]],length=Math.hypot(ux,uz);

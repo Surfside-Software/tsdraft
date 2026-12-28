@@ -1,10 +1,9 @@
-import {d,layer,block,put,box,disk,line,fill,txt,loop,ink,mid,white,edge,blue,steel,red,
-   leader,annotated,title,divide,arrow,sub,R} from "./common.mts";
-import {Iso,dry} from "./isometric-view.mts";
+import {d,disk,line,txt,ink,blue,steel,red,annotated,title,divide,sub,R} from "./common.mts";
+import {dry} from "./isometric-view.mts";
 import {waste} from "./sanitary-iso.mts";
 import {domestic} from "./water-iso.mts";
-export const supply=domestic();
-export const drainage=waste();
+const supply=domestic();
+const drainage=waste();
 for(const graph of [supply,drainage])graph.draw();
 annotated("P-2","PLUMBING","ISOMETRICS",s=>{
  divide(16.529,.792,16.529,23.164);

@@ -1,25 +1,11 @@
 // Interface envelopes, in feet. The steel supplier designs the connection
 // inside these separate footprints. The timber soffit is local elevation 0.
-import {
-  B,
-  ply,
-  chord,
-  d,
-  ink,
-  white,
-  mid,
-  grey,
-  line,
-  seg,
-  box,
-  dashed,
-  layer,
-} from "./drawing.mts";
-import { bearingPlate, bend, axis, angleSteel, cut, wood } from "./materials.mts";
+import { B, ply, chord, ink, white, mid, grey, line, seg, box, dashed, layer } from "./drawing.mts";
+import { bearingPlate, axis, angleSteel, cut, wood } from "./materials.mts";
 export const shoeHalf = 2.75 / 12,
   postHalf = 1.25 / 12,
   stud = 2.125 / 12;
-export const clearAtShoe = B.ceiling.postInset - 12 * (shoeHalf + postHalf);
+const clearAtShoe = B.ceiling.postInset - 12 * (shoeHalf + postHalf);
 if (clearAtShoe < 0.5 - 1e-7) throw Error("Seat / post interface");
 function head(x: number, z: number, s: number) {
   box(x - 0.016, z, 0.032, s - z, ink, white, 0.25);
@@ -90,8 +76,7 @@ export function fixedSeat(x: number, end = false) {
     for (const i of [-1, 1]) {
       box(x + (i < 0 ? -0.166 : 0.152), 0.084, 0.014, 0.104, ink, grey, 0.18);
       box(x + (i < 0 ? -0.198 : 0.166), 0.092, 0.032, 0.087, ink, white, 0.25);
-      line(x + i * 0.166, 0.112, x + i * 0.198, 0.112, mid, 0.15);
-      line(x + i * 0.166, 0.161, x + i * 0.198, 0.161, mid, 0.15);
+      for (const z of [0.112, 0.161]) line(x + i * 0.166, z, x + i * 0.198, z, mid, 0.15);
     }
     axis(x - 0.232, 0.136, x + 0.232, 0.136, 0.067);
     axis(x, 0.299, x, 0.349, 0.069);

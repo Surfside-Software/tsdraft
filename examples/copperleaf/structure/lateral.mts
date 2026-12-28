@@ -14,7 +14,6 @@ import {
   seg,
   line,
   disk,
-  mark,
   layer,
   dashed,
   hrect,
@@ -22,12 +21,10 @@ import {
   light,
   mid,
   white,
-  steel,
   blue,
   red,
   sage,
   tone,
-  pale,
   grey,
   view,
   model,
@@ -35,7 +32,6 @@ import {
   detailName,
   scaleBar,
   refTag,
-  taglink,
   put,
   caps,
   para,
@@ -44,11 +40,8 @@ import {
   noteBlock,
   kip,
   fmt,
-  away,
   foot,
-  heading,
   strut,
-  surface,
   type Point,
   type Sheet,
   type View,
@@ -58,7 +51,6 @@ import { lining, rainScreen, head } from "./envelope.mts";
 import { fixedSeat, postHalf, postFoot } from "./shoes.mts";
 import {
   rc,
-  steelDot,
   bearingPlate,
   pattern,
   rect,
@@ -68,7 +60,7 @@ import {
   batts,
   bend,
 } from "./materials.mts";
-import { ceilingEdge, plyBase, rim, finish, woodTop } from "./ceiling.mts";
+import { ceilingEdge, plyBase, rim, woodTop } from "./ceiling.mts";
 const C = M.collectors,
   A = C.end,
   B1 = C.side;
@@ -323,7 +315,7 @@ model("WEST-FEED", "S-CONN", () => {
     box(-0.078, 0.249, 0.156, 0.35, ink, white, 0.35);
     for (const u of [-0.056, 0.056]) line(u, 0.273, u, 0.583, mid, 0.18);
     for (const i of [-1, 1]) {
-      strut(i * 0.216, 0.058, i * 0.063, 0.321, 0.034, grey, 0.25, ink);
+      strut(i * 0.216, 0.058, i * 0.063, 0.321, 0.034, grey, 0.25);
       const x = i * 0.066;
       // Headed shanks in projection. Offset the ledger embed along the beam.
       box(x - 0.016, -0.706, 0.032, 0.734, ink, white, 0.25);
@@ -441,8 +433,8 @@ model("EAST-SCREEN", "S-FRAM", () => {
         disk(a, u + 0.025, 0.032, ink, ink, 0.18);
       }
     }
-    strut(one, 0.191, two, high - 0.222, 0.09, white, 0.25, ink);
-    strut(two, 0.191, one, high - 0.222, 0.09, white, 0.25, ink);
+    strut(one, 0.191, two, high - 0.222, 0.09, white, 0.25);
+    strut(two, 0.191, one, high - 0.222, 0.09, white, 0.25);
     for (const a of [one, two]) for (const z of [0.191, high - 0.222]) bolt(a, z, 0.028);
   }
   layer("S-BYND", () => {
@@ -533,11 +525,9 @@ model("CORNER-TIE", "S-CONN", () => {
   for (const x of [0.375, 1.125, 1.875]) postFoot(x);
   layer("S-BYND", () => {
     for (const z of [-0.635, -0.411]) dashed(0.424, z, end, z, mid, 0.077, 0.15);
-    for (const a of [0.75, 2.5]) {
-      if (a > end) continue;
-      box(a - 0.171, -0.635, 0.342, 0.224, ink, white, 0.25);
-      for (const u of [a - 0.073, a + 0.073]) bolt(u, -0.523, 0.029);
-    }
+    const a = 0.75;
+    box(a - 0.171, -0.635, 0.342, 0.224, ink, white, 0.25);
+    for (const u of [a - 0.073, a + 0.073]) bolt(u, -0.523, 0.029);
   });
 });
 
@@ -597,7 +587,6 @@ model("GABLE-GUIDE", "S-CONN", () => {
   for (const y of [0, z - 0.024]) {
     bearingPlate(-0.718, y, 1.507, 0.022);
     for (const x of [-0.622, -0.497, 0.463, 0.662]) {
-      const dir = y === 0 ? -1 : 1;
       box(x - 0.011, y < 0 ? y + 0.021 : y - 0.157, 0.022, 0.157, mid, white, 0.18);
       line(x - 0.027, y, x + 0.027, y, ink, 0.25);
     }

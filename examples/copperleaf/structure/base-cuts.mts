@@ -3,7 +3,6 @@
 import {
   M,
   B,
-  d,
   ink,
   mid,
   light,
@@ -11,10 +10,8 @@ import {
   layer,
   box,
   line,
-  fill,
   seg,
   loop,
-  dashed,
   hrect,
   type Point,
 } from "./drawing.mts";
@@ -24,19 +21,17 @@ import {
   rect,
   rc,
   gravel,
-  axis,
   bend,
   stirrup,
   steelDot,
   barDia,
   wood,
   cut,
-  batts,
 } from "./materials.mts";
 import grades from "../data/design.json" with { type: "json" };
 
 export const bottom = B.base - B.floor;
-export type FoundationMark = keyof typeof B.footings;
+type FoundationMark = keyof typeof B.footings;
 export const dims = (mark: FoundationMark) => {
   const c = M.trial.cross[mark],
     h = c.stem / 24,
@@ -64,7 +59,7 @@ export const levels = (code: FoundationMark) => {
     hi: z - 2.3125 / 12,
   };
 };
-export function matSection(code: FoundationMark, x = 0, scale = 1) {
+export function matSection(code: FoundationMark, x: number, scale: number) {
   const { z, mat, b } = dims(code),
     { lo, hi } = levels(code);
   rc(x - b, bottom, 2 * b, z - bottom, 0.5, scale);
@@ -91,7 +86,8 @@ export function matSection(code: FoundationMark, x = 0, scale = 1) {
 }
 // Closed web cage. Cross ties are staggered longitudinally relative to mats
 // and masonry starters. Extension development and joint design remain open.
-export function beamStem(code: FoundationMark, x = 0, showStarter = true, scale = 1) {
+export function houseCut(code: FoundationMark, x: number, scale = 1) {
+  matSection(code, x, scale);
   const { h, z, size, cap } = dims(code);
   const { tie, main, upper, lower } = levels(code);
   rc(x - h, z, 2 * h, cap - z, 0.4, scale);
@@ -118,22 +114,12 @@ export function beamStem(code: FoundationMark, x = 0, showStarter = true, scale 
       for (let j = 1; j <= sides; j++)
         steelDot(x + sign * (h - 2.6875 / 12), upper + ((lower - upper) * j) / (sides + 1), 5);
     }
-    // Standard centerline bend envelope for a No. 5. Tail is carried along
-    // the base, separate from both face mats. Do not scale for cut length.
-    if (showStarter) {
-      const kick = Math.min(dims(code).b - 0.29, 1.14);
-      bend([x, cap + 1.17], [x, bottom + 0.731], [x - kick, bottom + 0.731], 0.19, ink, 0.5);
-    }
   });
 }
-export function houseCut(code: FoundationMark, x = 0, showStarter = true, scale = 1) {
-  matSection(code, x, scale);
-  beamStem(code, x, showStarter, scale);
-}
-export function earthBase(l: number, r: number, z = bottom, depth = 0.54, scale = 1) {
+export function earthBase(l: number, r: number, depth: number, scale = 1) {
   layer("S-SOIL", () => {
-    pattern(rect(l, z - depth, r - l, depth), "earth", scale);
-    line(l, z, r, z, mid, 0.18);
+    pattern(rect(l, bottom - depth, r - l, depth), "earth", scale);
+    line(l, bottom, r, bottom, mid, 0.18);
   });
 }
 export function gradeFace(a: number, b: number, za: number, zb: number, length = 0.089) {
@@ -188,7 +174,7 @@ export function slabEdge(
     steelDot(x, at(x) - 0.015625, 3);
   }
 }
-export function wallBase(x = 0, rows = 3, scale = 1, starter = true) {
+export function wallBase(x: number, rows: number, scale = 1) {
   // Section through the center of a grouted cell. Show webs, bedding,
   // closure, isolation and the exterior drainage plane separately.
   const h = (rows * 2) / 3,
@@ -242,15 +228,13 @@ export function wallBase(x = 0, rows = 3, scale = 1, starter = true) {
       ink,
       0.3,
     );
-    if (starter) {
-      line(x, 0, x, h - 0.069, ink, 0.5);
-      line(x + 0.054, 0.183, x + 0.054, h - 0.042, mid, 0.3);
-    }
+    line(x, 0, x, h - 0.069, ink, 0.5);
+    line(x + 0.054, 0.183, x + 0.054, h - 0.042, mid, 0.3);
     cut(x - 0.535, h, x + 0.55, h, 0.068);
   });
 }
 export function collectorAtDepth(depth: number) {
-  const [, eg, invert, grate, lip, grade, s] = grades.sections.N.find((t) => t[0] === depth)!;
+  const [, , invert, grate, lip, grade, s] = grades.sections.N.find((t) => t[0] === depth)!;
   const axis = B.origin[0] + B.span[0] - 0.5 - s;
   if (depth < 44 || depth >= 95.5) throw Error("Outside the 12 in. collector");
   return {
@@ -261,11 +245,9 @@ export function collectorAtDepth(depth: number) {
     top: lip - B.floor,
     outside: grade - B.floor,
     axis,
-    eg,
   };
 }
-export function sideDrain(depth = 67) {
-  const { l, r, z, rim, top } = collectorAtDepth(depth);
+export function sideDrain({ l, r, z, rim, top }: ReturnType<typeof collectorAtDepth>) {
   gravel(l, z - 0.5, 1, 1 / 3, 0.86);
   rc(l, z - 1 / 6, 1, 1 / 6, 0.3, 0.84);
   for (const m of [l, r - 1 / 12]) {
@@ -289,7 +271,6 @@ export function sideDrain(depth = 67) {
   box(l, rim - 0.068, 1, 0.068, ink, white, 0.25);
   for (let i = 1; i < 12; i++) line(l + i / 12, rim - 0.068, l + i / 12, rim, ink, 0.2);
   line(l, rim, l, top, ink, 0.4);
-  return z;
 }
 
 export function porchNose(x0:number,fg:number){

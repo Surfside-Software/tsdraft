@@ -1,27 +1,22 @@
 import { d, layer, fill, box, txt, put, ink, white, paper, view, type Point } from "./draft.mts";
 import { openings } from "./plan.mts";
 import { symbol, border, plot } from "./sheet.mts";
-import { facade } from "./facade.mts";
+import { facade } from "./exterior.mts";
 import { linkSheet } from "../../links.mjs";
+const tagText = { style: "Book", align: "center", valign: "middle", color: "ByLayer" } as const;
 function tag(x: number, y: number, name: string, size = "") {
   d.paragraph(name, {
+    ...tagText,
     at: [x, y + (size ? 0.31 : 0)],
-    style: "Book",
     height: paper(0.131),
-    align: "center",
-    valign: "middle",
     mask: true,
-    color: "ByLayer",
   });
   if (size)
     d.paragraph(size, {
+      ...tagText,
       at: [x, y - 0.34],
-      style: "Book",
       height: paper(0.103),
-      align: "center",
-      valign: "middle",
       mask: { offsetFactor: 1.24 },
-      color: "ByLayer",
     });
 }
 layer("A-NOTE", () => {
@@ -58,26 +53,19 @@ d.dimensionStyle({
   extensionLineweight: 0.15,
   dimensionLineweight: 0.2,
 });
-function chain(stops: number[], base: number, at: number, vertical = false) {
+// Witness lines start at `base`, one offset for the chain or one for each stop.
+function chain(stops: number[], base: number | number[], at: number, vertical = false) {
   const pt = (a: number, b: number): Point => (vertical ? [b, a] : [a, b]);
+  const from = (i: number) => pt(stops[i], typeof base === "number" ? base : base[i]);
   for (let i = 1; i < stops.length; i++)
-    d.linearDimension(pt(stops[i - 1], base), pt(stops[i], base), pt(stops[i], at), {
+    d.linearDimension(from(i - 1), from(i), pt(stops[i], at), {
       style: "Architectural",
       along: vertical ? "y" : "x",
       color: [80, 80, 80],
     });
 }
 layer("A-ANNO-DIMS", () => {
-  const stops = [0, 14, 34, 42, 56];
-  for (let i = 1; i < stops.length; i++) {
-    const x = stops[i - 1],
-      X = stops[i];
-    d.linearDimension([x, x === 34 ? 43 : 36], [X, X === 34 ? 43 : 36], [X, 43.75], {
-      style: "Architectural",
-      along: "x",
-      color: [80, 80, 80],
-    });
-  }
+  chain([0, 14, 34, 42, 56], [36, 36, 43, 36, 36], 43.75);
   chain([0, 56], 36, 44.48);
   chain([24, 32], -12, -9.09);
   chain([0, 14, 22, 36], 0, -2.36, true);
@@ -206,10 +194,9 @@ function openingRows(window: boolean) {
     });
 }
 function notes() {
-  let y = 19.04;
-  const areas = schedule(
+  let y = schedule(
     "SQUARE FOOTAGE",
-    y,
+    19.04,
     ["AREA", "DIMENSIONS", "SQ. FT."],
     [2.95, 1.86, 1.22],
     [
@@ -218,21 +205,15 @@ function notes() {
       ["TOTAL UNDER ROOF", "56' X 48'", "2,688"],
     ],
   );
-  const doors = schedule(
-    "DOOR SCHEDULE",
-    areas - 0.27,
-    ["TYPE", "LOCATION", "WIDTH", "QTY."],
-    [1.55, 2.7, 1.19, 0.59],
-    openingRows(false),
-  );
-  const windows = schedule(
-    "WINDOW SCHEDULE   /   WALLS",
-    doors - 0.27,
-    ["TYPE", "LOCATION", "WIDTH", "QTY."],
-    [1.55, 2.7, 1.19, 0.59],
-    openingRows(true),
-  );
-  y = windows - 0.27;
+  for (const window of [false, true])
+    y = schedule(
+      window ? "WINDOW SCHEDULE   /   WALLS" : "DOOR SCHEDULE",
+      y - 0.27,
+      ["TYPE", "LOCATION", "WIDTH", "QTY."],
+      [1.55, 2.7, 1.19, 0.59],
+      openingRows(window),
+    );
+  y -= 0.27;
   const list = [
     "DIMENSIONS ARE TO EXTERIOR WALL FACES AND INTERIOR PARTITION CENTERLINES, U.N.O. DO NOT SCALE DRAWINGS.",
     "SEE B-4 FOR ROUGH OPENINGS AND JAMB LOCATIONS. FIT BUCKS AND JOINTS WITHIN ROUGH LIMITS. DORMER PANELS ARE OPAQUE.",

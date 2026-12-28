@@ -6,12 +6,18 @@
 import { isNumber } from "../../src/guards.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
-import { lint, toDXF, toPDF, createDrawing, measureText, fromPaper } from "../../src/index.ts";
+import {
+  lint,
+  toDXF,
+  toPDF,
+  createDrawing,
+  measureText,
+  fromPaper,
+  type Point as Pt,
+} from "../../src/index.ts";
 import { strict as check } from "node:assert";
 
-type Pt = readonly [number, number];
-
-type Ink = 7 | 250 | 251 | 252 | 253 | 254 | 255;
+type Ink = 7 | 251 | 252 | 253 | 254 | 255;
 
 type Side = "left" | "right";
 
@@ -70,17 +76,20 @@ const bonded = {
 const black = 7,
   ink = 7,
   outline = 7,
-  gray = 252,
-  medium = 252;
+  gray = 252;
 
 const plot = 8,
   h = fromPaper(1 / 8, "in", { units: "in", ratio: plot });
 
 const nstyle = "Arial",
   titleStyle = "Baskerville",
-  dimstyle = "SH IN 8";
+  faceFont = "Baskerville Old Face";
 
-const names = ["SH-01", "SH-02"];
+// Dimension styles: the section, the grading plan, the key plan and the 1:2 enlargements.
+const dimstyle = "SH IN 8",
+  gradeStyle = "SH IN 12",
+  planStyle = "SH PLAN 48",
+  bigStyle = "SH DETAIL 2";
 
 const layers = {
   cut: "MAIN",
@@ -118,16 +127,18 @@ export function makeShower(surface: boolean) {
   const g = geom,
     p = surface ? bonded : clamp;
 
-  const id = surface ? names[1]! : names[0]!;
+  const id = surface ? "SH-02" : "SH-01";
+
   // The three tabs in each file are a self-contained group within the six-sheet proof.
-  const tabs = surface ? (["P-4", "P-5", "P-6"] as const) : (["P-1", "P-2", "P-3"] as const);
-  const [sectionNo, detailNo, planNo] = tabs;
+  const [sectionNo, detailNo, planNo] = surface
+    ? (["P-4", "P-5", "P-6"] as const)
+    : (["P-1", "P-2", "P-3"] as const);
 
   const [sectionTag, drainTag, sillTag, planTag] = surface
     ? (["B", "E", "F", "H"] as const)
     : (["A", "C", "D", "G"] as const);
 
-  const d = createDrawing({ units: "in", linetypeScale: 1 });
+  const d = createDrawing({ units: "in" });
 
   const X = g.width / 2,
     Y = -g.recess,
@@ -161,7 +172,6 @@ export function makeShower(surface: boolean) {
 
   const curb = (x: number) => F + (x - dry) * pitch;
   const seat = (x: number) => curb(x) - F - g.sillPocket;
-  const sillWP = (x: number) => (surface ? curb(x) - g.capThickness - b : seat(x));
 
   const pipe = g.pipeOD / 2,
     bore = pipe - g.pipeWall;
@@ -225,13 +235,15 @@ export function makeShower(surface: boolean) {
 
   for (const [l, color, lw, print] of defs)
     d.layer(layers[l], { color, lineweight: lw, ...(print === false && { plot: false }) });
-  d.textStyle({ name: nstyle, font: "Arial" });
-  d.textStyle({ name: titleStyle, font: "Baskerville Old Face" });
+  d.textStyle({ name: nstyle, font: nstyle });
+  d.textStyle({ name: titleStyle, font: faceFont });
 
-  for (const [name, ratio, units] of [
-    [dimstyle, 8, "decimal"],
-    ["SH IN 12", 12, "decimal"],
-    ["SH PLAN 48", 8, "architectural"],
+  // The plan inset measures at 1:6 of true size, and the enlargements at 1:2, on paper.
+  for (const [name, ratio, units, measurementScale, precision] of [
+    [dimstyle, 8, "decimal", 1, 0],
+    [gradeStyle, 12, "decimal", 1, 0],
+    [planStyle, 8, "architectural", 6, 1],
+    [bigStyle, 1, "architectural", 2, 2],
   ] as const)
     d.dimensionStyle({
       name,
@@ -244,32 +256,13 @@ export function makeShower(surface: boolean) {
       extensionBeyond: 0.078125,
       textGap: 0.03125,
       textPlacement: "centered",
-      measurementScale: units === "architectural" ? 6 : 1,
+      measurementScale,
       units,
-      precision: units === "decimal" ? 0 : 1,
+      precision,
       ...(units === "decimal" && { suffix: '"' }),
       dimensionLineweight: 0.18,
       extensionLineweight: 0.18,
     });
-  // Real section lengths for the 1:2 enlargement dimensions, expressed on paper.
-  const bigStyle = "SH DETAIL 2";
-  d.dimensionStyle({
-    name: bigStyle,
-    textStyle: nstyle,
-    scale: 1,
-    textHeight: 0.125,
-    arrowSize: 0.09375,
-    arrowhead: "architectural-tick",
-    extensionOffset: 0.078125,
-    extensionBeyond: 0.078125,
-    textGap: 0.03125,
-    textPlacement: "centered",
-    measurementScale: 2,
-    units: "architectural",
-    precision: 2,
-    dimensionLineweight: 0.18,
-    extensionLineweight: 0.18,
-  });
 
   for (const s of ["left", "right"] as const) {
     for (const ratio of [8, 1, 12] as const) {
@@ -316,28 +309,18 @@ export function makeShower(surface: boolean) {
 33,0,0,0,.125
 147,0,0,0,.125
 `);
-  const layer = (k: Key, fn: () => void) => d.layer(layers[k], {}, fn);
+  const layer = (k: Key, fn: () => void) => d.layer(layers[k], fn);
 
-  const pl = (
-    k: Key,
-    pts: readonly Pt[],
-    c: Ink = black,
-    lw?: number,
-    closed = false,
-    width?: number,
-  ) =>
-    layer(k, () =>
-      d.polyline(pts, closed, {
-        ...(c !== 7 && { color: c }),
-        ...(lw && { lineweight: lw }),
-        ...(width && { width }),
-      }),
-    );
+  // Color 7 is left to the layer.
+  const pen = (c: Ink, lineweight: number) => ({ ...(c !== 7 && { color: c }), lineweight });
 
-  const ln = (k: Key, a: Pt, e: Pt, c: Ink = black, lw?: number) =>
-    layer(k, () => d.line(a, e, { ...(c !== 7 && { color: c }), ...(lw && { lineweight: lw }) }));
+  const pl = (k: Key, pts: readonly Pt[], c: Ink, lw: number) =>
+    layer(k, () => d.polyline(pts, false, pen(c, lw)));
 
-  const poly = (k: Key, pts: readonly Pt[], c: Ink = black, lw?: number) => pl(k, pts, c, lw, true);
+  const ln = (k: Key, a: Pt, e: Pt, c: Ink, lw: number) => layer(k, () => d.line(a, e, pen(c, lw)));
+
+  const poly = (k: Key, pts: readonly Pt[], c: Ink, lw: number) =>
+    layer(k, () => d.polyline(pts, true, pen(c, lw)));
 
   const fill = (k: Key, pts: readonly Pt[], c: Ink) =>
     layer(k, () => d.hatch(pts, { ...(c !== 7 && { color: c }) }));
@@ -349,30 +332,21 @@ export function makeShower(surface: boolean) {
     [x, v],
   ];
 
-  const solid = (k: Key, pts: readonly Pt[], tone: Ink, c: Ink = black, lw?: number) => {
+  const solid = (k: Key, pts: readonly Pt[], tone: Ink, c: Ink, lw: number) => {
     fill(k, pts, tone);
     poly(k, pts, c, lw);
   };
 
-  const pat = (
-    k: Key,
-    pts: readonly Pt[],
-    pattern: string | number,
-    angle = 45,
-    c: Ink = medium,
-    scale = 1,
-  ) =>
+  const pat = (k: Key, pts: readonly Pt[], pattern: string | number, angle: number, scale = 1) =>
     layer(k, () =>
       d.hatch(pts, {
-        ...(c !== 7 && { color: c }),
+        color: gray,
         pattern: isNumber(pattern) ? { spacing: pattern, angle } : { name: pattern, scale, angle },
       }),
     );
 
-  const circ = (k: Key, at: Pt, rad: number, c: Ink = black, lw?: number) =>
-    layer(k, () =>
-      d.circle(at, rad, { ...(c !== 7 && { color: c }), ...(lw && { lineweight: lw }) }),
-    );
+  const circ = (k: Key, at: Pt, rad: number, c: Ink, lw: number) =>
+    layer(k, () => d.circle(at, rad, pen(c, lw)));
 
   function txt(
     k: Key,
@@ -381,24 +355,14 @@ export function makeShower(surface: boolean) {
     s: string,
     sz = h,
     a: "left" | "center" | "right" = "left",
-    c: Ink = black,
-    rot = 0,
   ) {
-    layer(k, () =>
-      d.text([x, y], s, {
-        height: sz,
-        align: a,
-        style: nstyle,
-        ...(c !== 7 && { color: c }),
-        rotation: rot,
-      }),
-    );
+    layer(k, () => d.text([x, y], s, { height: sz, align: a, style: nstyle }));
   }
 
-  function label(at: Pt, to: Pt, s: string, side: Side = "right", paper = false) {
-    layer(paper ? "paper" : "note", () =>
+  function label(at: Pt, to: Pt, s: string, side: Side = "right", ratio: 1 | 8 | 12 = 8) {
+    layer(ratio === 1 ? "paper" : "note", () =>
       d.leader(s.split("|"), {
-        style: "SH " + side.toUpperCase() + " " + (paper ? 1 : 8),
+        style: "SH " + side.toUpperCase() + " " + ratio,
         at,
         to,
         side,
@@ -406,17 +370,11 @@ export function makeShower(surface: boolean) {
     );
   }
 
-  function dim(a: Pt, e: Pt, at: Pt, y = false, add = "<>") {
-    layer("dim", () =>
-      d.linearDimension(a, e, at, {
-        style: dimstyle,
-        along: y ? "y" : "x",
-        ...(add !== "<>" && { text: add }),
-      }),
-    );
+  function dim(a: Pt, e: Pt, at: Pt, y = false, style = dimstyle) {
+    layer("dim", () => d.linearDimension(a, e, at, { style, along: y ? "y" : "x" }));
   }
 
-  function dash(k: Key, a: Pt, e: Pt, step = 0.6, run = 0.33, c: Ink = gray, lw = 0.13) {
+  function dash(k: Key, a: Pt, e: Pt, step: number, run: number, c: Ink, lw: number) {
     const len = Math.hypot(e[0] - a[0], e[1] - a[1]);
 
     const at = (u: number): Pt => [
@@ -510,12 +468,12 @@ export function makeShower(surface: boolean) {
     [x1, bottom - 3.86],
   ];
 
-  for (const pts of [leftSoil, rightSoil]) pat("earth", pts, "EARTH1", 0, gray, 7.5);
+  for (const pts of [leftSoil, rightSoil]) pat("earth", pts, "EARTH1", 0, 7.5);
   pl("vapor", leftSoil.slice(0, 4), ink, 0.25);
   pl("vapor", rightSoil.slice(0, 4), ink, 0.25);
 
   for (const q of [slabL, slabR]) {
-    pat("mat", q, "CONCRETE2", 0, gray, 7.5);
+    pat("mat", q, "CONCRETE2", 0, 7.5);
     poly("cut", q, ink, 0.25);
   }
 
@@ -549,7 +507,7 @@ export function makeShower(surface: boolean) {
       const lo = j * 8,
         hi = Math.min(lo + 8, wallCut);
 
-      pat("wall", box(faceX, lo + 0.375, faceX + faceShell, hi), "SH-SAND", 0, gray, 1.65);
+      pat("wall", box(faceX, lo + 0.375, faceX + faceShell, hi), "SH-SAND", 0, 1.65);
       poly("wall", box(faceX, lo + 0.375, faceX + faceShell, hi), black, 0.2);
       poly("wall", box(faceX, lo, faceX + faceShell, lo + 0.375), black, 0.15);
     }
@@ -569,7 +527,7 @@ export function makeShower(surface: boolean) {
 
   const wallBase = surface ? leveling : pan(fw) + 0.28;
   const sub = box(0, wallBase, fw, wallCut);
-  pat("mud", sub, "SH-SAND", 5, medium);
+  pat("mud", sub, "SH-SAND", 5);
   poly("mud", sub, outline, 0.2);
 
   if (!surface) {
@@ -583,7 +541,7 @@ export function makeShower(surface: boolean) {
       gray,
       0.25,
     );
-    pat("metal", box(0.26, wallBase + 0.15, 0.42, wallCut), "SH-MESH", 0, gray);
+    pat("metal", box(0.26, wallBase + 0.15, 0.42, wallCut), "SH-MESH", 0);
   }
 
   const wallEnd = top(wall) + 0.125;
@@ -607,6 +565,26 @@ export function makeShower(surface: boolean) {
 
   const shelfTop = (x: number) => curb(x) - g.capThickness - b;
 
+  /** The drain body's outside from its hub to its rim, which the bed is packed against. */
+  const drainRim = (x: (u: number) => number): Pt[] => {
+    const rim = x(f);
+
+    return surface
+      ? [
+          [x(hubR), L - 1.39],
+          [x(2.48), L - 0.3],
+          [x(f - 0.6), pan(rim) - 0.18],
+          [rim, pan(rim) - 0.155],
+          [rim, pan(rim)],
+        ]
+      : [
+          [x(hubR), collarBase - 1.05],
+          [x(1.85), collarBase - 0.37],
+          [rim, collarBase - 0.2],
+          [rim, collarBase],
+        ];
+  };
+
   for (const sign of [-1, 1]) {
     const x = (u: number) => X + sign * u;
 
@@ -614,15 +592,14 @@ export function makeShower(surface: boolean) {
       limit = sign < 0 ? fw : w - fw,
       finish = sign < 0 ? floorL : floorR;
 
-    const rim = x(f),
-      cut = x(p.opening / 2),
+    const cut = x(p.opening / 2),
       sink = x(r);
 
     const base = surface ? leveling : Y;
 
     if (surface) {
       const q = box(rough, Y, cut, leveling);
-      pat("mud", q, "SH-DASH", 0, medium);
+      pat("mud", q, "SH-DASH", 0);
       poly("mud", q, ink, 0.18);
 
       // Dry-pack closes the box-out around a clearance form for the actual hub.
@@ -636,32 +613,18 @@ export function makeShower(surface: boolean) {
         [cut, bottom],
       ];
 
-      pat("mud", around, 0.23, sign * 47, medium);
+      pat("mud", around, 0.23, sign * 47);
       poly("mud", around, ink, 0.15);
     }
 
-    const sp: Pt[] = surface
-      ? [
-          [limit, base],
-          [x(hubR), base],
-          [x(hubR), L - 1.39],
-          [x(2.48), L - 0.3],
-          [x(f - 0.6), pan(rim) - 0.18],
-          [rim, pan(rim) - 0.155],
-          [rim, pan(rim)],
-          [limit, pan(limit)],
-        ]
-      : [
-          [rough, base],
-          [x(hubR), base],
-          [x(hubR), collarBase - 1.05],
-          [x(1.85), collarBase - 0.37],
-          [rim, collarBase - 0.2],
-          [rim, collarBase],
-          [rough, pan(rough) - p.liner],
-        ];
+    const sp: Pt[] = [
+      [surface ? limit : rough, base],
+      [x(hubR), base],
+      ...drainRim(x),
+      surface ? [limit, pan(limit)] : [rough, pan(rough) - p.liner],
+    ];
 
-    pat("mud", sp, surface ? "SH-SAND" : 0.45, surface ? 7 : sign * 55, medium);
+    pat("mud", sp, surface ? "SH-SAND" : 0.45, surface ? 7 : sign * 55);
     poly("mud", sp, ink, 0.18);
 
     if (!surface) {
@@ -678,7 +641,7 @@ export function makeShower(surface: boolean) {
         [limit, bed(limit)],
       ];
 
-      pat("mud", upper, "SH-SAND", 0, medium);
+      pat("mud", upper, "SH-SAND", 0);
       poly("mud", upper, outline, 0.18);
       const u = (loc: number) => (bed(loc) + pan(loc)) / 2;
       ln("metal", [limit, u(limit)], [weep, u(weep)], gray, 0.13);
@@ -739,7 +702,8 @@ export function makeShower(surface: boolean) {
   }
 
   // Section through the assembly. Internal fillets and grate ports are diagrammatic.
-  const pipeTop = collarBase - p.depth + 1.25,
+  const pipeBottom = collarBase - p.depth,
+    pipeTop = pipeBottom + 1.25,
     pipeFoot = -14.42;
 
   for (const sign of [-1, 1]) {
@@ -755,25 +719,12 @@ export function makeShower(surface: boolean) {
       [v, pipeTop],
     ];
 
-    pat("pipe", side, 0.19, 45, medium);
+    pat("pipe", side, 0.19, 45);
     pl("pipe", side, black, 0.25);
-    const bottom = collarBase - p.depth;
-    const R = hubR;
-
-    const hub: Pt[] = [
-      [x(pipe), pipeTop],
-      [x(pipe), bottom],
-      [x(R), bottom],
-      [x(R), surface ? L - 1.39 : collarBase - 1.05],
-    ];
+    const hub: Pt[] = [[a, pipeTop], [a, pipeBottom], [x(hubR), pipeBottom], ...drainRim(x)];
 
     if (surface) {
-      const upper = pan(x(f));
       hub.push(
-        [x(2.48), L - 0.3],
-        [x(f - 0.6), upper - 0.18],
-        [x(f), upper - 0.155],
-        [x(f), upper],
         [x(r + 0.27), pan(x(r + 0.27))],
         [x(r + 0.18), L - 0.255],
         [x(1.115), L - 1.23],
@@ -781,14 +732,7 @@ export function makeShower(surface: boolean) {
         [x(bore), pipeTop],
       );
     } else {
-      hub.push(
-        [x(1.85), collarBase - 0.37],
-        [x(f), collarBase - 0.2],
-        [x(f), collarBase],
-        [x(1.38), collarBase],
-        [x(bore), collarBase - 0.95],
-        [x(bore), pipeTop],
-      );
+      hub.push([x(1.38), collarBase], [x(bore), collarBase - 0.95], [x(bore), pipeTop]);
     }
 
     solid("metal", hub, 254, black, 0.25);
@@ -852,7 +796,7 @@ export function makeShower(surface: boolean) {
       solid("metal", collar, 253, black, 0.18);
 
       for (let j = 0; j < 8; j++) {
-        let y = L + 0.3 + j / 11.5;
+        const y = L + 0.3 + j / 11.5;
         pl(
           "metal",
           [
@@ -889,10 +833,10 @@ export function makeShower(surface: boolean) {
   }
 
   const grateSegments = 9,
+    step = (p.grate - 0.5) / grateSegments,
     slit = 0.135;
 
   for (let i = 0; i < grateSegments; i++) {
-    const step = (p.grate - 0.5) / grateSegments;
     const a = X - r + 0.25 + i * step;
     solid(
       "metal",
@@ -933,7 +877,7 @@ export function makeShower(surface: boolean) {
     [w - fw, shelfTop(w - fw)],
   ];
 
-  pat("mud", float, "SH-SAND", 0, gray);
+  pat("mud", float, "SH-SAND", 0);
   poly("mud", float, ink, 0.2);
 
   if (!surface) {
@@ -946,7 +890,7 @@ export function makeShower(surface: boolean) {
       [w - 0.56, base + 0.15],
     ];
 
-    pat("metal", mesh, "SH-MESH", 0, gray);
+    pat("metal", mesh, "SH-MESH", 0);
     poly("metal", mesh, gray, 0.13);
   }
 
@@ -973,7 +917,7 @@ export function makeShower(surface: boolean) {
     [lip, curb(lip)],
   ];
 
-  pat("tile", slabCap, 0.4, 45, medium);
+  pat("tile", slabCap, 0.4, 45);
   poly("tile", slabCap, black, 0.3);
 
   const bathTile = box(dry + 0.15, b, end, F),
@@ -1005,7 +949,7 @@ export function makeShower(surface: boolean) {
       [back, h0 + 0.125],
     ];
 
-    pat("mud", pack, "SH-SAND", 7, medium);
+    pat("mud", pack, "SH-SAND", 7);
     pl("mud", pack, gray, 0.13);
 
     if (!surface) {
@@ -1016,7 +960,7 @@ export function makeShower(surface: boolean) {
         [outer, s === -1 ? wallBase : base],
       ];
 
-      pat("mud", gap, "SH-SAND", 0, medium);
+      pat("mud", gap, "SH-SAND", 0);
     }
 
     const bead: Pt[] = [
@@ -1040,8 +984,8 @@ export function makeShower(surface: boolean) {
     wp([
       [X + r + 0.19, bed(X + r + 0.19)],
       [w - fw, bed(w - fw)],
-      [w - fw, sillWP(w - fw)],
-      [dry, sillWP(dry)],
+      [w - fw, shelfTop(w - fw)],
+      [dry, shelfTop(dry)],
       [dry, 0],
       [dry + 3, 0],
     ]);
@@ -1175,7 +1119,7 @@ export function makeShower(surface: boolean) {
   );
   label(
     [29.5, 22.25],
-    [X + (p.grate - 0.5) / grateSegments, D],
+    [X + step, D],
     (s ? '4" SQ. GRATE W/|BONDING FLANGE' : "3 PC. CLAMPING|DRAIN W/ WEEPS") +
       `|SEE ${drainTag}/${detailNo}`,
   );
@@ -1214,7 +1158,6 @@ export function makeShower(surface: boolean) {
   label([29.4, -14.48], [X + pipe, -12.75], '2" PVC TO TRAP');
 
   // A true-size block preserves the plan dimensions at its independent scale.
-  const planStyle = "SH PLAN 48";
   const pname = "SH-RECESS-PLAN-" + id;
 
   const ax = g.length / 2,
@@ -1231,7 +1174,15 @@ export function makeShower(surface: boolean) {
     Math.hypot(Math.max(0, Math.abs(x) - r), Math.max(0, Math.abs(y) - r));
 
   // All setting points are on the finished face. Rise runs to the nearest edge of the square.
-  const runs = [distFromGrate(0, cy), distFromGrate(cx, 0), distFromGrate(cx, cy)];
+  // The last two are the exposed ends of the angled seat, apart from the unobstructed corner.
+  const runs = [
+    distFromGrate(0, cy),
+    distFromGrate(cx, 0),
+    distFromGrate(cx, cy),
+    distFromGrate(-cx, -cy + seatLeg),
+    distFromGrate(-cx + seatLeg, -cy),
+  ];
+
   const elevations = runs.map((v) => v * slope);
   check.ok(Math.abs(top(lip) - D - elevations[0]!) < 1e-8);
   check.ok(doorX > 0 && seatLeg < cx && seatLeg < cy);
@@ -1254,10 +1205,11 @@ export function makeShower(surface: boolean) {
     ln("plan", [-cx, -cy + seatLeg], [-cx + seatLeg, -cy], ink, 0.3);
     poly("plan", box(-r, -r, r, r), ink, 0.25);
   });
-  layer("plan", () => d.insert(pname, [-16.5, -30.6], { scale: 1 / 6 }));
 
   const planX = -16.5,
     planY = -30.6;
+
+  layer("plan", () => d.insert(pname, [planX, planY], { scale: 1 / 6 }));
 
   for (const [sx, sy] of [
     [1, 1],
@@ -1296,7 +1248,6 @@ export function makeShower(surface: boolean) {
       { style: planStyle, along: "y" },
     );
   });
-  const faceFont = "Baskerville Old Face";
 
   const length = (value: string, height = 1, font = faceFont) =>
     measureText({ value, height, font }).length;
@@ -1311,8 +1262,8 @@ export function makeShower(surface: boolean) {
     ln("scale", [x - w / 2, y - 0.21], [x + w / 2, y - 0.21], ink, 0.18);
   }
 
-  planCaption(-16.5, -37.7, `SEE ${planTag}/${planNo}`);
-  serif(-16.5, -39.25, "SCALE 1/4\" = 1'", 1, "center");
+  planCaption(planX, -37.7, `SEE ${planTag}/${planNo}`);
+  serif(planX, -39.25, "SCALE 1/4\" = 1'", 1, "center");
 
   // Keep the construction notes in the same copy window as the section.
   const body = [
@@ -1413,13 +1364,16 @@ export function makeShower(surface: boolean) {
   ln("title", [tx + 0.458456 * 8, ty], [tx + 4.824 + width, ty], ink, 0.25);
   layer("title", () => d.text([tx + 4.824, ty + 0.464], caption, { style: titleStyle, height: 2 }));
   serif(tx + 5.092, ty - 1.884, "SCALE 1-1/2\" = 1'", 1);
+  const sheetBorder = box(1, 0.63, 17, 11.37);
+
   // Plot one detail cell. Only the viewport and the edge of the sheet bay live in paper space.
-  d.layout(tabs[0], { paper: "ARCH B" }, (sheet) => {
-    layer("crop", () =>
-      sheet.viewport([0.65, 0.45], 16.7, 11.1, { center: [24, -7.4], ratio: 8, id: "section" }),
-    );
-    poly("grid", box(1, 0.63, 17, 11.37), ink, 0.3);
-  });
+  const cell = (tab: string, center: Pt, ratio: number, id: string) =>
+    d.layout(tab, { paper: "ARCH B" }, (sheet) => {
+      layer("crop", () => sheet.viewport([0.65, 0.45], 16.7, 11.1, { center, ratio, id }));
+      poly("grid", sheetBorder, ink, 0.3);
+    });
+
+  cell(sectionNo, [24, -7.4], 8, "section");
 
   // Enlargements reference the model. Hide main notes, key plan and large-scale patterns.
   const hide: Key[] = [
@@ -1436,11 +1390,8 @@ export function makeShower(surface: boolean) {
     "plan",
   ];
 
-  d.layout(tabs[1], { paper: "ARCH B" }, (sheet) => {
-    const border = (x: number, y: number, xx: number, yy: number) =>
-      poly("grid", box(x, y, xx, yy), ink, 0.3);
-
-    border(1, 0.63, 17, 11.37);
+  d.layout(detailNo, { paper: "ARCH B" }, (sheet) => {
+    poly("grid", sheetBorder, ink, 0.3);
     ln("grid", [9, 0.63], [9, 11.37], ink, 0.3);
 
     const drainY = 7.51,
@@ -1555,7 +1506,7 @@ export function makeShower(surface: boolean) {
         [sl, cropBase],
       ] satisfies Pt[],
     ])
-      pat("paper", pts, "CONCRETE2", 0, gray, 0.9375);
+      pat("paper", pts, "CONCRETE2", 0, 0.9375);
 
     for (const x of [dl, dr]) vBreak(x, drainY + 0.33, concreteY - 0.24, 4.76);
     layer("paper", () =>
@@ -1585,7 +1536,7 @@ export function makeShower(surface: boolean) {
     });
 
     const pc = (x: number, y: number, to: Pt, words: string, side: Side = "right") =>
-      label([x, y], to, words, side, true);
+      label([x, y], to, words, side, 1);
 
     pc(
       3.65,
@@ -1747,47 +1698,29 @@ export function makeShower(surface: boolean) {
   const pt = (u: number, v: number): Pt => [ox + u, oy + v];
   const pnt = (u: number, v: number): Pt => pt((u - midX) * ratio, (v - midY) * ratio);
 
-  const pen = (u: number, v: number, u2: number, v2: number, lw = 0.18, k: Key = "an") =>
+  const rule = (u: number, v: number, u2: number, v2: number, lw = 0.18, k: Key = "an") =>
     ln(k, pnt(u, v), pnt(u2, v2), ink, lw);
 
-  const word = (
-    u: number,
-    v: number,
-    t: string,
-    a: "left" | "center" | "right" = "left",
-    k: Key = "an",
-    size = 0.125,
-  ) => {
-    txt(k, ox + (u - midX) * ratio, oy + (v - midY) * ratio, t, size * ratio, a);
-  };
+  const word = (u: number, v: number, t: string, a: "left" | "center" = "left") =>
+    txt("an", ...pnt(u, v), t, 0.125 * ratio, a);
 
-  const title12 = (u: number, v: number, t: string, size = 0.17) => {
+  const title12 = (u: number, v: number, t: string, size: number) => {
     const c = pnt(u, v);
     layer("title", () =>
       d.text(c, t, { height: ratio * size, align: "center", style: titleStyle }),
     );
   };
 
-  function plabel(x: number, y: number, dest: Pt, note: string, side: Side = "right") {
-    layer("note", () =>
-      d.leader(note.split("|"), {
-        style: "SH " + side.toUpperCase() + " 12",
-        at: pnt(x, y),
-        to: dest,
-        side,
-      }),
-    );
-  }
+  const plabel = (x: number, y: number, dest: Pt, note: string, side: Side = "right") =>
+    label(pnt(x, y), dest, note, side, ratio);
 
-  function planDim(p1: Pt, p2: Pt, at: Pt, y = false) {
-    layer("dim", () => d.linearDimension(p1, p2, at, { style: "SH IN 12", along: y ? "y" : "x" }));
-  }
+  const planDim = (p1: Pt, p2: Pt, at: Pt, y = false) => dim(p1, p2, at, y, gradeStyle);
 
   layer("plan", () => d.insert(pname, pt(0, 0), { scale: 1 }));
   // Exterior wall below the window. Short returns at each end are schematic.
   const wallRim = ay + 7.625;
   const rear = box(ox - ax - 8, oy - wallRim, ox + ax + 8, oy - ay);
-  pat("wall", rear, "CONCRETE2", 0, gray, 11.25);
+  pat("wall", rear, "CONCRETE2", 0, 11.25);
   pl("wall", [pt(-ax - 8, -ay), pt(ax + 8, -ay)], ink, 0.25);
   pl("wall", [pt(-ax - 8, -wallRim), pt(ax + 8, -wallRim)], ink, 0.25);
 
@@ -1830,22 +1763,18 @@ export function makeShower(surface: boolean) {
   );
   const travel = Math.PI / 3;
 
-  const doorEnd = (t: number): Pt =>
-    pt(cx - g.doorSymbol * Math.cos(t), glassY + g.doorSymbol * Math.sin(t));
+  const open = pt(cx - g.doorSymbol * Math.cos(travel), glassY + g.doorSymbol * Math.sin(travel));
 
   const blade: Pt[] = [
     pt(cx, glassY),
-    doorEnd(travel),
-    [
-      doorEnd(travel)[0] + g.glass * Math.sin(travel),
-      doorEnd(travel)[1] + g.glass * Math.cos(travel),
-    ],
+    open,
+    [open[0] + g.glass * Math.sin(travel), open[1] + g.glass * Math.cos(travel)],
     pt(cx + g.glass * Math.sin(travel), glassY + g.glass * Math.cos(travel)),
   ];
 
   poly("glass", blade, ink, 0.2);
   layer("glass", () =>
-    d.polyline([doorEnd(0), doorEnd(travel)], false, {
+    d.polyline([pt(doorX, glassY), open], false, {
       bulges: [-Math.tan(travel / 4)],
       lineweight: 0.15,
       color: gray,
@@ -1865,7 +1794,7 @@ export function makeShower(surface: boolean) {
   function sectionHead(y: number) {
     const radius = 0.286;
     circ("guide", pnt(midX, y), radius * ratio, ink, 0.25);
-    pen(midX - radius, y, midX + radius, y, 0.2, "guide");
+    rule(midX - radius, y, midX + radius, y, 0.2, "guide");
     fill(
       "guide",
       [pnt(midX - radius, y + 0.144), pnt(midX - radius - 0.22, y), pnt(midX - radius, y - 0.144)],
@@ -1877,8 +1806,8 @@ export function makeShower(surface: boolean) {
 
   sectionHead(9.7);
   sectionHead(2.13);
-  pen(midX, 9.414, midX, 8.89, 0.35, "guide");
-  pen(midX, 2.416, midX, 2.56, 0.35, "guide");
+  rule(midX, 9.414, midX, 8.89, 0.35, "guide");
+  rule(midX, 2.416, midX, 2.56, 0.35, "guide");
   dash("guide", pnt(midX, 8.89), pnt(midX, 8.1), 2.4, 1.42, gray, 0.15);
   dash("guide", pnt(midX, 3.67), pnt(midX, 4.5), 2.4, 1.42, gray, 0.15);
   dash("guide", pt(cx - 2.6, 0), pt(ax + g.edgeWidth, 0), 2.75, 1.5, gray, 0.15);
@@ -1900,7 +1829,7 @@ export function makeShower(surface: boolean) {
     txt("grades", a[0] + dx, a[1] + dy, "+" + val(delta), 1.5, align);
   }
 
-  const [near, far, corner] = elevations;
+  const [near, far, corner, seatWall, seatRear] = elevations;
   spot(0, cy, near!, 1.22, -2.76);
   spot(0, -cy, near!, 1.22, 1.2);
   spot(-cx, 0, far!, 1.5, 1.12);
@@ -1908,13 +1837,8 @@ export function makeShower(surface: boolean) {
   spot(-cx, cy, corner!, 2.0, -2.43);
   spot(cx, cy, corner!, -2.0, -2.43, "right");
   spot(cx, -cy, corner!, -2.0, 1.06, "right");
-
-  // Key the exposed endpoints of the angled seat separately from the unobstructed corner.
-  const seatWall = distFromGrate(-cx, -cy + seatLeg) * slope,
-    seatRear = distFromGrate(-cx + seatLeg, -cy) * slope;
-
-  spot(-cx, -cy + seatLeg, seatWall, 1.5, 0.8);
-  spot(-cx + seatLeg, -cy, seatRear, 1.32, 1.05);
+  spot(-cx, -cy + seatLeg, seatWall!, 1.5, 0.8);
+  spot(-cx + seatLeg, -cy, seatRear!, 1.32, 1.05);
 
   for (let i = 0; i < 4; i++) {
     const u = (i - 1.5) * r * 0.39;
@@ -1956,11 +1880,11 @@ export function makeShower(surface: boolean) {
 
   // Bench top slopes to the compartment. Reference its two exposed intersections.
   const tri: Pt[] = [pt(-cx, -cy), pt(-cx + seatLeg, -cy), pt(-cx, -cy + seatLeg)];
-  pat("plan", tri, 1.38, 45, gray);
+  pat("plan", tri, 1.38, 45);
   flow(-37.9, -19.86, -34.5, -16.46);
   plabel(3.1, 10.88, pt(-32, ay + g.edgeWidth), '8" x 8" THICKENED EDGE|W/ (1) #5 CONT.');
   plabel(4.2, 9.69, pt(-11, glassY), "FIXED|GLASS", "left");
-  plabel(8.99, 10.74, doorEnd(travel), "GLASS DOOR|SWING OUT");
+  plabel(8.99, 10.74, open, "GLASS DOOR|SWING OUT");
   plabel(6.78, 5.18, pt(r * 0.95, -r * 0.74), `GRATE = 0.00"|SEE ${drainTag}/${detailNo}`);
   plabel(3.89, 5.08, pt(-32.6, -15.3), "CORNER SEAT|SLOPE TO PAN");
   plabel(7.43, 7.66, pt(11.9, cy + 0.77), `SILL|SEE ${sillTag}/${detailNo}`);
@@ -1976,7 +1900,7 @@ export function makeShower(surface: boolean) {
       attributes: { DETAIL: planTag, SHEET: planNo, REF: sectionNo },
     }),
   );
-  pen(leftHead + 0.458456, baseG, leftHead + 0.603 + tw, baseG, 0.25, "title");
+  rule(leftHead + 0.458456, baseG, leftHead + 0.603 + tw, baseG, 0.25, "title");
   layer("title", () =>
     d.text(pnt(leftHead + 0.603, baseG + 0.058), captionG, { height: 3, style: titleStyle }),
   );
@@ -2011,11 +1935,7 @@ export function makeShower(surface: boolean) {
       "CLEAR CORNER",
       "SEAT AT END WALL",
       "SEAT AT REAR WALL",
-    ].map((name, i) => {
-      const v = [...runs, seatWall / slope, seatRear / slope][i]!;
-
-      return [name, val(v), "+" + val(v * slope)] satisfies [string, string, string];
-    }),
+    ].map((name, i): [string, string, string] => [name, val(runs[i]!), "+" + val(elevations[i]!)]),
   ];
 
   const lineY = schTop - 0.4,
@@ -2024,11 +1944,11 @@ export function makeShower(surface: boolean) {
   rect12(a0, gridBottom, b0, schTop, 0.25);
   title12(head, schTop - 0.268, "FINISH GRADES", 0.183);
 
-  for (const x of [14.09, 15.35]) pen(x, lineY, x, gridBottom);
+  for (const x of [14.09, 15.35]) rule(x, lineY, x, gridBottom);
 
   for (const [i, rowData] of rows.entries()) {
     const y = lineY - i * row;
-    pen(a0, y, b0, y, i < 2 ? 0.25 : 0.15);
+    rule(a0, y, b0, y, i < 2 ? 0.25 : 0.15);
 
     for (const [j, tx] of rowData.entries())
       word([a0 + 0.14, 14.72, 16.015][j]!, y - 0.222, tx, j === 0 ? "left" : "center");
@@ -2038,7 +1958,7 @@ export function makeShower(surface: boolean) {
     const bottom = y - 0.52 - lines.reduce((t, v) => t + 0.226 * v.length + 0.106, 0);
     rect12(a0, bottom, b0, y);
     word(a0 + 0.135, y - 0.25, name);
-    pen(a0 + 0.135, y - 0.285, a0 + 0.135 + length(name, 1.5, "Arial") / 12, y - 0.285);
+    rule(a0 + 0.135, y - 0.285, a0 + 0.135 + length(name, 1.5, nstyle) / 12, y - 0.285);
     let cursor = y - 0.538;
 
     for (const [i, words] of lines.entries()) {
@@ -2079,12 +1999,7 @@ export function makeShower(surface: boolean) {
   ]);
 
   check.ok(third > 0.68, "Plan notes encroach on border");
-  d.layout(tabs[2], { paper: "ARCH B" }, (sheet) => {
-    layer("crop", () =>
-      sheet.viewport([0.65, 0.45], 16.7, 11.1, { center: pnt(9, 6), ratio, id: "grades" }),
-    );
-    poly("grid", box(1, 0.63, 17, 11.37), ink, 0.3);
-  });
+  cell(planNo, pnt(9, 6), ratio, "grades");
 
   return d.build();
 }

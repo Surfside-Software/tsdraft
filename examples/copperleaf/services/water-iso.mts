@@ -1,9 +1,7 @@
-import {d,layer,block,put,box,disk,line,fill,txt,loop,ink,mid,white,edge,blue,steel,red,U,R,fmt} from "./common.mts";
+import {d,block,disk,line,loop,ink,mid,white,blue,steel,red,U,R} from "./common.mts";
 import {Iso,e,n,z,move,len,lerp,slope,type P} from "./isometric-view.mts";
 import assert from "node:assert/strict";
-import A from "./risers.json" with {type:"json"};
 type Leg="CW"|"HW";
-const color={CW:blue,HW:red};
 function shell(r:number,h:number,lw=.35){
  d.ellipse([0,0],[r,0],.501,{color:steel,lineweight:lw});
  for(const dir of [-1,1])line(dir*r,0,dir*r,-h,steel,lw);
@@ -70,11 +68,11 @@ export function domestic(){
    assert(key&&!tagKeys.has(key),tag+" "+leg);tagKeys.add(key);
    g.part("end-"+key,style,at);
  };
- function pair(tag:string,caption:string,c:P,h:P,y:number,face=0){
+ function pair(tag:string,caption:string,c:P,h:P,y:number){
    const a=z(c,y),b=z(h,y+(tag.startsWith("L1")?-1:1)*(h[0]-c[0])*slope);
    CW(tag,[c,a],.4);HW(tag,[h,b],.4);
    stop(tag,"CW",a);stop(tag,"HW",b);
-   g.tag(move(lerp(a,b,.5),face,-.436),tag,caption);
+   g.tag(move(lerp(a,b,.5),0,-.436),tag,caption);
    const side=a[0]<b[0]?1:-1;
    if(tag==="L2"||tag==="L1A"||tag==="L1B"){
      g.along(a,c,'1/2"',side*.198,.573,.129,blue);

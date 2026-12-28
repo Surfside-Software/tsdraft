@@ -6,7 +6,6 @@ import civil from "../data/design.json" with { type: "json" };
 import {
   M,
   ply,
-  pairEnd,
   B,
   H,
   P,
@@ -26,13 +25,9 @@ import {
   blue,
   red,
   steel,
-  fill,
   tone,
   caps,
-  txt,
   white,
-  sage,
-  pale,
   grey,
   disk,
   seg,
@@ -42,21 +37,16 @@ import {
   detailName,
   table,
   refTag,
-  mark,
   kip,
   fmt,
   foot,
   heelPair,
-  heading,
   noteBlock,
   para,
   hrect,
   arrow,
-  surface,
   scaleBar,
-  taglink,
   type Point,
-  type RGB,
   type Sheet,
   type View,
 } from "./drawing.mts";
@@ -65,11 +55,7 @@ const L = 3.03;
 const sideX = 25.98,
   right = 32.06,
   wide = right - sideX;
-const note = (x: number, y: number, s: string, h = 0.107) => txt(x, y, s, h, ink, "Book", "left");
-const faces = ["EAST", "WEST", "SOUTH", "NORTH"] as const;
 const flat = (f: string) => f === "EAST" || f === "WEST";
-const at = (f: string, t: number, w = 0): Point =>
-  flat(f) ? [t, (f === "EAST" ? E : W) + w] : [(f === "SOUTH" ? 0.5 : 55.5) + w, t];
 const axis = (v: View, mode = "plan") => {
   for (let [i, y] of [P, E, W].entries()) {
     if (i === 0 && mode === "mason") continue;
@@ -84,9 +70,9 @@ const axis = (v: View, mode = "plan") => {
     }
   }
 };
-function bottom(s: string, title: string, top: number, bar = true) {
+function bottom(s: string, title: string) {
   detailName(s, 1, title, 1.53, 1.32, s==="S-2"?6.88:8.38, 32);
-  if (bar) scaleBar(s === "S-2" ? 9.155 : 18.53, s === "S-2" ? 1.24 : 1.35, s==="S-2"?2:3, 0.375);
+  scaleBar(s === "S-2" ? 9.155 : 18.53, s === "S-2" ? 1.24 : 1.35, s==="S-2"?2:3, 0.375);
   put("PLAN NORTH SMALL", 24.99, 1.411, 0, 0.429);
   caps(24.99, 0.729, "GRID NORTH", 0.095, "center");
 }
@@ -96,15 +82,15 @@ function call(s: string, n: number, x: number, y: number, dx: number, dy: number
   if (len > 0.6)
     arrow(x + (dx * 0.30) / len, y + (dy * 0.30) / len, x + dx, y + dy, 0.134, ink, 0.18);
 }
-function cutLine(v: View, x: number, lo: number, hi: number, n: number, dir: number, s: string) {
-  const X = v.X(x);
+function cutLine(v: View, lo: number, hi: number, s: string) {
+  const X = v.X(heelPair.x);
   for (let [y, dy] of [
     [v.Y(lo), 1],
     [v.Y(hi), -1],
   ]) {
-    refTag(X, y, n, "S-5", s, dir);
+    refTag(X, y, 1, "S-5", s, 1);
     line(X, y + dy * 0.3, X, y + dy * 0.72, ink, 0.5);
-    line(X, y + dy * 0.72, X + 0.168 * dir, y + dy * 0.72, ink, 0.35);
+    line(X, y + dy * 0.72, X + 0.168, y + dy * 0.72, ink, 0.35);
   }
 }
 function dimFace(v: View, face: string, pos: number) {
@@ -117,8 +103,8 @@ function dimFace(v: View, face: string, pos: number) {
   if (flat(face)) v.dx(stops, wall, pos);
   else v.dy(stops, wall, pos);
 }
-function stripe(x: number, y: number, w: number, h: number, col: RGB = steel) {
-  box(x, y, w, h, col, white, 0.4);
+function stripe(x: number, y: number, w: number, h: number) {
+  box(x, y, w, h, steel, white, 0.4);
   hrect(x, y, w, h, 0.245, 45, light);
 }
 function footing(x: number, y: number, w: number, h: number, code: string) {
@@ -290,7 +276,7 @@ function fplan(s: Sheet) {
   // Provide full dimensions on the pad, typical, and on the closing strip.
   v.dy([-12.95, -9.45], B.piers[2] + 1.75, 19.29);
   v.dy([-12.45, -9.95], 35.99, 37.1);
-  cutLine(v, heelPair.x, 27.14, 38.99, 1, 1, "S-2");
+  cutLine(v, 27.14, 38.99, "S-2");
   v.mark(21, 19.52, '4" CONC. SLAB ON GRADE', 0.149);
   v.mark(21, 18.5, "FINISH FLOOR  EL. 18.50", 0.122);
   v.mark(21, 17.54, '4" GRANULAR BASE', 0.106, mid);
@@ -363,7 +349,7 @@ function fplan(s: Sheet) {
   call("S-2", 3, X(3.51), Y(-6.96), X(7.863) - X(3.51), Y(-10.72) - Y(-6.96), "S-8");
   call("S-2", 6, X(36.1), Y(38.67), -0.74, 0.24);
   call("S-2", 2, X(52.426), Y(-6.93), X(55.289) - X(52.426), Y(-10.537) - Y(-6.93), "S-2");
-  bottom("S-2", "FOUNDATION AND SLAB PLAN", 7.04);
+  bottom("S-2", "FOUNDATION AND SLAB PLAN");
   c8plan(s);
 }
 export function foundation(s: Sheet) {
@@ -510,7 +496,7 @@ export function foundation(s: Sheet) {
   );
 }
 
-import { jamb } from "./masonry.mts";
+import { at, faces, jamb, openingEast } from "./masonry.mts";
 export function masonry(s: Sheet) {
   const v = view(s, "MASONRY", [L, 7.49], [-1, -1, 57, 37], 32),
     { X, Y } = v;
@@ -536,7 +522,7 @@ export function masonry(s: Sheet) {
       v.mark(x, y, "SW-" + f[0] + (j + 1), 0.103, blue, flat(f) ? 0 : 90);
     }
   }
-  cutLine(v, heelPair.x, 30.71, 38.225, 1, 1, "S-3");
+  cutLine(v, 30.71, 38.225, "S-3");
   // Entry E3, south jamb. The adjacent E2 core lies on the other side of this pier.
   const entryJamb=M.openings.find(o=>o.mark==="E3")!.a-1/3;
   call("S-3", 2, X(22.33), Y(6.916), X(entryJamb) - X(22.33), Y(.5+.167) - Y(6.916));
@@ -545,7 +531,7 @@ export function masonry(s: Sheet) {
   v.lead("8 IN. C.M.U.\nGROUTED CELLS", [X(10.76), Y(8.26)], [0.54, 4.96]);
   v.lead("TB1 CONTINUOUS\nOVER OPENINGS", [X(42.23), Y(28.38)], [47, 35.5]);
   v.lead("TB2 RECESSED\nAT END WALLS", [X(4.89), Y(24.15)], [0.54, 22.44]);
-  call("S-3", 1, X(6.3), Y(14.37), X(0.86) - X(6.3), Y(14.37) - Y(14.37), "S-8");
+  call("S-3", 1, X(6.3), Y(14.37), X(0.86) - X(6.3), 0, "S-8");
   v.lead("JAMB CORE\nBOTH SIDES", [X(12.22), Y(28.58)], [10.32, 35.5]);
   v.lead("WET WALL\nNO CHASES IN CORE", [X(48.27), Y(14.3)], [55.18, 13.83]);
   const u = 7.15,
@@ -605,7 +591,7 @@ export function masonry(s: Sheet) {
   call("S-3", 3, X(12.43), Y(5.741), X(10.333) - X(12.43), Y(0.858) - Y(5.741), "S-3");
   jamb(s);
   const b = view(s, "BAND", [L, 1.96], [-0.25, -0.48, 56.25, 10.28], 32);
-  for (const o of M.openings.filter((o) => o.face === "EAST")) {
+  for (const o of openingEast) {
     const u = (o.a + o.b) / 2;
     b.mark(u, 5.94, o.mark, 0.129);
     b.mark(u, 5.16, foot(o.width) + " R.O.", 0.117);
@@ -618,15 +604,8 @@ export function masonry(s: Sheet) {
   b.dy([0, 2, 8], 55.82, 57.19);
   b.lead("SW-E1   /   5 ON S-6", [9.426, 3.081], [15.66, 3.903], "right");
   b.lead("SW-E2", [17.327, 3.081], [40.33, 3.966], "left");
-  for (const t of [
-    M.trusses[0],
-    M.trusses[6],
-    M.trusses[13],
-    M.trusses[14],
-    M.trusses[15],
-    M.trusses[22],
-    M.trusses[28],
-  ]) {
+  for (const i of [0, 6, 13, 14, 15, 22, 28]) {
+    const t = M.trusses[i];
     b.mark(t.x, 10.63, t.id, 0.094);
     line(b.X(t.x), b.Y(10.043), b.X(t.x), b.Y(10.312), ink, 0.18);
   }
@@ -698,6 +677,7 @@ const R = B.roof,
   clip = R.clip / R.pitch;
 const ridgeY = 12,
   gableY = ridgeY - (R.ridge - R.entryZ) / R.pitch;
+const restraints = new Set(M.bracing.lines.map((r) => r.y));
 model("FRAMING", "S-FRAM", () => {
   layer("S-LOAD", () => {
     box(-1.5, -13.5, 59, 51, mid, tone, 0.25);
@@ -767,7 +747,7 @@ model("FRAMING", "S-FRAM", () => {
           box(b.left, y - 0.118, b.arm, 0.236, ink, white, 0.2);
           for (const s of [-1, 1]) line(b.left, y + 0.118 * s, b.right, y - 0.118 * s, mid, 0.18);
         }
-      for (const y of new Set(M.bracing.lines.map((r) => r.y)))
+      for (const y of restraints)
         dashed(2, y, 54, y, mid, 0.34, 0.15);
     });
     // Splice across each intact end pair between webs. Stop timber at the chord faces.
@@ -845,8 +825,7 @@ model("FRAMING", "S-FRAM", () => {
 });
 export function framing(s: Sheet) {
   const v = view(s, "FRAMING", [L, 7.76], [-1.72, -14.2, 57.75, 37.72], 32),
-    { X, Y, lead } = v;
-  const { dx, dy } = v;
+    { X, Y, lead, dx, dy } = v;
   axis(v);
   dy([-13.5, P, E, W, 37.5], -1.5, -2.83);
   dy([-13.5, 37.5], 57.5, 60.793);
@@ -856,7 +835,7 @@ export function framing(s: Sheet) {
     line(X(t.x), Y(37.51), X(t.x), Y(38.07), mid, 0.18);
     v.mark(t.x, -14.82, t.id, 0.108, mid);
   }
-  for (const y of new Set(M.bracing.lines.map((r) => r.y))) {
+  for (const y of restraints) {
     const rows = M.bracing.lines.filter((r) => r.y === y);
     for (const x of [3, 53])
       v.mark(x, y, rows.map((r) => r.mark).join("/"), rows.length > 1 ? 0.098 : 0.107, blue);
@@ -918,7 +897,7 @@ export function framing(s: Sheet) {
   refTag(X(0.5), Y(22.5), 1, "S-8", "S-4", -1);
   refTag(X(28), Y(28.7), 1, "S-7", "S-4", -1);
   refTag(X(55.5), Y(26.9), 2, "S-7", "S-4", -1);
-  bottom("S-4", "ROOF FRAMING PLAN", 7.76);
+  bottom("S-4", "ROOF FRAMING PLAN");
   const x = sideX;
   let y = table(
     x,

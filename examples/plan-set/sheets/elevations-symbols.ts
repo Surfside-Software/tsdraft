@@ -41,7 +41,7 @@ export function levelLeft(
   elev: string,
 ): void {
   const r = v.p(0.08);
-  L.d.layer(LAYERS.symb, {}, () => {
+  L.d.layer(LAYERS.symb, () => {
     L.d.line(L.P(from, z), L.P(h + r, z));
     L.d.insert("LEVEL-L", L.P(h, z), { scale: v.p(1), attributes: { NAME: name, EL: elev } });
   });

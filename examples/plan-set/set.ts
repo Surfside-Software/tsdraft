@@ -8,7 +8,9 @@ import { borderDrawing, defineSheetFields } from "./lib/titleblock.ts";
 import { SHEETS } from "./project.ts";
 import { SHEETS as COVER } from "./sheets/cover.ts";
 import { SHEETS as ELEVATIONS } from "./sheets/elevations.ts";
-import { SHEETS as MEP } from "./sheets/mep.ts";
+import { SHEETS as ELECTRICAL } from "./sheets/mep-e101.ts";
+import { SHEETS as MECHANICAL } from "./sheets/mep-m101.ts";
+import { SHEETS as PLUMBING } from "./sheets/mep-p101.ts";
 import { SHEETS as PLANS } from "./sheets/plans.ts";
 import { SHEETS as ROOF } from "./sheets/roof.ts";
 import { SHEETS as SCHEDULES } from "./sheets/schedules.ts";
@@ -34,7 +36,9 @@ export function buildSet() {
       ...ELEVATIONS,
       ...SCHEDULES,
       ...STRUCTURE,
-      ...MEP,
+      ...MECHANICAL,
+      ...ELECTRICAL,
+      ...PLUMBING,
     }),
   );
 

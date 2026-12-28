@@ -21,6 +21,8 @@ import {
   AREA,
   dimString,
   H,
+  planLegend,
+  planViewport,
   LAYERS,
   leaderNote,
   noteColumn,
@@ -28,8 +30,6 @@ import {
   revisionCloud,
   sectionCut,
   view,
-  viewport,
-  wrap,
   type D,
   type SheetDraw,
 } from "../lib/kit.ts";
@@ -37,9 +37,6 @@ import { ARCH_LAYERS, drawPlan, planDims, planTags } from "../lib/plan.ts";
 import { CUT_X } from "./elevations-section.ts";
 
 export const ORIGIN = { L1: [20000, 0] satisfies Point, L2: [40000, 0] satisfies Point };
-
-/** The middle of the part of model space a plan sheet shows: the house with its dimensions. */
-const center = (origin: Point): Point => [origin[0] + 312, origin[1] + 300];
 
 const riser = (HEIGHTS.l2 / STAIR.risers).toFixed(2);
 
@@ -71,7 +68,7 @@ function planSheet(
   number: string,
   level: Level,
   which: "L1" | "L2",
-  _notes: readonly string[],
+  notes: readonly string[],
 ): void {
   const origin = ORIGIN[which];
   const v = view(d, 48);
@@ -80,7 +77,8 @@ function planSheet(
   planDims(d, origin, level, v);
   // Notes in the plan.
   const o = (p: Point): Point => [origin[0] + p[0], origin[1] + p[1]];
-  d.layer(LAYERS.anno, {}, () => {
+  const cloud = (a: Point, b: Point) => revisionCloud(d, v.p, o(a), o(b), "1");
+  d.layer(LAYERS.anno, () => {
     if (which === "L1") {
       leaderNote(d, v, o([120, 8]), o([150, -110]), [
         "16'-0\" X 8'-0\" IMPACT RATED",
@@ -107,12 +105,15 @@ function planSheet(
         `${LANAI_SLAB.steps.risers}R DN TO POOL DECK`,
         `AT ${LANAI_SLAB.deck.toFixed(2)}' NAVD`,
       ]);
-      leaderNote(d, v, o([0, 100]), o([-110, 70]), ["FLOOD VENT, TYP. OF 4,", "SEE S-101"]);
+      leaderNote(d, v, o([0, 100]), o([-110, 70]), [
+        `FLOOD VENT, TYP. OF ${FLOOD_VENTS.length},`,
+        "SEE S-101",
+      ]);
 
       for (const fv of FLOOD_VENTS)
         d.insert("FLOOD VENT", o(fv.at), { scale: v.p(1), rotation: fv.wall === "W" ? 90 : 0 });
       // Powder room: the water closet's clearances, dimensioned.
-      d.layer(LAYERS.dims, {}, () => {
+      d.layer(LAYERS.dims, () => {
         const vanityEdge = POWDER.vanity + POWDER.vanityWidth / 2;
         dimString(
           d,
@@ -125,19 +126,11 @@ function planSheet(
 
       // Revision 1's changes, clouded: the stair, the garage steps, the entry stair and porch
       // guards, the powder room, the lanai guards and steps.
-      const cloud = (r: [number, number, number, number]) =>
-        revisionCloud(
-          d,
-          v.p,
-          [o([r[0], r[1]])[0], o([r[0], r[1]])[1], o([r[2], r[3]])[0], o([r[2], r[3]])[1]],
-          "1",
-        );
-
-      cloud([268, 84, 320, 292]);
-      cloud([10, 214, 66, 290]);
-      cloud([266, -58, 382, 6]);
-      cloud([10, 416, 70, 518]);
-      cloud([380, 664, 620, 712]);
+      cloud([268, 84], [320, 292]);
+      cloud([10, 214], [66, 290]);
+      cloud([266, -58], [382, 6]);
+      cloud([10, 416], [70, 518]);
+      cloud([380, 664], [620, 712]);
       put(d, o([293, STAIR.y0 - 6]), "UP", v.p(H.note), { align: "center", valign: "top" });
       put(
         d,
@@ -153,12 +146,7 @@ function planSheet(
       put(d, o([293, STAIR.y1 + 8]), "DN", v.p(H.note), { align: "center" });
       leaderNote(d, v, o([270, 200]), o([170, 360]), ['36" GUARD', "AT OPENING"]);
       leaderNote(d, v, o([251, 70]), o([280, 92]), ["ATTIC ACCESS ABOVE"]);
-      revisionCloud(
-        d,
-        v.p,
-        [o([226, 14])[0], o([226, 14])[1], o([276, 88])[0], o([276, 88])[1]],
-        "1",
-      );
+      cloud([226, 14], [276, 88]);
       put(d, o([350, 230]), "OPEN TO BELOW", v.p(H.note), { align: "center" });
       put(
         d,
@@ -169,103 +157,72 @@ function planSheet(
       );
     }
   });
-  d.layer(LAYERS.symb, {}, () => {
+  // Where section 2 looks at the east wall.
+  const wallCut = which === "L1" ? 410 : 400;
+  d.layer(LAYERS.symb, () => {
     d.line(o([CUT_X, -60]), o([CUT_X, 0]), { linetype: "PHANTOM" });
     d.line(o([CUT_X, which === "L1" ? 672 : 528]), o([CUT_X, which === "L1" ? 740 : 600]), {
       linetype: "PHANTOM",
     });
     sectionCut(d, v, o([CUT_X, -80]), "W", "1", "A-301");
     sectionCut(d, v, o([CUT_X, which === "L1" ? 760 : 620]), "W", "1", "A-301");
-    sectionCut(d, v, o([745, which === "L1" ? 410 : 400]), "W", "2", "A-301");
-    d.line(o([624, which === "L1" ? 410 : 400]), o([724, which === "L1" ? 410 : 400]));
+    sectionCut(d, v, o([745, wallCut]), "W", "2", "A-301");
+    d.line(o([624, wallCut]), o([724, wallCut]));
   });
   frame(d, number, (dd, sheet) => {
-    const vpW = 23.0;
-    const vpH = 20.5;
-    viewport(dd, sheet, {
-      corner: [AREA.left, AREA.top - vpH],
-      size: [vpW, vpH],
-      center: center(origin),
+    const x = planViewport(dd, sheet, {
+      origin,
       v,
       id: `vp-${number}`,
-      number: "1",
       sheetNo: number,
-      title: level.name + " PLAN",
-      titleAt: [AREA.left + 0.2, AREA.top - vpH - 0.5],
+      title: `${level.name} PLAN`,
     });
-    dd.layer(LAYERS.text, {}, () => {
-      dd.insert("NORTH ARROW", [AREA.left + vpW - 1.0, AREA.top - vpH - 0.55]);
-    });
-    const x = AREA.left + vpW + 0.5;
-    let y = AREA.top - 0.1;
-    y = noteColumn(
-      dd,
-      [x, y],
-      AREA.right - x,
-      "PLAN NOTES",
-      which === "L1" ? PLAN_NOTES : L2_NOTES,
-    );
-    y -= 0.3;
-    y = legend(dd, [x, y], AREA.right - x, which);
-    void wrap;
+
+    const w = AREA.right - x;
+    const y = noteColumn(dd, [x, AREA.top - 0.1], w, "PLAN NOTES", notes);
+    legend(dd, [x, y - 0.3], w, which);
   });
 }
 
 /** The plan's legend, drawn with the plan's own symbols. */
-function legend(d: D, at: Point, w: number, which: "L1" | "L2"): number {
-  let y = at[1];
-  d.layer(LAYERS.text, {}, () => {
-    put(d, [at[0], y], "LEGEND", H.label, { valign: "top" });
-    y -= H.label + 0.06;
-    d.line([at[0], y], [at[0] + w, y], { lineweight: 0.35 });
-    y -= 0.3;
-  });
-
-  const row = (label: string, draw: (c: Point) => void) => {
-    draw([at[0] + 0.3, y + 0.03]);
-    d.layer(LAYERS.text, {}, () => put(d, [at[0] + 0.7, y], label, H.note, { valign: "middle" }));
-    y -= 0.38;
-  };
+function legend(d: D, at: Point, w: number, which: "L1" | "L2"): void {
+  const row = planLegend(d, at, w, 0.38);
 
   row("DOOR NUMBER, SEE A-601", (c) =>
-    d.layer(LAYERS.tags, {}, () => d.insert("DOOR TAG", c, { attributes: { DOOR: "101" } })),
+    d.layer(LAYERS.tags, () => d.insert("DOOR TAG", c, { attributes: { DOOR: "101" } })),
   );
   row("WINDOW TYPE, SEE A-601", (c) =>
-    d.layer(LAYERS.tags, {}, () => d.insert("WINDOW TAG", c, { attributes: { WINDOW: "A" } })),
+    d.layer(LAYERS.tags, () => d.insert("WINDOW TAG", c, { attributes: { WINDOW: "A" } })),
   );
   row("WINDOW MARK, SEE A-601", (c) =>
-    d.layer(LAYERS.tags, {}, () =>
-      put(d, c, "1-01", H.small, { align: "center", valign: "middle" }),
-    ),
+    d.layer(LAYERS.tags, () => put(d, c, "1-01", H.small, { align: "center", valign: "middle" })),
   );
 
   if (which === "L1")
     row('8" CMU WALL', (c) =>
-      d.layer(LAYERS.wall, {}, () => d.rect([c[0] - 0.25, c[1] - 0.04], 0.5, 0.08)),
+      d.layer(LAYERS.wall, () => d.rect([c[0] - 0.25, c[1] - 0.04], 0.5, 0.08)),
     );
   else
     row("2X6 STUD WALL", (c) =>
-      d.layer(LAYERS.wall, {}, () => d.rect([c[0] - 0.25, c[1] - 0.03], 0.5, 0.06)),
+      d.layer(LAYERS.wall, () => d.rect([c[0] - 0.25, c[1] - 0.03], 0.5, 0.06)),
     );
   row("2X4 STUD WALL", (c) =>
-    d.layer(LAYERS.wall, {}, () => d.rect([c[0] - 0.25, c[1] - 0.02], 0.5, 0.04)),
+    d.layer(LAYERS.wall, () => d.rect([c[0] - 0.25, c[1] - 0.02], 0.5, 0.04)),
   );
   row('36" GUARD OR HALF WALL', (c) =>
-    d.layer(LAYERS.wallLow, {}, () => d.rect([c[0] - 0.25, c[1] - 0.02], 0.5, 0.04)),
+    d.layer(LAYERS.wallLow, () => d.rect([c[0] - 0.25, c[1] - 0.02], 0.5, 0.04)),
   );
   row("OVERHEAD OR HIDDEN", (c) =>
-    d.layer(LAYERS.ovhd, {}, () => d.line([c[0] - 0.25, c[1]], [c[0] + 0.25, c[1]])),
+    d.layer(LAYERS.ovhd, () => d.line([c[0] - 0.25, c[1]], [c[0] + 0.25, c[1]])),
   );
   row("SECTION CUT: NO. / SHEET", (c) =>
-    d.layer(LAYERS.symb, {}, () =>
+    d.layer(LAYERS.symb, () =>
       d.insert("SECTION BUBBLE", c, { attributes: { SECT: "1", SHEET: "A-301" } }),
     ),
   );
 
   if (which === "L1")
-    row("FLOOD VENT", (c) => d.layer(LAYERS.anno, {}, () => d.insert("FLOOD VENT", c)));
-
-  return y;
+    row("FLOOD VENT", (c) => d.layer(LAYERS.anno, () => d.insert("FLOOD VENT", c)));
 }
 
 export const SHEETS = {

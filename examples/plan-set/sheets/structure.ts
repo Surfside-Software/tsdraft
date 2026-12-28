@@ -22,20 +22,20 @@ import {
   LAYERS,
   leaderNote,
   noteColumn,
+  planLegend,
   put,
   view,
   viewport,
-  width,
   type D,
   type SheetDraw,
-  type View,
 } from "../lib/kit.ts";
-import { alongX, wallOutline } from "../lib/plan.ts";
-import { grow, shift, SL, structureSetup } from "./structure-kit.ts";
+import { stairOutline, wallOutline } from "../lib/plan.ts";
+import { alongXOf as alongX, shift } from "../model/geometry.ts";
+import { detailMark, grow, SL, structureSetup } from "./structure-kit.ts";
 import { framingSheet } from "./structure-framing.ts";
 import { detailsSheet } from "./structure-details.ts";
 
-export const ORIGIN = { fnd: [200500, 0] satisfies Point };
+const origin: Point = [200500, 0];
 
 /** Walls under which the foundation runs: every masonry wall of the first floor, the porch's
  * open south edge, and the raised lanai's three sides. */
@@ -61,24 +61,25 @@ const COLUMNS: Point[] = [
   [LANAI[2] - 6, LANAI[3] - 6],
 ];
 
-/** The garage's flood vents, from the model, and whether the wall each sits in runs north-south. */
-const alongY = (wall: string) => wall !== "S" && wall !== "N";
+/** The garage's flood vents, from the model, each with the axis its wall runs along. */
+const VENTS = FLOOD_VENTS.map(({ at, wall }) => {
+  const [along, across] = wall === "W" ? ([1, 0] as const) : ([0, 1] as const);
 
-const VENTS = FLOOD_VENTS.map((x) => ({
-  at: x.at,
-  ns: alongY(x.wall),
-  rot: alongY(x.wall) ? 90 : 0,
-}));
+  return { at, along, across, rot: along * 90 };
+});
 
 /** Half a vent's width plus half a cell: a bar closer than this to a vent moves past it. */
 const VENT_CLEAR = 12;
+
+/** Whether two bars would stand in one cell or the next. */
+const near = (p: Point, q: Point) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 10;
 
 /** Vertical bars: at 48" o.c. along each masonry wall, and at each side of every opening. */
 function vertBars(walls: readonly Rect[], openings: readonly Opening[]): Point[] {
   const out: Point[] = [];
 
   const add = (p: Point) => {
-    if (!out.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 10)) out.push(p);
+    if (!out.some((q) => near(q, p))) out.push(p);
   };
 
   for (const r of walls) {
@@ -118,16 +119,13 @@ function vertBars(walls: readonly Rect[], openings: readonly Opening[]): Point[]
 
   // No bar cell under a flood vent: a vent needs an open cell, so the bar moves one cell past
   // it, or goes where a jamb bar already stands within a cell of that spot.
-  const near = (p: Point, q: Point) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 10;
   const kept: Point[] = [];
 
   for (const p of out) {
-    const k = (x: (typeof VENTS)[number]) => (x.ns ? 1 : 0); // the axis the wall runs along
-
     const v = VENTS.find(
       (x) =>
-        Math.abs(p[1 - k(x)]! - x.at[1 - k(x)]!) < 6 &&
-        Math.abs(p[k(x)]! - x.at[k(x)]!) < VENT_CLEAR,
+        Math.abs(p[x.across] - x.at[x.across]) < 6 &&
+        Math.abs(p[x.along] - x.at[x.along]) < VENT_CLEAR,
     );
 
     if (!v) {
@@ -135,8 +133,8 @@ function vertBars(walls: readonly Rect[], openings: readonly Opening[]): Point[]
       continue;
     }
 
-    const along = v.at[k(v)]! + (p[k(v)]! < v.at[k(v)]! ? -VENT_CLEAR : VENT_CLEAR);
-    const moved: Point = v.ns ? [p[0], along] : [along, p[1]];
+    const along = v.at[v.along] + (p[v.along] < v.at[v.along] ? -VENT_CLEAR : VENT_CLEAR);
+    const moved: Point = v.along === 1 ? [p[0], along] : [along, p[1]];
 
     if (!out.some((q) => q !== p && near(q, moved))) kept.push(moved);
   }
@@ -144,12 +142,7 @@ function vertBars(walls: readonly Rect[], openings: readonly Opening[]): Point[]
   return kept;
 }
 
-const WALL_NAME = new Map<string, string>([
-  ["W", "WEST"],
-  ["E", "EAST"],
-  ["S", "SOUTH"],
-  ["N", "NORTH"],
-]);
+const WALL_NAME = { W: "WEST", S: "SOUTH" };
 
 const FND_NOTES = [
   `ALLOWABLE SOIL BEARING PRESSURE ${CRITERIA.soil.toLocaleString("en-US")} PSF, TO BE VERIFIED BY A GEOTECHNICAL ENGINEER BEFORE FOOTINGS ARE PLACED. REMOVE ORGANICS AND DEBRIS; PROOF-ROLL THE BUILDING PAD.`,
@@ -159,7 +152,7 @@ const FND_NOTES = [
   'SLAB ON GRADE: 4" CONCRETE, 3000 PSI, WITH 6X6-W1.4XW1.4 WWF ON A 10 MIL VAPOR RETARDER, LAPPED 6" AND TAPED. SAW-CUT CONTROL JOINTS WITHIN 12 HOURS, 15\'-0" O.C. MAX.',
   'THICKENED SLAB UNDER INTERIOR BEARING WALLS: 12" WIDE X 8" BELOW THE SLAB WITH (2) #5 CONTINUOUS.',
   'LANAI COLUMN PADS: 3\'-0" X 3\'-0" X 16" WITH (4) #5 EACH WAY, (4) #5 DOWELS INTO THE COLUMN.',
-  `FLOOD VENTS: ${FLOOD_VENTS.length} ENGINEERED VENTS, EACH CERTIFIED (ICC-ES) TO COVER ${FLOOD_VENT_RATING} SQ. FT. OF ENCLOSED AREA (${FLOOD_VENTS.length * FLOOD_VENT_RATING} SQ. FT.), IN THE ${[...new Set(FLOOD_VENTS.map((x) => WALL_NAME.get(x.wall)))].join(" AND ")} GARAGE WALLS, IN UNGROUTED CELLS, BOTTOM WITHIN 12" OF FINISHED GRADE (FBC-R R322.2.2). THEY COVER THE GROSS GARAGE AREA, ${areas().garage} SQ. FT. TO THE OUTSIDE FACES.`,
+  `FLOOD VENTS: ${FLOOD_VENTS.length} ENGINEERED VENTS, EACH CERTIFIED (ICC-ES) TO COVER ${FLOOD_VENT_RATING} SQ. FT. OF ENCLOSED AREA (${FLOOD_VENTS.length * FLOOD_VENT_RATING} SQ. FT.), IN THE ${[...new Set(FLOOD_VENTS.map((x) => WALL_NAME[x.wall]))].join(" AND ")} GARAGE WALLS, IN UNGROUTED CELLS, BOTTOM WITHIN 12" OF FINISHED GRADE (FBC-R R322.2.2). THEY COVER THE GROSS GARAGE AREA, ${areas().garage} SQ. FT. TO THE OUTSIDE FACES.`,
   "SOIL UNDER THE BUILDING TREATED FOR TERMITES BEFORE THE VAPOR RETARDER IS LAID (FBC-R R318).",
   `ALL ELEVATIONS ARE NAVD 88. FINISHED GRADE AT THE FOUNDATION ${CRITERIA.flood.finishGrade.toFixed(2)}'; DESIGN FLOOD ELEVATION ${CRITERIA.flood.dfe.toFixed(2)}'; FIRST FLOOR ${CRITERIA.flood.ffe.toFixed(2)}'.`,
   `STEPS: CONC. ON COMPACTED FILL, 4" MIN. THICK, DOWELED TO THE STEM WALL WITH #4 AT 16" O.C. HANDRAILS, GUARDS AND RISER AND TREAD SIZES PER A-101.`,
@@ -167,17 +160,16 @@ const FND_NOTES = [
 
 function foundationPlan(d: D): void {
   structureSetup(d);
-  const origin = ORIGIN.fnd;
   const v = view(d, 48);
   const o = (p: Point): Point => [origin[0] + p[0], origin[1] + p[1]];
   const sh = (r: Rect) => shift(r, origin);
   // Stem walls as one clean outline; they run unbroken under the openings.
-  d.layer(LAYERS.fndn, {}, () => {
+  d.layer(LAYERS.fndn, () => {
     for (const [a, b] of wallOutline(STEM.map(sh), [])) d.line(a, b);
   });
   // Footing edges, thickened slab and column pads: hidden lines, one merged outline.
   const pads = COLUMNS.map((c): Rect => [c[0] - 18, c[1] - 18, c[0] + 18, c[1] + 18]);
-  d.layer(LAYERS.ftng, {}, () => {
+  d.layer(LAYERS.ftng, () => {
     for (const [a, b] of wallOutline(
       [...STEM.map((r) => grow(r, 6)), ...BEARING.map((r) => grow(r, 3.75)), ...pads].map(sh),
       [],
@@ -185,7 +177,7 @@ function foundationPlan(d: D): void {
       d.line(a, b);
   });
   // Bearing walls above, on the thickened slab: thin outline.
-  d.layer(LAYERS.slab, {}, () => {
+  d.layer(LAYERS.slab, () => {
     for (const [a, b] of wallOutline(BEARING.map(sh), [])) d.line(a, b);
     // Steps from the model: the garage steps at door 103, the front entry and the lanai steps.
     const g = GARAGE_STEPS;
@@ -196,25 +188,11 @@ function foundationPlan(d: D): void {
     for (let k = 0; k < g.risers; k++)
       d.line(o([g.x0, edge - k * g.tread]), o([g.x1, edge - k * g.tread]));
 
-    for (const st of [
-      { x0: ENTRY.x0, x1: ENTRY.x1, y: 0, dir: -1, n: ENTRY.risers - 1, t: ENTRY.tread },
-      {
-        x0: LANAI_SLAB.steps.x0,
-        x1: LANAI_SLAB.steps.x1,
-        y: LANAI[3],
-        dir: 1,
-        n: LANAI_SLAB.steps.risers - 1,
-        t: LANAI_SLAB.steps.tread,
-      },
-    ]) {
-      for (let k = 0; k <= st.n; k++)
-        d.line(o([st.x0, st.y + st.dir * k * st.t]), o([st.x1, st.y + st.dir * k * st.t]));
-
-      for (const x of [st.x0, st.x1]) d.line(o([x, st.y]), o([x, st.y + st.dir * st.n * st.t]));
-    }
+    stairOutline(d, ENTRY, 0, -1, o);
+    stairOutline(d, LANAI_SLAB.steps, LANAI[3], 1, o);
   });
   // The lanai columns above their pads.
-  d.layer(LAYERS.fndn, {}, () => {
+  d.layer(LAYERS.fndn, () => {
     // Drawn heavier and crossed, so the 12" column reads apart from the 8" stem wall it sits on.
     for (const c of COLUMNS) {
       d.rect(o([c[0] - 6, c[1] - 6]), 12, 12, { lineweight: 0.5 });
@@ -223,7 +201,7 @@ function foundationPlan(d: D): void {
     }
   });
   // Saw-cut control joints, 15'-0" o.c. max., between the stem walls' inside faces.
-  d.layer(LAYERS.slab, {}, () => {
+  d.layer(LAYERS.slab, () => {
     const joints: [Point, Point][] = [
       [
         [500, 8],
@@ -263,28 +241,15 @@ function foundationPlan(d: D): void {
   });
 
   // Vertical bars.
-  const masonry = L1.openings.filter((x) =>
-    STEM.some(
-      (r) =>
-        x.cut[0] >= r[0] - 0.1 &&
-        x.cut[2] <= r[2] + 0.1 &&
-        x.cut[1] >= r[1] - 0.1 &&
-        x.cut[3] <= r[3] + 0.1,
-    ),
-  );
-
-  d.layer(SL.rebar, {}, () => {
-    for (const p of vertBars(STEM, masonry)) d.insert("S-VERT BAR", o(p), { scale: v.p(1) });
+  d.layer(SL.rebar, () => {
+    for (const p of vertBars(STEM, L1.openings)) d.insert("S-VERT BAR", o(p), { scale: v.p(1) });
   });
-  // Flood vents.
-  d.layer(LAYERS.strAnno, {}, () => {
-    for (const x of VENTS) d.insert("FLOOD VENT", o(x.at), { scale: v.p(1), rotation: x.rot });
-  });
-
   const h = v.p(H.note);
-  d.layer(LAYERS.strAnno, {}, () => {
+  d.layer(LAYERS.strAnno, () => {
+    for (const x of VENTS) d.insert("FLOOD VENT", o(x.at), { scale: v.p(1), rotation: x.rot });
+
     // Slab notes and elevations.
-    const slab = (at: Point, lines: string[]) =>
+    const slab = (at: Point, lines: readonly string[]) =>
       lines.forEach((t, k) => put(d, o([at[0], at[1] - k * h * 1.6]), t, h, { align: "center" }));
 
     slab(
@@ -295,14 +260,14 @@ function foundationPlan(d: D): void {
         `T.O. SLAB EL. ${CRITERIA.flood.ffe.toFixed(2)}' NAVD (F.F.E.)`,
       ],
     );
-    slab(
-      [442, 160],
-      ['4" CONC. SLAB ON GRADE', `T.O. SLAB EL. ${CRITERIA.flood.ffe.toFixed(2)}' NAVD`],
-    );
-    slab(
-      [196, 470],
-      ['4" CONC. SLAB ON GRADE', `T.O. SLAB EL. ${CRITERIA.flood.ffe.toFixed(2)}' NAVD`],
-    );
+
+    const typical = [
+      '4" CONC. SLAB ON GRADE',
+      `T.O. SLAB EL. ${CRITERIA.flood.ffe.toFixed(2)}' NAVD`,
+    ];
+
+    slab([442, 160], typical);
+    slab([196, 470], typical);
     slab(
       [72, 118],
       [
@@ -385,33 +350,12 @@ function foundationPlan(d: D): void {
   });
 
   // Section marks to the details on S-501, each with its cut line.
-  const mark = (at: Point, cut: [Point, Point], no: string) => {
-    d.layer(LAYERS.strAnno, {}, () => {
-      d.line(o(cut[0]), o(cut[1]), { lineweight: 0.5 });
-      d.insert("SECTION MARK", o(at), { scale: v.p(1), attributes: { SECT: no, SHEET: "S-501" } });
-    });
-  };
-
-  mark(
-    [100, 568],
-    [
-      [100, 557],
-      [100, 500],
-    ],
-    "1",
-  );
-  mark(
-    [200, 252],
-    [
-      [200, 263],
-      [200, 320],
-    ],
-    "2",
-  );
+  detailMark(d, v, o([100, 568]), o([100, 557]), o([100, 500]), "1");
+  detailMark(d, v, o([200, 252]), o([200, 263]), o([200, 320]), "2");
   // Dimension strings.
   const first = v.p(0.75);
   const gap = v.p(0.375);
-  d.layer(LAYERS.strDims, {}, () => {
+  d.layer(LAYERS.strDims, () => {
     const south = -(ENTRY.risers - 1) * ENTRY.tread; // past the entry steps
     const north = LANAI[3] + (LANAI_SLAB.steps.risers - 1) * LANAI_SLAB.steps.tread; // past the lanai steps
     const S = (k: number) => origin[1] + south - first - gap * k;
@@ -443,7 +387,7 @@ function foundationPlan(d: D): void {
       title: "FOUNDATION PLAN",
       titleAt: [AREA.left + 0.2, AREA.top - vpH - 0.5],
     });
-    dd.layer(LAYERS.text, {}, () =>
+    dd.layer(LAYERS.text, () =>
       dd.insert("NORTH ARROW", [AREA.left + vpW - 1.0, AREA.top - vpH - 0.55]),
     );
     const x = AREA.left + vpW + 0.4;
@@ -454,49 +398,29 @@ function foundationPlan(d: D): void {
   });
 }
 
-function legend(d: D, at: Point, w: number): number {
-  let y = at[1];
-  d.layer(LAYERS.text, {}, () => {
-    put(d, [at[0], y], "LEGEND", H.label, { valign: "top" });
-    y -= H.label + 0.06;
-    d.line([at[0], y], [at[0] + w, y], { lineweight: 0.35 });
-    y -= 0.3;
-  });
-
-  const row = (label: string, draw: (c: Point) => void) => {
-    draw([at[0] + 0.3, y + 0.03]);
-    d.layer(LAYERS.text, {}, () => put(d, [at[0] + 0.7, y], label, H.note, { valign: "middle" }));
-    y -= 0.36;
-  };
+function legend(d: D, at: Point, w: number): void {
+  const row = planLegend(d, at, w, 0.36);
 
   row('8" CMU STEM WALL', (c) =>
-    d.layer(LAYERS.fndn, {}, () => d.rect([c[0] - 0.25, c[1] - 0.04], 0.5, 0.08)),
+    d.layer(LAYERS.fndn, () => d.rect([c[0] - 0.25, c[1] - 0.04], 0.5, 0.08)),
   );
   row("FOOTING OR THICKENED SLAB EDGE", (c) =>
-    d.layer(LAYERS.ftng, {}, () => d.line([c[0] - 0.25, c[1]], [c[0] + 0.25, c[1]])),
+    d.layer(LAYERS.ftng, () => d.line([c[0] - 0.25, c[1]], [c[0] + 0.25, c[1]])),
   );
-  row("#5 VERTICAL BAR IN GROUTED CELL", (c) =>
-    d.layer(SL.rebar, {}, () => d.insert("S-VERT BAR", c)),
-  );
-  row("FLOOD VENT", (c) => d.layer(LAYERS.strAnno, {}, () => d.insert("FLOOD VENT", c)));
+  row("#5 VERTICAL BAR IN GROUTED CELL", (c) => d.layer(SL.rebar, () => d.insert("S-VERT BAR", c)));
+  row("FLOOD VENT", (c) => d.layer(LAYERS.strAnno, () => d.insert("FLOOD VENT", c)));
   row("SECTION, DETAIL / SHEET", (c) =>
-    d.layer(LAYERS.strAnno, {}, () =>
+    d.layer(LAYERS.strAnno, () =>
       d.insert("SECTION MARK", [c[0] - 0.08, c[1]], {
         scale: 0.7,
         attributes: { SECT: "1", SHEET: "S-501" },
       }),
     ),
   );
-
-  return y;
 }
 
 export const SHEETS = {
-  "S-101": (d) => foundationPlan(d),
-  "S-102": (d) => framingSheet(d),
-  "S-501": (d) => detailsSheet(d),
+  "S-101": foundationPlan,
+  "S-102": framingSheet,
+  "S-501": detailsSheet,
 } satisfies Record<string, SheetDraw>;
-
-export type { View };
-
-void width;

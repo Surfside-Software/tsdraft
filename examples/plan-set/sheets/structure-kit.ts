@@ -3,7 +3,7 @@
 // section, span arrows and level marks.
 import type { Point } from "../../../src/index.ts";
 import type { Rect } from "../model/house.ts";
-import { arrowhead, earth, hatch, stipple, type Box } from "../../lib/drafting.ts";
+import { arrowhead, earth, hatch, seededRandom, stipple, type Box } from "../../lib/drafting.ts";
 import { H, LAYERS, put, type D, type View } from "../lib/kit.ts";
 
 /** Layers the kit does not have. Defined on first use in a drawing. */
@@ -52,13 +52,6 @@ export function structureSetup(d: D): void {
 
 export const grow = (r: Rect, by: number): Rect => [r[0] - by, r[1] - by, r[2] + by, r[3] + by];
 
-export const shift = (r: Rect, o: Point): Rect => [
-  r[0] + o[0],
-  r[1] + o[1],
-  r[2] + o[0],
-  r[3] + o[1],
-];
-
 export const box = (x0: number, y0: number, x1: number, y1: number): Box => [
   x0,
   y0,
@@ -66,24 +59,20 @@ export const box = (x0: number, y0: number, x1: number, y1: number): Box => [
   y1 - y0,
 ];
 
-/**
- * A bar in section. tsdraft has no solid fill, so the dot is three circles, which plot as a
- * near-solid dot at the pen widths of the rebar layer.
- */
-export function barDot(d: D, c: Point, dia = 0.625): void {
-  d.layer(SL.rebar, {}, () => {
-    for (const k of [0.5, 0.33, 0.16]) d.circle(c, dia * k);
+/** A #5 bar in section: three circles, near solid at the pen of the rebar layer. */
+export function barDot(d: D, c: Point): void {
+  d.layer(SL.rebar, () => {
+    for (const k of [0.5, 0.33, 0.16]) d.circle(c, 0.625 * k);
   });
 }
 
-/** Concrete cut in section: the outline, and the stipple drawn as lines (no hatch in tsdraft). */
-export function concrete(d: D, b: Box, seed: number, v: View, holes: readonly Box[] = []): void {
-  d.layer(LAYERS.sect, {}, () => d.rect([b[0], b[1]], b[2], b[3]));
-  d.layer(LAYERS.patt, {}, () => {
-    stipple(d, b, holes, { spacing: v.p(0.09), stroke: v.p(0.06), seed, margin: v.p(0.03) });
+/** Concrete cut in section: the outline, a stipple and the aggregate. */
+export function concrete(d: D, b: Box, seed: number, v: View): void {
+  d.layer(LAYERS.sect, () => d.rect([b[0], b[1]], b[2], b[3]));
+  d.layer(LAYERS.patt, () => {
+    stipple(d, b, [], { spacing: v.p(0.09), stroke: v.p(0.06), seed, margin: v.p(0.03) });
     // The aggregate: small triangles, as AR-CONC draws them.
-    let s = seed;
-    const rnd = () => (s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296;
+    const rnd = seededRandom(seed);
     const step = v.p(0.32);
 
     for (let y = b[1] + step / 2; y < b[1] + b[3] - step / 3; y += step) {
@@ -97,16 +86,6 @@ export function concrete(d: D, b: Box, seed: number, v: View, holes: readonly Bo
           c[1] + r * Math.sin(a + (k * 2 * Math.PI) / 3),
         ]);
 
-        if (
-          holes.some(
-            (h) =>
-              c[0] > h[0] - r &&
-              c[0] < h[0] + h[2] + r &&
-              c[1] > h[1] - r &&
-              c[1] < h[1] + h[3] + r,
-          )
-        )
-          continue;
         d.polyline(pts, true);
       }
     }
@@ -114,55 +93,49 @@ export function concrete(d: D, b: Box, seed: number, v: View, holes: readonly Bo
 }
 
 /** A grouted CMU wall cut in section: outline, mortar joints at 8" and the 45 degree hatch. */
-export function cmu(d: D, b: Box, v: View, jointsFrom = b[1]): void {
-  d.layer(LAYERS.sect, {}, () => d.rect([b[0], b[1]], b[2], b[3]));
-  d.layer(LAYERS.patt, {}, () => {
+export function cmu(d: D, b: Box, v: View): void {
+  d.layer(LAYERS.sect, () => d.rect([b[0], b[1]], b[2], b[3]));
+  d.layer(LAYERS.patt, () => {
     hatch(d, b, v.p(0.06), 1);
 
-    for (let y = jointsFrom + 8; y < b[1] + b[3] - 0.5; y += 8)
-      if (y > b[1] + 0.5) d.line([b[0], y], [b[0] + b[2], y]);
+    for (let y = b[1] + 8; y < b[1] + b[3] - 0.5; y += 8) d.line([b[0], y], [b[0] + b[2], y]);
   });
 }
 
 /** Earth and compacted fill. Earth is the kit's line weave; fill is a sparse stipple. */
 export function soil(d: D, b: Box, holes: readonly Box[], v: View): void {
-  d.layer(LAYERS.patt, {}, () => earth(d, b, holes, v.p(0.22)));
+  d.layer(LAYERS.patt, () => earth(d, b, holes, v.p(0.22)));
 }
 
-export function fill(d: D, b: Box, holes: readonly Box[], v: View, seed: number): void {
-  d.layer(LAYERS.patt, {}, () =>
-    stipple(d, b, holes, { spacing: v.p(0.16), stroke: v.p(0.08), seed }),
-  );
+export function fill(d: D, b: Box, v: View, seed: number): void {
+  d.layer(LAYERS.patt, () => stipple(d, b, [], { spacing: v.p(0.16), stroke: v.p(0.08), seed }));
 }
 
-/** A double-headed span arrow with its label over it, for framing plans. */
+/** A double-headed arrow up a truss span from `a` to `b`, its label along it, for framing plans. */
 export function spanArrow(d: D, v: View, a: Point, b: Point, lines: readonly string[]): void {
-  d.layer(LAYERS.strAnno, {}, () => {
+  d.layer(LAYERS.strAnno, () => {
     d.line(a, b);
     arrowhead(d, a, b, v.p(0.14));
     arrowhead(d, b, a, v.p(0.14));
-    const ang = (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI;
-    let rot = ang;
-
-    if (rot > 90) rot -= 180;
-
-    if (rot <= -90) rot += 180;
-    const m: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    const t = (rot * Math.PI) / 180;
     const h = v.p(H.note);
     lines.forEach((line, k) => {
       const off = v.p(0.06) + (lines.length - 1 - k) * h * 1.6;
-      put(d, [m[0] - Math.sin(t) * off, m[1] + Math.cos(t) * off], line, h, {
-        align: "center",
-        rotation: rot,
-      });
+      put(d, [a[0] - off, (a[1] + b[1]) / 2], line, h, { align: "center", rotation: 90 });
     });
+  });
+}
+
+/** The mark at `at` of detail `no` on S-501, with its cut line from `from` to `to`. */
+export function detailMark(d: D, v: View, at: Point, from: Point, to: Point, no: string): void {
+  d.layer(LAYERS.strAnno, () => {
+    d.line(from, to, { lineweight: 0.5 });
+    d.insert("SECTION MARK", at, { scale: v.p(1), attributes: { SECT: no, SHEET: "S-501" } });
   });
 }
 
 /** A level mark (the kit's LEVEL block) for a detail, on the structural annotation layer. */
 export function level(d: D, v: View, at: Point, name: string, el: string): void {
-  d.layer(LAYERS.strAnno, {}, () => {
+  d.layer(LAYERS.strAnno, () => {
     d.insert("LEVEL", at, { scale: v.p(1), attributes: { NAME: name, EL: el } });
   });
 }

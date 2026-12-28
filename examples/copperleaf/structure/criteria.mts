@@ -1,4 +1,4 @@
-import { M, B, table, noteBlock, para, kip, fmt, type Sheet } from "./drawing.mts";
+import { M, B, table, noteBlock, para, kip, type Sheet } from "./drawing.mts";
 import { weather } from "./roof.mts";
 
 function blockTables() {

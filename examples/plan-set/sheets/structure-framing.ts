@@ -24,6 +24,7 @@ import {
   LAYERS,
   leaderNote,
   noteColumn,
+  planLegend,
   put,
   slopeArrow,
   aligned,
@@ -33,10 +34,11 @@ import {
   type D,
   type View,
 } from "../lib/kit.ts";
-import { alongX, openingWidth, wallOutline } from "../lib/plan.ts";
+import { wallOutline } from "../lib/plan.ts";
+import { alongXOf as alongX, shift, widthOf as openingWidth } from "../model/geometry.ts";
 import { breakLine } from "../../lib/drafting.ts";
-import { shift, SL, spanArrow, structureSetup } from "./structure-kit.ts";
-import { dim, FFE_ABOVE_GRADE, ROOF_TCDL, wood } from "./structure-details.ts";
+import { detailMark, level, SL, spanArrow, structureSetup } from "./structure-kit.ts";
+import { dim, ROOF_TCDL, wood } from "./structure-details.ts";
 
 const FLR: Point = [210000, 0];
 const RF: Point = [220000, 0];
@@ -71,11 +73,18 @@ const inMasonry = (o: Opening) =>
 
 const MASONRY_OPENINGS = L1.openings.filter(inMasonry);
 
+/** A connector's tag from the schedule. */
+const connTag = (d: D, v: View, at: Point, mark: string) =>
+  d.layer(SL.conn, () => d.insert("S-CONN TAG", at, { scale: v.p(1), attributes: { CONN: mark } }));
+
+/** A connector's uplift from the schedule. */
+const uplift = (mark: string) => `${CONNECTORS.find((r) => r[0] === mark)![2]} LB`;
+
 function floorFraming(d: D, v: View): void {
   const o = (p: Point): Point => [FLR[0] + p[0], FLR[1] + p[1]];
   const h = v.p(H.note);
   // The walls below: CMU (with the tie beam on it) and the stud walls, both dashed.
-  d.layer(SL.below, {}, () => {
+  d.layer(SL.below, () => {
     for (const [a, b] of wallOutline(
       L1.walls.map((r) => shift(r, FLR)),
       L1.openings.map((x) => shift(x.cut, FLR)),
@@ -83,7 +92,7 @@ function floorFraming(d: D, v: View): void {
       d.line(a, b);
   });
   // Floor trusses at 24" o.c., single lines from bearing to bearing.
-  d.layer(LAYERS.fram, {}, () => {
+  d.layer(LAYERS.fram, () => {
     for (let x = 32; x < 616; x += 24) {
       const inStair = x > STAIR.x0 && x < STAIR.x1;
 
@@ -113,7 +122,7 @@ function floorFraming(d: D, v: View): void {
     d.line(o([STAIR.x0 + 2, STAIR.y1 - 2]), o([STAIR.x1 - 2, STAIR.y0 + 2]));
   });
   // Beams: FB-1, the lintels and concrete beams, and the headers in the stud walls.
-  d.layer(LAYERS.beam, {}, () => {
+  d.layer(LAYERS.beam, () => {
     d.line(o([382, BEAR_Y]), o([616, BEAR_Y]));
     d.line(o([382, BEAR_Y + 4]), o([616, BEAR_Y + 4]));
 
@@ -138,9 +147,9 @@ function floorFraming(d: D, v: View): void {
     }
   });
   // The post under FB-1's west end.
-  d.layer(LAYERS.fram, {}, () => d.rect(o([379.5, BEAR_Y - 2.75]), 4.5, 8.25));
+  d.layer(LAYERS.fram, () => d.rect(o([379.5, BEAR_Y - 2.75]), 4.5, 8.25));
   // Tags and notes.
-  d.layer(LAYERS.strAnno, {}, () => {
+  d.layer(LAYERS.strAnno, () => {
     for (const op of MASONRY_OPENINGS) {
       const ax = alongX(op);
       const [cx, cy] = [(op.cut[0] + op.cut[2]) / 2, (op.cut[1] + op.cut[3]) / 2];
@@ -150,10 +159,12 @@ function floorFraming(d: D, v: View): void {
       put(d, o(at), lintelMark(op), v.p(H.small * 1.2), { align: "center", valign: "middle" });
     }
 
-    spanArrow(d, v, o([150, 20]), o([150, BEAR_Y - 12]), ["FT-1", '16" FLR. TRUSSES @ 24" O.C.']);
-    spanArrow(d, v, o([500, 20]), o([500, BEAR_Y - 12]), ["FT-1", '16" FLR. TRUSSES @ 24" O.C.']);
-    spanArrow(d, v, o([150, BEAR_Y + 16]), o([150, 508]), ["FT-1", '16" FLR. TRUSSES @ 24" O.C.']);
-    spanArrow(d, v, o([500, BEAR_Y + 16]), o([500, 508]), ["FT-1", '16" FLR. TRUSSES @ 24" O.C.']);
+    for (const [y0, y1] of [
+      [20, BEAR_Y - 12],
+      [BEAR_Y + 16, 508],
+    ] as const)
+      for (const x of [150, 500])
+        spanArrow(d, v, o([x, y0]), o([x, y1]), ["FT-1", '16" FLR. TRUSSES @ 24" O.C.']);
     const mid = (STAIR.y0 + STAIR.y1) / 2;
     put(d, o([(STAIR.x0 + STAIR.x1) / 2 - v.p(0.1), mid]), "STAIR OPENING", h, {
       align: "center",
@@ -181,39 +192,20 @@ function floorFraming(d: D, v: View): void {
     leaderNote(d, v, o([330, 290.25]), o([318, 318]), ["HDR. H-2"]);
     leaderNote(d, v, o([381.75, 240]), o([440, 240]), ["HDR. H-1"]);
     // Connector tags: C4 at each floor truss on the tie beam, C2 straps along the walls.
-    d.layer(SL.conn, {}, () =>
-      d.insert("S-CONN TAG", o([104, 30]), { scale: v.p(1), attributes: { CONN: "C4" } }),
-    );
-    put(
-      d,
-      o([118, 30]),
-      `${CONNECTORS.find((r) => r[0] === "C4")![2]} LB AT EA. TRUSS, TYP.`,
-      v.p(H.small * 1.2),
-      { valign: "middle" },
-    );
-    d.layer(SL.conn, {}, () =>
-      d.insert("S-CONN TAG", o([590, 30]), { scale: v.p(1), attributes: { CONN: "C2" } }),
-    );
-    put(
-      d,
-      o([578, 46]),
-      `${CONNECTORS.find((r) => r[0] === "C2")![2]} LB AT 32" O.C. ALL EXT. WALLS`,
-      v.p(H.small * 1.2),
-      { align: "right", valign: "middle" },
-    );
-    d.layer(SL.conn, {}, () =>
-      d.insert("S-CONN TAG", o([616, BEAR_Y - 22]), { scale: v.p(1), attributes: { CONN: "C8" } }),
-    );
+    connTag(d, v, o([104, 30]), "C4");
+    put(d, o([118, 30]), `${uplift("C4")} AT EA. TRUSS, TYP.`, v.p(H.small * 1.2), {
+      valign: "middle",
+    });
+    connTag(d, v, o([590, 30]), "C2");
+    put(d, o([578, 46]), `${uplift("C2")} AT 32" O.C. ALL EXT. WALLS`, v.p(H.small * 1.2), {
+      align: "right",
+      valign: "middle",
+    });
+    connTag(d, v, o([616, BEAR_Y - 22]), "C8");
   });
   // The section mark to the tie beam detail, through window B in the north wall.
-  d.layer(LAYERS.strAnno, {}, () => {
-    d.line(o([238, 500]), o([238, 548]), { lineweight: 0.5 });
-    d.insert("SECTION MARK", o([238, 560]), {
-      scale: v.p(1),
-      attributes: { SECT: "3", SHEET: "S-501" },
-    });
-  });
-  d.layer(LAYERS.strDims, {}, () => {
+  detailMark(d, v, o([238, 560]), o([238, 500]), o([238, 548]), "3");
+  d.layer(LAYERS.strDims, () => {
     const first = v.p(0.5);
     const gap = v.p(0.3);
     dimString(d, v, [o([0, 0]), o([W, 0])], "x", FLR[1] - first - gap - v.p(0.5));
@@ -227,7 +219,7 @@ function roofFraming(d: D, v: View): void {
   const [ex0, ey0, ex1, ey1] = ROOF.eave;
   const g = 84; // the hip girder's setback from the end walls
   const gx = [g, W - g];
-  d.layer(SL.below, {}, () => {
+  d.layer(SL.below, () => {
     for (const [a, b] of wallOutline(
       L2.exterior.map((r) => shift(r, RF)),
       [],
@@ -235,7 +227,7 @@ function roofFraming(d: D, v: View): void {
       d.line(a, b);
   });
   // Eave, hips and ridge.
-  d.layer(LAYERS.roof, {}, () => {
+  d.layer(LAYERS.roof, () => {
     d.rect(o([ex0, ey0]), ex1 - ex0, ey1 - ey0);
     const [r0, r1] = ROOF.ridge;
     d.line(o(r0), o(r1));
@@ -244,7 +236,7 @@ function roofFraming(d: D, v: View): void {
     d.line(o([ex1, ey0]), o(r1));
     d.line(o([ex1, ey1]), o(r1));
   });
-  d.layer(LAYERS.fram, {}, () => {
+  d.layer(LAYERS.fram, () => {
     // Hip girders, three plies, from wall to wall.
     for (const x of gx)
       for (const dx of [-2.25, 2.25])
@@ -290,16 +282,16 @@ function roofFraming(d: D, v: View): void {
 
     for (let x = LANAI[0] + 4; x < LANAI[2]; x += 24) d.line(o([x, ey1]), o([x, ly1]));
   });
-  d.layer(LAYERS.beam, {}, () => {
+  d.layer(LAYERS.beam, () => {
     d.line(o([LANAI[0], LANAI[3] - 10]), o([LANAI[2], LANAI[3] - 10]));
     d.line(o([LANAI[0], LANAI[3] - 2]), o([LANAI[2], LANAI[3] - 2]));
   });
-  d.layer(SL.below, {}, () => {
+  d.layer(SL.below, () => {
     for (const x of [LANAI[0], LANAI[2] - 12]) d.rect(o([x, LANAI[3] - 12]), 12, 12);
   });
   // Slopes, labels and connector tags.
   const h = v.p(H.note);
-  d.layer(LAYERS.strAnno, {}, () => {
+  d.layer(LAYERS.strAnno, () => {
     slopeArrow(d, v, o([312, 60]), -90, "6:12");
     slopeArrow(d, v, o([312, 470]), 90, "6:12");
     slopeArrow(d, v, o([30, 264]), 180, "6:12");
@@ -339,13 +331,9 @@ function roofFraming(d: D, v: View): void {
     ]);
     put(d, o([284, ROOF.ridgeY + v.p(0.08)]), "RIDGE", h, { align: "center" });
 
-    const tag = (at: Point, c: string) =>
-      d.layer(SL.conn, {}, () =>
-        d.insert("S-CONN TAG", o(at), { scale: v.p(1), attributes: { CONN: c } }),
-      );
+    const tag = (at: Point, mark: string) => connTag(d, v, o(at), mark);
 
     const small = v.p(H.small * 1.2);
-    const uplift = (c: string) => `${CONNECTORS.find((r) => r[0] === c)![2]} LB`;
     gx.forEach((x, k) => {
       const side = k === 0 ? 1 : -1;
 
@@ -367,29 +355,14 @@ function roofFraming(d: D, v: View): void {
     tag([LANAI[0] + 6, LANAI[3] - 26], "C7");
     put(d, o([LANAI[0] + 18, LANAI[3] - 26]), uplift("C7"), small, { valign: "middle" });
   });
-  d.layer(LAYERS.strAnno, {}, () => {
-    d.line(o([500, 640]), o([500, 700]), { lineweight: 0.5 });
-    d.insert("SECTION MARK", o([500, 712]), {
-      scale: v.p(1),
-      attributes: { SECT: "4", SHEET: "S-501" },
-    });
-  });
-  d.layer(LAYERS.strDims, {}, () => {
+  detailMark(d, v, o([500, 712]), o([500, 640]), o([500, 700]), "4");
+  d.layer(LAYERS.strDims, () => {
     const first = v.p(0.5);
     const gap = v.p(0.3);
     dimString(
       d,
       v,
-      [
-        o([ex0, ey0]),
-        o([0, ey0]),
-        o([g, ey0]),
-        o(ROOF.ridge[0]),
-        o(ROOF.ridge[1]),
-        o([W - g, ey0]),
-        o([W, ey0]),
-        o([ex1, ey0]),
-      ].map((p) => [p[0], RF[1] + ey0] satisfies Point),
+      [ex0, 0, g, ROOF.ridge[0][0], ROOF.ridge[1][0], W - g, W, ex1].map((x) => o([x, ey0])),
       "x",
       RF[1] + ey0 - first,
     );
@@ -419,7 +392,7 @@ function heelDetail(d: D, v: View): void {
   const x1 = 30;
   wood(d, p, 0, -1.5, 5.5, 0);
   wood(d, p, 0, -3, 5.5, -1.5);
-  d.layer(LAYERS.sectFine, {}, () => {
+  d.layer(LAYERS.sectFine, () => {
     // The stud, the wall sheathing and the ceiling.
     d.polyline([p(0, -26), p(0, -3)]);
     d.polyline([p(5.5, -26), p(5.5, -3)]);
@@ -440,18 +413,15 @@ function heelDetail(d: D, v: View): void {
     d.line(p(o, yb(o) - 1), p(-0.4375, yb(o) - 1));
   });
   // The strap, from the truss down the stud on the inside face.
-  d.layer(SL.rebar, {}, () => d.polyline([p(5.8, -20), p(5.8, 0), p(5.8, 3.5), p(5.8, 10)]));
+  d.layer(SL.rebar, () => d.polyline([p(5.8, -20), p(5.8, 0), p(5.8, 3.5), p(5.8, 10)]));
   // From the soffit's end at the fascia to the wall's face.
   dim(d, v, p(o, yb(o) - 1), p(0, yb(o) - 6), p(0, yb(o) - 10), "x");
   dim(d, v, p(0, 0), p(0, yb(0)), p(-6, 0), "y");
-  d.layer(LAYERS.strAnno, {}, () => {
-    d.insert("LEVEL", p(38, 0), {
-      scale: v.p(1),
-      attributes: { NAME: "T.O. PLATE", EL: `${ftIn(HEIGHTS.l2Top)} A.F.F.` },
-    });
+  level(d, v, p(38, 0), "T.O. PLATE", `${ftIn(HEIGHTS.l2Top)} A.F.F.`);
+  d.layer(LAYERS.strAnno, () => {
     leaderNote(d, v, p(5.8, -12), p(38, -16), [
       "C1 TRUSS STRAP AT EA. TRUSS END,",
-      `RATED ${CONNECTORS[0]![2]} LB UPLIFT MIN., ALIGNED`,
+      `RATED ${uplift("C1")} UPLIFT MIN., ALIGNED`,
       "OVER A STUD",
     ]);
     leaderNote(d, v, p(26, yb(26) + 1), p(38, 26), ['ROOF TRUSS AT 24" O.C., SEE PLAN']);
@@ -470,10 +440,10 @@ const OPEN6: Point = [242000, 0];
 function openingElevation(d: D, v: View): void {
   const p = (x: number, y: number): Point => [OPEN6[0] + x, OPEN6[1] + y];
   const L = 168;
-  const grade = -FFE_ABOVE_GRADE;
+  const grade = -HEIGHTS.stem;
   const tb = HEIGHTS.l1Plate;
   const op = { x0: 60, x1: 132, sill: 36, head: 96 };
-  d.layer(LAYERS.elev, {}, () => {
+  d.layer(LAYERS.elev, () => {
     d.polyline([p(0, grade), p(0, tb), p(L, tb), p(L, grade)]);
     d.rect(p(op.x0, op.sill), op.x1 - op.x0, op.head - op.sill);
     d.line(p(0, tb - 16), p(L, tb - 16));
@@ -481,8 +451,9 @@ function openingElevation(d: D, v: View): void {
   });
   // The coursing: bed joints at 8", head joints at 16" in running bond, kept out of the opening,
   // the lintel and the tie beam.
-  d.layer(LAYERS.patt, {}, () => {
+  d.layer(LAYERS.patt, () => {
     for (let y = grade + 6, k = 0; y < tb - 16 - 0.1; y += 8, k++) {
+      const yTop = Math.min(y + 8, tb - 16);
       const inOpening = y > op.sill - 0.1 && y < op.head + 8 + 0.1;
 
       if (y > grade + 6.1) {
@@ -493,27 +464,25 @@ function openingElevation(d: D, v: View): void {
       }
 
       for (let x = k % 2 === 0 ? 16 : 8; x < L; x += 16) {
-        const yTop = Math.min(y + 8, tb - 16);
-
         const blocked =
           (x > op.x0 - 8 && x < op.x1 + 8 && y + 8 > op.head - 0.1 && y < op.head + 8) ||
           (x > op.x0 && x < op.x1 && y + 8 > op.sill && y < op.head);
 
-        if (!blocked && y >= grade + 6) d.line(p(x, y), p(x, yTop));
+        if (!blocked) d.line(p(x, y), p(x, yTop));
       }
     }
   });
   // Below grade, hidden: the stem and the footing.
-  d.layer(LAYERS.ftng, {}, () => {
+  d.layer(LAYERS.ftng, () => {
     d.rect(p(-6, grade - 18), L + 12, 12);
     d.line(p(0, grade), p(0, grade - 6));
     d.line(p(L, grade), p(L, grade - 6));
   });
-  d.layer(LAYERS.grade, {}, () => d.line(p(-24, grade), p(L + 24, grade)));
-  d.layer(LAYERS.sectFine, {}, () => d.line(p(-24, 0), p(L + 24, 0), { linetype: "DASHED" }));
+  d.layer(LAYERS.grade, () => d.line(p(-24, grade), p(L + 24, grade)));
+  d.layer(LAYERS.sectFine, () => d.line(p(-24, 0), p(L + 24, 0), { linetype: "DASHED" }));
   // The bars.
   const bars = [4, op.x0 - 4, op.x1 + 4, L - 4];
-  d.layer(SL.rebar, {}, () => {
+  d.layer(SL.rebar, () => {
     for (const x of bars)
       d.polyline([p(x + 8, grade - 14), p(x, grade - 14), p(x, tb - 3), p(x + 6, tb - 3)]);
     d.line(p(-3, grade - 15), p(L + 3, grade - 15));
@@ -530,18 +499,11 @@ function openingElevation(d: D, v: View): void {
   dimString(
     d,
     v,
-    [
-      p(0, grade),
-      p(bars[0]!, grade),
-      p(bars[1]!, grade),
-      p(bars[2]!, grade),
-      p(bars[3]!, grade),
-      p(L, grade),
-    ],
+    [0, ...bars, L].map((x) => p(x, grade)),
     "x",
     OPEN6[1] + grade - v.p(0.75),
   );
-  d.layer(LAYERS.strAnno, {}, () => {
+  d.layer(LAYERS.strAnno, () => {
     leaderNote(d, v, p(op.x0 - 4, 70), p(-30, 80), [
       "#5 VERT. IN GROUTED",
       "CELL EA. SIDE OF",
@@ -591,16 +553,14 @@ const LINTELS: string[][] = (() => {
     if (op.tag) by.get(m)!.add(op.tag);
   }
 
-  const spec = new Map<string, [string, string, string]>([
-    ["L-1", ["TO 4'-0\"", "PRECAST 8F8-1B", "TB-1 ABOVE"]],
-    ["L-2", ["TO 6'-8\"", "PRECAST 8F16-1B/1T", "TB-1 ABOVE"]],
-    ["L-3", ["TO 12'-0\"", "PRECAST 8F24-2B/1T", "TB-1 ABOVE"]],
-    ["L-4", ["16'-0\"", "TB-2, CAST IN PLACE", "SEE BEAMS"]],
+  const spec = new Map<string, [string, string]>([
+    ["L-1", ["TO 4'-0\"", "PRECAST 8F8-1B"]],
+    ["L-2", ["TO 6'-8\"", "PRECAST 8F16-1B/1T"]],
+    ["L-3", ["TO 12'-0\"", "PRECAST 8F24-2B/1T"]],
+    ["L-4", ["16'-0\"", "TB-2, CAST IN PLACE"]],
   ]);
 
-  return [...by.keys()]
-    .sort()
-    .map((m) => [m, spec.get(m)![0], spec.get(m)![1], [...by.get(m)!].sort().join(", ")]);
+  return [...by.keys()].sort().map((m) => [m, ...spec.get(m)!, [...by.get(m)!].sort().join(", ")]);
 })();
 
 const BEAMS: string[][] = [
@@ -618,7 +578,7 @@ const FRAMING_NOTES = [
   'FLOOR TRUSSES FT-1: 16" DEEP OPEN WEB AT 24" O.C., FOR 40 PSF LIVE (30 PSF SLEEPING) AND 12 PSF DEAD, L/480 LIVE LOAD DEFLECTION. 2X6 STRONGBACKS AT 10\'-0" O.C. MAX.',
   `ROOF TRUSSES: AT 24" O.C., ${HEIGHTS.pitch}:12, ${ftIn(HEIGHTS.overhang)} OVERHANG, DESIGNED FOR THE WIND CRITERIA AND ROOF PRESSURES ON S-501, ${CRITERIA.live.roof} PSF LIVE, ${CRITERIA.dead.roof} PSF DEAD (${ROOF_TCDL} PSF TOP CHORD, ${CRITERIA.dead.roof - ROOF_TCDL} PSF BOTTOM CHORD).`,
   "THE TRUSS MANUFACTURER SUPPLIES EVERY TRUSS-TO-GIRDER HANGER AND SHOWS IT ON THE TRUSS LAYOUT.",
-  `UPLIFTS ARE NET ALLOWABLE (0.6W - 0.6D) AT EACH CONNECTION. A CONNECTOR'S RATED ALLOWABLE UPLIFT, WITH ALL ITS FASTENERS, MUST MEET OR EXCEED THE SCHEDULE: C1 AT EVERY ROOF TRUSS END IS RATED ${CONNECTORS[0]![2]} LB OR MORE.`,
+  `UPLIFTS ARE NET ALLOWABLE (0.6W - 0.6D) AT EACH CONNECTION. A CONNECTOR'S RATED ALLOWABLE UPLIFT, WITH ALL ITS FASTENERS, MUST MEET OR EXCEED THE SCHEDULE: C1 AT EVERY ROOF TRUSS END IS RATED ${uplift("C1")} OR MORE.`,
   "LOAD PATH: TRUSS (C1) TO TOP PLATE, STUDS, STRAP (C2) TO TIE BEAM, #5 VERTICALS TO THE FOOTING. NO LINK MAY BE LEFT OUT.",
   '2ND FLR. EXTERIOR WALLS: 2X6 AT 16" O.C., DOUBLE TOP PLATE, 7/16" OSB. STUD PACKS UNDER EVERY GIRDER BEARING, WITH SOLID BLOCKING THROUGH THE FLOOR TO THE TIE BEAM.',
   "WALLS BELOW ARE SHOWN DASHED. LINTELS ARE TAGGED AT EACH OPENING; SEE THE LINTEL SCHEDULE.",
@@ -661,7 +621,7 @@ export function framingSheet(d: D): void {
       title: "ROOF FRAMING PLAN",
       titleAt: [AREA.left + w + 0.3, top - hgt - 0.4],
     });
-    dd.layer(LAYERS.text, {}, () =>
+    dd.layer(LAYERS.text, () =>
       dd.insert("NORTH ARROW", [AREA.left + 2 * w - 0.6, top - hgt - 0.5]),
     );
     const x = AREA.left + 2 * w + 0.4;
@@ -673,7 +633,7 @@ export function framingSheet(d: D): void {
     const ty = top - hgt - 1.1;
     const connectorAligns = { 0: "center", 2: "center" } as const;
     const mark = { 0: "center" } as const;
-    dd.layer(LAYERS.text, {}, () => {
+    dd.layer(LAYERS.text, () => {
       dd.table({
         style: SCHEDULE,
         at: [AREA.left, ty],
@@ -728,47 +688,33 @@ export function framingSheet(d: D): void {
   });
 }
 
-function legend(d: D, at: Point, w: number): number {
-  let y = at[1];
-  d.layer(LAYERS.text, {}, () => {
-    put(d, [at[0], y], "LEGEND", H.label, { valign: "top" });
-    y -= H.label + 0.06;
-    d.line([at[0], y], [at[0] + w, y], { lineweight: 0.35 });
-    y -= 0.3;
-  });
-
-  const row = (label: string, draw: (c: Point) => void) => {
-    draw([at[0] + 0.3, y + 0.03]);
-    d.layer(LAYERS.text, {}, () => put(d, [at[0] + 0.7, y], label, H.note, { valign: "middle" }));
-    y -= 0.36;
-  };
+function legend(d: D, at: Point, w: number): void {
+  const row = planLegend(d, at, w, 0.36);
 
   row("TRUSS OR JOIST", (c) =>
-    d.layer(LAYERS.fram, {}, () => d.line([c[0] - 0.25, c[1]], [c[0] + 0.25, c[1]])),
+    d.layer(LAYERS.fram, () => d.line([c[0] - 0.25, c[1]], [c[0] + 0.25, c[1]])),
   );
   row("GIRDER TRUSS", (c) =>
-    d.layer(LAYERS.fram, {}, () => {
+    d.layer(LAYERS.fram, () => {
       d.line([c[0] - 0.25, c[1] - 0.025], [c[0] + 0.25, c[1] - 0.025], { lineweight: 0.5 });
       d.line([c[0] - 0.25, c[1] + 0.025], [c[0] + 0.25, c[1] + 0.025], { lineweight: 0.5 });
     }),
   );
   row("BEAM, LINTEL OR HEADER", (c) =>
-    d.layer(LAYERS.beam, {}, () => d.line([c[0] - 0.25, c[1]], [c[0] + 0.25, c[1]])),
+    d.layer(LAYERS.beam, () => d.line([c[0] - 0.25, c[1]], [c[0] + 0.25, c[1]])),
   );
   row("WALL BELOW", (c) =>
-    d.layer(SL.below, {}, () => d.line([c[0] - 0.25, c[1]], [c[0] + 0.25, c[1]])),
+    d.layer(SL.below, () => d.line([c[0] - 0.25, c[1]], [c[0] + 0.25, c[1]])),
   );
   row("UPLIFT CONNECTOR, SEE SCHEDULE", (c) =>
-    d.layer(LAYERS.strAnno, {}, () => d.insert("S-CONN TAG", c, { attributes: { CONN: "C1" } })),
+    d.layer(LAYERS.strAnno, () => d.insert("S-CONN TAG", c, { attributes: { CONN: "C1" } })),
   );
   row("SECTION, DETAIL / SHEET", (c) =>
-    d.layer(LAYERS.strAnno, {}, () =>
+    d.layer(LAYERS.strAnno, () =>
       d.insert("SECTION MARK", [c[0] - 0.08, c[1]], {
         scale: 0.7,
         attributes: { SECT: "3", SHEET: "S-501" },
       }),
     ),
   );
-
-  return y;
 }

@@ -1,21 +1,14 @@
 // Service sleeves through F2P and F1E. All detail coordinates and bend radii are feet.
 // Face bars offset at 1:6 around each sleeve. No bar is cut.
-import {d,layer,box,line,loop,ring,dot,ink,mid,white,light,hrect,U,R,M,B,fill,
-  arrow,para,noteBlock,view,model,surface,fmt,schedule,annotated,heading,lined,limit,
-  sub,divide,pale,edge,blue,steel,center,dashed,red,faint,mark,type Point} from "./common.mts";
+import {d,box,line,ink,mid,hrect,U,R,B,para,view,model,fmt,schedule,edge,steel,center,faint,
+ type Point} from "./common.mts";
 import {detailName} from "../structure/drawing.mts";
-import {material,rc} from "../structure/materials.mts";
-import {houseCut,porchNose,slabEdge,dims} from "../structure/base-cuts.mts";
+import {dims} from "../structure/base-cuts.mts";
 
 const id="S-11";
 const exact=(value:number)=>value.toFixed(3);
-const {ec,cage,water}=R.entries,c=U.conduit,e=U.waterEntry;
-const f=B.floor,F=B.base-f,wall=B.axes[1],pier=B.axes[0];
-const {W,EC}=R.cross;
-const lo=c.lo-f,hi=c.hi-f,neck=ec.knee-f,cut=ec.cut-f;
-const r=c.radius,b=c.od/24,z=(y:number)=>18.14+.02*(y+12)-f;
-const wd=water.cl-f,shift=e.x-W.x;
-const width=c.reserve/24;
+const {cage}=R.entries,{W,EC}=R.cross;
+const f=B.floor,F=B.base-f,lo=U.conduit.lo-f;
 function offset(p:Point,q:Point){d.line(p,q,{color:edge,lineweight:.13,linetype:center});}
 function endx(x:number,y:number,l:number){
  d.polyline([[x,y],[x,y+l*.41],[x-.062,y+l*.45],[x+.062,y+l*.55],[x,y+l*.6],[x,y+l]],false,{color:ink,lineweight:.25});

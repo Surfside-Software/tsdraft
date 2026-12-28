@@ -102,21 +102,21 @@ their own, `VIEW_TITLE` and `VIEW_SCALE`, so no tag names two fields.
 own border.
 
 The trees, the property corners, the north arrow and the view title are blocks
-too. The north arrow's head is one polyline that widens from nothing at its tip,
-which CAD programs fill. The tree and the property corner are in the plan and in the legend, so
-each is inserted in model space and on the layout: the tree at each tree's
-radius in the plan and at 3/16 inch in the legend.
+too. The north arrow's head is a closed outline, notched at the shaft, with a
+hatch that fills its east half. The tree and the property corner are in the
+plan and in the legend, so each is inserted in model space and on the layout:
+the tree at each tree's radius in the plan and at 3/16 inch in the legend.
 
 The sheet is drawn to a standard of its own, `standard`, which extends
-`BUILT_IN_STANDARD` with the layers `V-TREE` and `C-ANNO-REVS`. Each layer is named, and its color,
+`BUILT_IN_STANDARD` with layers of its own. Each layer is named, and its color,
 linetype, pen and plot flag are the standard's. The standard's linetype scale
 is a length of paper, 1/2. Each text names a role of the standard, which gives
 its text style and the height it plots at; the title block's texts are in a
-text style of its own, `TITLE BLOCK`. The
-view `plan` is at a scale of the standard, `1in-10ft`. Draw it at `1in-20ft`
-and nothing on the sheet moves: the plan is half as large in its viewport, and
-its text keeps its plotted height. The sheet holds the plan at 1" = 10' and at
-1" = 20'. At a larger scale the plan is taller than its viewport.
+text style of its own, `TITLE BLOCK`. The view `plan` is at a scale of the
+standard, `1in-10ft`. Draw it at `1in-20ft` and nothing on the sheet moves: the
+plan is half as large in its viewport, and its text keeps its plotted height.
+The sheet holds the plan at 1" = 10' and at 1" = 20'. At a larger scale the
+plan is taller than its viewport.
 
 The picture is the layout, as `toSVG(drawing, { layout: "C-101" })` draws the
 sheet, in the page's colors. `sitePlan(scale)` builds the sheet at a scale of

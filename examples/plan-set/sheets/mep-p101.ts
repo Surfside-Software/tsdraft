@@ -3,13 +3,14 @@
 // elevation of the stacks along the house, west to east. The fixture schedule adds up the
 // drainage and water supply fixture units of the same fixtures.
 import type { Point, TableOptions } from "../../../src/index.ts";
-import { HEIGHTS } from "../model/house.ts";
+import { DEPTH, HEIGHTS, W } from "../model/house.ts";
 import { HOUSE_AT, LOT } from "./site.ts";
 import { frame } from "../lib/frame.ts";
 import { arrowhead, earth, hatch, stipple } from "../../lib/drafting.ts";
 import { CRITERIA } from "../project.ts";
 import {
   AREA,
+  columnHead,
   dimString,
   H,
   LAYERS,
@@ -22,11 +23,10 @@ import {
   view,
   viewport,
   viewTitle,
-  width,
   type D,
   type View,
 } from "../lib/kit.ts";
-import { circuit } from "./mep-power.ts";
+import { circuit, WIRE } from "./mep-power.ts";
 
 /** The water heater detail's origin in model space. */
 const WH_ORIGIN: Point = [390000, 0];
@@ -55,6 +55,36 @@ interface Fixture {
   /** The size of the supply branch. */
   readonly supply: string;
 }
+
+const TOILET = {
+  name: "WATER CLOSET, 1.28 GPF TANK",
+  z: 8,
+  hot: false,
+  trap: "INTEGRAL",
+  dfu: 4,
+  wsfu: [2.2, 2.2, 0],
+  supply: '1/2"',
+} as const;
+
+const LAVATORY = {
+  name: "LAVATORY",
+  z: 20,
+  hot: true,
+  trap: '1 1/4"',
+  dfu: 1,
+  wsfu: [0.7, 0.5, 0.5],
+  supply: '1/2"',
+} as const;
+
+const HOSE_BIBB = {
+  name: "HOSE BIBB, VACUUM BREAKER",
+  hot: false,
+  trap: "--",
+  dfu: 0,
+  wsfu: [2.5, 2.5, 0],
+  stack: 0,
+  supply: '3/4"',
+} as const;
 
 /** The fixtures, at the places `lib/plan.ts` draws them. */
 export const FIXTURES: readonly Fixture[] = [
@@ -102,59 +132,35 @@ export const FIXTURES: readonly Fixture[] = [
   },
   {
     tag: "WC-1",
-    name: "WATER CLOSET, 1.28 GPF TANK",
     room: "PWDR.",
     floor: "L1",
     at: [16, 490],
-    z: 8,
-    hot: false,
-    trap: "INTEGRAL",
-    dfu: 4,
-    wsfu: [2.2, 2.2, 0],
     stack: 1,
-    supply: '1/2"',
+    ...TOILET,
   },
   {
     tag: "LAV-1",
-    name: "LAVATORY",
     room: "PWDR.",
     floor: "L1",
     at: [40, 512],
-    z: 20,
-    hot: true,
-    trap: '1 1/4"',
-    dfu: 1,
-    wsfu: [0.7, 0.5, 0.5],
     stack: 1,
-    supply: '1/2"',
+    ...LAVATORY,
   },
   {
     tag: "WC-2",
-    name: "WATER CLOSET, 1.28 GPF TANK",
     room: "BATH 2",
     floor: "L2",
     at: [84, 240],
-    z: 8,
-    hot: false,
-    trap: "INTEGRAL",
-    dfu: 4,
-    wsfu: [2.2, 2.2, 0],
     stack: 1,
-    supply: '1/2"',
+    ...TOILET,
   },
   {
     tag: "LAV-2",
-    name: "LAVATORY",
     room: "BATH 2",
     floor: "L2",
     at: [141, 222],
-    z: 20,
-    hot: true,
-    trap: '1 1/4"',
-    dfu: 1,
-    wsfu: [0.7, 0.5, 0.5],
     stack: 1,
-    supply: '1/2"',
+    ...LAVATORY,
   },
   {
     tag: "T-2",
@@ -172,31 +178,19 @@ export const FIXTURES: readonly Fixture[] = [
   },
   {
     tag: "LAV-3",
-    name: "LAVATORY",
     room: "OWNER'S BATH",
     floor: "L2",
     at: [477, 158],
-    z: 20,
-    hot: true,
-    trap: '1 1/4"',
-    dfu: 1,
-    wsfu: [0.7, 0.5, 0.5],
     stack: 2,
-    supply: '1/2"',
+    ...LAVATORY,
   },
   {
     tag: "LAV-4",
-    name: "LAVATORY",
     room: "OWNER'S BATH",
     floor: "L2",
     at: [525, 158],
-    z: 20,
-    hot: true,
-    trap: '1 1/4"',
-    dfu: 1,
-    wsfu: [0.7, 0.5, 0.5],
     stack: 2,
-    supply: '1/2"',
+    ...LAVATORY,
   },
   {
     tag: "T-3",
@@ -228,45 +222,27 @@ export const FIXTURES: readonly Fixture[] = [
   },
   {
     tag: "WC-3",
-    name: "WATER CLOSET, 1.28 GPF TANK",
     room: "OWNER'S BATH",
     floor: "L2",
     at: [610, 120],
-    z: 8,
-    hot: false,
-    trap: "INTEGRAL",
-    dfu: 4,
-    wsfu: [2.2, 2.2, 0],
     stack: 2,
-    supply: '1/2"',
+    ...TOILET,
   },
   {
     tag: "HB-1",
-    name: "HOSE BIBB, VACUUM BREAKER",
     room: "GARAGE FRONT",
     floor: "L1",
     at: [212, -6],
     z: -18,
-    hot: false,
-    trap: "--",
-    dfu: 0,
-    wsfu: [2.5, 2.5, 0],
-    stack: 0,
-    supply: '3/4"',
+    ...HOSE_BIBB,
   },
   {
     tag: "HB-2",
-    name: "HOSE BIBB, VACUUM BREAKER",
     room: "LANAI",
     floor: "L1",
     at: [626, 470],
     z: 18,
-    hot: false,
-    trap: "--",
-    dfu: 0,
-    wsfu: [2.5, 2.5, 0],
-    stack: 0,
-    supply: '3/4"',
+    ...HOSE_BIBB,
   },
 ];
 
@@ -340,11 +316,10 @@ const METER: Point = [LOT.width - 60 - HOUSE_AT[0], -18 - HOUSE_AT[1]];
 /** The service riser on the garage's front pier, west of the flood vent and the drains. */
 const RISER_X = 224;
 
-const WH: P3 = [
-  240,
-  262,
-  -HEIGHTS.garageDrop + Math.round((CRITERIA.flood.dfe - CRITERIA.flood.garage) * 12),
-];
+/** WH-1's platform, from the garage slab up to the D.F.E. */
+const RISE = Math.round((CRITERIA.flood.dfe - CRITERIA.flood.garage) * 12);
+
+const WH: P3 = [240, 262, -HEIGHTS.garageDrop + RISE];
 
 /** Pipe paths, shared by the isometric and the developed length. */
 const PATH = {
@@ -450,11 +425,13 @@ export function waterSizing() {
 
   const hb1 = FIXTURES.find((f) => f.tag === "HB-1")!;
   const cwTrunk = Math.round((t.cold - hb1.wsfu[1]) * 10) / 10;
-  const bath = (room: string) => FIXTURES.filter((f) => f.room === room);
 
-  const risers = {
-    "BATH 2": { cw: sum(bath("BATH 2"), 1), hw: sum(bath("BATH 2"), 2) },
-    "OWNER'S BATH": { cw: sum(bath("OWNER'S BATH"), 1), hw: sum(bath("OWNER'S BATH"), 2) },
+  const riserOf = (room: string) => {
+    const bath = FIXTURES.filter((f) => f.room === room);
+    const cwWsfu = sum(bath, 1);
+    const hwWsfu = sum(bath, 2);
+
+    return { cw: size(cwWsfu), hw: size(hwWsfu), cwWsfu, hwWsfu };
   };
 
   return {
@@ -467,12 +444,7 @@ export function waterSizing() {
     main: meterRow[1],
     cwTrunk: { wsfu: cwTrunk, size: size(cwTrunk) },
     hw: { wsfu: t.hot, size: size(t.hot) },
-    risers: new Map(
-      Object.entries(risers).map(([k, x]) => [
-        k,
-        { cw: size(x.cw), hw: size(x.hw), cwWsfu: x.cw, hwWsfu: x.hw },
-      ]),
-    ),
+    risers: new Map(["BATH 2", "OWNER'S BATH"].map((room) => [room, riserOf(room)])),
   };
 }
 
@@ -508,32 +480,25 @@ function waterIso(d: D, origin: Point): void {
   const P = iso(origin, 0.0116, 0.02);
 
   const pipe = (pts: P3[], hot: boolean) =>
-    d.layer(hot ? HOT : LAYERS.plmb, {}, () => d.polyline(pts.map(P)));
+    d.layer(hot ? HOT : LAYERS.plmb, () => d.polyline(pts.map(P)));
 
   // A hot pipe runs beside its cold one: 8" east and 6" lower. An offset of equal x and y would
   // vanish in the isometric, where x - y sets the paper's horizontal.
   const off = (p: P3, hot: boolean): P3 => (hot ? [p[0] + 8, p[1], p[2] - 6] : p);
 
-  const lbl = (p: P3, text: string, dx = 0.08, dy = 0.05, align: "left" | "right" = "left") =>
-    d.layer(LAYERS.pAnno, {}, () => {
+  const lbl = (p: P3, text: string, dx: number, dy: number, align: "left" | "right" = "left") =>
+    d.layer(LAYERS.pAnno, () => {
       const q = P(p);
       put(d, [q[0] + dx, q[1] + dy], text, H.note, { align });
     });
 
   // The two floors' outlines, for reference.
-  d.layer(LAYERS.pAnno, {}, () => {
+  d.layer(LAYERS.pAnno, () => {
     for (const [z, name] of [
       [0, "FIRST FLOOR"],
       [L2Z, "SECOND FLOOR"],
     ] as const) {
-      const pts = (
-        [
-          [0, 0],
-          [624, 0],
-          [624, 528],
-          [0, 528],
-        ] as const
-      ).map(([x, y]) => P([x, y, z]));
+      const pts = [P([0, 0, z]), P([W, 0, z]), P([W, DEPTH, z]), P([0, DEPTH, z])] as const;
 
       d.polyline(pts, true, { linetype: "PHANTOM", lineweight: 0.13 });
       put(d, [pts[1]![0] + 0.1, pts[1]![1]], name, H.note, { valign: "middle" });
@@ -546,14 +511,9 @@ function waterIso(d: D, origin: Point): void {
   lbl(PATH.service[2]!, `${sz.meter} CW SERVICE FROM METER AT`, 0.1, -0.1);
   lbl(PATH.service[2]!, "STREET (C-101), MAIN SHUTOFF", 0.1, -0.26);
   const hb1 = FIXTURES.find((f) => f.tag === "HB-1")!;
-  pipe(
-    [
-      [RISER_X, -6, hb1.z],
-      [hb1.at[0], hb1.at[1], hb1.z],
-    ],
-    false,
-  );
-  lbl([hb1.at[0], hb1.at[1], hb1.z], `HB-1 ${hb1.supply}`, -0.07, -0.04, "right");
+  const hb1Stop: P3 = [hb1.at[0], hb1.at[1], hb1.z];
+  pipe([[RISER_X, -6, hb1.z], hb1Stop], false);
+  lbl(hb1Stop, `HB-1 ${hb1.supply}`, -0.07, -0.04, "right");
   // The main overhead in the garage to WH-1's tee, then up into the floor trusses.
   pipe(PATH.main, false);
   pipe(PATH.whIn, false);
@@ -576,8 +536,8 @@ function waterIso(d: D, origin: Point): void {
   pipe([off([westHot, TY, TZ], true), off([eastHot, TY, TZ], true)], true);
   // The trunks' sizes lie on the pipes in the isometric's plane: turned 30 degrees along the
   // east axis and leaned the other way, as iso lettering is.
-  isoText(d, P([300, TY, TZ]), `${sz.cwTrunk.size} CW TRUNK`, "east", 0.05);
-  isoText(d, P(off([360, TY, TZ], true)), `${sz.hw.size} HW TRUNK`, "east", -0.17);
+  isoText(d, P([300, TY, TZ]), `${sz.cwTrunk.size} CW TRUNK`, 0.05);
+  isoText(d, P(off([360, TY, TZ], true)), `${sz.hw.size} HW TRUNK`, -0.17);
 
   // Each fixture: a branch off the trunk, along y to its place, up or down to its stop. The
   // second floor's fixtures share a riser per bathroom.
@@ -586,8 +546,7 @@ function waterIso(d: D, origin: Point): void {
     ["OWNER'S BATH", [501, 300]],
   ]);
 
-  void east;
-  const riserTop = (_room: string) => L2Z + 12;
+  const top = L2Z + 12;
   const drawn = new Set<string>();
 
   for (const f of FIXTURES) {
@@ -605,7 +564,6 @@ function waterIso(d: D, origin: Point): void {
       }
 
       const r = risers.get(f.room)!;
-      const top = riserTop(f.room);
       const key = `${f.room}/${hot}`;
 
       if (!drawn.has(key)) {
@@ -633,25 +591,21 @@ function waterIso(d: D, origin: Point): void {
     }
 
     // The fixture's label at its cold stop.
-    const z = (f.floor === "L2" ? L2Z : 0) + f.z;
-    d.layer(LAYERS.plmb, {}, () => {
-      const q = P([f.at[0], f.at[1], z]);
-      d.circle(q, 0.03);
-    });
+    const stop: P3 = [f.at[0], f.at[1], (f.floor === "L2" ? L2Z : 0) + f.z];
+    d.layer(LAYERS.plmb, () => d.circle(P(stop), 0.03));
     const [dx, dy, align] = LABEL_AT.get(f.tag) ?? [0.07, -0.04, "left"];
-    lbl([f.at[0], f.at[1], z], `${f.tag} ${f.supply}`, dx, dy, align);
+    lbl(stop, `${f.tag} ${f.supply}`, dx, dy, align);
   }
 }
 
-/** Lettering in the isometric's horizontal plane, along the east or the north axis. */
-function isoText(d: D, at: Point, value: string, axis: "east" | "north", lift: number): void {
-  const rotation = axis === "east" ? 30 : -30;
-  const style = axis === "east" ? ISO_EAST : ISO_NORTH;
+/** Lettering in the isometric's horizontal plane, along the east axis. */
+function isoText(d: D, at: Point, value: string, lift: number): void {
+  const rotation = 30;
   const n: Point = [-Math.sin((rotation * Math.PI) / 180), Math.cos((rotation * Math.PI) / 180)];
-  d.layer(LAYERS.pAnno, {}, () =>
+  d.layer(LAYERS.pAnno, () =>
     d.text([at[0] + n[0] * lift, at[1] + n[1] * lift], value, {
       height: H.note,
-      style,
+      style: ISO_EAST,
       rotation,
       align: "center",
     }),
@@ -685,12 +639,12 @@ function waterHeater(d: D, P: (p: P3) => Point, base: P3): void {
     return pts;
   };
 
-  d.layer(LAYERS.plmb, {}, () => {
-    d.polyline(ring(base[2]), true);
-    d.polyline(ring(base[2] + 60), true);
-    // The two sides, at the ring's leftmost and rightmost points on the paper.
+  d.layer(LAYERS.plmb, () => {
     const lo = ring(base[2]);
     const hi = ring(base[2] + 60);
+    d.polyline(lo, true);
+    d.polyline(hi, true);
+    // The two sides, at the ring's leftmost and rightmost points on the paper.
     const left = lo.reduce((m, p, k) => (p[0] < lo[m]![0] ? k : m), 0);
     const right = lo.reduce((m, p, k) => (p[0] > lo[m]![0] ? k : m), 0);
     d.line(lo[left]!, hi[left]!);
@@ -703,19 +657,17 @@ function waterHeater(d: D, P: (p: P3) => Point, base: P3): void {
       P([base[0] + 16, base[1] - 16, base[2]]),
       P([base[0] - 16, base[1] - 16, base[2]]),
     ]);
-  });
-  // The T&P relief: off the side, down to 6" above the floor.
-  d.layer(LAYERS.plmb, {}, () => {
+    // The T&P relief: off the side, down to 6" above the floor.
     d.polyline([
       P([base[0] + 11, base[1], base[2] + 50]),
       P([base[0] + 26, base[1], base[2] + 50]),
-      P([base[0] + 26, base[1], -24]),
+      P([base[0] + 26, base[1], slab + 6]),
     ]);
+    // The expansion tank on the cold inlet.
+    d.circle(P([236, 256, 88]), 0.07);
   });
-  // The expansion tank on the cold inlet.
-  d.layer(LAYERS.plmb, {}, () => d.circle(P([236, 256, 88]), 0.07));
   const q = P(base);
-  d.layer(LAYERS.pAnno, {}, () => {
+  d.layer(LAYERS.pAnno, () => {
     const lines = [
       "50 GAL. ELECTRIC WATER HEATER (WH-1)",
       "ON PLATFORM ABOVE D.F.E., GARAGE NE",
@@ -748,22 +700,21 @@ function dwvRiser(d: D, at: Point, w: number): void {
     roof: at[1] + 8.4,
   };
 
-  const lbl = (p: Point, t: string, align: "left" | "right" | "center" = "left", h = H.small) =>
-    d.layer(LAYERS.pAnno, {}, () => put(d, p, t, h, { align, valign: "middle" }));
+  const lbl = (p: Point, t: string, align: "left" | "right" | "center", h = H.small) =>
+    d.layer(LAYERS.pAnno, () => put(d, p, t, h, { align, valign: "middle" }));
 
-  const san = (pts: Point[]) => d.layer(LAYERS.sanr, {}, () => d.polyline(pts));
-  const vent = (pts: Point[]) => d.layer(VENT, {}, () => d.polyline(pts));
+  const san = (pts: Point[]) => d.layer(LAYERS.sanr, () => d.polyline(pts));
+  const vent = (pts: Point[]) => d.layer(VENT, () => d.polyline(pts));
 
   const co = (p: Point, label = "CO") => {
-    d.layer(LAYERS.sanr, {}, () => d.circle(p, 0.06));
+    d.layer(LAYERS.sanr, () => d.circle(p, 0.06));
     lbl([p[0], p[1] - 0.15], label, "center");
   };
 
-  const trap = (x: number, y: number) =>
-    d.layer(LAYERS.sanr, {}, () => d.arc([x, y], 0.06, 180, 360));
+  const trap = (x: number, y: number) => d.layer(LAYERS.sanr, () => d.arc([x, y], 0.06, 180, 360));
 
   // Floors and roof for reference.
-  d.layer(LAYERS.pAnno, {}, () => {
+  d.layer(LAYERS.pAnno, () => {
     for (const [y, name] of [
       [Z.f1, "FIRST FLOOR F.F.E. 11.00' NAVD"],
       [Z.f2, "SECOND FLOOR"],
@@ -780,7 +731,7 @@ function dwvRiser(d: D, at: Point, w: number): void {
     [X(s2 + 60), Z.drain + 0.12],
     [X(-30), Z.drain],
   ]);
-  d.layer(LAYERS.sanr, {}, () => {
+  d.layer(LAYERS.sanr, () => {
     const a: Point = [X(-30), Z.drain];
     const b: Point = [X(-30) - 0.3, Z.drain - 0.02];
     d.line(a, b);
@@ -850,21 +801,16 @@ function dwvRiser(d: D, at: Point, w: number): void {
     const stackX = f.stack === 0 ? x : X(f.stack === 1 ? s1 : s2);
     const arm = floor - 0.25;
 
-    if (f.floor === "L1") {
-      // Down through the slab to the building drain, or to the stack's base.
-      const into = f.stack === 0 ? Z.drain + (f.at[0] / 640) * 0.12 : arm;
-      san([
-        [x, top - 0.14],
-        [x, arm],
-        ...(f.stack === 0 ? [[x, into] satisfies Point] : [[stackX, arm] satisfies Point]),
-      ]);
-    } else {
-      san([
-        [x, top - 0.14],
-        [x, arm],
-        [stackX, arm - 0.04],
-      ]);
-    }
+    // Down through the slab to the building drain, or to the stack's base; upstairs, falling to
+    // the stack.
+    const end =
+      f.floor === "L2" ? arm - 0.04 : f.stack === 0 ? Z.drain + (f.at[0] / 640) * 0.12 : arm;
+
+    san([
+      [x, top - 0.14],
+      [x, arm],
+      [stackX, end],
+    ]);
 
     lbl([x + 0.06, arm + 0.12], f.trap === "INTEGRAL" ? '3"' : f.trap, "left");
     // The fixture's vent: off its trap arm, up to a vent header. The first floor's vents join
@@ -965,7 +911,7 @@ function fixtureSchedule(d: D, at: Point): number {
     rowHeights: rows.map(() => 0.21),
   };
 
-  d.layer(LAYERS.text, {}, () => d.table(schedule));
+  d.layer(LAYERS.text, () => d.table(schedule));
 
   return tableBottom(schedule);
 }
@@ -1014,7 +960,7 @@ function sizing(d: D, at: Point, w: number): number {
     rowHeights: rows.map(() => 0.2),
   };
 
-  d.layer(LAYERS.text, {}, () => d.table(basis));
+  d.layer(LAYERS.text, () => d.table(basis));
 
   return tableBottom(basis);
 }
@@ -1025,20 +971,18 @@ function sizing(d: D, at: Point, w: number): number {
  */
 function heaterDetail(d: D, v: View): void {
   const o = (x: number, y: number): Point => [WH_ORIGIN[0] + x, WH_ORIGIN[1] + y];
-  const rise = Math.round((CRITERIA.flood.dfe - CRITERIA.flood.garage) * 12); // 18"
-  const panTop = rise + 2.5;
+  const panTop = RISE + 2.5;
   const top = panTop + 60;
   const vx = 38; // the cold shutoff
-  d.layer(LAYERS.sect, {}, () => {
+  d.layer(LAYERS.sect, () => {
     // The garage slab and the CMU wall behind the heater.
     d.polyline([o(-24, 0), o(64, 0)]);
     d.polyline([o(-24, -4), o(64, -4)]);
     d.polyline([o(-8, -4), o(-8, 124)]);
     d.polyline([o(0, 0), o(0, 124)]);
   });
-  // Patterns, drawn as lines: tsdraft has no hatch entity. The slab is stippled, the earth under
-  // it woven, the CMU wall cross-hatched.
-  d.layer(LAYERS.patt, {}, () => {
+  // The slab is stippled, the earth under it woven, the CMU wall cross-hatched.
+  d.layer(LAYERS.patt, () => {
     const [ox, oy] = WH_ORIGIN;
     stipple(d, [ox - 24, oy - 4, 88, 4], [], {
       spacing: v.p(0.05),
@@ -1050,15 +994,15 @@ function heaterDetail(d: D, v: View): void {
     hatch(d, [ox - 8, oy, 8, 124], v.p(0.06), 1);
     hatch(d, [ox - 8, oy, 8, 124], v.p(0.06), -1);
   });
-  d.layer(LAYERS.sectFine, {}, () => {
+  d.layer(LAYERS.sectFine, () => {
     // The platform: framed of treated lumber, its top at the D.F.E.
-    d.rect(o(2, 0), 34, rise);
-    d.line(o(2, 0), o(36, rise));
-    d.line(o(2, rise), o(36, 0));
+    d.rect(o(2, 0), 34, RISE);
+    d.line(o(2, 0), o(36, RISE));
+    d.line(o(2, RISE), o(36, 0));
   });
-  d.layer(LAYERS.plmb, {}, () => {
+  d.layer(LAYERS.plmb, () => {
     // The pan, the heater and its top.
-    d.polyline([o(4, rise + 2.5), o(4, rise), o(34, rise), o(34, rise + 2.5)]);
+    d.polyline([o(4, panTop), o(4, RISE), o(34, RISE), o(34, panTop)]);
     d.rect(o(7, panTop), 24, 60);
     d.line(o(7, top - 4), o(31, top - 4));
     // Hot out at the left, cold in at the right, with its shutoff and the expansion tank.
@@ -1070,21 +1014,21 @@ function heaterDetail(d: D, v: View): void {
     // The T&P valve on the side, and its discharge down to 6" above the slab.
     d.polyline([o(31, top - 10), o(42, top - 10), o(42, 6)]);
     // The pan's drain, on its way to the outside (M-101).
-    d.polyline([o(34, rise + 1.5), o(62, rise + 1.5)]);
+    d.polyline([o(34, RISE + 1.5), o(62, RISE + 1.5)]);
   });
   // The D.F.E. and the slab's elevation.
-  d.layer(LAYERS.pAnno, {}, () => {
-    d.line(o(-24, rise), o(64, rise), { linetype: "DASHED" });
-    d.line(o(-60, rise), o(-24, rise), { linetype: "DASHED" });
-    put(d, o(-60, rise + v.p(0.06)), `D.F.E. ${CRITERIA.flood.dfe.toFixed(2)}' NAVD`, v.p(H.note));
+  d.layer(LAYERS.pAnno, () => {
+    d.line(o(-24, RISE), o(64, RISE), { linetype: "DASHED" });
+    d.line(o(-60, RISE), o(-24, RISE), { linetype: "DASHED" });
+    put(d, o(-60, RISE + v.p(0.06)), `D.F.E. ${CRITERIA.flood.dfe.toFixed(2)}' NAVD`, v.p(H.note));
     put(d, o(-60, v.p(0.06)), `GARAGE SLAB ${CRITERIA.flood.garage.toFixed(2)}' NAVD`, v.p(H.note));
     d.line(o(-60, 0), o(-24, 0));
   });
-  d.layer(LAYERS.dims, {}, () => {
-    dimString(d, v, [o(36, 0), o(36, rise)], "y", WH_ORIGIN[0] + 36 + v.p(0.45));
+  d.layer(LAYERS.dims, () => {
+    dimString(d, v, [o(36, 0), o(36, RISE)], "y", WH_ORIGIN[0] + 36 + v.p(0.45));
   });
   const wh = circuit("WH");
-  d.layer(LAYERS.pAnno, {}, () => {
+  d.layer(LAYERS.pAnno, () => {
     const hw = waterSizing().hw.size;
     leaderNote(d, v, o(12, 116), o(70, 116), [`${hw} HW TO FIXTURES`]);
     leaderNote(d, v, o(50, 118), o(70, 108), [`${hw} CW FROM MAIN`]);
@@ -1092,7 +1036,7 @@ function heaterDetail(d: D, v: View): void {
     leaderNote(d, v, o(49, 86), o(70, 90), ["THERMAL EXPANSION TANK,", "2 GAL. (FBC-R P2903.4)"]);
     leaderNote(d, v, o(31, top - 30), o(70, 74), [
       "WH-1, 50 GAL. ELECTRIC, 240 V,",
-      `CKT. ${wh.label}, ${wh.amps} A/2P, ${WIRE_OF.get(wh.amps) ?? ""} CU;`,
+      `CKT. ${wh.label}, ${wh.amps} A/2P, ${WIRE.get(wh.amps) ?? ""} CU;`,
       "DISCONNECT WITHIN SIGHT",
     ]);
     leaderNote(d, v, o(42, 40), o(70, 50), [
@@ -1100,7 +1044,7 @@ function heaterDetail(d: D, v: View): void {
       '6" MAX. ABOVE FLOOR, NO VALVE',
       "OR THREAD AT END (FBC-R P2804.6.1)",
     ]);
-    leaderNote(d, v, o(60, rise + 1.5), o(70, 24), [
+    leaderNote(d, v, o(60, RISE + 1.5), o(70, 24), [
       'PAN W/ 3/4" CPVC DRAIN, 1/8" PER',
       "FT., ALONG GARAGE E. WALL AND OUT",
       'THE FRONT PIER, ENDING 6" TO 24"',
@@ -1114,12 +1058,6 @@ function heaterDetail(d: D, v: View): void {
     ]);
   });
 }
-
-const WIRE_OF = new Map([
-  [30, "#10"],
-  [40, "#8"],
-  [50, "#6"],
-]);
 
 /** The water heater schedule. */
 function heaterSchedule(d: D, at: Point): number {
@@ -1152,19 +1090,13 @@ function heaterSchedule(d: D, at: Point): number {
     rowHeights: [0.21],
   };
 
-  d.layer(LAYERS.text, {}, () => d.table(schedule));
+  d.layer(LAYERS.text, () => d.table(schedule));
 
   return tableBottom(schedule);
 }
 
 function legend(d: D, at: Point, w: number): number {
-  let y = at[1];
-  d.layer(LAYERS.text, {}, () => {
-    put(d, [at[0], y], "PLUMBING LEGEND", H.label, { valign: "top" });
-    y -= H.label + 0.06;
-    d.line([at[0], y], [at[0] + w, y], { lineweight: 0.35 });
-    y -= 0.25;
-  });
+  let y = columnHead(d, at, w, "PLUMBING LEGEND", 0.25);
 
   const rows: [string, string, (a: Point, b: Point) => void][] = [
     ["COLD WATER (CW)", LAYERS.plmb, (a, b) => d.line(a, b)],
@@ -1181,8 +1113,8 @@ function legend(d: D, at: Point, w: number): number {
   ];
 
   for (const [label, layer, draw] of rows) {
-    d.layer(layer, {}, () => draw([at[0] + 0.05, y], [at[0] + 0.65, y]));
-    d.layer(LAYERS.text, {}, () => put(d, [at[0] + 0.85, y], label, H.note, { valign: "middle" }));
+    d.layer(layer, () => draw([at[0] + 0.05, y], [at[0] + 0.65, y]));
+    d.layer(LAYERS.text, () => put(d, [at[0] + 0.85, y], label, H.note, { valign: "middle" }));
     y -= 0.28;
   }
 
@@ -1194,7 +1126,8 @@ function p101(d: D): void {
   d.textStyle({ name: ISO_EAST, font: "Arial", obliqueAngle: -30 });
   d.textStyle({ name: ISO_NORTH, font: "Arial", obliqueAngle: 30 });
   d.layer(VENT, { color: 7, lineweight: 0.25, linetype: "DASHED" });
-  heaterDetail(d, view(d, 16));
+  const v = view(d, 16);
+  heaterDetail(d, v);
   frame(d, "P-101", (dd, sheet) => {
     const left = AREA.left + 0.2;
     const diagramW = 14.2;
@@ -1229,7 +1162,6 @@ function p101(d: D): void {
     const hs = heaterSchedule(dd, [rx, Math.min(n1, n2) - 0.4]);
     // The water heater detail, through a viewport, under the schedules. The view holds the whole
     // detail, from the earth under the slab to the top of the wall, so no pattern is cut at its edge.
-    const vd = view(dd, 16);
     const vpTop = hs - 0.3;
     const vpH = vpTop - 1.9;
     const vpW = AREA.right - rx - 0.1;
@@ -1237,15 +1169,14 @@ function p101(d: D): void {
       corner: [rx, 1.9],
       size: [vpW, vpH],
       center: [WH_ORIGIN[0] + 28, WH_ORIGIN[1] + 56],
-      v: vd,
+      v,
       id: "vp-P-101-wh",
       number: "3",
       sheetNo: "P-101",
       title: "WATER HEATER INSTALLATION",
       titleAt: [rx + 0.1, 1.4],
     });
-    void width;
   });
 }
 
-export const SHEETS_P = { "P-101": p101 };
+export const SHEETS = { "P-101": p101 };

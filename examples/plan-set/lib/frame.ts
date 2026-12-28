@@ -1,6 +1,6 @@
 // The frame every sheet shares: the layout on ARCH D, the border attached as an xref, the
 // sheet's fields and its revision table.
-import type { Point, Sheet } from "../../../src/index.ts";
+import type { Sheet } from "../../../src/index.ts";
 import { PROJECT, SHEETS, sheetInfo } from "../project.ts";
 import { LAYERS, type D } from "./kit.ts";
 import { revisionTable } from "./titleblock.ts";
@@ -25,7 +25,7 @@ export function frame(d: D, number: string, draw: SheetFn): void {
     number,
     { paper: "ARCH D", plotStyle: info.mep ? "acad.ctb" : "monochrome.ctb" },
     (sheet) => {
-      d.layer(LAYERS.ttlb, {}, () => {
+      d.layer(LAYERS.ttlb, () => {
         d.insert(BORDER, [0, 0], { id: `border-${number}` });
         d.insert("SHEET FIELDS", [0, 0], {
           id: `fields-${number}`,
@@ -51,6 +51,3 @@ export function frame(d: D, number: string, draw: SheetFn): void {
     },
   );
 }
-
-/** A point on the sheet. */
-export type P = Point;

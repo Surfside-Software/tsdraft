@@ -468,3 +468,24 @@ export const WINDOW_MARKS: Map<Opening, string> = (() => {
 
   return marks;
 })();
+
+/** Both levels, by the short names the sheets use. */
+export const LEVELS = { L1, L2 } as const;
+
+/** The building height every sheet states: the D.F.E. to the mean roof height, in feet. */
+export const heightAboveDfe = (): number =>
+  CRITERIA.flood.ffe + (ROOF.eaveHeight + ROOF.ridgeHeight) / 2 / 12 - CRITERIA.flood.dfe;
+
+/** The attic's ventilation, in square feet of net free area, with the vents' lengths in feet. */
+export function atticVents() {
+  const area = (W * DEPTH) / 144;
+  const ridgeLength = (ROOF.ridge[1][0] - ROOF.ridge[0][0]) / 12;
+  const ridge = (ridgeLength * ROOF_VENTS.ridgeRate) / 144;
+  // A hip has a short ridge, so off-ridge vents near it make up the upper half.
+  const offRidge = (ROOF_VENTS.offRidge.count * ROOF_VENTS.offRidge.each) / 144;
+  const soffitLength = (2 * (W + DEPTH + 4 * HEIGHTS.overhang)) / 12;
+  const soffit = (soffitLength * ROOF_VENTS.soffitRate) / 144;
+  const upper = ridge + offRidge;
+
+  return { area, ridgeLength, ridge, offRidge, upper, soffitLength, soffit, total: upper + soffit };
+}

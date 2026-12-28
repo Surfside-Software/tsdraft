@@ -1,20 +1,16 @@
-import {d,layer,block,put,box,disk,line,fill,txt,loop,soft,ink,mid,white,light,graphite,sage,
- U,R,M,B,arrow,heading,para,noteBlock,view,model,surface,hrect,fmt,schedule,annotated,sub,divide,
- ring,limit,dot,center,dashed,pale,faint,edge,blue,steel,red,dashdot,grid,cabinet,north,
- path,pair,key,vcol,wcol,title,mark,k,coords,stops,type Point,type RGB} from "./common.mts";
+import {layer,block,put,box,line,loop,ink,mid,white,light,U,R,arrow,heading,para,noteBlock,fmt,
+ schedule,annotated,sub,divide,ring,limit,dot,dashed,pale,faint,edge,blue,steel,red,dashdot,grid,
+ cabinet,path,pair,mark,coords,type Point} from "./common.mts";
 import assert from "node:assert/strict";
-const colors=[blue,steel,red];
 const power=R.power,GP=R.laundry,EC=R.cross.EC;
 const circuits=U.panel.circuits;
 import A0 from "./risers.json" with {type:"json"};
-const names=new Map(circuits.map(([i,n,a,name])=>[Number(i),String(name)]));
+const circuitNumbers=new Set(circuits.map(([i])=>Number(i)));
 const HP=U.outdoor as Point;
 const P=U.meter as Point;
-const HW:[number,number]=[U.heater.x,U.heater.y];
-const eqp=([x,y]:Point,j:number,k:number)=>[x+j,y+k] as Point;
-function deviceKey(x:number,y:number,rows:[string,string][],step=.462) {
+function deviceKey(x:number,y:number,rows:[string,string][]) {
  for (const [i,[a,b]] of rows.entries()){
-   const yy=y-i*step;
+   const yy=y-i*.346;
    put("ELEC "+a,x+.47,yy,0,a==="TUBE"?.101:.293);
    sub(x+1.06,yy,b,.107);
  }
@@ -62,7 +58,7 @@ const points:Record<string,Out[]>={
  "1":[[14.881,27.75,90,"RANGE",1.255,0]],
  "2":[[53.748,36.397,0,"DISC",0,1.08]],
  "5":[[GP.D,U.laundry.plugY,0,"RANGE",0,-1.312]],
- "6":[[HW[0],HW[1],0,"FIXED",0,-.827]],
+ "6":[[U.heater.x,U.heater.y,0,"FIXED",0,-.827]],
  "9":[[14.775,a1,90,"DUPLEX",1.238,0],[14.775,a3,90,"DUPLEX",.168,-1.043],[b2,34.571],[b4,34.571],...popup(9)],
  "10":[[14.775,a2,90,"DUPLEX",1.412,-.323],[b1,34.571],[b3,34.571],...popup(10)],
  "11":[[GP.W,U.laundry.plugY]],"12":[[24.014,34.522,0,"FIXED",0,-1.175]],
@@ -82,7 +78,7 @@ type Plug={i:number,x:number,y:number,angle:number,symbol:string,lx:number,ly:nu
 const positions:Plug[]=[];
 for (const [tag,arr] of Object.entries(points)){
  const i=Number(tag);
- assert(names.has(i));
+ assert(circuitNumbers.has(i));
  for (const [x,y,angle=0,symbol="DUPLEX",a,b] of arr){
    positions.push({i,x,y,angle,symbol,lx:x+(a??(Math.sin(angle*Math.PI/180)*1.14)),ly:y+(b??(-Math.cos(angle*Math.PI/180)*1.051))});
  }
@@ -163,8 +159,8 @@ block("ELEC CONTROL",()=>{
  ring(0,0,.289,blue,.25);
  line(-.234,-.388,.234,.388,blue,.35);
 });
-type Control={bars?:Point[],tag:string,load:number,type:string,points:Point[],switches:Point[],way?:Point[],room:string,rot?:number};
-export const groups:Control[]=[
+type Control={bars?:Point[],tag:string,load:number,type:string,points:Point[],switches:Point[],room:string,rot?:number};
+const groups:Control[]=[
  {tag:"A",room:"BED 2",load:24,type:"LIGHT",points:[[6.34,6.135]],switches:[[9.78,13.378]]},
  {tag:"B",room:"BED 3",load:24,type:"LIGHT",points:[[6.34,29.56]],switches:[[9.78,22.61]]},
  {tag:"C",room:"BATH 2",load:24,type:"WET",points:[A0.devices["light-C-1"] as Point,[coords.tub[0],16.6875]],switches:[ct],bars:[[coords.lav[0],14.1875+ll.barIn[1]/24]]},
@@ -229,7 +225,7 @@ layer("E-LITE",()=>{
     for(const [i,a] of (g.bars??[]).entries())put("ELEC MIRROR",...a,g.tag==="G"?0:180,1,"light-"+g.tag+"-"+(i+3));
     for(const [i,a] of g.switches.entries())put(g.bars?"ELEC PAIR":"ELEC CONTROL",...a,0,["E","R"].includes(g.tag)?.8:1,"switch-"+g.tag+"-"+(i+1));
  }
- for (const [j,pos] of fanControls.entries()){
+ for (const j of fanControls.keys()){
    const [id,,x,y]=U.exhaust[j];
    put("MECH FAN",Number(x),Number(y),0,1,"elec-"+id);
    // F1 and F2 share two-gang plates with their respective lighting controls.
@@ -238,8 +234,7 @@ layer("E-LITE",()=>{
 });
 
 function outlets(s:import("./common.mts").Sheet){
- const v=pair(s,A,1,"POWER AND EQUIPMENT",["E-POWR","E-EQPM"]);
- const {lab,lead}=v;
+ const {lab,lead}=pair(s,A,1,"POWER AND EQUIPMENT",["E-POWR","E-EQPM"]);
  for(const p of positions){
    const i=p.i,t=[1,2,5,6].includes(i)?i+"/"+(i+2):String(i);
    lab(p.lx,p.ly,t,.104,blue);
@@ -279,8 +274,7 @@ function lighting(s:import("./common.mts").Sheet){
     }
  }
  for(const [i,a] of alarms.entries())lab(a[0]+(i===2?0:1.29),a[1]+(i===2?-1.124:0),"SA"+(i+1),.107,red);
- for(const [i,[x,y]] of fanControls.entries()){
-
+ for(const i of fanControls.keys()){
     const [t,,p,q]=U.exhaust[i];lab(Number(p)+(i===0?-.963:.061),Number(q)+(i===0?0:-1.041),String(t),.114,red);
  }
  lead("OA1",22.818,-2.891,23.388,-.20,"right");
@@ -338,8 +332,8 @@ annotated(A,"POWER","& LIGHTING",s=>{
  "Use tamper-resistant outlets. Set general outlets at 16 in., counters 44 in., vanities 42 1/2 in. and laundry 24 in. Set L1-21 on bookcase stiles. Use in-use covers outside."
  ],.797,1,.13);
  heading(right,6.803,8.949,"DEVICE KEY","NUMBERS REFER TO L1");
- deviceKey(right-.068,6.462,[["DUPLEX","DUPLEX"],["RANGE","125/250 V OUTLET"],["WEATHER","WEATHER RESISTANT"],["FIXED","FIXED OR SWITCHED"],["DISC","DISCONNECT"],["POPUP","COUNTER UNIT"],["CONTROL","WALL CONTROL"],["PAIR","SWITCH AND TIMER"]],.346);
- deviceKey(right+4.21,6.462,[["LIGHT","SURFACE LED"],["WET","WET LOCATION LED"],["STRIP","SENSOR LIGHT"],["TUBE","LINEAR TASK LIGHT"],["WALL","OUTDOOR SCONCE"],["MIRROR","VANITY BAR   /   90 IN."],["ALARM","SMOKE ALARM   /   30"]],.346);
+ deviceKey(right-.068,6.462,[["DUPLEX","DUPLEX"],["RANGE","125/250 V OUTLET"],["WEATHER","WEATHER RESISTANT"],["FIXED","FIXED OR SWITCHED"],["DISC","DISCONNECT"],["POPUP","COUNTER UNIT"],["CONTROL","WALL CONTROL"],["PAIR","SWITCH AND TIMER"]]);
+ deviceKey(right+4.21,6.462,[["LIGHT","SURFACE LED"],["WET","WET LOCATION LED"],["STRIP","SENSOR LIGHT"],["TUBE","LINEAR TASK LIGHT"],["WALL","OUTDOOR SCONCE"],["MIRROR","VANITY BAR   /   90 IN."],["ALARM","SMOKE ALARM   /   30"]]);
  noteBlock(right,3.367,8.949,"LIGHTING AND LIFE SAFETY",[
   "First light gives group / circuit. Dashes show switch control. Suffix 3 marks three-way. T is a separate fan timer. Controls at 48 in. clear of pockets. Keep enclosed closet lights 12 in. from storage.",
   "SA1 to SA5   /   Photoelectric, hardwired, interconnected with battery backup. Keep clear of supply air. Test all five from each device. Use unswitched L1-30.",

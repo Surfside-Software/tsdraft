@@ -18,11 +18,12 @@ import {
   seg,
   loop,
   dashed,
+  points,
   type Point,
   type RGB,
 } from "../ref/Copperleaf/draft.mts";
-import { project, label, notes } from "../ref/Copperleaf/details.mts";
-import { border, plot, symbol } from "../ref/Copperleaf/sheet.mts";
+import { project, scales } from "../ref/Copperleaf/details.mts";
+import { border, plot } from "../ref/Copperleaf/sheet.mts";
 import M from "./results.json" with { type: "json" };
 import { tags, viewTitles } from "../links.mjs";
 export {
@@ -42,11 +43,8 @@ export {
   seg,
   loop,
   dashed,
-  label,
-  notes,
   border,
   plot,
-  symbol,
   put,
   block,
   type Sheet,
@@ -72,8 +70,7 @@ export const red: RGB = [25, 25, 25],
   steel: RGB = [16, 16, 16],
   tone: RGB = [253, 253, 253];
 export const kip = (p: number) => (p / 1000).toFixed(2),
-  fmt = (p: number) => p.toFixed(2),
-  away = (p: number) => Math.ceil(p * 100) / 100;
+  fmt = (p: number) => p.toFixed(2);
 export const foot = (n: number) => {
   const k = Math.round(n * 12 * 16);
   const a = k % 16,
@@ -87,7 +84,7 @@ export const foot = (n: number) => {
   );
 };
 for (const [name, lw] of [
-  ["S-SECT", 0.5],
+  ["S-SECT", 0.4],
   ["S-EDGE", 0.25],
   ["S-INSU", 0.13],
   ["S-SOIL", 0.13],
@@ -106,21 +103,9 @@ for (const [name, lw] of [
   ["S-ANNO", 0.2],
   ["S-GRID", 0.18],
   ["S-GRPH", 0.2],
-  ["S-SECT", 0.4],
 ] as const)
   d.layer(name, { color: 7, lineweight: lw });
-const scales = {
-  4: '3"',
-  6: '2"',
-  8: '1 1/2"',
-  12: '1"',
-  16: '3/4"',
-  24: '1/2"',
-  32: '3/8"',
-  48: '1/4"',
-  64: '3/16"',
-} as const;
-for (const ratio of [4, 6, 8, 12, 16, 24, 32, 48, 64]) {
+for (const ratio of Object.keys(scales).map(Number)) {
   d.dimensionStyle({
     name: "STR DIM " + ratio,
     units: "architectural",
@@ -157,7 +142,7 @@ d.leaderStyle({
   gap: 0.073,
   scale: 1,
 });
-export function callout(id: string, at: Point, to: Point, msg: string, side?: "left" | "right") {
+function callout(id: string, at: Point, to: Point, msg: string, side?: "left" | "right") {
   layer("S-ANNO", () =>
     d.leader(msg.toUpperCase().split("\n"), {
       id,
@@ -204,7 +189,6 @@ export type View = {
   X: (x: number) => number;
   Y: (z: number) => number;
   p: (x: number, y: number) => Point;
-  k: number;
   dx: (xs: number[], at: number | number[], where: number) => void;
   dy: (zs: number[], at: number | number[], where: number) => void;
   lead: (s: string, from: Point, to: Point, side?: "left" | "right") => void;
@@ -214,20 +198,8 @@ const origins: Record<string, Point> = {};
 export function model(id: string, lyr: string, fn: () => void) {
   const o: Point = [700 + 100 * Object.keys(origins).length, 0];
   origins[id] = o;
-  const prefix=lyr.startsWith("D-") ? "MEP " : "STR ";
-  block(prefix + id, fn);
-  layer(lyr, () => put(prefix + id, ...o, 0, 1, (prefix==="STR "?"struct-":"mep-") + id.toLowerCase()));
-}
-export function taglink(
-  sheet: string,
-  n: number,
-  dest: string,
-  x: number,
-  y: number,
-  w = 0.65,
-  h = 0.65,
-) {
-  tags.push({ sheet, number: n, dest, x, y, wd: w, ht: h });
+  block("STR " + id, fn);
+  layer(lyr, () => put("STR " + id, ...o, 0, 1, "struct-" + id.toLowerCase()));
 }
 export function view(
   sheet: Sheet,
@@ -278,15 +250,14 @@ export function view(
     X,
     Y,
     p,
-    k,
     dx: (xs, from, where) => chain("x", xs, from, where),
     dy: (zs, from, where) => chain("y", zs, from, where),
     lead: (s, from, to, side) => callout("st-" + id + "-" + ++i, from, p(...to), s, side),
-    mark: (x, z, s, h = 0.114, c = ink, r = 0) => mark(X(x), Y(z), s, h, c, r),
+    mark: (x, z, ...rest) => mark(X(x), Y(z), ...rest),
   };
 }
 export function mark(x: number, y: number, s: string, height = 0.114, c: RGB = ink, rotation = 0) {
-  const w = measureText({ value: s, height, font: "Arial" }).length + 0.087,
+  const w = span(s, height) + 0.087,
     h = height * 1.56;
   const [a, b] = rotation % 180 ? [h, w] : [w, h];
   fill(x - a / 2, y - b / 2, a, b, white);
@@ -306,7 +277,7 @@ export function caps(
 export function span(s: string, h: number, font = "Arial") {
   return measureText({ value: s, height: h, font }).length;
 }
-export function wrap(s: string, w: number, h: number) {
+function wrap(s: string, w: number, h: number) {
   const out: string[] = [];
   for (const text of s.toUpperCase().split("\n")) {
     let row = "";
@@ -371,53 +342,44 @@ export function hrect(
   y: number,
   w: number,
   h: number,
-  space = 0.17,
-  angle = 45,
-  col: RGB = light,
+  spacing: number,
+  angle: number,
+  color: RGB,
 ) {
-  d.hatch(
-    [
-      [x, y],
-      [x + w, y],
-      [x + w, y + h],
-      [x, y + h],
-    ],
-    { pattern: { angle, spacing: space }, color: col, lineweight: 0.13 },
-  );
+  d.hatch(points(x, y, w, h), { pattern: { angle, spacing }, color, lineweight: 0.13 });
 }
-export function surface(x: number, y: number, w: number, h: number, kind = "rc", lw = 0.4) {
+export function surface(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  kind: "wood" | "rc",
+  lw: number,
+) {
   box(x, y, w, h, ink, kind === "rc" ? [241, 241, 241] : white, lw);
-  if (kind === "plain") return;
-  if (kind === "rc") {
-    // Sparse aggregate symbols in concrete, clipped by construction.
-    const step = Math.min(0.34, Math.max(0.16, h * 0.38));
-    for (let j = 0; j < Math.floor(h / step); j++)
-      for (let i = 0; i < Math.floor(w / step); i++) {
-        const a = x + (i + 0.34 + 0.22 * Math.sin(i * 7 + j * 3)) * step + 0.04,
-          b = y + (j + 0.45 + 0.19 * Math.cos(j * 4 + i * 5)) * step;
-        if ((i * 2 + j) % 5 === 0)
-          loop(
-            [
-              [a - 0.1 * step, b - 0.065 * step],
-              [a + 0.072 * step, b + 0.1 * step],
-              [a + 0.115 * step, b - 0.12 * step],
-            ],
-            light,
-            undefined,
-            0.13,
-          );
-        else line(a, b, a + 0.095 * step, b + 0.058 * step, light, 0.18);
-      }
-  } else
-    hrect(
-      x,
-      y,
-      w,
-      h,
-      kind === "soil" ? 0.135 : kind === "wood" ? 0.09 : 0.075,
-      kind === "soil" ? 36 : kind === "wood" ? 50 : -43,
-      kind === "soil" ? sage : light,
-    );
+  if (kind === "wood") {
+    hrect(x, y, w, h, 0.09, 50, light);
+    return;
+  }
+  // Sparse aggregate symbols in concrete, clipped by construction.
+  const step = Math.min(0.34, Math.max(0.16, h * 0.38));
+  for (let j = 0; j < Math.floor(h / step); j++)
+    for (let i = 0; i < Math.floor(w / step); i++) {
+      const a = x + (i + 0.34 + 0.22 * Math.sin(i * 7 + j * 3)) * step + 0.04,
+        b = y + (j + 0.45 + 0.19 * Math.cos(j * 4 + i * 5)) * step;
+      if ((i * 2 + j) % 5 === 0)
+        loop(
+          [
+            [a - 0.1 * step, b - 0.065 * step],
+            [a + 0.072 * step, b + 0.1 * step],
+            [a + 0.115 * step, b - 0.12 * step],
+          ],
+          light,
+          undefined,
+          0.13,
+        );
+      else line(a, b, a + 0.095 * step, b + 0.058 * step, light, 0.18);
+    }
 }
 export function arrow(
   x: number,
@@ -447,9 +409,8 @@ export function strut(
   a: number,
   b: number,
   depth: number,
-  fill: RGB = white,
-  lw = 0.3,
-  c: RGB = ink,
+  fill: RGB,
+  lw: number,
 ) {
   const l = Math.hypot(a - x, b - y),
     m = (((b - y) / l) * depth) / 2,
@@ -461,7 +422,7 @@ export function strut(
       [a - m, b + n],
       [x - m, y + n],
     ],
-    c,
+    ink,
     fill,
     lw,
   );
@@ -499,7 +460,7 @@ export function refTag(
       { color: ink },
     );
   }
-  taglink(source, num, sheet, x, y, 0.77, 0.73);
+  tags.push({ sheet: source, number: num, dest: sheet, x, y, wd: 0.77, ht: 0.73 });
 }
 export function grid(x: number, y: number, v: string, c = ink) {
   bubble(x, y, v, 0.219, c);
@@ -552,6 +513,12 @@ export function detailName(
   });
 }
 
+type Side = keyof typeof M.lateral.walls;
+// Four-bar cores stand 4 in. inside each end of a shear pier.
+export const isBoundary = (face: Side, station: number) =>
+  M.lateral.walls[face].piers
+    .flatMap((p) => [p.a + 1 / 3, p.b - 1 / 3])
+    .some((x) => Math.abs(x - station) < 0.001);
 // Clipped west-heel sections use the same T05 nodes and true member
 // depth as the profile. Render the complete diagonal behind the chords.
 export const heelPair = M.frames.find((p) => p.id === "T05")!;

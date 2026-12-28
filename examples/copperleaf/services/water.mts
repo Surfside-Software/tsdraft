@@ -1,9 +1,8 @@
-import {d,layer,block,put,box,disk,line,fill,txt,loop,soft,ink,mid,white,light,graphite,sage,
- U,R,M,B,arrow,heading,para,noteBlock,view,model,surface,hrect,fmt,schedule,annotated,sub,divide,
- ring,limit,dot,center,dashed,pale,faint,edge,blue,steel,red,dashdot,grid,cabinet,north,
- path,pair,key,vcol,wcol,title,mark,k,coords,stops,type Point,type RGB} from "./common.mts";
+import {layer,block,put,box,line,loop,ink,mid,white,U,R,arrow,heading,para,noteBlock,schedule,
+ annotated,sub,divide,ring,dot,dashed,pale,edge,blue,steel,red,dashdot,path,pair,coords,
+ type Point,type RGB} from "./common.mts";
 import assert from "node:assert/strict";
-const WH=U.heater, ss=U.drain, W=R.water, WS=R.cross.W, SS=R.cross.SS, V=R.waste, g=R.laundry;
+const WH=U.heater, ss=U.drain, W=R.water, V=R.waste, g=R.laundry;
 const WHc:[number,number]=[WH.x,WH.y], f=U.sink as Point, roof=R.holes.filter(x=>x.id.startsWith("V"));
 const t=coords, L=U.laundry;
 import A from "./risers.json" with {type:"json"};
@@ -39,8 +38,9 @@ function stubs(hot:boolean){
  for(const [k,r] of Object.entries(lower))if(k.startsWith("hot-")===hot){
    path("low-"+k,r.points,c,.2,hot?dashed:undefined);
    const p=r.points[0];
-   if(!seen.has(p.join(",")))turns.push(p);
-   seen.add(p.join(","));
+   const key=p.join(",");
+   if(!seen.has(key))turns.push(p);
+   seen.add(key);
  }
  for(const [x,y] of turns){
    const a=.124;
@@ -104,9 +104,9 @@ layer("P-HW",()=>{
  for(const [j,pts] of inlets.entries())if(pts[1])put("PLUMB HOT",...atStop("hot-"+(j+1),pts[1] as Point),0,j===9?.747:1,"hot-"+(j+1));
  put("PLUMB HOT",...dwStop,0,1,"hot-dw");
 });
-function legend(x:number,y:number,rows:[string,string,RGB?][],step=.439){
+function legend(x:number,y:number,rows:[string,string,RGB?][]){
  for(const [i,[tag,label,col]] of rows.entries()){
-    const z=y-i*step;
+    const z=y-i*.299;
     if(tag==="solid")line(x+.103,z,x+.92,z,col,.4);
     else if(tag==="dash"||tag==="vent")for(let j=0;j<3;j++){
        line(x+.103+j*.315,z,x+.273+j*.315,z,col,.35);
@@ -124,24 +124,23 @@ const pn="P-1";
 const runs=V.branches;
 const endOf=(id:keyof typeof runs)=>runs[id].points.at(-1)! as Point;
 
-const TR=(x:number,y:number):Point=>[x,y];
-const V2=TR(7,15+1/3),V1=TR(51,14),VU=TR(41,32+2/3),VK=TR(19,32+2/3),VR=TR(39,24+2/3);
 const rises:[string,Point[]][]=[
- ["V2",[endOf("L2"),[5.32,15+1/3],V2]],
+ ["V2",[endOf("L2"),[5.32,15+1/3],[7,15+1/3]]],
  ["V1A",highPipe["dry-V1A"] as Point[]],
  ["V1B",highPipe["dry-V1B"] as Point[]],
- ["VU",[endOf("U"),[41,g.lane],VU]],
- ["VK",[endOf("K"),[18.269,34.6666666667],[18.269,32+2/3],VK]],
- ["VR",[endOf("FS1"),[39,27.25],VR]]
+ ["VU",[endOf("U"),[41,g.lane],[41,32+2/3]]],
+ ["VK",[endOf("K"),[18.269,34.6666666667],[18.269,32+2/3],[19,32+2/3]]],
+ ["VR",[endOf("FS1"),[39,27.25],[39,24+2/3]]]
 ];
 const swing:[string,Point[]][]=[];
 for(const [key,v] of Object.entries(V.offsets)){
   const tag=key==="K"?"sink":key;
   swing.push([tag+"-tail",[v.outlet as Point,v.weir as Point]],[tag,[v.weir as Point,v.tee as Point]]);
 }
+const stand=g.stand as Point;
 const traps:[string,Point[]][]=[
  ["washer",[g.weir as Point,endOf("U")]],
- ["standpipe",[g.stand as Point,g.weir as Point]],
+ ["standpipe",[stand,g.weir as Point]],
  ["tray",g.tray as Point[]],["tray-tail",[t.tubU,g.tray[0] as Point]],...swing,
  ["dw",[t.dw,t.sink]],["FS1",[V.fsWeir as Point,endOf("FS1")]],["FS1-tail",[f,V.fsWeir as Point]]
 ];
@@ -152,12 +151,12 @@ layer("P-SAN",()=>{
     dot(...p.points[0] as Point,.115);
  }
  for(const [name,pts] of traps)path("trap-"+name,pts,steel,.3);
- for(const [j,a] of [t.wc2,t.lav,t.tub,t.wc1,t.left,t.right,t.shower,t.sink,t.dw,t.tubU,traps[1][1][0]].entries())put("PLUMB OUTLET",...a,0,1,"trap-drain-"+j);
+ for(const [j,a] of [t.wc2,t.lav,t.tub,t.wc1,t.left,t.right,t.shower,t.sink,t.dw,t.tubU,stand].entries())put("PLUMB OUTLET",...a,0,1,"trap-drain-"+j);
  for(const [u,w] of [[t.wc1,endOf("WC1")],[t.wc2,endOf("WC2")],[t.shower,endOf("SH1")],[t.tub,endOf("T2")]])
    assert(Math.hypot(u[0]-w[0],u[1]-w[1])<.001);
  put("PLUMB RECEPTOR",...f,0,1,"floor-sink");
  for(const [j,p] of [[ss.x,-13.823],[ss.x,31.25],endOf("K"),endOf("U"),[10.625,17.25],[45.625,20.06]].entries())put("PLUMB CO",p[0],p[1],0,1,"cleanout-"+(j+1));
- for(const [q,r] of [[-8.3,-9.2,0],[4,2.77,0],[13.75,12.65,0],[23.272,22.271,0],[28.32,27.12,0]])arrow(ss.x,q,ss.x,r,.306,ink,.4);
+ for(const [q,r] of [[-8.3,-9.2],[4,2.77],[13.75,12.65],[23.272,22.271],[28.32,27.12]])arrow(ss.x,q,ss.x,r,.306,ink,.4);
  arrow(13.998,17.25,15.248,17.25,.273,ink,.4);arrow(26.58,17.25,27.833,17.25,.296,ink,.4);
  arrow(42.111,20.06,40.93,20.06,.284,ink,.35);
  arrow(26.982,31.25,28.25,31.25,.306,ink,.35);
@@ -245,8 +244,8 @@ annotated(pn,"WATER","& SANITARY",s=>{
    return [tag,w||"-",q||"-",[runs.B1.diam,runs.B2.diam,runs.K.diam,runs.U.diam,"-",runs.FS1.diam][j],v||"-",roof.find(t=>t.id===v)?.nom??"-"];
  }),["TOTAL",W.totals[2].toFixed(1),W.totals[3],4,"-","-"]],.33);
  heading(midX,3.37,9.74,"PIPE AND SYMBOL KEY");
- legend(midX,wt-.864,[["solid","COLD WATER",blue],["dash","HOT WATER",red],["SUPPLY","COLD OUTLET"],["HOT","HOT OUTLET"],["BIBB","HOSE BIBB"],["VALVE","VALVE"],["rise","CONNECTED TEE",blue]],.299);
- legend(midX+4.792,wt-.864,[["solid","DRAIN",ink],["vent","DRY VENT",blue],["OUTLET","WASTE OUTLET"],["VENT","VENT TO ROOF"],["CO","CLEANOUT"],["RECEPTOR","FLOOR SINK"]],.299);
+ legend(midX,wt-.864,[["solid","COLD WATER",blue],["dash","HOT WATER",red],["SUPPLY","COLD OUTLET"],["HOT","HOT OUTLET"],["BIBB","HOSE BIBB"],["VALVE","VALVE"],["rise","CONNECTED TEE",blue]]);
+ legend(midX+4.792,wt-.864,[["solid","DRAIN",ink],["vent","DRY VENT",blue],["OUTLET","WASTE OUTLET"],["VENT","VENT TO ROOF"],["CO","CLEANOUT"],["RECEPTOR","FLOOR SINK"]]);
  const y=wt-.864-6*.299,x=midX+5.319;
  loop([[x-.086,y],[x,y+.086],[x+.086,y],[x,y-.086]],ink,white,.25);
  sub(midX+6.148,y,"DROP TO LOW RUN",.108);

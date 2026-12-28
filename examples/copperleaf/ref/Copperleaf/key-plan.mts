@@ -1,5 +1,5 @@
 // Key plans share the openings of the full-size plan. Each block is drawn in paper inches.
-import { d, block, box, line, fill, txt, ink, type RGB } from "./draft.mts";
+import { block, box, line, fill, txt, ink, type RGB } from "./draft.mts";
 import { copper } from "./porch-mark.mts";
 import { k as kitchen } from "./kitchen.mts";
 import { wallRuns } from "./plan.mts";
@@ -17,7 +17,7 @@ const sheets: { name: string; focus: string; zones: Zone[] }[] = [
     ],
   },
   {
-    name: "BATHS & CLOSET",
+    name: "BATHROOMS & CLOSET",
     focus: "BATHS & CLOSET",
     zones: [[0, 14, 9, 22], [48, 11, 56, 22], closet],
   },
@@ -198,8 +198,20 @@ export const register = [
   ["C-5", "FOUNDATION GRADING"],
   ["C-6", "REAR DRAINAGE"],
   ["C-7", "DRIVEWAY & R/W"],
-  ...sheets.map(({ name }, i) => [sheetID(i), i === 2 ? "BATHROOMS & CLOSET" : name]),
+  ...sheets.map(({ name }, i) => [sheetID(i), name]),
 ];
+/** The name of each discipline, by the letter its sheet numbers start with. */
+export const disciplines: Record<string, string> = {
+  G: "GENERAL",
+  C: "CIVIL",
+  B: "BUILDING",
+  S: "STRUCTURAL",
+  M: "MECHANICAL",
+  E: "ELECTRICAL",
+  P: "PLUMBING",
+};
+/** Whether sheet `i` of the register is the first of its discipline. */
+export const startsDiscipline = (i: number) => i === 0 || register[i][0][0] !== register[i - 1][0][0];
 export const sheetsInSet = register.length;
 export const indexStep = 5.57 / (sheetsInSet - 1);
 export const indexY = (i: number) => 13.34 - i * indexStep;
@@ -208,7 +220,7 @@ export function index() {
 
   register.forEach(([id, name], i) => {
     const y = indexY(i);
-    if (i === 0 || id[0] !== register[i-1][0][0])
+    if (startsDiscipline(i))
       line(32.93, y + indexStep / 2, 35.64, y + indexStep / 2, dim, 0.18);
     txt(33.126, y, id, 0.107, ink, "Book", "left");
     txt(33.57, y, name, 0.101, ink, "Book", "left");

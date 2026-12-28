@@ -10,15 +10,14 @@ import {
   txt,
   put,
   fill,
-  block,
   disk as drawDisk,
   white,
 } from "./ref/Copperleaf/draft.mts";
 import architecture from "./ref/Copperleaf/Copperleaf.mts";
 import { border, plot, symbol } from "./ref/Copperleaf/sheet.mts";
-import { register } from "./ref/Copperleaf/key-plan.mts";
+import { register, disciplines, startsDiscipline } from "./ref/Copperleaf/key-plan.mts";
 import { coverRows, linkSheet } from "./links.mjs";
-import { facade } from "./ref/Copperleaf/facade.mts";
+import { facade } from "./ref/Copperleaf/exterior.mts";
 import map from "./data/map-features.json" with { type: "json" };
 import { measureText } from "tsdraft";
 import data from "./data/base.json" with { type: "json" };
@@ -35,7 +34,6 @@ const pens = [
 ];
 const pen = (w) =>
   w === undefined ? undefined : pens.reduce((a, b) => (Math.abs(b - w) < Math.abs(a - w) ? b : a));
-const line = (x, y, u, v, c, w) => drawLine(x, y, u, v, c, pen(w));
 const box = (x, y, u, v, c, f, w) => drawBox(x, y, u, v, c, f, pen(w));
 const disk = (x, y, r, f, c, w) => drawDisk(x, y, r, f, c, pen(w));
 const dark = [0, 0, 0],
@@ -50,7 +48,7 @@ const dark = [0, 0, 0],
 const T = (x, y, s, h = 0.125, c = dark, a = "left", f = "Sans", rot = 0) =>
   txt(x, y, s, h, c, f, a, rot);
 const center = (x, y, s, h = 0.125, c = dark, f = "Sans") => T(x, y, s, h, c, "center", f);
-const L = (x, y, u, v, c = faint, w = 0.18) => line(x, y, u, v, c, w);
+const L = (x, y, u, v, c = faint, w = 0.18) => drawLine(x, y, u, v, c, pen(w));
 const rule = (x, y, w, c = slate, lw = 0.25) => L(x, y, x + w, y, c, lw);
 const measure = (value, height, font = "Arial") => measureText({ value, height, font }).length;
 const poly = (pts, color = dark, lineweight = 0.25, closed = false) =>
@@ -262,11 +260,10 @@ function pointer(x, y, u, v, c = dark, size = 0.113) {
     { color: c },
   );
 }
-function label(x, y, s, h = 0.109, c = dark, bg = white) {
-  let w = measure(s, h) + 0.155;
-  box(x - w / 2, y - h * 0.96, w, h * 1.92, c, bg, 0.2);
+function label(x, y, s, h = 0.109, c = dark) {
+  const w = measure(s, h) + 0.155;
+  box(x - w / 2, y - h * 0.96, w, h * 1.92, c, white, 0.2);
   center(x, y, s, h, c);
-  return w;
 }
 function flag(x, y, u, v, s, h = 0.11, c = dark) {
   let w = measure(s, h) + 0.155,
@@ -438,7 +435,7 @@ function floodMap(x, y, w) {
   const h = (w * 11) / 16,
     m = mapWindow(x, y, w, h, 1600);
   fill(x, y, w, h, ground);
-  for (const [z, pts, holes] of map.flood)
+  for (const [z, pts] of map.flood)
     if (z === "AE")
       d.hatch(clipRing(pts, m.rect).map(m.p), { color: floodKey.aeFill });
   canals(m);
@@ -588,7 +585,6 @@ function cover() {
   const band = 0.596, baseY = top - band, y = 1.35;
   const headerHeight=0.339, row=(baseY - y - headerHeight)/register.length;
   assert(row>=.216, "Reflow the drawing index before adding further sheets");
-  const groups={G:"GENERAL",C:"CIVIL",B:"BUILDING",S:"STRUCTURAL",M:"MECHANICAL",E:"ELECTRICAL",P:"PLUMBING"};
   panel(x, top, iw, y, "INDEX OF DRAWINGS", 0.275, band);
   const indexColumns=[0.793,1.585,iw-2.378];
   d.table({
@@ -598,14 +594,12 @@ function cover() {
     rowHeights:register.map(()=>row),
     rows:register.map(([id],i)=>{
       const yy=baseY-headerHeight-i*row;
-      const first= i===0 || id[0]!==register[i-1][0][0];
       coverRows.push([x,yy-row,x+iw,yy]);
-      return [{text:id,align:"center"},{text:first?groups[id[0]]:"",align:"left"},{text:entries[i],align:"left"}];
+      return [{text:id,align:"center"},{text:startsDiscipline(i)?disciplines[id[0]]:"",align:"left"},{text:entries[i],align:"left"}];
     })
   });
-  for (const [i, [id]] of register.entries()) {
-    if (i === 0 || id[0] !== register[i-1][0][0]) rule(x, baseY-headerHeight-i*row, iw, dark, 0.4);
-  }
+  for (const i of register.keys())
+    if (startsDiscipline(i)) rule(x, baseY-headerHeight-i*row, iw, dark, 0.4);
   panel(sx, top, sw, 7.61, "DRAWING SYMBOLS", 0.266, band);
   // Use the actual plan reference convention at a reduced size.
   const k = sx + 1.08,
@@ -1079,8 +1073,7 @@ model("C-SITE-CHAN", [2, 3], () => {
       ln(b - p, t - 0.29, b, t, blue, 0.22);
       ln(b - p, t + 0.29, b, t, blue, 0.22);
     }
-    const pts = flowLine(k, 20);
-    for (let j = 1; j < pts.length; j++) dash(...pts[j - 1], ...pts[j], blue, 0.3, 2);
+    breaks(flowLine(k, 20), blue, 0.3, 2);
   }
   for (const k of [0, 1])
     for (const t of [35, 83]) {
@@ -1102,13 +1095,8 @@ model("C-SITE-CHAN", [2, 3], () => {
   }
 });
 model("C-SITE", [2], () => {
-  for (const ring of fillData.footprint) {
-    for (let i = 1; i < ring.length; i++) {
-      const [s, t] = ring[i - 1],
-        [u, v] = ring[i];
-      dash(s, t, u, v, [123, 123, 123], 0.18, 0.93);
-    }
-  }
+  for (const ring of fillData.footprint)
+    breaks(ring.map(([s, t]) => [s, t]), [123, 123, 123], 0.18, 0.93);
   breaks([...yards, yards[0]], gray, 0.2, 2.5);
   breaks(setback.roofEdge, [81, 81, 81], 0.2, 1.36);
   for (const ring of setback.gutters) breaks(ring, [115, 115, 115], 0.13, 1.104);
@@ -1168,18 +1156,13 @@ model("C-TOPO-FNSH", [3], () => {
     );
   }
   for (let k of [0, 1]) {
-    const p = k ? 70 : 5,
-      start = k ? 34 : 31;
-    if (!k) dash(p, start, p, 103.5, secondary, 0.28, 2.1);
+    const p = k ? 70 : 5;
+    if (!k) dash(p, 31, p, 103.5, secondary, 0.28, 2.1);
     const sc = k ? "N" : "S";
-    if (k) flowArrow(k, 11, 3.5, (x, y, u, v) => arr(x, y, u, v, blue, 0.36, 1.21));
-    else flowArrow(k, 13.8, 10.2, (x, y, u, v) => arr(x, y, u, v, blue, 0.36, 1.21));
+    flowArrow(k, k ? 11 : 13.8, k ? 3.5 : 10.2, (x, y, u, v) => arr(x, y, u, v, blue, 0.36, 1.21));
     for (let t of [29, 43, 60, 78, 92])
       arr(along(sc, t)[6], t, along(sc, t - 6.5)[6], t - 6.5, blue, 0.45, 1.38);
-    for (let t of [52, 73, 88]) {
-      if (t === 73) continue;
-      arr(p, t - 4, p, t + 3, secondary, 0.3, 1.05);
-    }
+    for (let t of [52, 88]) arr(p, t - 4, p, t + 3, secondary, 0.3, 1.05);
     for (let t of [42, 57, 73]) arr(k ? 65.55 : 9.45, t, drainLine(k, t).axis, t, blue, 0.32, 0.92);
     for (let t of [35, 83]) {
       const u = k ? 65.5 : 9.5;
@@ -1401,10 +1384,7 @@ function view(sheet, i) {
       center: P(37.5, 55),
       ratio: 12 * n,
       id: "civil-" + i,
-      frozenLayers: [
-        ...buildingLayers,
-        ...Object.keys(active).filter((k) => !active[k].includes(i)),
-      ],
+      frozenLayers: civilFrozenLayers(i),
     }),
   );
   let x = i === 1 ? 16.91 : 5.11;
@@ -1842,10 +1822,7 @@ function cornerCheck(sheet) {
       center: P((r + l) / 2, (t + b) / 2),
       ratio: 48,
       id: "civil-2-yard",
-      frozenLayers: [
-        ...buildingLayers,
-        ...Object.keys(active).filter((k) => !active[k].includes(22)),
-      ],
+      frozenLayers: civilFrozenLayers(22),
     }),
   );
   frame(x, y, w, h);
@@ -2090,7 +2067,7 @@ function schedule(x, t, w, title, widths, rows, step = 0.338, h = 0.116, opt = {
     assert.equal(row.length, widths.length, title + " " + i);
     const high = opt.strong?.includes(i) || i === 0,
       yy = t - band - step * i;
-    if (i) rule(x, yy, w, dark, i === 1 || opt.strong?.includes(i) ? 0.42 : 0.17);
+    if (i) rule(x, yy, w, dark, i === 1 || high ? 0.42 : 0.17);
     row.forEach((entry, j) => {
       const s = String(entry),
         f = high ? "Book" : "Sans",
@@ -2099,15 +2076,10 @@ function schedule(x, t, w, title, widths, rows, step = 0.338, h = 0.116, opt = {
           h * (high ? 1.07 : 1),
           (span - 0.12) / Math.max(0.1, measure(s, 1, high ? "Times New Roman" : "Arial")),
         );
-      const pos =
-        i && opt.left?.includes(j) ? "left" : i && opt.right?.includes(j) ? "right" : "center";
+      const pos = i && opt.left?.includes(j) ? "left" : "center";
       if (ts < 0.09) console.warn("Narrow column", title, i, j, ts, s);
       T(
-        pos === "left"
-          ? col[j] + 0.105
-          : pos === "right"
-            ? col[j + 1] - 0.105
-            : (col[j + 1] + col[j]) / 2,
+        pos === "left" ? col[j] + 0.105 : (col[j + 1] + col[j]) / 2,
         yy - step * 0.5,
         s,
         ts,
@@ -2440,7 +2412,7 @@ function interpolate(v, n, j) {
     b = v[i];
   return a[j] + ((b[j] - a[j]) * (n - a[0])) / (b[0] - a[0]);
 }
-function sectionFrame(id, x, y, start, end, z0, z1, H, V, ss = 5, zstep = 1, grid = true) {
+function sectionFrame(id, x, y, start, end, z0, z1, H, V, ss = 5, zstep = 1) {
   const axis = surface.sections[id],
     X = (s) => x + (s - start) / H,
     Y = (z) => y + (z - z0) / V,
@@ -2552,7 +2524,6 @@ function sectionFrame(id, x, y, start, end, z0, z1, H, V, ss = 5, zstep = 1, gri
     }
   }
   function gridlines() {
-    if (!grid) return;
     for (let j = Math.ceil(z0 / zstep - 1e-9) * zstep; j <= z1 + 0.001; j += zstep) {
       rule(x, Y(j), right - x, j % 2 === 0 ? [176, 176, 176] : [197, 197, 197], 0.13);
       for (let u of [x - 0.218, right + 0.218]) center(u, Y(j), String(j), 0.11);
@@ -2611,10 +2582,10 @@ function sectionFrame(id, x, y, start, end, z0, z1, H, V, ss = 5, zstep = 1, gri
       T(u, (lo + hi) / 2, text, h, dark, "center", "Sans", 90);
     } else wrap(u, (lo + hi) / 2, text, h);
   }
-  function stem(a, dir, topZ, baseZ = null, small = false) {
+  function stem(a, dir, topZ, small = false) {
     const porch = a === 35,
       m = a + dir * (porch ? 0.8 : 0.5);
-    const bot = baseZ ?? structural.base;
+    const bot = structural.base;
     const key = porch ? "F2P" : a === 47 ? "F1E" : a === 83 ? "F1W" : "F2";
     const [b, t] = structural.footings[key];
     const half = porch ? 5 / 12 : structural.gradeBeam.stem / 24,
@@ -2631,14 +2602,10 @@ function sectionFrame(id, x, y, start, end, z0, z1, H, V, ss = 5, zstep = 1, gri
     surf(l, r, F, 0.5);
   }
   return {
-    x,
-    y,
     X,
     Y,
     at,
     pts,
-    right,
-    top,
     stations,
     C,
     F,
@@ -2733,8 +2700,10 @@ function drawCollector(g, k, detail = false) {
     mark(a + 0.42, z - 0.11, b - 0.42, z - 0.11, blue, 0.2);
   }
 }
+// The culvert invert at station s.
+const pipeInvert = (s) => 14.41 + 0.003 * s;
 function drivePipe(p, s, detail = false) {
-  const inv = 14.41 + 0.003 * s,
+  const inv = pipeInvert(s),
     cy = inv + 0.5,
     pos = -3;
   function ell(b) {
@@ -2753,15 +2722,14 @@ function drivePipe(p, s, detail = false) {
         return [pos + 0.75 * Math.cos(a), cy + 0.5 * Math.sin(a)];
       });
     p.hatch(r, cutPattern, gray, [229, 229, 229], 0.2, slate);
-    dashPaper([p.at(-4.35, inv + 0.5), p.at(-1.76, inv + 0.5)], 0.13, 0.044, blue, 0.28);
+    dashPaper([p.at(-4.35, cy), p.at(-1.76, cy)], 0.13, 0.044, blue, 0.28);
   }
   p.mark(pos, cy - 0.075, pos, cy + 0.075, blue, 0.22);
   p.mark(pos - 0.12, cy, pos + 0.12, cy, blue, 0.22);
 }
 
 function transverse() {
-  const g = sectionFrame("A", 1.52, 17.33, 0, 75, 13, 21, 3, 1.5, 5),
-    r = along("S", 65);
+  const g = sectionFrame("A", 1.52, 17.33, 0, 75, 13, 21, 3, 1.5, 5);
   const { X, Y, mask, spot, leader, hdim, vdim, mark, block } = g;
   g.soil(0, 6.25);
   g.soil(7.25, 9.5);
@@ -2880,7 +2848,7 @@ function transverse() {
 // The longitudinal cut uses a single scale, so that the house reads at its
 // actual height and width. B-1 positions the cut through a sidelight and back door.
 function buildingCut(g) {
-  const { at, X, Y, mark, mask, block, stroke, band, hatch, stem } = g;
+  const { X, Y, mark, mask, block, stroke, band, hatch, stem } = g;
   const F = 18.5;
   const q = (l, b, r, t, bg = white, w = 0.3, c = dark) =>
     box(X(l), Y(b), X(r) - X(l), Y(t) - Y(b), c, bg, w);
@@ -2891,9 +2859,9 @@ function buildingCut(g) {
   band(35, 47, porchZ, 4 / 12, concrete, slate, 0.25);
   band(47, 83, () => F - 4 / 12, 4 / 12, basePattern, gray, 0.18, [224, 224, 224]);
   band(47, 83, () => F, 4 / 12, concrete, slate, 0.25);
-  stem(35, 1, 18.14, null, true);
-  stem(47, 1, 18.5, null, true);
-  stem(83, -1, 18.5, null, true);
+  stem(35, 1, 18.14, true);
+  stem(47, 1, 18.5, true);
+  stem(83, -1, 18.5, true);
   mark(47, F, 83, F, dark, 0.5);
   // Four risers, three 12-inch treads. Retain the distinct upper and lower pads.
   function risers(left, dir, top, toe) {
@@ -3092,7 +3060,7 @@ function buildingCut(g) {
 }
 function longitudinal() {
   const g = sectionFrame("B", 1.52, 10.37, -25, 135, 12, 42, 6, 6, 5, 3);
-  const { leader, hdim, mask, spot, mark, X, Y, old } = g;
+  const { leader, hdim, spot, X, Y } = g;
   g.soil(-25, 21);
   g.soil(21, 32, (s) => g.F(s) - 4 / 12);
   g.soil(32, 35);
@@ -3214,8 +3182,8 @@ function longitudinal() {
 function padDetail() {
   // Actual south half-section at s=0..14.5, depth 65 ft. Equal horizontal
   // and vertical scales preserve the slope, the wall reveal and fill thickness.
-  const p = sectionFrame("A", 1.39, 2.04, 0, 14.5, 13.6, 22.25, 4 / 3, 4 / 3, 1, 1, false);
-  const { at, X, Y, mark, block, mask, leader, hdim, vdim, hatch, stroke, spot } = p;
+  const p = sectionFrame("A", 1.39, 2.04, 0, 14.5, 13.6, 22.25, 4 / 3, 4 / 3, 1, 1);
+  const { at, mark, block, mask, leader, hdim, vdim, stroke } = p;
   p.soil(0, 6.25);
   p.soil(7.25, 9.5);
   p.soil(9.5, 14.5, () => topFill);
@@ -3357,7 +3325,7 @@ function driveSections() {
   c.hdim(10, 30, 18.07, "20.00'  PARKING", 16.98, 16.98);
   c.leader(20, c.F(20), 20.12, 17.31, fmt(c.F(20)) + "  PAVING", 0.111);
   for (const k of [0, 1]) {
-    const [t, e, z, r, u, g, s] = along(k ? "N" : "S", 15);
+    const [, , z, , , , s] = along(k ? "N" : "S", 15);
     c.leader(s, z, k ? 63.4 : 7.2, 14.64, "FL " + fmt(z), 0.105, blue, true);
   }
   c.leader(9.6, 17.1, 4.6, 17.7, "STALL EDGE|WALL|3 ON C-4", 0.105);
@@ -3487,7 +3455,7 @@ function wallDetail() {
   const l = 6.1,
     r = 12.9,
     z0 = 12.9;
-  const c = sectionFrame("C", 23.05, 5.6, l, r, z0, 17.6, 2, 2, 1, 1, false);
+  const c = sectionFrame("C", 23.05, 5.6, l, r, z0, 17.6, 2, 2, 1, 1);
   const { leader, vdim, hdim, hatch, stations, F } = c;
   const earth = (a, b, top) =>
     hatch(
@@ -3543,22 +3511,21 @@ function sections() {
 
 // C-5. Same site origin as the grading plan. The two sets of markers are
 // proposed explorations and representative density locations, never field data.
-const padMark = (x, y, s, h = 0.465, c = dark, r = 0, mask = true) => mk(x, y, s, h, c, r, mask);
-function padDim(a, b, t, txt, vert = false, end = null) {
+function padDim(a, b, t, txt, vert, end) {
   const f = (u, v) => (vert ? [v, u] : [u, v]);
   ln(...f(a, t), ...f(b, t), slate, 0.18);
   for (let i of [a, b]) {
     ln(...f(i - 0.22, t - 0.22), ...f(i + 0.22, t + 0.22), dark, 0.33);
-    if (end !== null) ln(...f(i, t + 0.35 * Math.sign(t - end)), ...f(i, end), gray, 0.15);
+    ln(...f(i, t + 0.35 * Math.sign(t - end)), ...f(i, end), gray, 0.15);
   }
-  padMark(...f((a + b) / 2, t), txt, 0.482, slate, vert ? 90 : 0);
+  mk(...f((a + b) / 2, t), txt, 0.482, slate, vert ? 90 : 0);
 }
 function padCall(s, t, u, v, name, c = dark, h = 0.47) {
   const dir = Math.sign(s - u) || 1,
     end = u + dir * (measure(name, h) * 0.5 + 1.02);
   arr(end, v, s, t, c, 0.2, 0.52);
   ln(end, v, end - dir * 0.67, v, c, 0.19);
-  padMark(u, v, name, h, c);
+  mk(u, v, name, h, c);
 }
 function boring(s, t, id, side = 1) {
   disk(...P(s, t), 0.54, white, dark, 0.34);
@@ -3572,7 +3539,7 @@ function boring(s, t, id, side = 1) {
   }
   ln(s - 0.81, t, s + 0.81, t, dark, 0.2);
   ln(s, t - 0.81, s, t + 0.81, dark, 0.2);
-  padMark(s + side * 1.73, t, id, 0.54);
+  mk(s + side * 1.73, t, id, 0.54);
 }
 function samplePoint(s, t, id) {
   const d1 = 0.56;
@@ -3588,17 +3555,15 @@ function samplePoint(s, t, id) {
     true,
   );
   disk(...P(s, t), 0.1, blue, blue);
-  padMark(s + 1.58, t, id, 0.5, blue);
+  mk(s + 1.58, t, id, 0.5, blue);
 }
 d.leaderStyle({name:"PAD DIM NOTE",textStyle:"Sans",textHeight:0.475,arrowSize:0.525,landing:0.68,gap:0.24,scale:1});
 model("C-PAD-CNTL", [5], () => {
   for (let n of [0, 1]) ln(atDepth(prop, n, 27), 27, atDepth(prop, n, 95), 95, dark, 0.45);
-  for (let s of [6, 68]) {
-    drainPlan(s === 6 ? 0 : 1, 27, 95, [243, 246, 248]);
-    for (let t of [41, 62, 86]) {
-      const sc = s === 6 ? "S" : "N";
-      arr(along(sc, t + 3)[6], t + 3, along(sc, t - 3)[6], t - 3, blue, 0.33, 0.63);
-    }
+  for (const [k, side] of ["S", "N"].entries()) {
+    drainPlan(k, 27, 95, [243, 246, 248]);
+    for (let t of [41, 62, 86])
+      arr(along(side, t + 3)[6], t + 3, along(side, t - 3)[6], t - 3, blue, 0.33, 0.63);
   }
   for (let s of [5, 70]) dash(s, s === 5 ? 31 : 34, s, 95, secondary, 0.28, 1.2);
   // F1E is wide across the lot depth only. Locate every joint from the civil takeoff.
@@ -3635,7 +3600,7 @@ model("C-PAD-CNTL", [5], () => {
     [10, 61, "F2"],
     [65, 61, "F2"],
   ])
-    padMark(s, t, txt, 0.51);
+    mk(s, t, txt, 0.51);
   // Identify the strip between individual post pads. Keep the full post outlines.
   for (const [i,j] of [[2,3],[4,5]]) {
     const bay = 9.5 + (structural.piers[i] + structural.piers[j]) / 2 - (i === 4 ? 0.63 : 0);
@@ -3651,7 +3616,7 @@ model("C-PAD-CNTL", [5], () => {
     [6.75, 71, "SOUTH DRAIN"],
     [68.25, 71, "NORTH DRAIN"],
   ])
-    padMark(s, t, txt, 0.465, s < 1 || s > 74 ? dark : blue, 90);
+    mk(s, t, txt, 0.465, s < 1 || s > 74 ? dark : blue, 90);
   padDim(atDepth(prop, 0, 85), 8.5, 95.8, fmt(atDepth(prop, 0, 85) * -1 + 8.5) + "'", false, 85.15);
   padDim(8.5, 66.5, 95.8, "58.00'   /   FOOTING LIMITS", false, 85.15);
   padDim(66.5, atDepth(prop, 1, 85), 95.8, fmt(atDepth(prop, 1, 85) - 66.5) + "'", false, 85.15);
@@ -3664,7 +3629,7 @@ model("C-PAD-CNTL", [5], () => {
   padDim(43.75, 51.25, 73, "7.50'", true, 67.3);
   padDim(51.25, 80, 73, "28.75'", true, 67.3);
   padDim(80, 85, 73, "5.00'", true, 67.3);
-  for (let n of [0, 1]) padMark(atDepth(prop, n, 85), 97.5, "AT T = 85", 0.44);
+  for (let n of [0, 1]) mk(atDepth(prop, n, 85), 97.5, "AT T = 85", 0.44);
   // Locate the actual ends of the rear strip. Both side collectors are
   // straight here. Compare the profile gap to the footprint polygon minimum.
   const yRear = [nwFoot[2], nwFoot[4]].map(t => t + structural.origin[1]);
@@ -3684,7 +3649,7 @@ model("C-PAD-CNTL", [5], () => {
   padCall(61, 33.0, 58.87, 32.06, "T33", water);
   const ec=9.5+services.meter[0];
   ln(ec-.54,33,ec+.54,33,dark,.32);ln(ec,33,ec,33.87,dark,.3);
-  padMark(ec+1.15,32.65,"EC1",.42,dark);
+  mk(ec+1.15,32.65,"EC1",.42,dark);
   for (let {
     id,
     stop: [sx, ty],
@@ -3692,16 +3657,16 @@ model("C-PAD-CNTL", [5], () => {
     const c = id === "W" ? water : brick;
     ln(sx, ty - 0.9, sx, ty, c, 0.3);
     ln(sx - 0.54, ty, sx + 0.54, ty, c, 0.32);
-    padMark(sx + 1.04, ty - 0.35, id, 0.42, c);
+    mk(sx + 1.04, ty - 0.35, id, 0.42, c);
   }
-  padMark(37.5, 59.7, "HOUSE   /   TOP OF FILL 17.83", 0.6, dark);
-  padMark(37.5, 58.48, '4" SLAB AND 4" BEDDING', 0.457, slate);
-  padMark(37.5, 69.96, "TEST AT EACH LIFT", 0.583, dark);
-  padMark(37.5, 68.82, "SIX ZONES BELOW ENCLOSED SLAB", 0.446, slate);
-  padMark(37.5, 42.0, "PORCH   /   TWO ZONES", 0.536, dark);
-  padMark(37.5, 40.67, "2% FALL TO FRONT", 0.44, slate);
-  padMark(16.7, 92.45, "DEPTH OF FILL   /   SEE A ON C-4", 0.445, slate);
-  padMark(37.5, 28.9, "FRONT   /   ARNO STREET", 0.573);
+  mk(37.5, 59.7, "HOUSE   /   TOP OF FILL 17.83", 0.6, dark);
+  mk(37.5, 58.48, '4" SLAB AND 4" BEDDING', 0.457, slate);
+  mk(37.5, 69.96, "TEST AT EACH LIFT", 0.583, dark);
+  mk(37.5, 68.82, "SIX ZONES BELOW ENCLOSED SLAB", 0.446, slate);
+  mk(37.5, 42.0, "PORCH   /   TWO ZONES", 0.536, dark);
+  mk(37.5, 40.67, "2% FALL TO FRONT", 0.44, slate);
+  mk(16.7, 92.45, "DEPTH OF FILL   /   SEE A ON C-4", 0.445, slate);
+  mk(37.5, 28.9, "FRONT   /   ARNO STREET", 0.573);
   for (const [z, pts] of surface.fillContours) {
     let lens = pts
       .slice(1)
@@ -3724,7 +3689,7 @@ model("C-PAD-CNTL", [5], () => {
         )
       )
         continue;
-      padMark(xx, yy, fmt(z, 1) + "'", 0.441, z === 2 ? blue : secondary);
+      mk(xx, yy, fmt(z, 1) + "'", 0.441, z === 2 ? blue : secondary);
       break;
     }
   }
@@ -3738,10 +3703,7 @@ function fillPlan(sheet) {
       center: P(37.5, 26 + (18.67 / 2 - 0.3) * sz),
       ratio: 12 * sz,
       id: "civil-5",
-      frozenLayers: [
-        ...buildingLayers,
-        ...Object.keys(active).filter((k) => !active[k].includes(5)),
-      ],
+      frozenLayers: civilFrozenLayers(5),
     }),
   );
   symbol(
@@ -4005,11 +3967,11 @@ function smallPlan(x, y, s0, t0, n) {
       T(u, v, str, h, dark, "center", "Sans", 90);
     } else wrap(u, v, str, h);
   }
-  return { X, Y, at, run, dot, seg, area, broken, dir, msg, guide, dimension };
+  return { at, run, dot, seg, area, broken, dir, msg, guide, dimension };
 }
 function rearDiagram() {
   const p = smallPlan(1.395, 2.18, 0, 92, 4);
-  const { X, Y, at, run, broken, dir, guide, msg, dimension } = p;
+  const { at, run, broken, dir, guide, msg, dimension } = p;
   // Clip contours at the exact detail limits.
   function lines(curves, proposed) {
     for (const [z, pts] of curves) {
@@ -4074,15 +4036,7 @@ function rearDiagram() {
     run(s - 0.244, 95.27, s, 95.5, dark, 0.17);
     run(s + 0.244, 95.27, s, 95.5, dark, 0.17);
   }
-  for (let [s, t] of [
-    [5, 103.5],
-    [70, 103.5],
-    [34, 103.5],
-    [38, 103.5],
-    [29, 103.5],
-    [43, 103.5],
-  ])
-    p.dot(s, t);
+  for (let s of [5, 70, 34, 38, 29, 43]) p.dot(s, 103.5);
   for (let s of [34, 38])
     broken(
       [
@@ -4098,11 +4052,9 @@ function rearDiagram() {
   }
   dir(29, 103.5, 7.6, 103.5, secondary);
   dir(43, 103.5, 67.4, 103.5, secondary);
-  msg(19, 104.31, "0.20%", 0.111, secondary);
-  msg(55, 104.31, "0.20%", 0.111, secondary);
+  for (let s of [19, 55]) msg(s, 104.31, "0.20%", 0.111, secondary);
   for (let s of [19, 55]) msg(s, 94, "0.33%", 0.115, blue);
-  msg(20, 95.5, "BERM   16.01", 0.115, dark);
-  msg(53, 95.5, "BERM   16.01", 0.115, dark);
+  for (let s of [20, 53]) msg(s, 95.5, "BERM   16.01", 0.115, dark);
   guide(37.5, 94, 32.8, 92.34, "15.91  HP", blue, 0.112);
   guide(7.25, 94, 11.18, 92.3, "GR  15.81", blue);
   guide(67.75, 94, 63.8, 92.3, "GR  15.81", blue);
@@ -4121,8 +4073,7 @@ function rearDiagram() {
   dimension(34, 38, 109, "4.0'", false, 104.1);
   msg(36, 112.68, "CROSS-LOT SILL", 0.128);
   msg(36, 111.64, "KEEP OPEN", 0.106, slate);
-  msg(19, 110.88, "0.20% TO LOW LINE", 0.111, secondary);
-  msg(54, 110.88, "0.20% TO LOW LINE", 0.111, secondary);
+  for (let s of [19, 54]) msg(s, 110.88, "0.20% TO LOW LINE", 0.111, secondary);
   broken(
     [
       [0, 125],
@@ -4176,7 +4127,9 @@ function rearDiagram() {
   scale(11, 1.18, 4);
   put("PLAN NORTH", 17.83, 1.28, 0, 0.571);
 }
-function drainageCheck(sheet) {
+function drainageCheck() {
+  // The south and north run of each storm.
+  const checks = [2, 8, 14, 20].map((i) => [hyd.runs[i], hyd.runs[i + 1]]);
   const p = sectionFrame("D", 1.41, 18.22, 0, 75, 14, 17.5, 4, 0.8, 5, 0.5);
   p.soil(0, 75);
   p.gridlines();
@@ -4320,19 +4273,15 @@ function drainageCheck(sheet) {
     [1.38, 1.18, 1.16, 1.16, 1.16, 1.16, 1.16],
     [
       ["YR / MIN", "LAWN C", "TW AT PL", "S GRATE", "N GRATE", "S BANK", "N BANK"],
-      ...[2, 8, 14, 20].map((i) => {
-        const s = hyd.runs[i],
-          n = hyd.runs[i + 1];
-        return [
-          s.year + " / " + s.min,
-          fmt(s.cp),
-          fmt(s.tw),
-          fmt(s.minC, 3),
-          fmt(n.minC, 3),
-          fmt(s.minV, 3),
-          fmt(n.minV, 3),
-        ];
-      }),
+      ...checks.map(([s, n]) => [
+        s.year + " / " + s.min,
+        fmt(s.cp),
+        fmt(s.tw),
+        fmt(s.minC, 3),
+        fmt(n.minC, 3),
+        fmt(s.minV, 3),
+        fmt(n.minV, 3),
+      ]),
     ],
     0.305,
     0.113,
@@ -4345,9 +4294,9 @@ function drainageCheck(sheet) {
     "HYDRAULIC BASIS",
     [
       "Design storm 25 yr / 5 min, 0.947 in., with tailwater EL 15.50 at the front line. 10 yr / 10 min is 1.22 in. NOAA Atlas 14, volume 9, version 2, partial duration at the site. Least freeboard is " +
-        fmt(Math.min(...[2, 8, 14, 20].flatMap((i) => [hyd.runs[i].minV, hyd.runs[i + 1].minV])), 2) +
+        fmt(Math.min(...checks.flat().map((run) => run.minV)), 2) +
         " ft at the banks and " +
-        fmt(Math.min(...[2, 8, 14, 20].flatMap((i) => [hyd.runs[i].minC, hyd.runs[i + 1].minC])), 2) +
+        fmt(Math.min(...checks.flat().map((run) => run.minC)), 2) +
         " ft at the grates. North approach levels on C-7.",
       "Q in cfs = intensity times sum of C times area in SF divided by 43,200. Use C = 0.95 on hard area. The 3,020.54 SF roof including the gable gives " +
         fmt(hyd.areas.effective, 1) +
@@ -4385,9 +4334,8 @@ function frontage() {
   const p = smallPlan(1.49, 15.08, -26, -18, 4);
   // Pipe ends at the toes of the 4H:1V drive side slopes on the ditch axis.
   const [p0, p1] = road.pipe,
-    inv = (s) => 14.41 + 0.003 * s,
     bendT = -3 - (3 * (p1 - 36)) / 11;
-  const { X, Y, at, seg, area, dir, run, broken, guide, msg, dimension } = p;
+  const { at, seg, area, dir, run, broken, guide, msg, dimension } = p;
   for (const s of [0, 75]) {
     run(s, 0, s, 13.0, dark, 0.51);
     broken(
@@ -4550,8 +4498,8 @@ function frontage() {
   guide(-12, -3 - (12 * 3) / 26, -9.72, -7.57, "SWALE REGRADE|26 FT AS DIRECTED", secondary, 0.112);
   const [tieS, tieT, tieZ] = surface.flow.S[0];
   guide(tieS, tieT, -6.2, 3.81, "SOUTH TIE|FL " + fmt(tieZ, 3), blue, 0.115);
-  guide(p0, -3, 1.77, -6.72, "OUT  " + fmt(inv(p0), 3), dark, 0.113);
-  guide(p1, -3, 34.49, -6.58, "IN  " + fmt(inv(p1), 3), dark, 0.113);
+  guide(p0, -3, 1.77, -6.72, "OUT  " + fmt(pipeInvert(p0), 3), dark, 0.113);
+  guide(p1, -3, 34.49, -6.58, "IN  " + fmt(pipeInvert(p1), 3), dark, 0.113);
   guide(62, -6, 59.4, 4.25, "NORTH TIE|FL 15.096", blue, 0.114);
   guide(66, -6, 64.15, -12.88, "MATCH DITCH|VERIFY 15.37", dark, 0.112);
   guide(
@@ -4614,12 +4562,11 @@ function frontage() {
 }
 function roadProfile() {
   const p = sectionFrame("R", 1.49, 9.96, -26, 75, 14, 17.5, 4, 1, 5, 0.5);
-  const inv = (s) => 14.41 + 0.003 * s,
-    fl = (s) => inv(s) + 0.5;
+  const fl = (s) => pipeInvert(s) + 0.5;
   const [p0, p1] = road.pipe;
   const z = 16.716,
     a = 2.5 / 12,
-    edge = (s) => inv(s) + 1 + a;
+    edge = (s) => pipeInvert(s) + 1 + a;
   // Side slopes fall 1 on 4 from the pavement edge to the toes at the flow line.
   const arm = (s) =>
     s <= 10
@@ -4645,13 +4592,13 @@ function roadProfile() {
   // to the crown. Below the flow line the end is square in the sump.
   const eL = (z - fl(p0)) / (10 - p0) - 0.003,
     eR = (z - fl(p1)) / (p1 - 30) + 0.003;
-  const u = (s) => [s, inv(s)];
+  const u = (s) => [s, pipeInvert(s)];
   const shell = (b) => {
     const L = p0 + (0.5 + b) / eL,
       R = p1 - (0.5 + b) / eR;
     return [
-      [p0, inv(p0) - b],
-      [p1, inv(p1) - b],
+      [p0, pipeInvert(p0) - b],
+      [p1, pipeInvert(p1) - b],
       [p1, arm(p1)],
       [R, arm(R)],
       [L, arm(L)],
@@ -4661,15 +4608,15 @@ function roadProfile() {
   p.hatch(shell(a), concrete, gray, [233, 233, 233], 0.36);
   p.hatch(shell(0), null, slate, white, 0.28);
   p.hatch(
-    [[p0, inv(p0) + 0.5], [p1, inv(p1) + 0.5], u(p1), u(p0)],
+    [[p0, pipeInvert(p0) + 0.5], [p1, pipeInvert(p1) + 0.5], u(p1), u(p0)],
     cutPattern,
     gray,
     [240, 240, 240],
     0.22,
   );
   for (let j of [12, 20, 28]) {
-    p.mark(j, inv(j) - a, j, inv(j), slate, 0.2);
-    p.mark(j, inv(j) + 1, j, edge(j), slate, 0.2);
+    p.mark(j, pipeInvert(j) - a, j, pipeInvert(j), slate, 0.2);
+    p.mark(j, pipeInvert(j) + 1, j, edge(j), slate, 0.2);
   }
   p.mark(p0, fl(p0), 10, z, dark, 0.42);
   p.mark(30, z, p1, fl(p1), dark, 0.42);
@@ -4677,21 +4624,9 @@ function roadProfile() {
   p.block(10, z - 4 / 12, 30, z, concrete, gray, 0.35, [235, 235, 235]);
   p.mark(10, z, 30, z, dark, 0.5);
   p.hdim(10, 30, 17.08, "20.00'   /   EL 16.716", 16.81, 16.81);
-  dashPaper(
-    approach.barrel.map(([s, z]) => p.at(s, z)),
-    0.106,
-    0.047,
-    water,
-    0.32,
-  );
-  dashPaper(
-    approach.street.map(([s, z]) => p.at(s, z)),
-    0.106,
-    0.047,
-    water,
-    0.32,
-  );
-  dashPaper([p.at(0, 15.5), p.at(p0, 15.5)], 0.106, 0.047, water, 0.32);
+  // Each profile restarts its dashes.
+  for (const rows of [approach.barrel, approach.street, [[0, 15.5], [p0, 15.5]]])
+    dashPaper(p.pts(rows), 0.106, 0.047, water, 0.32);
   p.leader(
     40,
     interpolate(approach.street, 40, 1),
@@ -4711,8 +4646,8 @@ function roadProfile() {
   p.leader(-26, 14.82, -21, 16.82, "S = -26|MATCH 14.82", 0.11);
   p.leader(-13, p.F(-13), -11.78, 15.68, "0.34% EXTENSION", 0.11, secondary);
   p.leader(0, 14.91, 2.19, 16.79, "FL 14.910", 0.111, blue);
-  p.leader(p0, inv(p0), 9.97, 14.2, "INV " + fmt(inv(p0), 3), 0.11, dark, true);
-  p.leader(p1, inv(p1), 30.41, 14.2, "INV " + fmt(inv(p1), 3), 0.11, dark, true);
+  p.leader(p0, pipeInvert(p0), 9.97, 14.2, "INV " + fmt(pipeInvert(p0), 3), 0.11, dark, true);
+  p.leader(p1, pipeInvert(p1), 30.41, 14.2, "INV " + fmt(pipeInvert(p1), 3), 0.11, dark, true);
   p.leader(52, p.C(52), 48.53, 16.78, "GROUND AT NEW AXIS", 0.112);
   p.leader(61, interpolate(axis, 61, 4), 59.34, 16.69, "PAVEMENT EDGE", 0.11, gray);
   p.leader(62, p.F(62), 54.11, 14.59, "FL 15.096", 0.11, blue, true);
@@ -4742,10 +4677,10 @@ function roadProfile() {
   );
 }
 
-function approachPlan(sheet) {
+function approachPlan() {
   frontage();
   roadProfile();
-  const p = sectionFrame("F", 1.43, 2.12, -6, 0, 13.25, 17.75, 0.75, 0.75, 1, 1, false);
+  const p = sectionFrame("F", 1.43, 2.12, -6, 0, 13.25, 17.75, 0.75, 0.75, 1, 1);
   p.soil(-6, 0, (u) => p.F(u) - 8 / 12);
   p.pavement(-6, 0, 8 / 12);
   p.old();
@@ -4995,6 +4930,10 @@ const titles = [
   ["DRIVEWAY", "& R/W DRAINAGE"],
 ];
 const buildingLayers = [...new Set(architecture.entities.map((e) => e.layer))];
+const civilFrozenLayers = (sheet) => [
+  ...buildingLayers,
+  ...Object.keys(active).filter((k) => !active[k].includes(sheet)),
+];
 for (let [i, [t, l]] of titles.entries()) {
   const id = register[i][0];
   d.layout(id, plot, (sheet) => {

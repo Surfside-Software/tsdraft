@@ -1,8 +1,7 @@
-import { d, layer, line, box, txt, block, polar, ink, type RGB } from "./draft.mts";
+import { d, layer, line, box, txt, block, polar, ink } from "./draft.mts";
 
-import { index, indexY, sheetsInSet, register } from "./key-plan.mts";
+import { index, indexY, sheetsInSet, register, disciplines } from "./key-plan.mts";
 // Paper-space dimensions in inches on ARCH D.
-const black: RGB = [0, 0, 0];
 const titleBlock = "COPPERLEAF 24 X 36";
 const data = {
   PROGRAM: "3 BED / 2 BATH",
@@ -29,9 +28,8 @@ block(titleBlock, () => {
     t = 23.72377,
     L = 32.80266,
     C = (L + r) / 2;
-  const left = (s: string, v: number, h = 0.095) => txt(32.928, v, s, h, black, "Sans", "left");
-  const center = (s: string, v: number, h: number, font = "Book", pen: RGB = black) =>
-    txt(C, v, s, h, pen, font);
+  const left = (s: string, v: number, h = 0.095) => txt(32.928, v, s, h, ink, "Sans", "left");
+  const center = (s: string, v: number, h: number, font = "Book") => txt(C, v, s, h, ink, font);
   const field = (
     key: keyof typeof data,
     v: number,
@@ -48,37 +46,37 @@ block(titleBlock, () => {
       valign: "middle",
     });
   layer("G-TTLB-HEVY", () => {
-    box(x, y, r - x, t - y, black, undefined, 0.4);
-    line(L, y, L, t, black, 0.5);
-    line(L, y + 0.25, r, y + 0.25, black);
+    box(x, y, r - x, t - y, ink, undefined, 0.4);
+    line(L, y, L, t, ink, 0.5);
+    line(L, y + 0.25, r, y + 0.25, ink);
   });
   layer("G-TTLB-FINE", () => {
-    for (const i of [x + 0.25, L - 0.25]) line(i, y, i, t, black);
-    for (const j of [y + 0.25, t - 0.25]) line(x, j, L, j, black);
+    for (const i of [x + 0.25, L - 0.25]) line(i, y, i, t, ink);
+    for (const j of [y + 0.25, t - 0.25]) line(x, j, L, j, ink);
     const dx = (L - x - 0.5) / 8,
       dy = (t - y - 0.5) / 6;
     for (let i = 0; i < 8; i++) {
       const u = x + 0.25 + i * dx;
       if (i) {
-        line(u, y, u, y + 0.25, black);
-        line(u, t - 0.25, u, t, black);
+        line(u, y, u, y + 0.25, ink);
+        line(u, t - 0.25, u, t, ink);
       }
       for (const h of [y + 0.125, t - 0.125])
-        txt(u + dx / 2, h, String(i + 1), 0.125, black, "Sans");
+        txt(u + dx / 2, h, String(i + 1), 0.125, ink, "Sans");
     }
     for (let i = 0; i < 6; i++) {
       const u = t - 0.25 - i * dy;
       if (i) {
-        line(x, u, x + 0.25, u, black);
-        line(L - 0.25, u, L, u, black);
+        line(x, u, x + 0.25, u, ink);
+        line(L - 0.25, u, L, u, ink);
       }
-      for (const a of [x + 0.125, L - 0.125]) txt(a, u - dy / 2, "ABCDEF"[i], 0.125, black, "Sans");
+      for (const a of [x + 0.125, L - 0.125]) txt(a, u - dy / 2, "ABCDEF"[i], 0.125, ink, "Sans");
     }
   });
   layer("G-TTLB", () => {
     const a = L + 0.064,
       b = r - 0.064;
-    const bar = (v: number, lw = 0.25) => line(a, v, b, v, black, lw);
+    const bar = (v: number, lw = 0.25) => line(a, v, b, v, ink, lw);
     for (let y of [20.77, 18.19, 14.48, 13.743, 7.68, 6.08, 5.49, 4.9, 4.3, 2.69, 2.1]) bar(y);
     left("PROJECT", 23.515);
     center("COPPERLEAF BUNGALOW", 23.228, 0.157);
@@ -97,7 +95,7 @@ block(titleBlock, () => {
       txt(C + z, 18.845, label, 0.098, ink, "Sans");
       field(key, 18.515, 0.135, true, "Book", C + z);
     }
-    line(C, 18.37, C, 18.937, black, 0.15);
+    line(C, 18.37, C, 18.937, ink, 0.15);
     center("KEY PLAN", 17.816, 0.15);
     txt(35.33, 17.809, "N", 0.102, ink, "Sans");
     line(35.436, 17.81, 35.628, 17.81, ink, 0.25);
@@ -115,9 +113,9 @@ block(titleBlock, () => {
       [33.323, "DATE"],
       [34.148, "DESCRIPTION"],
     ] as const)
-      txt(x, 7.299, t, 0.094, black, "Sans", "left");
+      txt(x, 7.299, t, 0.094, ink, "Sans", "left");
     for (let y of [7.165, 6.825, 6.485]) bar(y, 0.15);
-    for (let x of [33.244, 34.062]) line(x, 6.485, x, 7.404, black, 0.15);
+    for (let x of [33.244, 34.062]) line(x, 6.485, x, 7.404, ink, 0.15);
     for (let i of [0, 1]) {
       const y = 6.995 - i * 0.34;
       field(i === 0 ? "PREV" : "REV", y, 0.106, true, "Sans", 33.046);
@@ -202,9 +200,8 @@ export function border(sheet: string, title: string, level: string) {
         PREV: "12",
         PREVDATE: "12/15/26",
         PRIOR: ({"G-1":"SHEET LIST","P-1":"CONNECTIONS","P-2":"ISOMETRICS"} as Record<string,string>)[sheet]??"SET REISSUE",
-        REV: "13",
         CHANGE: latest[sheet]??"SET REISSUE",
-        SET: ({G:"GENERAL",C:"CIVIL",B:"BUILDING",S:"STRUCTURAL",M:"MECHANICAL",E:"ELECTRICAL",P:"PLUMBING"} as Record<string,string>)[sheet[0]],
+        SET: disciplines[sheet[0]],
         SHEET: sheet,
         TITLE: title,
         LEVEL: level,
@@ -221,7 +218,7 @@ export function border(sheet: string, title: string, level: string) {
         [33.07, y],
         [32.94, y + 0.053],
       ],
-      { color: black },
+      { color: ink },
     );
     if (n >= 8) return;
     const k = 0.0154,

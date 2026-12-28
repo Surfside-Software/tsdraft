@@ -40,10 +40,10 @@
 // - The parameters come first, and every position is worked out from them.
 // - What belongs to the site is drawn in model space, in feet. What belongs to the paper is
 //   drawn inside `d.layout(...)`, in inches, at the size it plots.
-// - The drawing is drawn to a standard, `standard`, which extends the built-in one with the
-//   layers `V-TREE` and `C-ANNO-REVS`. A layer is named, and its color, linetype, pen and plot flag are the
-//   standard's. Its entities draw ByLayer, and one that plots heavier than its layer names a
-//   pen of the standard.
+// - The drawing is drawn to a standard, `standard`, which extends the built-in one with layers
+//   of its own. A layer is named, and its color, linetype, pen and plot flag are the standard's.
+//   Its entities draw ByLayer, and one that plots heavier than its layer names a pen of the
+//   standard.
 // - The plan is the view `plan`, at a scale of the standard, which the viewport shows. An
 //   annotation of the plan is in model space and names the view, which sizes it by how large it
 //   plots: a text plots at its role's height, a symbol at its size in inches, a dimension in
@@ -62,8 +62,7 @@
 //   corner are in the plan and in the legend, so each is inserted in model space and on the
 //   layout. A block's entities are on layer 0, so each insert draws on its own layer.
 // - A revision is a cloud around what it changed, one polyline of arcs that bulge out of its
-//   outline, with a delta that holds its number. A polyline can also be drawn wide: the north
-//   arrow's head is one side that widens from nothing at its tip, which CAD programs fill.
+//   outline, with a delta that holds its number.
 // - The key plan is a second view of the same model space, at a smaller scale and turned, in a
 //   viewport of its own. That viewport freezes the layers of the plan's annotation, which is
 //   sized for the plan's scale, and of the lines that run to the plan's edges, so it shows the
@@ -96,8 +95,7 @@ import {
 } from "../src/index.ts";
 
 /**
- * The standard the sheet is drawn to: the built-in one, with layers for the trees and the
- * revision. Its layers give the plan its colors, linetypes and pens, its linetype scale sizes the
+ * The standard the sheet is drawn to: the built-in one, with the layers it lacks. Its layers give the plan its colors, linetypes and pens, its linetype scale sizes the
  * dashes, and its leader style `notes` gives every leader its arrowhead, its landing and the role
  * of its note.
  */
@@ -138,8 +136,9 @@ const widthOf = (value: string, role: Role) => measureText({ value, ...roles[rol
 // it.
 const sheet = { number: "C-101", title: "SITE PLAN", format: "arch-d" } as const;
 
+// The fields every sheet of the drawing shares in its title block.
 const project = {
-  name: "RESIDENCE AT LOT 12, BLOCK 3",
+  project: "RESIDENCE AT LOT 12, BLOCK 3",
   date: "2026-11-11",
   drawnBy: "AB",
   checkedBy: "CD",
@@ -249,24 +248,18 @@ export function sitePlan(scale: keyof typeof standard.scales = "1in-10ft"): Shee
   // On a layout the leading CAD app sizes dashes on the paper, in every viewport, so the standard's
   // linetype scale, 1/2, is a paper length and no drawing length: the dashes plot at half their
   // pattern, a 1/4 in dash, at every scale.
-  // The fields every sheet of the drawing shares in its title block.
   const d = createDrawing({
     units: "ft",
     standard,
     // Every point plots as a × a foot across each arm, 1/10 in at 1" = 10'.
     pointStyle: { figure: "cross", size: 1 },
-    fields: {
-      project: project.name,
-      date: project.date,
-      drawnBy: project.drawnBy,
-      checkedBy: project.checkedBy,
-    },
+    fields: project,
   });
 
   // The view of the plan, at the scale. `plan.paper` turns inches on paper into feet at its
   // ratio: a foot is 12 inches, so an inch on paper is `ratio / 12` feet.
   const plan = d.view("plan", { scale });
-  const feetPerInch = plan.ratio / 12;
+  const feetPerInch = plan.paper(1);
   // The key plan: the lot at a smaller scale, turned counterclockwise on the sheet.
   const keyView = d.view("key-plan", { scale: "1in-40ft" });
   const keyTwist = 30;
@@ -466,33 +459,19 @@ export function sitePlan(scale: keyof typeof standard.scales = "1in-10ft"): Shee
     const note = inPlan("note");
     const label = inPlan("label");
     const middle = lot.width / 2;
+    // The options most of the plan's texts share, and the same turned to read up the sheet.
+    const centered = { role: "note", view: plan, align: "center" } as const;
+    const upright = { ...centered, rotation: 90 } as const;
+    const lotName = { role: "label", view: plan, align: "center" } as const;
 
     // Bearings and distances, clockwise from the northwest corner. Each sits outside its line,
     // but for the front one, which is inside the lot, clear of the sidewalk and the driveway.
     const course = (bearing: string, length: number) => `${bearing}  ${length.toFixed(2)}'`;
     const sideMiddle = (across + lot.depth) / 2;
-    d.text([middle, lot.depth + clear], course(`N 90°00'00" E`, lot.width), {
-      role: "note",
-      view: plan,
-      align: "center",
-    });
-    d.text([lot.width + clear + note, sideMiddle], course(`S 00°00'00" E`, lot.depth), {
-      role: "note",
-      view: plan,
-      align: "center",
-      rotation: 90,
-    });
-    d.text([driveX / 2, clear], course(`S 90°00'00" W`, lot.width), {
-      role: "note",
-      view: plan,
-      align: "center",
-    });
-    d.text([-clear, sideMiddle], course(`N 00°00'00" W`, lot.depth), {
-      role: "note",
-      view: plan,
-      align: "center",
-      rotation: 90,
-    });
+    d.text([middle, lot.depth + clear], course(`N 90°00'00" E`, lot.width), centered);
+    d.text([lot.width + clear + note, sideMiddle], course(`S 00°00'00" E`, lot.depth), upright);
+    d.text([driveX / 2, clear], course(`S 90°00'00" W`, lot.width), centered);
+    d.text([-clear, sideMiddle], course(`N 00°00'00" W`, lot.depth), upright);
 
     // Setbacks, each along its line.
     const { front, side, rear } = setbacks;
@@ -501,12 +480,7 @@ export function sitePlan(scale: keyof typeof standard.scales = "1in-10ft"): Shee
     d.text([inset, lot.depth - rear + near], `${rear}' REAR SETBACK`, { role: "note", view: plan });
 
     for (const x of [side, lot.width - side]) {
-      d.text([x - near, (front + bounds.rear) / 2], `${side}' SIDE SETBACK`, {
-        role: "note",
-        view: plan,
-        align: "center",
-        rotation: 90,
-      });
+      d.text([x - near, (front + bounds.rear) / 2], `${side}' SIDE SETBACK`, upright);
     }
 
     // The lot, the building and the pavement.
@@ -527,11 +501,8 @@ export function sitePlan(scale: keyof typeof standard.scales = "1in-10ft"): Shee
       ],
     );
     d.text([driveX + driveway.width / 2, setbacks.front / 2], "CONC. DRIVEWAY", {
-      role: "note",
-      view: plan,
-      align: "center",
+      ...upright,
       valign: "middle",
-      rotation: 90,
     });
     d.text([0, -sidewalk.fromLot - sidewalk.width / 2], `${sidewalk.width}' CONC. SIDEWALK`, {
       role: "note",
@@ -544,7 +515,7 @@ export function sitePlan(scale: keyof typeof standard.scales = "1in-10ft"): Shee
       valign: "top",
     });
     const rightOfWay = `${street.rightOfWay}' PUBLIC RIGHT-OF-WAY`;
-    d.text([middle, centerline + clear], rightOfWay, { role: "note", view: plan, align: "center" });
+    d.text([middle, centerline + clear], rightOfWay, centered);
     d.text([middle, centerline + clear + note + near * 1.5], street.name, {
       role: "heading",
       view: plan,
@@ -557,31 +528,15 @@ export function sitePlan(scale: keyof typeof standard.scales = "1in-10ft"): Shee
     });
 
     // The bank, beside it on the side away from the lot.
-    d.text([-38, 60], "TOP OF BANK", {
-      role: "note",
-      view: plan,
-      align: "center",
-      rotation: 90,
-    });
+    d.text([-38, 60], "TOP OF BANK", upright);
 
     // The adjoining lots, each an inch outside its lot line and reading along it.
-    d.text([-plan.paper(1), lot.depth / 2], "LOT 11", {
-      role: "label",
-      view: plan,
-      align: "center",
+    d.text([-feetPerInch, lot.depth / 2], "LOT 11", { ...lotName, rotation: 90 });
+    d.text([lot.width + feetPerInch + label, lot.depth / 2], "LOT 13", {
+      ...lotName,
       rotation: 90,
     });
-    d.text([lot.width + plan.paper(1) + label, lot.depth / 2], "LOT 13", {
-      role: "label",
-      view: plan,
-      align: "center",
-      rotation: 90,
-    });
-    d.text([middle, lot.depth + plan.paper(1)], "LOT 27", {
-      role: "label",
-      view: plan,
-      align: "center",
-    });
+    d.text([middle, lot.depth + feetPerInch], "LOT 27", lotName);
 
     // Leaders, in the standard's leader style, which the view sizes for its scale. A note's
     // shafts meet where its landing starts, and each points at the edge of what it names. Every
@@ -706,13 +661,12 @@ export function sitePlan(scale: keyof typeof standard.scales = "1in-10ft"): Shee
     // The vicinity map, a raster image above the key plan, as wide as it and at the image's own
     // proportions, with its title under it. CAD programs load the file each time they open the
     // drawing, by its path from the drawing's folder.
-    const mapWidth = keySide;
-    const mapHeight = (mapWidth * vicinityPixels[1]) / vicinityPixels[0];
+    const mapHeight = (keySide * vicinityPixels[1]) / vicinityPixels[0];
     const mapTitle = keyPlan.top + 1;
     d.layer("C-ANNO-IMAG", () =>
       d.image("vicinity-map.png", [keyPlan.left, mapTitle + 3 / 4], {
         pixels: vicinityPixels,
-        width: mapWidth,
+        width: keySide,
         height: mapHeight,
       }),
     );

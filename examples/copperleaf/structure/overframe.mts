@@ -3,7 +3,7 @@
 import {B,M} from "./drawing.mts";
 const cut=M.frames.find(t=>t.id==="T07")!;
 const R=B.roof;
-export const cheek={front:-5,back:-4.578,leftRight:[[7,17],[39,49]] as const};
+export const cheek={front:-5,back:-4.578};
 export const mainRoof=(u:number)=>R.ridge+R.pitch*(u-12);
 export const shedRoof=(u:number)=>R.dormerZ+(u-R.dormerY)*R.shed;
 export const supportRows=cut.nodes.slice(cut.nodes.length/2)

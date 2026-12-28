@@ -3,7 +3,7 @@
 // house, a vicinity map and the legend of the set's symbols.
 import type { Point, TableOptions } from "../../../src/index.ts";
 import { CRITERIA, FIRM, PROJECT, SHEETS as SHEET_LIST } from "../project.ts";
-import { areas, ROOF } from "../model/house.ts";
+import { areas, heightAboveDfe } from "../model/house.ts";
 import { frame } from "../lib/frame.ts";
 import {
   aligned,
@@ -12,6 +12,8 @@ import {
   LAYERS,
   noteColumn,
   put,
+  columnHead,
+  squareFeet,
   SCHEDULE,
   tableBottom,
   TITLE,
@@ -22,7 +24,7 @@ import {
 function cover(d: D): void {
   frame(d, "G-001", (dd) => {
     const top = AREA.top - 0.2;
-    dd.layer(LAYERS.text, {}, () => {
+    dd.layer(LAYERS.text, () => {
       put(dd, [AREA.left + 0.2, top], PROJECT.name, 0.75, { valign: "top", style: TITLE });
       put(dd, [AREA.left + 0.25, top - 1.05], PROJECT.kind, H.head, { valign: "top" });
       put(dd, [AREA.left + 0.25, top - 1.4], `${PROJECT.address}, ${PROJECT.city}`, H.head, {
@@ -39,14 +41,10 @@ function cover(d: D): void {
     });
     const colTop = top - 2.45;
     const a = areas();
-    const sf = (n: number) => `${Math.round(n).toLocaleString("en-US")} SF`;
-
-    const heightAboveDfe =
-      CRITERIA.flood.ffe + (ROOF.eaveHeight + ROOF.ridgeHeight) / 2 / 12 - CRITERIA.flood.dfe;
 
     // Column 1: project data, criteria, areas.
     const c1 = AREA.left + 0.2;
-    const draw = (t: TableOptions) => dd.layer(LAYERS.text, {}, () => dd.table(t));
+    const draw = (t: TableOptions) => dd.layer(LAYERS.text, () => dd.table(t));
 
     const projectData: TableOptions = {
       style: SCHEDULE,
@@ -68,7 +66,7 @@ function cover(d: D): void {
         ["DESIGN FLOOD ELEV.", `${CRITERIA.flood.dfe.toFixed(2)}' NAVD`],
         ["FIRST FLOOR", `${CRITERIA.flood.ffe.toFixed(2)}' NAVD`],
         ["FINISHED GRADE", `${CRITERIA.flood.finishGrade.toFixed(2)}' NAVD AT HOUSE`],
-        ["BUILDING HEIGHT", `${heightAboveDfe.toFixed(2)}' D.F.E. TO MEAN ROOF`],
+        ["BUILDING HEIGHT", `${heightAboveDfe().toFixed(2)}' D.F.E. TO MEAN ROOF`],
         ["HEIGHT LIMIT", `${CRITERIA.zoning.maxHeight}'-0" (D.F.E. TO MEAN ROOF)`],
         ["PLATE HEIGHTS", `1ST 10'-0", 2ND 9'-1 1/8"`],
       ],
@@ -84,13 +82,13 @@ function cover(d: D): void {
       title: "AREA TABULATION (GROSS, TO OUTSIDE FACE)",
       header: aligned(["AREA", "SQ. FT."], right),
       rows: [
-        ["FIRST FLOOR, CONDITIONED", sf(a.l1)],
-        ["SECOND FLOOR, CONDITIONED", sf(a.l2)],
-        ["TOTAL CONDITIONED", sf(a.living)],
-        ["GARAGE", sf(a.garage)],
-        ["ENTRY PORCH", sf(a.porch)],
-        ["COVERED LANAI", sf(a.lanai)],
-        ["TOTAL UNDER ROOF", sf(a.total)],
+        ["FIRST FLOOR, CONDITIONED", squareFeet(a.l1)],
+        ["SECOND FLOOR, CONDITIONED", squareFeet(a.l2)],
+        ["TOTAL CONDITIONED", squareFeet(a.living)],
+        ["GARAGE", squareFeet(a.garage)],
+        ["ENTRY PORCH", squareFeet(a.porch)],
+        ["COVERED LANAI", squareFeet(a.lanai)],
+        ["TOTAL UNDER ROOF", squareFeet(a.total)],
       ].map((row) => aligned(row, right)),
     };
 
@@ -119,7 +117,7 @@ function cover(d: D): void {
     // Column 2: code data and general notes.
     const c2 = AREA.left + 7.9;
 
-    let y = noteColumn(dd, [c2, colTop], 7.4, "APPLICABLE CODES", [...CRITERIA.codes], {
+    let y = noteColumn(dd, [c2, colTop], 7.4, "APPLICABLE CODES", CRITERIA.codes, {
       numbered: false,
     });
 
@@ -200,7 +198,7 @@ function cover(d: D): void {
 function vicinity(d: D, at: Point, w: number, h: number): void {
   const [x, y0] = at;
   const y = y0 - h;
-  d.layer(LAYERS.text, {}, () => {
+  d.layer(LAYERS.text, () => {
     put(d, [x, y0], "VICINITY MAP", H.label, { valign: "top" });
     put(d, [x + w, y0], "NOT TO SCALE", H.small, { valign: "top", align: "right" });
     d.rect([x, y], w, h - 0.3, { lineweight: 0.35 });
@@ -230,16 +228,10 @@ function vicinity(d: D, at: Point, w: number, h: number): void {
 }
 
 function legend(d: D, at: Point, w: number): void {
-  let y = at[1];
-  d.layer(LAYERS.text, {}, () => {
-    put(d, [at[0], y], "SYMBOLS", H.label, { valign: "top" });
-    y -= H.label + 0.06;
-    d.line([at[0], y], [at[0] + w, y], { lineweight: 0.35 });
-    y -= 0.35;
-  });
+  let y = columnHead(d, at, w, "SYMBOLS", 0.35);
 
   const row = (label: string, draw: (c: Point) => void) => {
-    d.layer(LAYERS.text, {}, () => {
+    d.layer(LAYERS.text, () => {
       draw([at[0] + 0.45, y + 0.04]);
       put(d, [at[0] + 1.2, y], label, H.note, { valign: "middle" });
     });

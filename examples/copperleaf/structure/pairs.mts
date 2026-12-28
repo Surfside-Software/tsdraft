@@ -17,20 +17,14 @@ import {
   disk,
   loop,
   line,
-  strut,
   dashed,
   hrect,
-  surface,
-  seg,
   arrow,
   txt,
   para,
-  heading,
-  mark,
   detailName,
   grid,
   refTag,
-  taglink,
   noteBlock,
   table,
   kip,
@@ -42,33 +36,15 @@ import {
   red,
   mid,
   light,
-  sage,
-  pale,
-  tone,
   type Sheet,
   type Point,
-  type View,
 } from "./drawing.mts";
-import { fixedSeat, postFoot, clearAtShoe, shoeHalf, postHalf, stud } from "./shoes.mts";
+import { fixedSeat, postFoot, stud } from "./shoes.mts";
 import { webs, nodesAtChords, seatInSection } from "./roofwork.mts";
-import {
-  rc,
-  wood,
-  cut,
-  bolt,
-  angleSteel,
-  bend,
-  axis,
-  stirrup,
-  rect,
-  bearingPlate,
-  pattern,
-} from "./materials.mts";
+import { rc, cut, bolt, bend, axis, stirrup } from "./materials.mts";
 
 const t = B.truss,
   peak = M.bracing.peak;
-const deep = (area: number) => area / t.thickness / 12;
-const webName = (i: number) => "D" + String(i);
 const definitions = [
   { name: "PAIR-TYP", frame: M.frames[6], marks: M.bracing.lines, z: 16.9 },
   { name: "PAIR-HIP", frame: M.frames[0], marks: M.bracing.endLines, z: 8.95 },
@@ -176,7 +152,7 @@ function profile(s: Sheet, index: number) {
     const f = id === 18 ? 0.215 : 0.158;
     const xx = ax + f * (bx - ax),
       zz = az + f * (bz - az);
-    v.mark(xx + 0.8, zz - 0.24, webName(id), 0.122, ink);
+    v.mark(xx + 0.8, zz - 0.24, "D" + id, 0.122, ink);
     line(X(xx + 0.204), Y(zz - 0.09), X(xx + 0.47), Y(zz - 0.221), ink, 0.18);
   }
   if (hip) {
@@ -210,14 +186,12 @@ function profile(s: Sheet, index: number) {
     }
     refTag(24.12, y + 1.97, 1, "S-6", "S-7", 1);
     line(24.59, y + 1.97, X(W) - 0.11, y + 0.18, mid, 0.2);
-  }
-  const band = hip ? 7.81 : 15.74;
-  if (!hip) {
     for (const sign of [-1, 1])
       arrow(X(E), Y(16.33), X(E + sign * 1.6), Y(16.33), 0.121, blue, 0.35);
     v.mark(E - 2.27, 17.05, "E / W INPUT", 0.111, blue);
     line(X(E - 1.16), Y(16.93), X(E - 0.78), Y(16.36), blue, 0.2);
   }
+  const band = hip ? 7.81 : 15.74;
   detailName(
     "S-7",
     index + 1,
@@ -258,10 +232,9 @@ function profile(s: Sheet, index: number) {
 model("PAIR-END", "S-CONN", () => {
   layer("S-CONC", () => {
     rc(-0.81, -0.557, 1.62, 0.557, 0.4, 0.529);
-    for (const z of [-2.1875 / 12]) {
-      for (const h of [z - 0.026, z + 0.026]) line(-0.809, h, 0.809, h, ink, 0.25);
-      line(-0.809, z, 0.809, z, mid, 0.2);
-    }
+    const z = -2.1875 / 12;
+    for (const h of [z - 0.026, z + 0.026]) line(-0.809, h, 0.809, h, ink, 0.25);
+    line(-0.809, z, 0.809, z, mid, 0.2);
     for (const x of [-2 / 3, 0, 2 / 3]) {
       box(x - 0.015625, -0.554, 0.03125, 0.421, mid, white, 0.2);
     }
@@ -401,7 +374,7 @@ function schedules() {
     1,
     0.111,
   );
-  y = noteBlock(
+  noteBlock(
     x,
     14.57,
     w,

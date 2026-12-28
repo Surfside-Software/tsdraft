@@ -1,43 +1,13 @@
 // Envelope profiles are nominal sections. The exterior is at left.
 // Keep the rough opening and head clear of all framing above the band.
-import {
-  B,
-  M,
-  d,
-  line,
-  layer,
-  box,
-  disk,
-  loop,
-  seg,
-  ink,
-  mid,
-  white,
-  light,
-  grey,
-  blue,
-  hrect,
-  type RGB,
-  type Point,
-} from "./drawing.mts";
-import {
-  material,
-  rect,
-  rc,
-  wood,
-  batts,
-  steelDot,
-  stirrup,
-  barDia,
-  pattern,
-  cut,
-} from "./materials.mts";
-export function blockCut(x: number, y: number, w: number, h: number, m = 1, core = true) {
+import { line, layer, box, loop, seg, ink, mid, white, hrect, type RGB } from "./drawing.mts";
+import { material, rect, rc, wood, steelDot, pattern } from "./materials.mts";
+export function blockCut(x: number, y: number, w: number, h: number, m = 1) {
   const a = x + 0.105,
     b = x + w - 0.105;
   layer("S-MASN", () => {
     box(x, y, w, h, ink, white, 0.4);
-    if (core) pattern(rect(a, y, b - a, h), "grout", m);
+    pattern(rect(a, y, b - a, h), "grout", m);
     for (let z = y; z < y + h - 0.005; z += 2 / 3) {
       const t = Math.min(2 / 3, y + h - z);
       for (const u of [x, b]) {
@@ -243,7 +213,7 @@ export function elevationSash(
   z: number,
   w: number,
   h: number,
-  c: RGB = [112, 112, 112],
+  c: RGB,
 ) {
   box(a - 0.22, z - 0.16, w + 0.44, h + 0.38, c, white, 0.18);
   box(a - 0.29, z - 0.178, w + 0.58, 0.119, c, white, 0.18);

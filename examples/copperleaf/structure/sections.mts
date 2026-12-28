@@ -1,79 +1,44 @@
 import {cheek, supportRows, mainRoof, shedRoof} from "./overframe.mts";
 import {
-  d,
   layer,
   line,
   box,
   disk,
-  txt,
   seg,
   loop,
   dashed,
-  fill,
   ink,
   mid,
   light,
   white,
-  sage,
-  steel,
   tone,
-  blue,
-  red,
-  grey,
   B,
   M,
-  pairEnd,
   westWebs,
   westTie,
   tcDepth,
   deckDepth,
   heelPair,
-  taglink,
   H,
   P,
   E,
   W,
   fmt,
-  kip,
   model,
   view,
-  mark,
   arrow,
   datum,
   detailName,
   table,
   noteBlock,
-  surface,
-  strut,
   refTag,
-  hrect,
-  scaleBar,
-  caps,
   para,
   grid,
   type Sheet,
-  type Point,
-  type View,
 } from "./drawing.mts";
-import { ceilingEdge, plyBase, board, rim, finish, woodTop } from "./ceiling.mts";
+import { ceilingEdge, plyBase, board, rim, woodTop } from "./ceiling.mts";
 const joistAngle = B.roof.pitch;
-const seat = H;
-import {
-  material,
-  pattern,
-  rect,
-  rc,
-  cut,
-  axis,
-  bend,
-  barDia,
-  steelDot,
-  wood,
-  batts,
-  bolt,
-  angleSteel,
-  stirrup,
-} from "./materials.mts";
+import { material, pattern, rect, rc, cut, bend, steelDot, wood, batts } from "./materials.mts";
 import { houseCut, earthBase, gradeFace, slabEdge, dims, levels, bottom } from "./base-cuts.mts";
 import {
   blockCut,
@@ -84,15 +49,7 @@ import {
   glazingCut,
   elevationSash,
 } from "./envelope.mts";
-import {
-  webs,
-  nodesAtChords,
-  band,
-  heelZone,
-  eaveEdge,
-  seatInSection,
-  beamSteel,
-} from "./roofwork.mts";
+import { webs, nodesAtChords, band, heelZone, eaveEdge, seatInSection } from "./roofwork.mts";
 
 // Section at W1 at the actual T05 cut, x = 8 ft, facing north.
 model("WALL", "S-SECT", () => {
@@ -111,11 +68,11 @@ model("WALL", "S-SECT", () => {
       0,
       1.04,
     );
-    earthBase(-3.5, r, bottom, 0.556);
+    earthBase(-3.5, r, 0.556);
     gradeFace(-3.5, 0, -2.175, -2);
     slabEdge(1, r, 0, 0);
     cut(r - 0.001, -2 / 3, r - 0.001, 0, 0.072);
-    houseCut("F1W", 0.5, false);
+    houseCut("F1W", 0.5);
     seg(
       [
         [-0.016, 0.021],
@@ -156,24 +113,24 @@ model("WALL", "S-SECT", () => {
     westWebs(0.5, H);
     box(1 / 6, H, r - 1 / 6, 3.5 / 12, ink, white, 0.35);
     for (const a of [0.055, 0.207]) line(1.518, H + a, r, H + a, [162, 162, 162], 0.13);
-    const slope = (a: number, b: number, dy: number, depth: number, w = 0.3, c = white) => {
+    const slope = (dy: number, depth: number, w: number) => {
       const z = (u: number) => roof(u) - dy;
       loop(
         [
-          [a, z(a)],
-          [b, z(b)],
-          [b, z(b) - depth],
-          [a, z(a) - depth],
+          [-1.5, z(-1.5)],
+          [r, z(r)],
+          [r, z(r) - depth],
+          [-1.5, z(-1.5) - depth],
         ],
         ink,
-        c,
+        white,
         w,
       );
     };
-    slope(-1.5, r, deckDepth, tcDepth, 0.4);
+    slope(deckDepth, tcDepth, 0.4);
     for (const a of [0.118, tcDepth - 0.042])
       line(-1.317, roof(-1.317) - deckDepth - a, r, roof(r) - deckDepth - a, [156, 156, 156], 0.13);
-    slope(-1.5, r, 0, deckDepth, 0.25);
+    slope(0, deckDepth, 0.25);
     line(-1.5, roof(-1.5) - 0.016, r, roof(r) - 0.016, mid, 0.18);
     for (let a = -1.492; a < r - 0.01; a += 0.49) {
       const stop = Math.min(r, a + 0.55);
@@ -279,12 +236,9 @@ function beyondT07() {
     for (const dx of [0.153, w - 0.155]) trm(left + dx, 0.071, left + dx, height - 0.158);
     outline(left + 0.181, 0.237, w - 0.362, height - 2.793, fine);
     outline(left + 0.181, height - 2.246, w - 0.362, 1.958, fine);
-    outline(left + w - 0.23, 2.764, 0.104, 0.278, greyLine);
+    outline(left + w - 0.23, 2.764, 0.104, 0.278);
     for (const a of [14, 22]) {
-      trm(a - 0.232, 0, a - 0.232, 7.146);
-      trm(a + 0.232, 0, a + 0.232, 7.146);
-      trm(a - 0.166, 0, a - 0.166, 7.146);
-      trm(a + 0.166, 0, a + 0.166, 7.146);
+      for (const x of [-0.232, 0.232, -0.166, 0.166]) trm(a + x, 0, a + x, 7.146);
     }
     // C2 is in projection only, 3.62 ft south of the cut, not a bearing here.
     const cap = (span: number, z: number, t: number) => outline(P - span / 2, z, span, t);
@@ -459,13 +413,13 @@ function trussCut() {
       0,
       2.0,
     );
-    earthBase(l, r, bottom, 0.564, 1.484);
+    earthBase(l, r, 0.564, 1.484);
     gradeFace(l, -12, -1.403, -1.24, 0.131);
     gradeFace(-12, P - t, -1.24, -1.24, 0.13);
     gradeFace(36, r, -2, -2.154, 0.123);
-    houseCut("F2P", P, false, 2.07);
-    houseCut("F1E", E, false, 2.07);
-    houseCut("F1W", W, false, 2.07);
+    houseCut("F2P", P, 2.07);
+    houseCut("F1E", E, 2.07);
+    houseCut("F1W", W, 2.07);
     slabEdge(1, 35, 0, 0, "both", 2.05);
     slabEdge(P + t, 0, -0.344 + 0.02 * t, -0.12, "both", 1.856);
     material(
@@ -548,7 +502,7 @@ model("TRUSS", "S-SECT", trussCut);
 function trussView(s: Sheet) {
   const v = view(s, "TRUSS", [17.66, 14.17], [-15.45, -5.056, 39.18, 21.65], 32);
   const { X, Y, lead } = v;
-  v.dx([P, E, W], [H, H, H], 22.4);
+  v.dx([P, E, W], H, 22.4);
   v.dx([-12, 0, 36], [-0.36, 0, 0], -5.63);
   for (const [x, label] of [
     [-5.48, "PORCH"],
@@ -674,7 +628,7 @@ model("ENTRY", "S-SECT", () => {
 function entryView(s: Sheet) {
   const v = view(s, "ENTRY", [12.93, 2.7], [-0.45, -0.78, 14.45, 10.24], 16);
   v.dx([1, 3.75, 10.25, 13], -0.515, -1);
-  v.dy([0, 8, H], [0, 0, 0], -0.68);
+  v.dy([0, 8, H], 0, -0.68);
   v.mark(7, 3.501, "E3   /   ENTRY", 0.111);
   v.mark(7, 8.834, "TB1", 0.113);
   v.lead("2 - #5\nT AND B", [15.287, 8.531], [3.827, 8.187], "left");

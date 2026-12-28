@@ -30,15 +30,16 @@ console.log(
 );
 const raw = toDXF(drawing);
 const read = await readDXF(raw);
+const names = read.layouts.map((l) => l.name);
 console.log(
   "DXF readback",
-  read.layouts.map((l) => l.name),
+  names,
   read.layers.length,
   read.blocks.length,
   read.unread,
 );
 assert.deepEqual(
-  read.layouts.map((l) => l.name),
+  names,
   [
     "G-1",
     "C-1",
@@ -108,10 +109,11 @@ for (const [i, [face, width, u, count]] of views.entries()) {
     .filter((c) => c.face === face)
     .sort((a, b) => u((a.a + a.b) / 2) - u((b.a + b.b) / 2));
   assert.equal(cuts.length, count);
+  const openings = openingsFor(face);
   for (const [j, c] of cuts.entries()) {
     const a = Math.min(u(c.a), u(c.b)),
       b = Math.max(u(c.a), u(c.b));
-    const o = openingsFor(face)[j];
+    const o = openings[j];
     assert.ok(near(o.left, a) && near(o.width, b - a), face + " opening " + j);
     const units = o.door ? 1 : Math.ceil((b - a) / 3.4);
     const step = (b - a) / units;
@@ -163,7 +165,7 @@ writeFileSync(
   "checks/cad.json",
   JSON.stringify(
     {
-      layouts: read.layouts.map((l) => l.name),
+      layouts: names,
       layers: read.layers.length,
       blocks: read.blocks.length,
       scales: civilScales,

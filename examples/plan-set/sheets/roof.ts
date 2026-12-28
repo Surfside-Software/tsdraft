@@ -2,7 +2,7 @@
 // gutters and downspouts, the walls below dashed, and the attic ventilation worked out from the
 // attic's area.
 import type { Point, TableOptions } from "../../../src/index.ts";
-import { DEPTH, HEIGHTS, LANAI, ROOF, ROOF_VENTS, W } from "../model/house.ts";
+import { atticVents, DEPTH, LANAI, ROOF, ROOF_VENTS, W } from "../model/house.ts";
 import { frame } from "../lib/frame.ts";
 import {
   AREA,
@@ -12,28 +12,28 @@ import {
   leaderNote,
   noteColumn,
   put,
+  planViewport,
   revisionCloud,
   slopeArrow,
   aligned,
   SCHEDULE,
   tableBottom,
   view,
-  viewport,
   type D,
   type SheetDraw,
 } from "../lib/kit.ts";
 
-export const ORIGIN: Point = [60000, 0];
+const ORIGIN: Point = [60000, 0];
 
-function roof(d: D): void {
+function sheet(d: D): void {
   const v = view(d, 48);
   const o = (p: Point): Point => [ORIGIN[0] + p[0], ORIGIN[1] + p[1]];
   const [x0, y0, x1, y1] = ROOF.eave;
   const [r0, r1] = ROOF.ridge;
-  d.layer(LAYERS.roofOutl, {}, () => {
+  d.layer(LAYERS.roofOutl, () => {
     d.polyline([o([x0, y0]), o([x1, y0]), o([x1, y1]), o([x0, y1])], true);
   });
-  d.layer(LAYERS.roof, {}, () => {
+  d.layer(LAYERS.roof, () => {
     // Hips from each corner to the ridge's ends, and the ridge.
     d.line(o([x0, y0]), o(r0));
     d.line(o([x0, y1]), o(r0));
@@ -61,10 +61,8 @@ function roof(d: D): void {
     ] satisfies Point[]) {
       d.rect(o([p[0] - 3, p[1] - 3]), 6, 6);
     }
-  });
-  d.layer(LAYERS.roof, {}, () => {
-    // Off-ridge vents, 4' long, two on each plane within 3' of the ridge or a hip.
-    // All on the north and south planes, clear of the hips, within 3' of the ridge measured
+
+    // Off-ridge vents, 4' long, all on the north and south planes, clear of the hips, within 3' of the ridge measured
     // vertically (FBC-R R806.2 exception).
     for (const [cx, cy] of [
       [286, 244],
@@ -79,18 +77,13 @@ function roof(d: D): void {
       d.rect(o([cx - 24, cy - 4]), 48, 8);
     }
 
-    revisionCloud(
-      d,
-      v.p,
-      [o([240, 196])[0], o([240, 196])[1], o([384, 332])[0], o([384, 332])[1]],
-      "1",
-    );
+    revisionCloud(d, v.p, o([240, 196]), o([384, 332]), "1");
   });
-  d.layer(LAYERS.ovhd, {}, () => {
+  d.layer(LAYERS.ovhd, () => {
     // The outside face of the walls below.
     d.rect(o([0, 0]), W, DEPTH);
   });
-  d.layer(LAYERS.anno, {}, () => {
+  d.layer(LAYERS.anno, () => {
     const t = v.p(H.note);
     slopeArrow(d, v, o([312, 60]), -90, "6:12");
     slopeArrow(d, v, o([312, 470]), 90, "6:12");
@@ -128,7 +121,7 @@ function roof(d: D): void {
       "NET FREE AREA, TYP. OF 8",
     ]);
   });
-  d.layer(LAYERS.dims, {}, () => {
+  d.layer(LAYERS.dims, () => {
     dimString(
       d,
       v,
@@ -145,40 +138,19 @@ function roof(d: D): void {
     );
     dimString(d, v, [o([x0, y1]), o(r0), o(r1), o([x1, y1])], "x", ORIGIN[1] + y1 + v.p(0.9));
   });
-}
-
-function sheet(d: D): void {
-  roof(d);
-  const v = view(d, 48);
-  const attic = (W * DEPTH) / 144;
-  const required = attic / 300; // 1/300 with balanced ventilation
-  const ridgeLength = ROOF.ridge[1][0] - ROOF.ridge[0][0];
-  const ridgeVent = ((ridgeLength / 12) * ROOF_VENTS.ridgeRate) / 144;
-  // A hip has a short ridge, so off-ridge vents within 3' of the ridge make up the upper half.
-  const offRidge = ROOF_VENTS.offRidge; // sq in of net free area each
-  const offRidgeVent = (offRidge.count * offRidge.each) / 144;
-  const required150 = attic / 150;
-  const upper = ridgeVent + offRidgeVent;
-  const soffitLength = (2 * (W + DEPTH + 4 * HEIGHTS.overhang)) / 12;
-  const soffitVent = (soffitLength * ROOF_VENTS.soffitRate) / 144;
+  const attic = atticVents();
+  const offRidge = ROOF_VENTS.offRidge;
+  const required = attic.area / 300; // 1/300 with balanced ventilation
+  const required150 = attic.area / 150;
   frame(d, "A-103", (dd, s) => {
-    const vpW = 23.0;
-    const vpH = 20.5;
-    viewport(dd, s, {
-      corner: [AREA.left, AREA.top - vpH],
-      size: [vpW, vpH],
-      center: [ORIGIN[0] + 312, ORIGIN[1] + 300],
+    const x = planViewport(dd, s, {
+      origin: ORIGIN,
       v,
       id: "vp-roof",
-      number: "1",
       sheetNo: "A-103",
       title: "ROOF PLAN",
-      titleAt: [AREA.left + 0.2, AREA.top - vpH - 0.5],
     });
-    dd.layer(LAYERS.text, {}, () =>
-      dd.insert("NORTH ARROW", [AREA.left + vpW - 1.0, AREA.top - vpH - 0.55]),
-    );
-    const x = AREA.left + vpW + 0.5;
+
     const w = AREA.right - x;
 
     let y = noteColumn(dd, [x, AREA.top - 0.1], w, "ROOF NOTES", [
@@ -200,24 +172,30 @@ function sheet(d: D): void {
       title: "ATTIC VENTILATION (FBC-R R806.2)",
       header: aligned(["ITEM", "SQ. FT."], right),
       rows: [
-        ["ATTIC FLOOR AREA", attic.toFixed(0)],
+        ["ATTIC FLOOR AREA", attic.area.toFixed(0)],
         ["NET FREE AREA REQ. AT 1/150", required150.toFixed(2)],
         ["NET FREE AREA REQ. AT 1/300 (BALANCED)", required.toFixed(2)],
-        [`RIDGE VENT, ${(ridgeLength / 12).toFixed(0)} LF AT 18 SQ. IN./FT.`, ridgeVent.toFixed(2)],
+        [
+          `RIDGE VENT, ${attic.ridgeLength.toFixed(0)} LF AT ${ROOF_VENTS.ridgeRate} SQ. IN./FT.`,
+          attic.ridge.toFixed(2),
+        ],
         [
           `${offRidge.count} OFF-RIDGE VENTS AT ${offRidge.each} SQ. IN. EACH`,
-          offRidgeVent.toFixed(2),
+          attic.offRidge.toFixed(2),
         ],
         [
-          `UPPER VENTS, ${Math.round((upper / (upper + soffitVent)) * 100)}% OF TOTAL`,
-          upper.toFixed(2),
+          `UPPER VENTS, ${Math.round((attic.upper / attic.total) * 100)}% OF TOTAL`,
+          attic.upper.toFixed(2),
         ],
-        [`SOFFIT VENT, ${soffitLength.toFixed(0)} LF AT 9 SQ. IN./FT.`, soffitVent.toFixed(2)],
-        ["TOTAL PROVIDED", (upper + soffitVent).toFixed(2)],
+        [
+          `SOFFIT VENT, ${attic.soffitLength.toFixed(0)} LF AT ${ROOF_VENTS.soffitRate} SQ. IN./FT.`,
+          attic.soffit.toFixed(2),
+        ],
+        ["TOTAL PROVIDED", attic.total.toFixed(2)],
       ].map((row) => aligned(row, right)),
     };
 
-    dd.layer(LAYERS.text, {}, () => dd.table(vents));
+    dd.layer(LAYERS.text, () => dd.table(vents));
     y = tableBottom(vents);
     noteColumn(
       dd,
@@ -225,7 +203,7 @@ function sheet(d: D): void {
       w,
       "VENTILATION NOTE",
       [
-        `THE TOTAL PROVIDED, ${(upper + soffitVent).toFixed(2)} SQ. FT., MEETS 1/150 (${required150.toFixed(2)} SQ. FT.) WITHOUT THE 1/300 EXCEPTION. OFF-RIDGE VENTS SIT ON THE NORTH AND SOUTH PLANES, CLEAR OF THE HIPS, NO MORE THAN 3' BELOW THE RIDGE MEASURED VERTICALLY.`,
+        `THE TOTAL PROVIDED, ${attic.total.toFixed(2)} SQ. FT., MEETS 1/150 (${required150.toFixed(2)} SQ. FT.) WITHOUT THE 1/300 EXCEPTION. OFF-RIDGE VENTS SIT ON THE NORTH AND SOUTH PLANES, CLEAR OF THE HIPS, NO MORE THAN 3' BELOW THE RIDGE MEASURED VERTICALLY.`,
       ],
       { numbered: false },
     );

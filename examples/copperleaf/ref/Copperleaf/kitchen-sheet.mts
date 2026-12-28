@@ -20,9 +20,9 @@ function kitchenPlan(sheet: Sheet) {
   const island = k.island;
   a.dx([k.edge, island.x], [25.23, island.y], 24.36);
   a.dx([island.x, island.x + island.w], island.y, 23.0);
-  a.dx([island.x + island.w, 33.8125], [27.23, 27.23], 27.56);
+  a.dx([island.x + island.w, 33.8125], 27.23, 27.56);
   a.dy([island.y, island.y + island.h, k.north], [20.5, 20.5, 19.72], 19.17);
-  a.dy([island.y + island.h, 30.75], [24.5, 24.5], 23.78);
+  a.dy([island.y + island.h, 30.75], 24.5, 23.78);
   const h=U.heater;
   a.dx([k.pantryLeft,h.x-1.25,h.x+1.25],[k.pantryLow,h.y-1.25,h.y-1.25],21.43);
   a.lead('36" REFRIGERATOR\nIN 39" BAY', [13.02, 21.56], [14.28, 22.18]);
@@ -37,7 +37,7 @@ function kitchenPlan(sheet: Sheet) {
   a.lead("FS1", [37.405,26.074], [U.sink[0]-1/3,U.sink[1]]);
   a.lead("PAN AND BASE\nSEE P-1", [37.57, 24.37], [39.15, 23.73]);
   a.lead('15" DEEP BROOM\nCABINET', [38.22, 30.17], [39.29, 29.45]);
-  a.dy([k.laundryLow + k.broomDepth, k.utilityFace], [41.26, 41.26], 40.86);
+  a.dy([k.laundryLow + k.broomDepth, k.utilityFace], 41.26, 40.86);
   a.lead("UTILITY SINK", [39.452, 31.62], [39.99, 32.98]);
   a.name(22.173, 27.461, "ISLAND");
   a.name(36.68, 31.02, "LAUNDRY");

@@ -11,16 +11,13 @@ export interface Pen {
   line(from: Point, to: Point): void;
   polyline(points: readonly Point[], closed?: boolean): void;
   circle(center: Point, radius: number): void;
-  arc(center: Point, radius: number, startAngle: number, endAngle: number): void;
   text(
     at: Point,
     value: string,
     options: {
       readonly height: number;
-      readonly style?: string;
       readonly align?: TextAlign;
       readonly valign?: TextVerticalAlign;
-      readonly rotation?: number;
     },
   ): void;
 }
@@ -82,7 +79,7 @@ export function lineOutside(d: Pen, from: Point, to: Point, holes: readonly Box[
   const cuts = holes
     .flatMap((h) =>
       c > (h[across] ?? 0) && c < (h[across] ?? 0) + (h[across + 2] ?? 0)
-        ? [[h[along] ?? 0, (h[along] ?? 0) + (h[along + 2] ?? 0)] as const]
+        ? [[h[along], h[along] + (h[along + 2] ?? 0)] as const]
         : [],
     )
     .sort((p, q) => p[0] - q[0]);
@@ -114,12 +111,12 @@ export function gridLines(d: Pen, area: Box, size: number, holes: readonly Box[]
 }
 
 /** Rounds a point to 0.01 so patterns of many short lines stay small in the files. */
-function round(p: Point): Point {
+export function round(p: Point): Point {
   return [Math.round(p[0] * 100) / 100, Math.round(p[1] * 100) / 100];
 }
 
 /** A linear congruential generator: the same seed gives the same numbers on every run. */
-function seededRandom(seed: number): () => number {
+export function seededRandom(seed: number): () => number {
   let state = seed;
 
   return () => {
@@ -134,6 +131,10 @@ function inside(p: Point, box: Box, margin: number): boolean {
 
   return p[0] > x - margin && p[0] < x + w + margin && p[1] > y - margin && p[1] < y + h + margin;
 }
+
+/** Whether a point is inside `area` and at least `margin` from every hole. */
+const isClear = (p: Point, area: Box, holes: readonly Box[], margin: number): boolean =>
+  inside(p, area, 0) && !holes.some((hole) => inside(p, hole, margin));
 
 export interface StippleOptions {
   /** The size of the grid cell that gets one mark. Smaller is denser. */
@@ -156,6 +157,7 @@ export function stipple(d: Pen, area: Box, holes: readonly Box[], options: Stipp
   const random = seededRandom(seed);
   const [x0, y0, w, h] = area;
   const inner: Box = [x0 + margin, y0 + margin, w - margin * 2, h - margin * 2];
+  const clear = (p: Point) => isClear(p, inner, holes, margin);
 
   for (let y = y0; y < y0 + h; y += spacing) {
     for (let x = x0; x < x0 + w; x += spacing) {
@@ -165,9 +167,6 @@ export function stipple(d: Pen, area: Box, holes: readonly Box[], options: Stipp
       const half: Point = [(Math.cos(angle) * length) / 2, (Math.sin(angle) * length) / 2];
       const a = round([center[0] - half[0], center[1] - half[1]]);
       const b = round([center[0] + half[0], center[1] + half[1]]);
-
-      const clear = (p: Point) =>
-        inside(p, inner, 0) && !holes.some((hole) => inside(p, hole, margin));
 
       if (clear(a) && clear(b)) d.line(a, b);
     }
@@ -207,8 +206,7 @@ export function earth(d: Pen, area: Box, holes: readonly Box[], size: number): v
   const vMin = (y0 - x0 - w) / Math.SQRT2;
   const vMax = (y0 + h - x0) / Math.SQRT2;
 
-  const clear = (p: Point) =>
-    inside(p, area, 0) && !holes.some((hole) => inside(p, hole, size * 0.2));
+  const clear = (p: Point) => isClear(p, area, holes, size * 0.2);
 
   for (let i = Math.floor(uMin / size); i * size < uMax; i++) {
     for (let j = Math.floor(vMin / size); j * size < vMax; j++) {
@@ -228,11 +226,8 @@ export function earth(d: Pen, area: Box, holes: readonly Box[], size: number): v
   }
 }
 
-/**
- * Batt insulation: a looping line across `area`, the symbol drafters draw insulation with. Each
- * loop is as tall as the area and half as wide.
- */
-export function insulation(d: Pen, area: Box): void {
+/** The looping line across `area` that stands for insulation, for `insulation` and for turning. */
+export function insulationPoints(area: Box): Point[] {
   const [x0, y0, w, h] = area;
   const radius = h / 2;
   const across = h / 4; // half the width of a loop
@@ -247,7 +242,15 @@ export function insulation(d: Pen, area: Box): void {
     points.push(round([x, y0 + radius - radius * Math.cos(t)]));
   }
 
-  d.polyline(points);
+  return points;
+}
+
+/**
+ * Batt insulation: a looping line across `area`, the symbol drafters draw insulation with. Each
+ * loop is as tall as the area and half as wide.
+ */
+export function insulation(d: Pen, area: Box): void {
+  d.polyline(insulationPoints(area));
 }
 
 /** A dashed line from `from` to `to`, starting and ending with a dash. */

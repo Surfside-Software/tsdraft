@@ -12,6 +12,7 @@ import {
   type DrawingBuilder,
   type ParagraphAlign,
   type Point,
+  type Sheet,
   type TableCell,
   type TableOptions,
   type TableStyle,
@@ -35,7 +36,6 @@ export const H = {
   small: 1 / 16,
   note: 3 / 32,
   label: 1 / 8,
-  sub: 5 / 32,
   head: 3 / 16,
   title: 1 / 4,
 };
@@ -127,6 +127,10 @@ export function view(d: D, ratio: number): View {
 export function resetKit(): void {
   views.clear();
 }
+
+/** An area as a schedule writes it, to the square foot. */
+export const squareFeet = (area: number): string =>
+  `${Math.round(area).toLocaleString("en-US")} SF`;
 
 export const ftIn = (inches: number): string => feetInches(Math.abs(inches));
 
@@ -313,7 +317,7 @@ export function defineLayers(d: D): void {
 
 /** Defines the text styles and the set's symbols. Call once, before any sheet. */
 export function defineSymbols(d: D): void {
-  d.textStyle({ name: NOTES, font: FONT });
+  d.textStyle(NOTES_STYLE);
   d.textStyle({ name: TITLE, font: FONT, widthFactor: 0.9 });
   d.tableStyle(SCHEDULE_STYLE);
 
@@ -376,44 +380,35 @@ export function defineSymbols(d: D): void {
       valign: "top",
     });
   });
+
+  const sectionBubble = (name: string, arrow?: (r: number) => void) =>
+    d.block(name, {}, () => {
+      const r = 0.22;
+      d.circle([0, 0], r);
+      d.line([-r, 0], [r, 0]);
+      arrow?.(r);
+      d.attribute("SECT", [0, 0.04], { value: "1", height: 0.1, style: NOTES, align: "center" });
+      d.attribute("SHEET", [0, -0.04], {
+        value: "A-000",
+        height: 0.07,
+        style: NOTES,
+        align: "center",
+        valign: "top",
+      });
+    });
+
   // A section mark: a bubble with the section over the sheet, and an arrow the way it looks.
   // Its base point is the bubble's middle. Rotate it to turn the arrow; +X is the default.
-  d.block("SECTION MARK", {}, () => {
-    const r = 0.22;
-    d.circle([0, 0], r);
-    d.line([-r, 0], [r, 0]);
-    d.polyline(
-      [
-        [r * 0.7, r * 0.7],
-        [r * 1.9, 0],
-        [r * 0.7, -r * 0.7],
-      ],
-      false,
-    );
-    d.attribute("SECT", [0, 0.04], { value: "1", height: 0.1, style: NOTES, align: "center" });
-    d.attribute("SHEET", [0, -0.04], {
-      value: "A-000",
-      height: 0.07,
-      style: NOTES,
-      align: "center",
-      valign: "top",
-    });
-  });
+  sectionBubble("SECTION MARK", (r) =>
+    d.polyline([
+      [r * 0.7, r * 0.7],
+      [r * 1.9, 0],
+      [r * 0.7, -r * 0.7],
+    ]),
+  );
   // A section bubble with no arrow: `sectionCut` draws the arrow the way the section looks, so
   // the bubble's text stays upright whatever the direction.
-  d.block("SECTION BUBBLE", {}, () => {
-    const r = 0.22;
-    d.circle([0, 0], r);
-    d.line([-r, 0], [r, 0]);
-    d.attribute("SECT", [0, 0.04], { value: "1", height: 0.1, style: NOTES, align: "center" });
-    d.attribute("SHEET", [0, -0.04], {
-      value: "A-000",
-      height: 0.07,
-      style: NOTES,
-      align: "center",
-      valign: "top",
-    });
-  });
+  sectionBubble("SECTION BUBBLE");
   // A level marker for elevations and sections: a target with the level's name and elevation.
   d.block("LEVEL", {}, () => {
     const r = 0.08;
@@ -576,7 +571,7 @@ export function dimString(
     const a = unique[k - 1]!;
     const b = unique[k]!;
     const line: Point = axis === "x" ? [0, at] : [at, 0];
-    d.linearDimension(a, b, line, axis === "y" ? { style: v.dim, along: "y" } : { style: v.dim });
+    d.linearDimension(a, b, line, { style: v.dim, along: axis });
   }
 }
 
@@ -625,42 +620,19 @@ function leaderStyle(d: D, v: View): string {
   return name;
 }
 
-/** A note of several lines in model space, wrapped to `maxPaper` inches. */
-export function modelNote(
-  d: D,
-  v: View,
-  at: Point,
-  text: string,
-  maxPaper = 2.5,
-  align: TextAlign = "left",
-): number {
-  const h = v.p(H.note);
-  const lines = wrap(text, H.note, maxPaper);
-  lines.forEach((line, k) => put(d, [at[0], at[1] - k * h * 1.6], line, h, { align }));
-
-  return lines.length * h * 1.6;
-}
-
 // ---------------------------------------------------------------------------------------------
 // The sheet.
 
 /** The drawing area of every sheet, inside the border and left of the title strip. */
 export const AREA = { left: 2.0, bottom: 0.75, right: 31.75, top: 23.25 } as const;
 
-/** The title strip on the right of the sheet. */
-export const STRIP = { left: 32.0, right: 35.5, bottom: 0.5, top: 23.5 } as const;
+/** The sides of the title strip on the right of the sheet. */
+export const STRIP = { left: 32.0, right: 35.5 } as const;
 
 /** A view on a sheet: a viewport at a ratio, with its title under it. */
 export function viewport(
   d: D,
-  sheet: {
-    viewport: (
-      c: Point,
-      w: number,
-      h: number,
-      o: { center: Point; ratio: number; id?: string },
-    ) => void;
-  },
+  sheet: Pick<Sheet, "viewport">,
   o: {
     corner: Point;
     size: [number, number];
@@ -670,25 +642,48 @@ export function viewport(
     number: string;
     sheetNo: string;
     title: string;
-    scale?: string;
-    titleAt?: Point;
+    titleAt: Point;
   },
 ): void {
-  d.layer(LAYERS.vport, {}, () => {
+  d.layer(LAYERS.vport, () => {
     sheet.viewport(o.corner, o.size[0], o.size[1], {
       center: o.center,
       ratio: o.v.ratio,
       id: o.id,
     });
   });
-  viewTitle(
-    d,
-    o.titleAt ?? [o.corner[0] + 0.1, o.corner[1] - 0.35],
-    o.number,
-    o.sheetNo,
-    o.title,
-    o.scale ?? `SCALE: ${o.v.label}`,
-  );
+  viewTitle(d, o.titleAt, o.number, o.sheetNo, o.title, `SCALE: ${o.v.label}`);
+}
+
+/**
+ * A plan at 1/4" on the left of its sheet, titled, with the north arrow. Returns the x where the
+ * column of notes beside it starts.
+ */
+export function planViewport(
+  d: D,
+  sheet: Pick<Sheet, "viewport">,
+  o: { origin: Point; v: View; id: string; sheetNo: string; title: string },
+): number {
+  const width = 23.0;
+  const height = 20.5;
+  const bottom = AREA.top - height;
+  viewport(d, sheet, {
+    corner: [AREA.left, bottom],
+    size: [width, height],
+    // The house with its dimensions.
+    center: [o.origin[0] + 312, o.origin[1] + 300],
+    v: o.v,
+    id: o.id,
+    number: "1",
+    sheetNo: o.sheetNo,
+    title: o.title,
+    titleAt: [AREA.left + 0.2, bottom - 0.5],
+  });
+  d.layer(LAYERS.text, () => {
+    d.insert("NORTH ARROW", [AREA.left + width - 1.0, bottom - 0.55]);
+  });
+
+  return AREA.left + width + 0.5;
 }
 
 /** A view title on the sheet: the bubble, the title over a line as long as it, the scale. */
@@ -700,7 +695,7 @@ export function viewTitle(
   title: string,
   scale: string,
 ): void {
-  d.layer(LAYERS.text, {}, () => {
+  d.layer(LAYERS.text, () => {
     d.insert("VIEW TITLE", at, {
       attributes: { VIEW_NO: number, VIEW_SHEET: sheetNo, VIEW_TITLE: title, VIEW_SCALE: scale },
     });
@@ -714,32 +709,75 @@ export function viewTitle(
   });
 }
 
-/** A graphic scale in paper space for a view, `length` inches long, numbered in feet. */
-export function graphicScale(d: D, at: Point, v: View, length = 2): void {
-  const feetPerInch = v.ratio / 12;
-  // Divide the bar where the numbers come out round.
-  const total = length * feetPerInch;
-  const step = [1, 2, 4, 5, 8, 10, 20, 25, 40, 50, 100].find((s) => total / s <= 4) ?? 100;
-  const stops: number[] = [];
-
-  for (let f = 0; f <= total + 1e-9; f += step) stops.push(f);
-  const bar = stops.at(-1)! / feetPerInch;
-  const h = 0.08;
-  d.layer(LAYERS.text, {}, () => {
-    d.rect(at, bar, h);
-    stops.forEach((f, k) => {
-      const x = at[0] + f / feetPerInch;
-
-      if (k > 0 && k < stops.length - 1) d.line([x, at[1]], [x, at[1] + h]);
-      put(d, [x, at[1] + h + 0.05], `${f}'`, H.small, { align: "center" });
+/**
+ * An MEP sheet's two plans side by side at the top, titled, each with a north arrow. Returns the
+ * paper coordinates the rest of the sheet starts from.
+ */
+export function twoPlans(
+  d: D,
+  sheet: Pick<Sheet, "viewport">,
+  v: View,
+  sheetNo: string,
+  plans: readonly { floor: string; origin: Point; title: string }[],
+) {
+  const width = 12.0;
+  const height = 11.8;
+  const left = AREA.left + 0.1;
+  const top = AREA.top - 0.1;
+  const bottom = top - height;
+  plans.forEach(({ floor, origin, title }, k) => {
+    const x = k === 0 ? left : left + width + 0.25;
+    viewport(d, sheet, {
+      corner: [x, bottom],
+      size: [width, height],
+      // The house, with the heat pumps outside its east wall and the lanai north.
+      center: [origin[0] + 300, origin[1] + 318],
+      v,
+      id: `vp-${sheetNo}-${floor}`,
+      number: String(k + 1),
+      sheetNo,
+      title,
+      titleAt: [x + 0.1, bottom - 0.45],
     });
-
-    for (let k = 0; k + 1 < stops.length; k += 2) {
-      const x0 = at[0] + stops[k]! / feetPerInch;
-      const x1 = at[0] + stops[k + 1]! / feetPerInch;
-      d.line([x0, at[1] + h / 2], [x1, at[1] + h / 2]);
-    }
+    d.layer(LAYERS.text, () =>
+      d.insert("NORTH ARROW", [x + width - 0.6, bottom - 0.5], { scale: 0.8 }),
+    );
   });
+
+  return { left, top, below: bottom - 1.0, width, notes: left + 2 * width + 0.25 + 0.35 };
+}
+
+/** A column's heading over a rule. Returns the y `gap` below the rule. */
+export function columnHead(
+  d: D,
+  at: Point,
+  colWidth: number,
+  heading: string,
+  gap: number,
+): number {
+  const y = at[1] - (H.label + 0.06);
+  d.layer(LAYERS.text, () => {
+    put(d, at, heading, H.label, { valign: "top" });
+    d.line([at[0], y], [at[0] + colWidth, y], { lineweight: 0.35 });
+  });
+
+  return y - gap;
+}
+
+/** A plan's legend, headed. Returns the call that adds a row: a label and its symbol. */
+export function planLegend(
+  d: D,
+  at: Point,
+  colWidth: number,
+  step: number,
+): (label: string, draw: (c: Point) => void) => void {
+  let y = columnHead(d, at, colWidth, "LEGEND", 0.3);
+
+  return (label, draw) => {
+    draw([at[0] + 0.3, y + 0.03]);
+    d.layer(LAYERS.text, () => put(d, [at[0] + 0.7, y], label, H.note, { valign: "middle" }));
+    y -= step;
+  };
 }
 
 /** Notes in a column on the sheet. Returns the y below the last line. */
@@ -749,16 +787,12 @@ export function noteColumn(
   colWidth: number,
   heading: string,
   notes: readonly string[],
-  o: { numbered?: boolean; height?: number } = {},
+  o: { numbered?: boolean } = {},
 ): number {
-  const h = o.height ?? H.note;
+  const h = H.note;
   const lead = h * 1.65;
-  let y = at[1];
-  d.layer(LAYERS.text, {}, () => {
-    put(d, [at[0], y], heading, H.label, { valign: "top" });
-    y -= H.label + 0.06;
-    d.line([at[0], y], [at[0] + colWidth, y], { lineweight: 0.35 });
-    y -= 0.08 + h;
+  let y = columnHead(d, at, colWidth, heading, 0.08 + h);
+  d.layer(LAYERS.text, () => {
     const indent = o.numbered === false ? 0 : width("00. ", h);
     notes.forEach((note, k) => {
       if (o.numbered !== false) put(d, [at[0], y], `${k + 1}.`, h);
@@ -836,19 +870,19 @@ export function sectionCut(
 }
 
 /**
- * A revision cloud around a rectangle, as arcs bulging outward, with a delta tag holding the
+ * A revision cloud around the rectangle from its lower-left corner to its upper-right, as arcs bulging outward, with a delta tag holding the
  * revision number at its upper right. Sizes are paper inches through `p`.
  */
 export function revisionCloud(
   d: D,
   p: (inches: number) => number,
-  rect: readonly [number, number, number, number],
+  [x0, y0]: Point,
+  [x1, y1]: Point,
   rev: string,
 ): void {
-  const [x0, y0, x1, y1] = rect;
   const step = p(0.3);
-  d.layer(LAYERS.revs, {}, () => {
-    const side = (a: Point, b: Point, outward: number) => {
+  d.layer(LAYERS.revs, () => {
+    const side = (a: Point, b: Point) => {
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       const n = Math.max(1, Math.round(len / step));
       const ux = (b[0] - a[0]) / len;
@@ -859,14 +893,14 @@ export function revisionCloud(
         const c: Point = [a[0] + ux * (len / n) * (k + 0.5), a[1] + uy * (len / n) * (k + 0.5)];
         const r = len / n / 2;
         // A half circle on the outside of the side.
-        d.arc(c, r, base + (outward > 0 ? 0 : 180), base + (outward > 0 ? 180 : 360));
+        d.arc(c, r, base + 180, base + 360);
       }
     };
 
-    side([x0, y0], [x1, y0], -1);
-    side([x1, y0], [x1, y1], -1);
-    side([x1, y1], [x0, y1], -1);
-    side([x0, y1], [x0, y0], -1);
+    side([x0, y0], [x1, y0]);
+    side([x1, y0], [x1, y1]);
+    side([x1, y1], [x0, y1]);
+    side([x0, y1], [x0, y0]);
     const h = p(0.28);
     const at: Point = [x1 + p(0.12), y1 + p(0.12)];
     d.polyline([at, [at[0] + h, at[1]], [at[0] + h / 2, at[1] + h * 0.87]], true);

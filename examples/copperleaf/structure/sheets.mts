@@ -4,7 +4,7 @@ import { supports } from "./supports.mts";
 import { pairs } from "./pairs.mts";
 import { details } from "./details.mts";
 import { foundation, masonry, framing } from "./plans.mts";
-import { d, layer, plot, border, type Sheet } from "./drawing.mts";
+import { d, layer, plot, border } from "./drawing.mts";
 import { sections } from "./sections.mts";
 import { criteria } from "./criteria.mts";
 import { linkSheet } from "../links.mjs";

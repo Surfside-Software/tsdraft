@@ -86,14 +86,12 @@ part("K-RANGE-36", ({ b, l, c, round, disc }) => {
   for (let y = -20.7; y < -3.1; y += 1.23) l(-3.36, y, 3.36, y, light, 0.15);
   for (const x of [-14, -9, -4.5, 4.5, 9, 14]) disc(x, -25.1, 0.87, white, mid);
   b(-2.25, -25.9, 4.5, 1.5, graphite, graphite);
-  l(-14, -26.75, -14, -28.4);
-  l(14, -26.75, 14, -28.4);
+  for (const x of [-14, 14]) l(x, -26.75, x, -28.4);
   round(-15.25, -29, 30.5, 0.8, 0.26, mid, white);
 });
 part("K-FAUCET", ({ disc, l, a }) => {
   disc(0, 0, 1.2, white, graphite);
-  l(-0.38, 0, -0.38, -6.38, graphite, 0.25);
-  l(0.38, 0, 0.38, -6.38, graphite, 0.25);
+  for (const x of [-0.38, 0.38]) l(x, 0, x, -6.38, graphite, 0.25);
   a(0, -6.38, 0.39, 180, 0, graphite);
   disc(0, -6.55, 0.72, white, graphite);
   l(1, 0, 3.7, 0, mid, 0.3);
@@ -111,8 +109,7 @@ part("K-SINK-33", ({ round, l, c, insert }) => {
 });
 part("K-DISHWASHER-24", ({ l, b, round, text, dash }) => {
   b(-12, -25.5, 24, 25.5, mid, white);
-  dash(-11.22, -1, -11.22, -23.82);
-  dash(11.22, -1, 11.22, -23.82);
+  for (const x of [-11.22, 11.22]) dash(x, -1, x, -23.82);
   dash(-11.22, -1, 11.22, -1);
   l(-11.9, -24, 11.9, -24, mid);
   round(-8.5, -26.3, 17, 0.7, 0.28, detail, white);
@@ -123,8 +120,7 @@ part("K-STOOL-18", ({ round, l }) => {
   round(-8.75, -8.5, 17.5, 17, 3.4, detail, white);
   round(-7.54, -6.98, 15.08, 14.25, 2.86, light, wash, 0.15);
   round(-7.75, -9.02, 15.5, 1.34, 0.65, mid, white);
-  l(-6.48, -6.7, -6.48, -8.2, mid);
-  l(6.48, -6.7, 6.48, -8.2, mid);
+  for (const x of [-6.48, 6.48]) l(x, -6.7, x, -8.2, mid);
 });
 part("K-FLUSH",({disc,c,l})=>{
   const r=k.island.opening/2;
@@ -223,15 +219,7 @@ layer("A-TOP", () => {
     [r - 1.25, b+3, 1.25, t-b-4.25],
   ]) {
     box(a, c, w, h, mid, wash);
-    if (w > h)
-      line(
-        a,
-        c + (c === b ? h - 0.086 : 0.086),
-        a + w,
-        c + (c === b ? h - 0.086 : 0.086),
-        detail,
-        0.15,
-      );
+    if (w > h) line(a, c + 0.086, a + w, c + 0.086, detail, 0.15);
     else line(a + 0.086, c, a + 0.086, c + h, detail, 0.15);
   }
   for (const x of [36.4375, 38.6875, 40.5625]) line(x, t - 1.25, x, t, light);

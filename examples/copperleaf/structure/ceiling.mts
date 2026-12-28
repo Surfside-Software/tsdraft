@@ -3,10 +3,8 @@
 import {
   B,
   H,
-  chord,
   box,
   line,
-  disk,
   layer,
   seg,
   surface,
@@ -26,15 +24,15 @@ export const finish = B.wall.ceiling / 12 - H,
   plyBase = board + c.channel / 12,
   rim = plyBase + c.skin / 12,
   woodTop = rim + c.frame / 12;
-export const face = 5 / 6;
+const face = 5 / 6;
 const plate = 0.25 / 12,
   edge = 2.5 / 12;
 export function ceilingEdge(
   x: number,
   z: number,
   x2: number,
-  along = false,
-  enlarge = false,
+  along: boolean,
+  enlarge: boolean,
   atPair = true,
 ) {
   const y = finish + z;

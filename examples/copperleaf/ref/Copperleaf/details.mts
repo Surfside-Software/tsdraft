@@ -4,19 +4,19 @@ import { type Sheet } from "tsdraft";
 import { d, layer, txt, box, ink, part, inchTools, put, type Point } from "./draft.mts";
 import { symbol } from "./sheet.mts";
 
-const scales = {
+export const scales = {
   4: '3"',
   6: '2"',
   8: '1 1/2"',
-  48: '1/4"',
-  64: '3/16"',
   12: '1"',
   16: '3/4"',
   24: '1/2"',
   32: '3/8"',
+  48: '1/4"',
+  64: '3/16"',
 } as const;
 type Ratio = keyof typeof scales;
-for (const ratio of [4, 6, 8, 12, 16, 24, 32, 48, 64] as const) {
+for (const ratio of Object.keys(scales).map(Number)) {
   d.dimensionStyle({
     name: "DETAIL " + ratio,
     units: "architectural",
@@ -56,26 +56,19 @@ export function label(
     symbol(x, y, String(n), title, "SCALE " + scales[ratio] + " = 1'-0\"", length, sheet),
   );
 }
-export function callout(
-  id: string,
-  at: Point,
-  to: Point,
-  message: string,
-  side?: "left" | "right",
-) {
+export function callout(id: string, at: Point, to: Point, message: string) {
   layer("A-ANNO", () =>
     d.leader(message.split("\n"), {
       id,
       style: "INTERIOR NOTES",
       at,
       to,
-      ...(side && { side }),
       color: "ByLayer",
       mask: { offsetFactor: 1.16 },
     }),
   );
 }
-export function tag(x: number, y: number, title: string, h = 0.134) {
+function tag(x: number, y: number, title: string, h = 0.134) {
   layer("A-ANNO", () =>
     d.paragraph(title, {
       at: [x, y],
@@ -107,7 +100,6 @@ export function project(
   const x = (v: number) => L + (v - x0) * step,
     y = (v: number) => B + (v - y0) * step;
   const p = (a: number, b: number): Point => [x(a), y(b)];
-  const map = ([a, b]: Point) => p(a, b);
   const frozenLayers = [
     "A-ANNO-DIMS",
     "A-ANNO-NOTE",
@@ -125,8 +117,8 @@ export function project(
     }),
   );
   let serial = 0;
-  const lead = (message: string, elbow: Point, tip: Point, side?: "left" | "right") =>
-    callout(id + "-note-" + ++serial, map(elbow), map(tip), message, side);
+  const lead = (message: string, elbow: Point, tip: Point) =>
+    callout(id + "-note-" + ++serial, p(...elbow), p(...tip), message);
   const name = (a: number, b: number, value: string, height = 0.134) =>
     tag(x(a), y(b), value, height);
   function chain(
@@ -153,26 +145,15 @@ export function project(
   const dy = (stops: readonly number[], from: number | readonly number[], where: number) =>
     chain("y", stops, from, where);
   return {
-    id,
     x,
     y,
     p,
-    map,
-    w,
-    h,
-    left: L,
-    bottom: B,
-    right: L + w,
-    top: B + h,
-    step,
-    ratio,
     lead,
     name,
     dx,
     dy,
   };
 }
-export type Projection = ReturnType<typeof project>;
 export type Tools = ReturnType<typeof inchTools>;
 // Each assembly also carries its plotted reference under the full-size
 // block in model space, below the crop limit of the viewports.
@@ -183,9 +164,6 @@ const refs: Record<string, string> = {
   "BATH-1-VANITY": "3 / B-3   PRIMARY VANITY",
   "BATH-2-VANITY": "4 / B-3   HALL VANITY & TUB",
   "BATH-1-SHOWER": "5 / B-3   SHOWER WALL",
-  "WEST-CLOSET": "4 / B-4   W.I.C. SOUTH",
-  "REACH-IN": "5 / B-4   REACH-IN",
-  "WRITING-DESK": "6 / B-4   WRITING DESK",
 };
 export function elevation(
   id: string,
