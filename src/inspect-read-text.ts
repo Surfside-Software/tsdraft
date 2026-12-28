@@ -1,19 +1,12 @@
 // `inspectText` for a file a reader read: what an edit adds or moves is held against the firm's
 // text and against itself, as the file's picture draws both.
+import { UNITS_BY_CODE } from "./units.ts";
+import { isReadDimension } from "./inspect-dimensions.ts";
 import type { Entity, Units } from "./drawing.ts";
 import { inspectTextConcerning, type TextOccurrence, type TextWarning } from "./inspect.ts";
 import type { PaperScale } from "./paper.ts";
 import type { DrawingRead } from "./read/model.ts";
-import { pictureDrawing, UNITS, type UnderlayPageSizes, type XrefReads } from "./read/picture.ts";
-
-/** The kinds of read entity that are dimensions, whose picture is an insert of lines. */
-const DIMENSIONS: ReadonlySet<string> = new Set([
-  "dimension",
-  "radial-dimension",
-  "angular-dimension",
-  "ordinate-dimension",
-  "arc-length-dimension",
-]);
+import { pictureDrawing, type UnderlayPageSizes, type XrefReads } from "./read/picture.ts";
 
 export interface ReadTextOptions {
   /** Judge the tips of the leaders in `handles`, or all leaders if omitted. */
@@ -226,8 +219,8 @@ export function readTextFrame(read: DrawingRead, options: ReadTextOptions) {
   const fallback = options.scale?.units ?? options.units;
 
   const insunits =
-    fallback !== undefined && !UNITS.has(read.header.insunits ?? 0)
-      ? [...UNITS].find(([, unit]) => unit === fallback)?.[0]
+    fallback !== undefined && !UNITS_BY_CODE.has(read.header.insunits ?? 0)
+      ? [...UNITS_BY_CODE].find(([, unit]) => unit === fallback)?.[0]
       : undefined;
 
   const sheet = insunits === undefined ? read : { ...read, header: { ...read.header, insunits } };
@@ -264,13 +257,36 @@ export function readTextFrame(read: DrawingRead, options: ReadTextOptions) {
   // which is what an edit adds or moves.
   const owner = new Map<string, string>();
   const inserts = new Set<string>();
+  // A dimension's picture and a table's are drawn as inserts of lines, which are not linework a
+  // text may not lie on: their own texts are judged against the text instead. Under a plot scale a
+  // dimension's lines are linework, read as lines and never as a symbol; a table's grid stays none.
+  const dimensions = new Set<string>();
+  const tables = new Set<string>();
+  const notes = new Set<string>();
+  // The note each old leader names, by the leader's handle.
+  const leaderNotes = new Map<string, string>();
 
   for (const list of [read.model.entities, ...read.layouts.map((l) => l.entities)]) {
     for (const e of list ?? []) {
-      if (e.kind !== "insert" || e.handle === undefined) continue;
-      inserts.add(e.handle);
+      if (e.handle === undefined) continue;
 
-      for (const a of e.attributes ?? []) if (a.handle !== undefined) owner.set(a.handle, e.handle);
+      if (e.kind === "insert") {
+        inserts.add(e.handle);
+
+        for (const a of e.attributes ?? [])
+          if (a.handle !== undefined) owner.set(a.handle, e.handle);
+      } else if (isReadDimension(e)) dimensions.add(e.handle);
+      else if (e.kind === "table") tables.add(e.handle);
+      else if (e.kind === "leader") {
+        // Group 340 names the note whatever group 73 says, as a sheet reads an old leader.
+        const note = e.note ?? e.annotation;
+
+        if (note !== undefined) leaderNotes.set(e.handle, note);
+      } else if (
+        options.added?.size &&
+        (e.kind === "text" || e.kind === "mtext" || e.kind === "multileader")
+      )
+        notes.add(e.handle);
     }
   }
 
@@ -305,27 +321,6 @@ export function readTextFrame(read: DrawingRead, options: ReadTextOptions) {
     return of !== undefined && of === root(handleOf(layout, b)) && inserts.has(of);
   };
 
-  // A dimension's picture and a table's are drawn as inserts of lines, which are not linework a
-  // text may not lie on: their own texts are judged against the text instead. Under a plot scale a
-  // dimension's lines are linework, read as lines and never as a symbol; a table's grid stays none.
-  const dimensions = new Set<string>();
-  const tables = new Set<string>();
-  const notes = new Set<string>();
-
-  for (const list of [read.model.entities, ...read.layouts.map((l) => l.entities)]) {
-    for (const e of list ?? []) {
-      if (e.handle === undefined) continue;
-
-      if (DIMENSIONS.has(e.kind)) dimensions.add(e.handle);
-      else if (e.kind === "table") tables.add(e.handle);
-      else if (
-        options.added?.size &&
-        (e.kind === "text" || e.kind === "mtext" || e.kind === "multileader")
-      )
-        notes.add(e.handle);
-    }
-  }
-
   const linework = {
     counts: (layout: string | undefined, at: TextOccurrence) => {
       const handle = handleOf(layout, at) ?? "";
@@ -340,19 +335,7 @@ export function readTextFrame(read: DrawingRead, options: ReadTextOptions) {
       dimensions.has(handleOf(layout, at) ?? ""),
   };
 
-  // The note each old leader names, by the leader's handle, and each entity of a space by its
-  // handle, worked out when a leader asks.
-  const leaderNotes = new Map<string, string>();
-
-  for (const list of [read.model.entities, ...read.layouts.map((l) => l.entities)]) {
-    for (const e of list ?? []) {
-      // Group 340 names the note whatever group 73 says, as a sheet reads an old leader.
-      const note = e.kind === "leader" ? (e.note ?? e.annotation) : undefined;
-
-      if (e.handle !== undefined && note !== undefined) leaderNotes.set(e.handle, note);
-    }
-  }
-
+  // Each entity of a space by its handle, worked out when a leader asks.
   const indexes = new Map<string | undefined, Map<string, number>>();
 
   const indexOf = (layout: string | undefined, handle: string): number | undefined => {

@@ -174,6 +174,18 @@ export function brokenNumber(r: Rec, skip: ReadonlySet<number> = new Set()): boo
   return false;
 }
 
+/** Each point of a record at `code`, with its Y in the next group, or 0 where that is another. */
+function pointsOf(r: Rec, code: number): Point[] {
+  const points: Point[] = [];
+
+  for (let i = 0; i < r.codes.length; i++) {
+    if (r.codes[i] !== code) continue;
+    points.push([Number(r.values[i]), r.codes[i + 1] === code + 10 ? Number(r.values[i + 1]) : 0]);
+  }
+
+  return points;
+}
+
 /** An angle in degrees, from 0 up to 360. */
 const degrees = (n: number): number => ((n % 360) + 360) % 360;
 
@@ -253,9 +265,6 @@ function ownGroups(r: Rec): Rec {
     ? r
     : { type: r.type, codes: r.codes.slice(0, end), values: r.values.slice(0, end) };
 }
-
-/** The names of the kinds of dimension `ReadDimension` does not hold, by group 70's low bits. */
-const DIMENSION_KINDS = ["", "", "angular", "diameter", "radius", "angular 3-point", "ordinate"];
 
 /** What a multileader names by handle, until the file is read. */
 export interface LeaderNames {
@@ -561,13 +570,7 @@ function image(r: Rec, base: ReadEntityBase): Reading {
   }
 
   const flags = num(s, 70) ?? 0;
-  const points: Point[] = [];
-
-  for (let i = 0; i < s.codes.length; i++) {
-    if (s.codes[i] !== 14) continue;
-    const y = s.codes[i + 1] === 24 ? Number(s.values[i + 1]) : 0;
-    points.push([Number(s.values[i]), y]);
-  }
+  const points = pointsOf(s, 14);
 
   const [head] = points;
   const tail = points.at(-1);
@@ -602,10 +605,10 @@ function image(r: Rec, base: ReadEntityBase): Reading {
       kind: "image",
       path: "",
       ...(definition !== undefined && { definition }),
-      pixels: [num(s, 13) ?? 0, num(s, 23) ?? 0],
-      at: point(s, 10),
-      u: point(s, 11),
-      v: point(s, 12),
+      pixels: [num(s, 13) ?? 0, height],
+      at,
+      u,
+      v,
       // Flag 4 clips the image to its boundary whatever 280 says, as the leading CAD app draws
       // it, and the whole image's boundary is no clip, unless it is inverted: a hole of it all.
       ...(points.length > 0 &&
@@ -970,11 +973,6 @@ function hatch(r: Rec, base: ReadEntityBase, face: Facing): Reading {
   if (broken) return { malformed: "HATCH with a number that is not finite" };
   const gradient = hatchGradient(codes, values, i, face);
 
-  // A finite angle in radians can be past the doubles in degrees, and a tint in single
-  // precision, as readDWG counts them too.
-  if (gradient && !(Number.isFinite(gradient.angle) && Number.isFinite(gradient.tint ?? 0)))
-    return { malformed: "HATCH with a number past the doubles" };
-
   return {
     entity: {
       ...base,
@@ -1185,13 +1183,7 @@ function wipeout(r: Rec, base: ReadEntityBase): Reading {
     return { other: "WIPEOUT in 3D" };
   }
 
-  const held: Point[] = [];
-
-  for (let i = 0; i < s.codes.length; i++) {
-    if (s.codes[i] !== 14) continue;
-    const y = s.codes[i + 1] === 24 ? Number(s.values[i + 1]) : 0;
-    held.push([Number(s.values[i]), y]);
-  }
+  const held = pointsOf(s, 14);
 
   const [at, u, v] = [point(s, 10), point(s, 11), point(s, 12)];
   const rectangle = (num(s, 71) ?? 2) === 1;
@@ -1233,20 +1225,13 @@ function underlay(r: Rec, base: ReadEntityBase): Reading {
   if (Math.abs(normal[0]!) > 1e-9 || Math.abs(normal[1]!) > 1e-9 || normal[2]! <= 0)
     return { other: "PDFUNDERLAY in 3D" };
   const flags = num(s, 280) ?? 2;
-  const points: Point[] = [];
-
-  for (let i = 0; i < s.codes.length; i++) {
-    if (s.codes[i] !== 11) continue;
-    const y = s.codes[i + 1] === 21 ? Number(s.values[i + 1]) : 0;
-    points.push([Number(s.values[i]), y]);
-  }
+  const points = pointsOf(s, 11);
 
   const definition = handleAt(s, 340);
   const contrast = num(s, 281) ?? UNDERLAY_CONTRAST_DEFAULT;
   // The leading CAD app saves no contrast of 75 and no fade of 25, which a file without one means.
   const fade = num(s, 282) ?? UNDERLAY_FADE_DEFAULT;
-  const turn = num(s, 50) ?? 0;
-  const rotation = ((turn % 360) + 360) % 360;
+  const rotation = degrees(num(s, 50) ?? 0);
   const at = point(s, 10);
   const scale: [number, number] = [num(s, 41) ?? 1, num(s, 42) ?? 1];
   // The clip, from the page's inches into the world's coordinates.
@@ -1468,13 +1453,17 @@ export function sidesOf(
 
 /** An MTEXT's value, its groups 3 and 1 joined, or undefined past `MTEXT_CHARACTERS`. */
 export function mtextValue(record: Rec): string | undefined {
+  const end = record.codes.indexOf(101);
+
+  return textPieces(record, end < 0 ? record.codes.length : end);
+}
+
+/** The text of the groups 1 and 3 before `end`, or undefined where it is too long to read. */
+function textPieces(record: Rec, end: number): string | undefined {
   const pieces: string[] = [];
   let length = 0;
 
-  const end = record.codes.indexOf(101);
-  const count = end < 0 ? record.codes.length : end;
-
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < end; i++) {
     const code = record.codes[i]!;
 
     if (code !== 1 && code !== 3) continue;
@@ -1540,33 +1529,37 @@ function mtext(record: Rec, base: ReadEntityBase): Reading {
   };
 
   // The embedded object's direction wins over the MTEXT's own, as the leading CAD app reads it.
-  const embedded = embeddedDirection(record);
+  const after = embeddedGroups(record);
+
+  if (after === undefined) return { entity };
+  const embedded = embeddedDirection(after);
   const turned = embedded === undefined ? entity : { ...entity, rotation: embedded };
-  const held = columnsOf(record);
+  const held = columnsOf(after);
 
   if (held) return { entity: { ...turned, width: held.width, columns: held.columns } };
 
   return { entity: turned };
 }
 
-/** The direction in an `MTEXT`'s embedded object, in degrees, or undefined where it has none. */
-function embeddedDirection(record: Rec): number | undefined {
+/** The groups of a record's embedded object, after its first group 101, or undefined where it has none. */
+function embeddedGroups(record: Rec): Rec | undefined {
   const from = record.codes.indexOf(101);
 
   if (from < 0) return undefined;
 
-  const after: Rec = {
+  return {
     type: record.type,
     codes: record.codes.slice(from + 1),
     values: record.values.slice(from + 1),
   };
+}
 
+/** The direction in an `MTEXT`'s embedded object, in degrees, or undefined where it has none. */
+function embeddedDirection(after: Rec): number | undefined {
   const dx = num(after, 10);
   const dy = num(after, 20);
 
   if (dx === undefined || dy === undefined || (dx === 0 && dy === 0)) return undefined;
-
-  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return undefined;
 
   return degrees((Math.atan2(dy, dx) * 180) / Math.PI);
 }
@@ -1576,31 +1569,20 @@ function embeddedDirection(record: Rec): number | undefined {
  * has none: static ones, type 1, by their count; dynamic ones, type 2, by their height, or one
  * by one by the heights after group 74 up to the first of 0, which takes the rest.
  */
-function columnsOf(record: Rec): { width: number; columns: ParagraphColumns } | undefined {
-  const from = record.codes.indexOf(101);
-
-  if (from < 0) return undefined;
-
-  const after: Rec = {
-    type: record.type,
-    codes: record.codes.slice(from + 1),
-    values: record.values.slice(from + 1),
-  };
-
+function columnsOf(after: Rec): { width: number; columns: ParagraphColumns } | undefined {
   const type = num(after, 71);
   const width = num(after, 44);
   const height = num(after, 41);
   const gutter = num(after, 45) ?? 0;
-  const good = (n: number | undefined): n is number => n !== undefined && Number.isFinite(n);
 
-  if ((type !== 1 && type !== 2) || !good(width) || width <= 0 || !good(height) || gutter < 0) {
-    return undefined;
-  }
+  if (type !== 1 && type !== 2) return undefined;
+
+  if (width === undefined || width <= 0 || height === undefined || gutter < 0) return undefined;
 
   if (type === 1) {
     const count = num(after, 72);
 
-    if (!good(count) || count < 1) return undefined;
+    if (count === undefined || count < 1) return undefined;
 
     return { width, columns: { count: Math.floor(count), height, gutter } };
   }
@@ -1619,6 +1601,25 @@ function columnsOf(record: Rec): { width: number; columns: ParagraphColumns } | 
   return heights.length > 0 ? { width, columns: { heights, gutter } } : undefined;
 }
 
+/**
+ * What every dimension's record holds alike, in the order the read gives it: where its text is, what
+ * it measures, its text's parts, its style and its picture. `measurement` undefined is left out.
+ */
+function dimensionEnd(r: Rec, measurement: number | undefined, partial = false) {
+  const text = first(r, 1);
+  const block = name(r, 2);
+
+  return {
+    textAt: point(r, 11),
+    ...(((num(r, 70) ?? 0) & 128) !== 0 && { placed: true }),
+    ...(partial && { partial: true }),
+    ...(measurement !== undefined && { measurement }),
+    ...(text !== undefined && dimensionTextParts(textOnce(text))),
+    style: name(r, 3) ?? "Standard",
+    ...(block !== undefined && block !== "" && { block }),
+  };
+}
+
 function dimension(r: Rec, base: ReadEntityBase, face: Facing, r12: boolean): Reading {
   if (face !== 1) return { other: face === -1 ? "DIMENSION seen from below" : "DIMENSION in 3D" };
   // The kind is group 70's low four bits, 9 for a jogged radius: 32, 64 and 128 are flags.
@@ -1631,13 +1632,10 @@ function dimension(r: Rec, base: ReadEntityBase, face: Facing, r12: boolean): Re
 
   if (kind === 6) return ordinateDimension(r, base, r12);
 
-  if (kind > 1) return { other: `DIMENSION ${DIMENSION_KINDS[kind] ?? "of another kind"}` };
+  if (kind > 1) return { other: "DIMENSION of another kind" };
   const angle = kind === 0 ? (num(r, 50) ?? 0) : 0;
   // The leading CAD app leaves the measurement out when it is 1. An R12 file holds none.
   const measurement = num(r, 42) ?? (r12 ? undefined : 1);
-  const text = first(r, 1);
-  const block = name(r, 2);
-  const parts = text === undefined ? {} : dimensionTextParts(textOnce(text));
 
   const entity: ReadDimension = {
     ...base,
@@ -1647,12 +1645,7 @@ function dimension(r: Rec, base: ReadEntityBase, face: Facing, r12: boolean): Re
     to: point(r, 14),
     line: point(r, 10),
     ...(angle !== 0 && { angle }),
-    textAt: point(r, 11),
-    ...((flags & 128) !== 0 && { placed: true }),
-    ...(measurement !== undefined && { measurement }),
-    ...parts,
-    style: name(r, 3) ?? "Standard",
-    ...(block !== undefined && block !== "" && { block }),
+    ...dimensionEnd(r, measurement),
   };
 
   return { entity };
@@ -1688,9 +1681,6 @@ function radialType(kind: number): ReadRadialDimension["type"] {
  */
 function radialDimension(r: Rec, base: ReadEntityBase, kind: number, r12: boolean): Reading {
   const measurement = num(r, 42) ?? (r12 ? undefined : 1);
-  const text = first(r, 1);
-  const block = name(r, 2);
-  const parts = text === undefined ? {} : dimensionTextParts(textOnce(text));
   const onCircle = point(r, 15);
   const definition = point(r, 10);
 
@@ -1706,12 +1696,7 @@ function radialDimension(r: Rec, base: ReadEntityBase, kind: number, r12: boolea
     center,
     point: onCircle,
     ...(kind === 9 && { start: point(r, 13), jog: point(r, 14) }),
-    textAt: point(r, 11),
-    ...(((num(r, 70) ?? 0) & 128) !== 0 && { placed: true }),
-    ...(measurement !== undefined && { measurement }),
-    ...parts,
-    style: name(r, 3) ?? "Standard",
-    ...(block !== undefined && block !== "" && { block }),
+    ...dimensionEnd(r, measurement),
   };
 
   return { entity };
@@ -1727,9 +1712,6 @@ function ordinateDimension(r: Rec, base: ReadEntityBase, r12: boolean): Reading 
 
   if (turned !== 0) return { other: "DIMENSION ordinate in a turned coordinate system" };
   const measurement = num(r, 42) ?? (r12 ? undefined : 1);
-  const text = first(r, 1);
-  const block = name(r, 2);
-  const parts = text === undefined ? {} : dimensionTextParts(textOnce(text));
   const flags = num(r, 70) ?? 0;
 
   const entity: ReadOrdinateDimension = {
@@ -1739,12 +1721,7 @@ function ordinateDimension(r: Rec, base: ReadEntityBase, r12: boolean): Reading 
     origin: point(r, 10),
     feature: point(r, 13),
     leaderEnd: point(r, 14),
-    textAt: point(r, 11),
-    ...((flags & 128) !== 0 && { placed: true }),
-    ...(measurement !== undefined && { measurement }),
-    ...parts,
-    style: name(r, 3) ?? "Standard",
-    ...(block !== undefined && block !== "" && { block }),
+    ...dimensionEnd(r, measurement),
   };
 
   return { entity };
@@ -1777,10 +1754,6 @@ function arcLengthDimension(r: Rec, base: ReadEntityBase, face: Facing): Reading
     return Number.isFinite(value) ? value : 0;
   };
 
-  const text = first(r, 1);
-  const block = name(r, 2);
-  const parts = text === undefined ? {} : dimensionTextParts(textOnce(text));
-
   const entity: ReadArcLengthDimension = {
     ...base,
     kind: "arc-length-dimension",
@@ -1789,13 +1762,7 @@ function arcLengthDimension(r: Rec, base: ReadEntityBase, face: Facing): Reading
     startAngle: degrees(40),
     endAngle: degrees(41),
     at: point(r, 10),
-    textAt: point(r, 11),
-    ...(((num(r, 70) ?? 0) & 128) !== 0 && { placed: true }),
-    ...(partial !== undefined && Number(partial) !== 0 && { partial: true }),
-    measurement: num(r, 42) ?? 1,
-    ...parts,
-    style: name(r, 3) ?? "Standard",
-    ...(block !== undefined && block !== "" && { block }),
+    ...dimensionEnd(r, num(r, 42) ?? 1, partial !== undefined && Number(partial) !== 0),
   };
 
   return { entity };
@@ -1813,9 +1780,6 @@ function angularDimension(r: Rec, base: ReadEntityBase, kind: number, r12: boole
     radians === undefined ? undefined : radians === -1 ? -1 : radians * (180 / Math.PI);
 
   const measurement = degrees !== undefined && Number.isFinite(degrees) ? degrees : undefined;
-  const text = first(r, 1);
-  const block = name(r, 2);
-  const parts = text === undefined ? {} : dimensionTextParts(textOnce(text));
 
   const entity: ReadAngularDimension = {
     ...base,
@@ -1828,12 +1792,7 @@ function angularDimension(r: Rec, base: ReadEntityBase, kind: number, r12: boole
           second: [point(r, 15), point(r, 10)],
         }),
     at: point(r, kind === 5 ? 10 : 16),
-    textAt: point(r, 11),
-    ...(((num(r, 70) ?? 0) & 128) !== 0 && { placed: true }),
-    ...(measurement !== undefined && { measurement }),
-    ...parts,
-    style: name(r, 3) ?? "Standard",
-    ...(block !== undefined && block !== "" && { block }),
+    ...dimensionEnd(r, measurement),
   };
 
   return { entity };
@@ -2059,12 +2018,7 @@ function multileader(r: Rec, base: ReadEntityBase, later: Later): Reading {
  */
 function leader(r: Rec, base: ReadEntityBase, face: Facing): Reading {
   if (face === 0) return { other: "LEADER in 3D" };
-  const points: Point[] = [];
-
-  for (let i = 0; i < r.codes.length; i++) {
-    if (r.codes[i] !== 10) continue;
-    points.push([Number(r.values[i]), r.codes[i + 1] === 20 ? Number(r.values[i + 1]) : 0]);
-  }
+  const points = pointsOf(r, 10);
 
   const named = handleAt(r, 340);
   const annotationType = num(r, 73);
@@ -2212,9 +2166,10 @@ export interface AttributeParts {
  * object, with its value. Its paragraph is null where it lies off the plane.
  */
 export function attributeParts(r: Rec): AttributeParts {
-  const from = r.codes.indexOf(101);
+  const after = embeddedGroups(r);
 
-  if (from < 0) return { text: r, paragraph: undefined };
+  if (after === undefined) return { text: r, paragraph: undefined };
+  const from = r.codes.indexOf(101);
 
   // Groups 71 and 72 after the subclass of the attribute say it is of paragraph text.
   const subclass = r.codes.findIndex(
@@ -2234,31 +2189,15 @@ export function attributeParts(r: Rec): AttributeParts {
 
   const text: Rec = { type: r.type, codes, values };
 
-  const after: Rec = {
-    type: r.type,
-    codes: r.codes.slice(from + 1),
-    values: r.values.slice(from + 1),
-  };
-
   const z = num(after, 230) ?? 1;
 
   if (Math.abs(num(after, 210) ?? 0) > 1e-9 || Math.abs(num(after, 220) ?? 0) > 1e-9) {
     return { text, paragraph: null };
   }
 
-  let value = "";
-  let length = 0;
-  let past = false;
+  const value = textPieces(after, after.codes.length);
 
-  for (let i = 0; i < after.codes.length; i++) {
-    if (after.codes[i] !== 3 && after.codes[i] !== 1) continue;
-    length += after.values[i]!.length;
-    past ||= length > MTEXT_CHARACTERS;
-
-    if (!past) value += after.values[i];
-  }
-
-  if (past) return { text, paragraph: undefined, malformed: true };
+  if (value === undefined) return { text, paragraph: undefined, malformed: true };
 
   const dx = num(after, 11);
   const dy = num(after, 21);
@@ -2329,6 +2268,10 @@ function edgeCost(e: ReadEdge): number {
   }
 }
 
+/** What the texts, the names and the overrides of a dimension cost. */
+const dimensionCost = (e: Extract<ReadEntity, { readonly textBelow?: string }>): number =>
+  chars(e.text) + chars(e.textBelow) + chars(e.style) + chars(e.block) + overridesCost(e.overrides);
+
 /**
  * What an entity costs against `BLOCK_ITEMS` or `GEOMETRY_ITEMS`: one, and one more for each of
  * its points, bulges and pairs of widths, each attribute or tag, and each 32 characters of its
@@ -2344,6 +2287,7 @@ export function costOf(e: ReadEntity): number {
   switch (e.kind) {
     case "line":
     case "ray":
+    case "ole-frame":
       return own + 2;
     case "mline":
       return own + e.elements.reduce((sum, points) => sum + points.length, 0);
@@ -2363,43 +2307,20 @@ export function costOf(e: ReadEntity): number {
     case "polyline":
       return own + e.points.length + (e.bulges?.length ?? 0) + (e.widths?.length ?? 0);
     case "solid":
+    case "wipeout":
       return own + e.points.length;
     case "text":
       return own + placementCost(e) + chars(e.value);
     case "mtext":
       return own + 1 + chars(e.value) + chars(e.style) + (e.columns?.heights?.length ?? 0);
     case "dimension":
-      return (
-        own +
-        4 +
-        chars(e.text) +
-        chars(e.textBelow) +
-        chars(e.style) +
-        chars(e.block) +
-        overridesCost(e.overrides)
-      );
+      return own + 4 + dimensionCost(e);
     case "radial-dimension":
-      return (
-        own +
-        5 +
-        chars(e.text) +
-        chars(e.textBelow) +
-        chars(e.style) +
-        chars(e.block) +
-        overridesCost(e.overrides)
-      );
+      return own + 5 + dimensionCost(e);
     case "angular-dimension":
     case "arc-length-dimension":
     case "ordinate-dimension":
-      return (
-        own +
-        6 +
-        chars(e.text) +
-        chars(e.textBelow) +
-        chars(e.style) +
-        chars(e.block) +
-        overridesCost(e.overrides)
-      );
+      return own + 6 + dimensionCost(e);
     case "multileader": {
       let points = 3;
 
@@ -2447,7 +2368,6 @@ export function costOf(e: ReadEntity): number {
     }
 
     case "image":
-      return own + 4 + (e.clip?.length ?? 0) + chars(e.definition);
     case "underlay":
       return own + 4 + (e.clip?.length ?? 0) + chars(e.definition);
     case "hatch": {
@@ -2466,10 +2386,6 @@ export function costOf(e: ReadEntity): number {
       return own + points + chars(e.pattern);
     }
 
-    case "wipeout":
-      return own + e.points.length;
-    case "ole-frame":
-      return own + 2;
     case "3dsolid":
     case "region":
     case "body":

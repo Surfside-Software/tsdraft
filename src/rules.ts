@@ -222,45 +222,7 @@ const TEXT_LONE_SURROGATE =
 const TEXT_PRIVATE_USE =
   "Text cannot contain the private-use characters U+E800 to U+E8FF, because the leading CAD app replaces them when it reads DXF";
 
-const R12_LINETYPES =
-  'R12 drawings have no linetypes but Continuous, and no linetype scale. Use DXF version "R2018" for linetypes';
-
-const R12_LINEWEIGHTS = 'R12 drawings have no lineweights. Use DXF version "R2018" for lineweights';
-
-const R12_ENTITY_STYLE =
-  'R12 entities take no linetype or lineweight of their own. Use DXF version "R2018" for an entity linetype or lineweight';
-
-const R12_ENTITY_TRANSPARENCY =
-  'R12 entities take no transparency of their own. Use DXF version "R2018" for an entity transparency';
-
-const R12_ENTITY_COLOR =
-  'R12 entities take no color of their own. Use DXF version "R2018" for an entity color';
-
-const R12_LAYER_STATES =
-  'tsdraft writes no layer states to R12 drawings. Use DXF version "R2018" for layers that are off, frozen, locked or not plotted';
-
-const R12_BLOCKS =
-  'tsdraft writes no blocks to R12 drawings. Use DXF version "R2018" for blocks, inserts and attributes';
-
-const R12_XREFS = 'tsdraft writes no xrefs to R12 drawings. Use DXF version "R2018" for an xref';
-
-const R12_LAYOUTS =
-  'tsdraft writes no layouts to R12 drawings. Use DXF version "R2018" for a layout';
-
-const R12_DIMENSIONS =
-  'tsdraft writes no dimensions to R12 drawings. Use DXF version "R2018" for a dimension';
-
-const R12_LEADERS =
-  'tsdraft writes no leaders to R12 drawings. Use DXF version "R2018" for a leader';
-
-const R12_PARAGRAPHS =
-  'tsdraft writes no paragraphs to R12 drawings. Use DXF version "R2018" for a paragraph';
-
 const LINE_SPACING = "A paragraph's line spacing is a factor from 0.25 to 4";
-const R12_IMAGES = 'tsdraft writes no images to R12 drawings. Use DXF version "R2018" for an image';
-
-const R12_UNDERLAYS =
-  'tsdraft writes no PDF underlays to R12 drawings. Use DXF version "R2018" for an underlay';
 
 const UNDERLAY_PATH_EMPTY =
   "An underlay's path cannot be empty. The leading CAD app finds no file by it";
@@ -294,16 +256,6 @@ const UNDERLAY_SCALE = "An underlay's scale must be greater than 0 as written, a
 const UNDERLAY_PLACED =
   "An underlay's page at its scale must come to less than 1e100 drawing units each way, which a file can write";
 
-const R12_TABLES = 'tsdraft writes no tables to R12 drawings. Use DXF version "R2018" for a table';
-
-const R12_HATCHES =
-  'tsdraft writes no hatches or wipeouts to R12 drawings. Use DXF version "R2018" for a fill';
-
-const R12_POINTS = 'tsdraft writes no points to R12 drawings. Use DXF version "R2018" for a point';
-
-const R12_CURVES =
-  'tsdraft writes no ellipses or splines to R12 drawings. Use DXF version "R2018" for a curve';
-
 const IMAGE_PATH_EMPTY = "An image's path cannot be empty. The leading CAD app finds no file by it";
 
 const IMAGE_PATH_ABSOLUTE =
@@ -330,14 +282,11 @@ const IMAGE_CLIP_RECTANGLE =
 const IMAGE_CLIP_POLYGON =
   "An image's clip of a polygon needs at least 3 points that differ, as written";
 
-const IMAGE_INVERT_CLIP =
+export const IMAGE_INVERT_WITHOUT_CLIP =
   "invertClip needs a clip: it shows the image outside the clip, and with no clip there is no outside";
 
-const IMAGE_PIXELS_DIFFER =
+export const IMAGE_PIXELS_SAME =
   "Two images of one file must give it the same pixels: the file is written once, as one definition, with its pixels";
-
-const R12_POLYLINES =
-  'tsdraft writes no arcs or widths of a polyline to R12 drawings. Use DXF version "R2018" for a polyline with bulges or a width';
 
 const POLYLINE_WIDTH =
   "A polyline's width cannot be less than 0. The leading CAD app reads a negative width of every side as 0, and keeps a negative width of one side with no AUDIT error";
@@ -473,9 +422,6 @@ const TAG_EMPTY =
 
 const TAG_LOWER =
   "An attribute's tag cannot hold a lower-case letter a to z. The leading CAD app's ATTDEF command holds a tag in capitals, and its -ATTEDIT command finds no attribute whose tag has a lower-case letter";
-
-const R12_TEXT =
-  'tsdraft writes no text styles and no text justification to R12 drawings. Use DXF version "R2018" for a text style or a justified text';
 
 const STANDARD_STYLE =
   "The text style Standard is in every drawing, with the font txt.shx, and cannot be defined. The leading CAD app keeps the first style of a name and skips a second";
@@ -1339,37 +1285,37 @@ export type LineweightOf<W extends number> = number extends W
     : typeof LINEWEIGHT;
 
 /** The message for each feature an R12 drawing cannot have, as a type. */
-export type R12Linetypes = typeof R12_LINETYPES;
+export type R12Linetypes = (typeof R12_ONLY)["linetypes"];
 
-export type R12Lineweights = typeof R12_LINEWEIGHTS;
+export type R12Lineweights = (typeof R12_ONLY)["lineweights"];
 
-export type R12EntityStyle = typeof R12_ENTITY_STYLE;
+export type R12EntityStyle = (typeof R12_ONLY)["entityStyle"];
 
-export type R12EntityColor = typeof R12_ENTITY_COLOR;
+export type R12EntityColor = (typeof R12_ONLY)["entityColor"];
 
-export type R12LayerStates = typeof R12_LAYER_STATES;
+export type R12LayerStates = (typeof R12_ONLY)["layerStates"];
 
 export type FrozenCurrent = typeof FROZEN_CURRENT;
 
-export type R12Text = typeof R12_TEXT;
+export type R12Text = (typeof R12_ONLY)["text"];
 
-export type R12Blocks = typeof R12_BLOCKS;
+export type R12Blocks = (typeof R12_ONLY)["blocks"];
 
-export type R12Xrefs = typeof R12_XREFS;
+export type R12Xrefs = (typeof R12_ONLY)["xrefs"];
 
-export type R12Layouts = typeof R12_LAYOUTS;
+export type R12Layouts = (typeof R12_ONLY)["layouts"];
 
-export type R12Dimensions = typeof R12_DIMENSIONS;
+export type R12Dimensions = (typeof R12_ONLY)["dimensions"];
 
-export type R12Leaders = typeof R12_LEADERS;
+export type R12Leaders = (typeof R12_ONLY)["leaders"];
 
-export type R12Polylines = typeof R12_POLYLINES;
+export type R12Polylines = (typeof R12_ONLY)["polylines"];
 
-export type R12Paragraphs = typeof R12_PARAGRAPHS;
+export type R12Paragraphs = (typeof R12_ONLY)["paragraphs"];
 
-export type R12Images = typeof R12_IMAGES;
+export type R12Images = (typeof R12_ONLY)["images"];
 
-export type R12Underlays = typeof R12_UNDERLAYS;
+export type R12Underlays = (typeof R12_ONLY)["underlays"];
 
 /**
  * Resolves to `P` when it is a path an underlay can have, and to the error message otherwise: a
@@ -2272,26 +2218,38 @@ export function linetypeScaleProblem(value: number): string | undefined {
 
 /** The R12 message for a feature, for `lint` and the builder. */
 export const R12_ONLY = {
-  linetypes: R12_LINETYPES,
-  lineweights: R12_LINEWEIGHTS,
-  layerStates: R12_LAYER_STATES,
-  entityStyle: R12_ENTITY_STYLE,
-  entityColor: R12_ENTITY_COLOR,
-  entityTransparency: R12_ENTITY_TRANSPARENCY,
-  text: R12_TEXT,
-  blocks: R12_BLOCKS,
-  xrefs: R12_XREFS,
-  layouts: R12_LAYOUTS,
-  dimensions: R12_DIMENSIONS,
-  leaders: R12_LEADERS,
-  polylines: R12_POLYLINES,
-  paragraphs: R12_PARAGRAPHS,
-  images: R12_IMAGES,
-  underlays: R12_UNDERLAYS,
-  hatches: R12_HATCHES,
-  tables: R12_TABLES,
-  curves: R12_CURVES,
-  points: R12_POINTS,
+  linetypes:
+    'R12 drawings have no linetypes but Continuous, and no linetype scale. Use DXF version "R2018" for linetypes',
+  lineweights: 'R12 drawings have no lineweights. Use DXF version "R2018" for lineweights',
+  layerStates:
+    'tsdraft writes no layer states to R12 drawings. Use DXF version "R2018" for layers that are off, frozen, locked or not plotted',
+  entityStyle:
+    'R12 entities take no linetype or lineweight of their own. Use DXF version "R2018" for an entity linetype or lineweight',
+  entityColor:
+    'R12 entities take no color of their own. Use DXF version "R2018" for an entity color',
+  entityTransparency:
+    'R12 entities take no transparency of their own. Use DXF version "R2018" for an entity transparency',
+  text: 'tsdraft writes no text styles and no text justification to R12 drawings. Use DXF version "R2018" for a text style or a justified text',
+  blocks:
+    'tsdraft writes no blocks to R12 drawings. Use DXF version "R2018" for blocks, inserts and attributes',
+  xrefs: 'tsdraft writes no xrefs to R12 drawings. Use DXF version "R2018" for an xref',
+  layouts: 'tsdraft writes no layouts to R12 drawings. Use DXF version "R2018" for a layout',
+  dimensions:
+    'tsdraft writes no dimensions to R12 drawings. Use DXF version "R2018" for a dimension',
+  leaders: 'tsdraft writes no leaders to R12 drawings. Use DXF version "R2018" for a leader',
+  polylines:
+    'tsdraft writes no arcs or widths of a polyline to R12 drawings. Use DXF version "R2018" for a polyline with bulges or a width',
+  paragraphs:
+    'tsdraft writes no paragraphs to R12 drawings. Use DXF version "R2018" for a paragraph',
+  images: 'tsdraft writes no images to R12 drawings. Use DXF version "R2018" for an image',
+  underlays:
+    'tsdraft writes no PDF underlays to R12 drawings. Use DXF version "R2018" for an underlay',
+  hatches:
+    'tsdraft writes no hatches or wipeouts to R12 drawings. Use DXF version "R2018" for a fill',
+  tables: 'tsdraft writes no tables to R12 drawings. Use DXF version "R2018" for a table',
+  curves:
+    'tsdraft writes no ellipses or splines to R12 drawings. Use DXF version "R2018" for a curve',
+  points: 'tsdraft writes no points to R12 drawings. Use DXF version "R2018" for a point',
 } as const;
 
 export { SPLINE_DEGREE_MOST };
@@ -2616,7 +2574,6 @@ export function fitSplineProblems(spline: FitFields): string[] {
   return checkFit(spline).problems;
 }
 
-/** What is wrong with a spline through fit points, and, when nothing is, its fit. */
 /** What is wrong with a spline through fit points, and its fit when nothing is. */
 interface FitCheck {
   readonly problems: string[];
@@ -2905,7 +2862,7 @@ export const PATTERN_SOLID =
  * depends on the drawing, so it is checked apart.
  */
 export function hatchPatternChoiceProblem(value: unknown): string | undefined {
-  if (!isObjectOrArray(value) || Array.isArray(value)) return PATTERN_CHOICE;
+  if (!isRecord(value)) return PATTERN_CHOICE;
 
   const c: PatternChoiceFields = value;
 
@@ -3006,7 +2963,7 @@ export function rgbOf(value: unknown): Rgb | undefined {
 export function readGradient(
   value: unknown,
 ): { readonly problem: string } | { readonly gradient: HatchGradient } {
-  if (!isObjectOrArray(value) || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return { problem: GRADIENT_CHOICE };
   }
 
@@ -3192,7 +3149,7 @@ export function patternLinesProblem(lines: unknown): string | undefined {
  * `PATTERN_ITEMS` finite numbers under 1e100, not all 0.
  */
 export function patternLineProblem(line: unknown): string | undefined {
-  if (!isObjectOrArray(line) || Array.isArray(line)) {
+  if (!isRecord(line)) {
     return "a line must be { angle, base, offset, dashes? }";
   }
 
@@ -3237,7 +3194,7 @@ export function patternLineProblem(line: unknown): string | undefined {
  * each.
  */
 export function hatchPatternProblem(definition: unknown): string | undefined {
-  if (!isObjectOrArray(definition) || Array.isArray(definition)) {
+  if (!isRecord(definition)) {
     return "A hatch pattern must be { name, description?, lines }";
   }
 
@@ -3267,7 +3224,7 @@ export const DIMENSION_TEXT_MASK =
 export function dimensionTextMaskProblem(value: unknown): string | undefined {
   if (isBoolean(value)) return undefined;
 
-  if (!isObjectOrArray(value) || Array.isArray(value)) return DIMENSION_TEXT_MASK;
+  if (!isRecord(value)) return DIMENSION_TEXT_MASK;
 
   for (const key of Object.keys(value)) if (key !== "color") return DIMENSION_TEXT_MASK;
   const mask: { readonly color?: unknown } = value;
@@ -3392,8 +3349,8 @@ export function isStandardTextStyle(name: string): boolean {
 export function textStyleProblem(
   name: unknown,
   font: unknown,
-  widthFactor: unknown | number = 1,
-  obliqueAngle: unknown | number = 0,
+  widthFactor: unknown = 1,
+  obliqueAngle: unknown = 0,
 ): string | undefined {
   if (!isString(name)) return "A text style's name must be a string";
   const nameError = textStyleNameProblem(name);
@@ -3541,7 +3498,7 @@ const COLUMN_FIELDS = new Set(["height", "heights", "count", "gutter"]);
  * list of heights by its items alone, and stops at the first field it does not know.
  */
 export function paragraphColumnsTypeProblem(columns: unknown): string | undefined {
-  if (!isObjectOrArray(columns) || Array.isArray(columns)) {
+  if (!isRecord(columns)) {
     return PARAGRAPH_COLUMNS;
   }
 
@@ -3586,7 +3543,7 @@ export function paragraphColumnsTypeProblem(columns: unknown): string | undefine
 export function paragraphColumnsProblem(
   columns: unknown,
   width: unknown,
-  height: unknown | number = 0,
+  height: unknown = 0,
 ): string | undefined {
   return (
     paragraphColumnsTypeProblem(columns) ?? paragraphColumnsSizeProblem(columns, width, height)
@@ -3911,15 +3868,21 @@ export function imagePixelsProblem(pixels: unknown): string | undefined {
   if (!Array.isArray(pixels) || pixels.length !== 2 || Reflect.ownKeys(pixels).length !== 3)
     return IMAGE_PIXELS;
 
-  // Each side read as a plain value, without a getter or the array's iterator.
   const side = (i: number) => {
-    const item = Object.getOwnPropertyDescriptor(pixels, i);
-    const n: unknown = item && "value" in item ? item.value : undefined;
+    const n = plainItem(pixels, i);
 
     return isWhole(n) && n >= 1 && n <= IMAGE_SIDE;
   };
 
   return side(0) && side(1) ? undefined : IMAGE_PIXELS;
+}
+
+/** An item of a list read as a plain value: undefined for an empty slot or one behind a getter. */
+function plainItem(list: readonly unknown[], i: number) {
+  const item = Object.getOwnPropertyDescriptor(list, i);
+  const value: unknown = item && "value" in item ? item.value : undefined;
+
+  return value;
 }
 
 /**
@@ -3941,20 +3904,12 @@ export function imageClipProblem(
 
   const written2: (readonly [number, number])[] = [];
 
-  // Read by index as plain values, so an empty slot or a getter is a point that is missing.
-  const item = (list: unknown[], i: number) => {
-    const found = Object.getOwnPropertyDescriptor(list, i);
-    const value: unknown = found && "value" in found ? found.value : undefined;
-
-    return value;
-  };
-
   for (let i = 0; i < clip.length; i++) {
-    const point = item(clip, i);
+    const point = plainItem(clip, i);
 
     const [x, y]: unknown[] =
       Array.isArray(point) && point.length === 2 && Reflect.ownKeys(point).length === 3
-        ? [item(point, 0), item(point, 1)]
+        ? [plainItem(point, 0), plainItem(point, 1)]
         : [];
 
     if (!isNumber(x) || !isNumber(y) || !Number.isFinite(x) || !Number.isFinite(y)) {
@@ -4020,22 +3975,14 @@ export function underlayPageSizeProblem(size: unknown): string | undefined {
   if (!Array.isArray(size) || size.length !== 2 || Reflect.ownKeys(size).length !== 3)
     return UNDERLAY_PAGE_SIZE;
 
-  for (let i = 0; i < 2; i++) {
-    const item = Object.getOwnPropertyDescriptor(size, i);
-    const n: unknown = item && "value" in item ? item.value : undefined;
-
-    if (!isNumber(n) || !Number.isFinite(n) || !(written(n) > 0) || n >= 1e100)
-      return UNDERLAY_PAGE_SIZE;
-  }
-
-  return undefined;
+  return writtenPositive(plainItem(size, 0)) && writtenPositive(plainItem(size, 1))
+    ? undefined
+    : UNDERLAY_PAGE_SIZE;
 }
 
 /** Returns what is wrong with an underlay's scale, or undefined when it is valid. */
 export function underlayScaleProblem(scale: unknown): string | undefined {
-  return isNumber(scale) && Number.isFinite(scale) && written(scale) > 0 && scale < 1e100
-    ? undefined
-    : UNDERLAY_SCALE;
+  return writtenPositive(scale) ? undefined : UNDERLAY_SCALE;
 }
 
 /** Returns what is wrong with an underlay's page at its scale, or undefined when it is valid. */
@@ -4087,12 +4034,6 @@ export const IMAGE_CLIP_MOST = 10_000;
 
 /** What is wrong with a clip of more points than `IMAGE_CLIP_MOST`. */
 export const IMAGE_CLIP_MOST_PROBLEM = `An image's clip has at most ${IMAGE_CLIP_MOST} points`;
-
-/** What is wrong with `invertClip` on an image with no clip. */
-export const IMAGE_INVERT_WITHOUT_CLIP = IMAGE_INVERT_CLIP;
-
-/** What is wrong with two images of one file that give it other pixels. */
-export const IMAGE_PIXELS_SAME = IMAGE_PIXELS_DIFFER;
 
 /** The fields of a block that an xref cannot have, since its file holds what it draws. */
 export const XREF_REFUSED_FIELDS = ["entities", "base", "attributes"] as const;
@@ -4539,7 +4480,7 @@ function hasLoneSurrogate(value: string): boolean {
   return false;
 }
 
-/** True when the string has a character above U+FFFF, which JavaScript stores as a surrogate pair. */
+/** True when the string has a surrogate, as a character above U+FFFF has two. */
 function hasAstral(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);
@@ -4596,13 +4537,7 @@ export function sheetNumberProblem(number: unknown): string | undefined {
 
   if (number.length < 1 || number.length > 64) return SHEET_NUMBER_LENGTH;
 
-  for (let i = 0; i < number.length; i++) {
-    const code = number.charCodeAt(i);
-
-    if (code < 0x20 || code === 0x7f || (code >= 0xd800 && code <= 0xdfff)) {
-      return SHEET_NUMBER_CHARS;
-    }
-  }
+  if (hasControl(number) || hasAstral(number)) return SHEET_NUMBER_CHARS;
 
   if (/[<>:"/\\|?*]/.test(number)) return SHEET_NUMBER_CHARS;
 
@@ -4685,7 +4620,7 @@ export function viewportProblem(
   paperUnits: PaperUnit,
   units: Units,
 ): string | undefined {
-  if (!isObjectOrArray(viewport) || Array.isArray(viewport)) {
+  if (!isRecord(viewport)) {
     return VIEWPORT_TYPE;
   }
 
@@ -4703,16 +4638,12 @@ export function viewportProblem(
   }
 
   if (frozenLayers !== undefined) {
+    // Each slot is read by its index, so an empty one is a name that is not a string.
     const names: readonly unknown[] | undefined = Array.isArray(frozenLayers)
       ? frozenLayers
       : undefined;
 
-    // Each slot is read by its index, so an empty one is a name that is not a string.
-    for (let i = 0; names && i < names.length; i++) {
-      if (!isString(names[i])) return FROZEN_LAYERS;
-    }
-
-    if (!names) return FROZEN_LAYERS;
+    if (!names || !each(names, isString)) return FROZEN_LAYERS;
   }
 
   // Each of the two is read by its index: `every` passes over an empty slot.
@@ -4993,20 +4924,9 @@ export function dimensionStyleProblem(style: unknown): string | undefined {
 
   if (isString(s.name) && isStandardDimensionStyle(s.name)) return STANDARD_DIMENSION_STYLE_DEFINED;
 
-  if (s.textStyle !== undefined) {
-    if (!isString(s.textStyle)) return "textStyle: a text style is named by a string";
-    const problem = textStyleNameProblem(s.textStyle);
+  const lettering = letteringProblem(s, "", true);
 
-    if (problem) return `textStyle: ${problem}`;
-  }
-
-  if (!isNumber(s.textHeight) || !Number.isFinite(s.textHeight)) {
-    return "textHeight must be a finite number";
-  }
-
-  const height = sizeProblem(s.textHeight);
-
-  if (height) return `textHeight: ${height}`;
+  if (lettering) return lettering;
 
   if (s.arrowhead !== undefined && arrowheadProblem(s.arrowhead)) return ARROWHEAD;
 
@@ -5071,20 +4991,12 @@ export function dimensionStyleProblem(style: unknown): string | undefined {
 
   if (isString(s.prefix) && s.prefix.includes("<>")) return PREFIX_MEASUREMENT;
 
-  if (s.units !== undefined) {
-    const problem = dimensionUnitsProblem(s.units);
-
-    if (problem) return problem;
-  }
-
-  if (s.suppressZeros !== undefined) {
-    const problem = zeroSuppressionProblem(s.suppressZeros);
-
-    if (problem) return problem;
-  }
-
-  if (s.feetInchZeros !== undefined) {
-    const problem = feetInchZerosProblem(s.feetInchZeros);
+  for (const [field, problemOf] of [
+    ["units", dimensionUnitsProblem],
+    ["suppressZeros", zeroSuppressionProblem],
+    ["feetInchZeros", feetInchZerosProblem],
+  ] as const) {
+    const problem = s[field] === undefined ? undefined : problemOf(s[field]);
 
     if (problem) return problem;
   }
@@ -5190,14 +5102,11 @@ interface DimensionStyleLook {
  * its fraction and the fraction's height, where its text goes and its lineweights.
  */
 export function dimensionStyleLookProblem(s: DimensionStyleLook): string | undefined {
-  if (s.fraction !== undefined) {
-    const problem = fractionProblem(s.fraction);
-
-    if (problem) return problem;
-  }
-
-  if (s.fractionScale !== undefined) {
-    const problem = fractionScaleProblem(s.fractionScale);
+  for (const [field, problemOf] of [
+    ["fraction", fractionProblem],
+    ["fractionScale", fractionScaleProblem],
+  ] as const) {
+    const problem = s[field] === undefined ? undefined : problemOf(s[field]);
 
     if (problem) return problem;
   }
@@ -5211,14 +5120,11 @@ export function dimensionStyleLookProblem(s: DimensionStyleLook): string | undef
 
   if (scaled && !stacked) return FRACTION_SCALE_INLINE;
 
-  if (s.textPlacement !== undefined) {
-    const problem = textPlacementProblem(s.textPlacement);
-
-    if (problem) return problem;
-  }
-
-  if (s.textFit !== undefined) {
-    const problem = textFitProblem(s.textFit);
+  for (const [field, problemOf] of [
+    ["textPlacement", textPlacementProblem],
+    ["textFit", textFitProblem],
+  ] as const) {
+    const problem = s[field] === undefined ? undefined : problemOf(s[field]);
 
     if (problem) return problem;
   }
@@ -5238,31 +5144,16 @@ export function dimensionStyleLookProblem(s: DimensionStyleLook): string | undef
   )
     return LEADER_CENTERED_ARROWS;
 
-  if (s.radialText !== undefined) {
-    const problem = radialTextProblem(s.radialText);
-
-    if (problem) return problem;
-  }
-
-  if (s.jogAngle !== undefined) {
-    const problem = jogAngleProblem(s.jogAngle);
-
-    if (problem) return problem;
-  }
-
   for (const [field, problemOf] of [
+    ["radialText", radialTextProblem],
+    ["jogAngle", jogAngleProblem],
     ["arcSymbol", arcSymbolProblem],
     ["angleUnits", angleUnitsProblem],
     ["anglePrecision", anglePrecisionProblem],
     ["suppressAngleZeros", angleZerosProblem],
+    ["textMask", dimensionTextMaskProblem],
   ] as const) {
     const problem = s[field] === undefined ? undefined : problemOf(s[field]);
-
-    if (problem) return problem;
-  }
-
-  if (s.textMask !== undefined) {
-    const problem = dimensionTextMaskProblem(s.textMask);
 
     if (problem) return problem;
   }
@@ -5337,7 +5228,7 @@ export function undefinedDimensionStyleProblem(name: string): string {
 export function dimensionTextProblem(text: unknown): string | undefined {
   if (!isString(text)) return "its text must be a string";
 
-  if (text.trim() === "" && !/[^ ]/.test(text)) return DIMENSION_TEXT_BLANK;
+  if (!/[^ ]/.test(text)) return DIMENSION_TEXT_BLANK;
   const problem = plainDimensionText(text);
 
   if (problem) return problem;
@@ -5867,7 +5758,7 @@ export function leaderBlockContentProblem(leader: LeaderBlockFields): string | u
 
   if (set === undefined) return undefined;
 
-  if (!isObjectOrArray(set) || Array.isArray(set)) {
+  if (!isRecord(set)) {
     return "attributes must be an object of values by their tags";
   }
 
@@ -5935,20 +5826,9 @@ export function leaderStyleProblem(style: unknown): string | undefined {
 
   if (isString(s.name) && isStandardLeaderStyle(s.name)) return STANDARD_LEADER_STYLE_DEFINED;
 
-  if (s.textStyle !== undefined) {
-    if (!isString(s.textStyle)) return "textStyle: a text style is named by a string";
-    const problem = textStyleNameProblem(s.textStyle);
+  const lettering = letteringProblem(s, "", true);
 
-    if (problem) return `textStyle: ${problem}`;
-  }
-
-  if (!isNumber(s.textHeight) || !Number.isFinite(s.textHeight)) {
-    return "textHeight must be a finite number";
-  }
-
-  const height = sizeProblem(s.textHeight);
-
-  if (height) return `textHeight: ${height}`;
+  if (lettering) return lettering;
 
   if (s.arrowhead !== undefined && leaderArrowheadProblem(s.arrowhead)) return LEADER_ARROWHEAD;
 
@@ -5958,20 +5838,12 @@ export function leaderStyleProblem(style: unknown): string | undefined {
     if (problem) return `${field}: ${problem}`;
   }
 
-  if (s.attachment !== undefined) {
-    const problem = leaderAttachmentProblem(s.attachment);
-
-    if (problem) return problem;
-  }
-
-  if (s.direction !== undefined) {
-    const problem = leaderDirectionProblem(s.direction);
-
-    if (problem) return problem;
-  }
-
-  if (s.verticalAttachment !== undefined) {
-    const problem = leaderVerticalAttachmentProblem(s.verticalAttachment);
+  for (const [field, problemOf] of [
+    ["attachment", leaderAttachmentProblem],
+    ["direction", leaderDirectionProblem],
+    ["verticalAttachment", leaderVerticalAttachmentProblem],
+  ] as const) {
+    const problem = s[field] === undefined ? undefined : problemOf(s[field]);
 
     if (problem) return problem;
   }
@@ -6127,34 +5999,23 @@ export function leaderOwnProblem(leader: Leader, scale: number): string | undefi
   if (leader.target !== undefined && idProblem(leader.target) !== undefined)
     return "target must be an entity id or a handle from the file";
 
-  if (leader.side !== undefined) {
-    const problem = leaderSideProblem(leader.side);
-
-    if (problem) return problem;
-  }
-
-  if (leader.attachment !== undefined) {
-    const problem = leaderAttachmentProblem(leader.attachment);
-
-    if (problem) return problem;
-  }
-
-  if (leader.verticalAttachment !== undefined) {
-    const problem = leaderVerticalAttachmentProblem(leader.verticalAttachment);
+  for (const [field, problemOf] of [
+    ["side", leaderSideProblem],
+    ["attachment", leaderAttachmentProblem],
+    ["verticalAttachment", leaderVerticalAttachmentProblem],
+  ] as const) {
+    const problem = leader[field] === undefined ? undefined : problemOf(leader[field]);
 
     if (problem) return problem;
   }
 
   if (leader.frame !== undefined && !isBoolean(leader.frame)) return LEADER_FRAME;
 
-  if (leader.shaft !== undefined) {
-    const problem = leaderShaftKindProblem(leader.shaft);
-
-    if (problem) return problem;
-  }
-
-  if (leader.mask !== undefined) {
-    const problem = textMaskProblem(leader.mask);
+  for (const [field, problemOf] of [
+    ["shaft", leaderShaftKindProblem],
+    ["mask", textMaskProblem],
+  ] as const) {
+    const problem = leader[field] === undefined ? undefined : problemOf(leader[field]);
 
     if (problem) return problem;
   }
@@ -6172,22 +6033,9 @@ export function leaderOwnProblem(leader: Leader, scale: number): string | undefi
     if (problem) return `farShafts: ${problem}`;
   }
 
-  if (leader.textStyle !== undefined) {
-    if (!isString(leader.textStyle)) return "textStyle: a text style is named by a string";
-    const problem = textStyleNameProblem(leader.textStyle);
+  const lettering = letteringProblem(leader, "", false);
 
-    if (problem) return `textStyle: ${problem}`;
-  }
-
-  if (leader.textHeight !== undefined) {
-    if (!isNumber(leader.textHeight) || !Number.isFinite(leader.textHeight)) {
-      return "textHeight must be a finite number";
-    }
-
-    const problem = sizeProblem(leader.textHeight);
-
-    if (problem) return `textHeight: ${problem}`;
-  }
+  if (lettering) return lettering;
 
   for (const field of ["arrowSize", "landing", "gap"] as const) {
     if (leader[field] === undefined) continue;
@@ -6263,6 +6111,27 @@ function optionalSizeProblem(value: unknown, field: string): string | undefined 
   return problem ? `${field}: ${problem}` : undefined;
 }
 
+/**
+ * Returns what is wrong with a style's or an entity's text style and then its text height, or
+ * undefined. `at` goes before the name of each field, and a style's height is `required`.
+ */
+function letteringProblem(
+  o: Pick<CellFields, "textStyle" | "textHeight">,
+  at: string,
+  required: boolean,
+): string | undefined {
+  if (o.textStyle !== undefined) {
+    if (!isString(o.textStyle)) return `${at}textStyle: a text style is named by a string`;
+    const problem = textStyleNameProblem(o.textStyle);
+
+    if (problem) return `${at}textStyle: ${problem}`;
+  }
+
+  if (required && o.textHeight === undefined) return `${at}textHeight must be a finite number`;
+
+  return optionalSizeProblem(o.textHeight, `${at}textHeight`);
+}
+
 /** Returns what is wrong with a color index of a cell or a cell style, or undefined. */
 function cellColorProblem(value: unknown, field: string): string | undefined {
   if (value === undefined) return undefined;
@@ -6270,7 +6139,6 @@ function cellColorProblem(value: unknown, field: string): string | undefined {
   return isWhole(value) && value >= 1 && value <= 255 ? undefined : `${field}: ${CELL_COLOR}`;
 }
 
-/** Returns what is wrong with an `align` and a `valign`, or undefined. */
 /** A cell, or a cell style, given as an object: each field as given, until the checks read it. */
 interface CellFields {
   readonly text?: unknown;
@@ -6285,11 +6153,6 @@ interface CellFields {
   readonly color?: unknown;
   readonly fill?: unknown;
   readonly lineweight?: unknown;
-}
-
-/** True for an object that is not an array, which holds the fields of a cell as given. */
-function isCellFields(value: unknown): value is CellFields {
-  return isObjectOrArray(value) && !Array.isArray(value);
 }
 
 function cellPlaceProblem(o: CellFields, at: string): string | undefined {
@@ -6349,22 +6212,15 @@ function unknownFieldProblem(
 function cellStyleProblem(value: unknown, kind: string): string | undefined {
   if (value === undefined) return undefined;
 
-  if (!isCellFields(value)) return `${kind} must be an object, the cell style of its rows`;
-  const o = value;
+  if (!isRecord(value)) return `${kind} must be an object, the cell style of its rows`;
+  const o: CellFields = value;
   const unknown = unknownFieldProblem(o, CELL_STYLE_FIELDS, kind);
 
   if (unknown) return unknown;
   const at = `${kind}.`;
 
-  if (o.textStyle !== undefined) {
-    if (!isString(o.textStyle)) return `${at}textStyle: a text style is named by a string`;
-    const problem = textStyleNameProblem(o.textStyle);
-
-    if (problem) return `${at}textStyle: ${problem}`;
-  }
-
   return (
-    optionalSizeProblem(o.textHeight, `${at}textHeight`) ??
+    letteringProblem(o, at, false) ??
     cellPlaceProblem(o, at) ??
     cellColorProblem(o.color, `${at}color`) ??
     cellColorProblem(o.fill, `${at}fill`) ??
@@ -6390,20 +6246,9 @@ export function tableStyleProblem(style: unknown): string | undefined {
 
   if (isString(s.name) && isStandardTableStyle(s.name)) return STANDARD_TABLE_STYLE_DEFINED;
 
-  if (s.textStyle !== undefined) {
-    if (!isString(s.textStyle)) return "textStyle: a text style is named by a string";
-    const problem = textStyleNameProblem(s.textStyle);
+  const lettering = letteringProblem(s, "", true);
 
-    if (problem) return `textStyle: ${problem}`;
-  }
-
-  if (!isNumber(s.textHeight) || !Number.isFinite(s.textHeight)) {
-    return "textHeight must be a finite number";
-  }
-
-  const height = sizeProblem(s.textHeight);
-
-  if (height) return `textHeight: ${height}`;
+  if (lettering) return lettering;
 
   for (const field of ["horizontalMargin", "verticalMargin"] as const) {
     const value = s[field];
@@ -6453,8 +6298,8 @@ function cellProblem(
       paragraphValueProblem(cell, undefined) && `${at}: ${paragraphValueProblem(cell, undefined)}`
     );
 
-  if (!isCellFields(cell)) return `${at} must be a string, an object or null`;
-  const o = cell;
+  if (!isRecord(cell)) return `${at} must be a string, an object or null`;
+  const o: CellFields = cell;
   const unknown = unknownFieldProblem(o, CELL_FIELDS, at);
 
   if (unknown) return unknown;
@@ -6686,7 +6531,7 @@ export function tableProblem(
 
     if (problem) return problem;
 
-    if (isCellFields(title) && (title.columnSpan !== undefined || title.rowSpan !== undefined)) {
+    if (isRecord(title) && (title.columnSpan !== undefined || title.rowSpan !== undefined)) {
       return "title spans every column and one row of its own, so it takes no columnSpan or rowSpan";
     }
   }
@@ -6725,7 +6570,7 @@ export function tableProblem(
 
       if (problem) return problem;
       // `cellProblem` has found a span given to be a whole number.
-      const spans = isCellFields(cell) ? cell : {};
+      const spans: CellFields = isRecord(cell) ? cell : {};
       const across = isNumber(spans.columnSpan) ? spans.columnSpan : 1;
       const down = isNumber(spans.rowSpan) ? spans.rowSpan : 1;
 

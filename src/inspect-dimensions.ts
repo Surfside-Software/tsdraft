@@ -115,7 +115,6 @@ const SPLINE_STEPS = 8;
 
 /** A point of a dimension, as it is judged. */
 interface Measured {
-  readonly entity: number;
   readonly field: string;
   readonly at: Point;
   /** The ways its extension line runs from it, as `ray` gives: each of length 1, or 0. */
@@ -350,7 +349,6 @@ export function inspectDimensionsWithin(
         const reach = REACH * textHeight;
 
         return {
-          entity: index,
           field,
           at,
           back,
@@ -662,7 +660,6 @@ export function inspectDimensionsWithin(
       message: `The dimensions of ${where} were not judged: it shows the xref ${shown(blindedBy)}, which no drawing is given for, so what they measure cannot be seen. Give its drawing in the xrefs option to judge them`,
       ...(layout !== undefined && { layout }),
     });
-    blindedBy = undefined;
   };
 
   /** The xref that left model space unjudged, which a sheet's viewports show it through. */
@@ -964,37 +961,28 @@ function piecesOf(
   const side = (a: Point, b: Point, own = true): void => {
     if (!spend(1)) return;
 
-    if (
-      outside(
-        Math.min(a[0], b[0]),
-        Math.min(a[1], b[1]),
-        Math.max(a[0], b[0]),
-        Math.max(a[1], b[1]),
-      )
-    ) {
-      return;
-    }
+    const x0 = Math.min(a[0], b[0]);
+    const y0 = Math.min(a[1], b[1]);
+    const x1 = Math.max(a[0], b[0]);
+    const y1 = Math.max(a[1], b[1]);
 
-    const box: Box = [
-      Math.min(a[0], b[0]),
-      Math.min(a[1], b[1]),
-      Math.max(a[0], b[0]),
-      Math.max(a[1], b[1]),
-    ];
-
+    if (outside(x0, y0, x1, y1)) return;
+    const box: Box = [x0, y0, x1, y1];
     const mid: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 
     touch(box, (q) => {
       if (toSide(q.at, a, b) <= q.tolerance) return 0;
       let gap = own ? Math.min(pointGap(q, a), pointGap(q, b), pointGap(q, mid)) : Infinity;
 
-      if (along(q, a, b) && sideToSide(q.a, q.b, a, b) <= q.tolerance) {
+      const lies = along(q, a, b);
+
+      if (lies && sideToSide(q.a, q.b, a, b) <= q.tolerance) {
         gap = Math.min(gap, alongGap(q, a, b));
       }
 
       // A side along the extension line between the point and the dimension line: the point is
       // past the end of what it measures, on its line.
-      if (own && along(q, a, b) && sideToSide(q.at, q.c, a, b) <= q.tolerance) {
+      if (own && lies && sideToSide(q.at, q.c, a, b) <= q.tolerance) {
         gap = Math.min(
           gap,
           Math.hypot(a[0] - q.at[0], a[1] - q.at[1]),
@@ -1150,7 +1138,6 @@ function piecesOf(
     closed: boolean,
     matrix: Matrix | undefined,
   ): void => {
-    // A long list is read for each place it is drawn, so it is paid for by its length first.
     const raw = Array.isArray(list) ? list : [];
 
     // A long list is read for each place it is drawn, so it is paid for by its length first.
@@ -1293,8 +1280,7 @@ function piecesOf(
         const corners = frameOf(e);
 
         if (!corners) return;
-        const placed = corners.map(place);
-        run(placed, true, (p) => p);
+        run(corners, true, place);
 
         // What the picture shows may be what a dimension measures: a point over what it shows,
         // inside its clip, is settled. One that shows its frame alone, or all but its clip, settles
@@ -1706,10 +1692,7 @@ export function inspectReadDimensions(
    * kept, `KEPT` text heights or more from its edge. A read of layouts alone keeps of model space
    * only what their viewports meet, so none is.
    */
-  const inKept = (
-    e: Extract<ReadEntity, { kind: Parameters<typeof isReadDimension>[0]["kind"] }>,
-    height: number,
-  ): boolean => {
+  const inKept = (e: ReadDimension, height: number): boolean => {
     const only = read.only;
 
     if (only === undefined) return true;
@@ -1779,12 +1762,13 @@ export function inspectReadDimensions(
         continue;
       }
 
-      const dimension = asDimension(e, (height) => styleAt(height), heightOf);
+      const height = heightOf(e);
+      const dimension = asDimension(e, styleAt, height);
 
       // A read of part of the file holds what it measures only well inside the part it kept.
       if (!dimension) continue;
 
-      if (model && !inKept(e, heightOf(e))) {
+      if (model && !inKept(e, height)) {
         outside++;
         continue;
       }
@@ -2089,7 +2073,8 @@ function withRays(
 /** The most items of a dimension's picture read for its text. */
 const PICTURE_ITEMS = 64;
 
-function isReadDimension(e: ReadEntity): e is Extract<
+/** A read entity that is a dimension, whose picture is an insert of lines. */
+type ReadDimension = Extract<
   ReadEntity,
   {
     kind:
@@ -2099,7 +2084,9 @@ function isReadDimension(e: ReadEntity): e is Extract<
       | "ordinate-dimension"
       | "arc-length-dimension";
   }
-> {
+>;
+
+export function isReadDimension(e: ReadEntity): e is ReadDimension {
   return (
     e.kind === "dimension" ||
     e.kind === "radial-dimension" ||
@@ -2183,26 +2170,14 @@ function withoutDimensions(
 }
 
 /**
- * A read entity as the dimension it is, in a style of its text's height, or null for a dimension
- * that cannot be judged, or undefined for what is no dimension.
+ * A read entity as the dimension it is, in a style of its text's height, or null for one
+ * that cannot be judged.
  */
 function asDimension(
-  e: ReadEntity,
+  e: ReadDimension,
   style: (height: number) => string,
-  heightOf: (e: ReadEntity & { readonly block?: string; readonly style: string }) => number,
-): Entity | null | undefined {
-  if (
-    e.kind !== "dimension" &&
-    e.kind !== "radial-dimension" &&
-    e.kind !== "angular-dimension" &&
-    e.kind !== "ordinate-dimension" &&
-    e.kind !== "arc-length-dimension"
-  ) {
-    return undefined;
-  }
-
-  const height = heightOf(e);
-
+  height: number,
+): Entity | null {
   if (!(height > 0) || !Number.isFinite(height)) return null;
   const base = { layer: e.layer, style: style(height) };
 

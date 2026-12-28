@@ -3,10 +3,10 @@
 // what toDXF prints.
 import { attributeParagraph, placeAttribute } from "../../blocks.ts";
 import type { Block, Entity, Insert, Text } from "../../drawing.ts";
+import { compose, type Matrix } from "../../matrix.ts";
 import { foldDwgName } from "./names.ts";
 
-/** A map of the plane: `x' = a x + c y + e` and `y' = b x + d y + f`. */
-export type Matrix = readonly [a: number, b: number, c: number, d: number, e: number, f: number];
+export { compose, type Matrix } from "../../matrix.ts";
 
 /** The matrix that takes a block's coordinates to where an insert puts them. */
 export function insertMatrix(insert: Insert, block: Block): Matrix {
@@ -24,20 +24,6 @@ export const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
 
 /** The matrix of a mirrored attribute's coordinates, where X runs the other way. */
 const MIRRORED: Matrix = [-1, 0, 0, 1, 0, 0];
-
-/** The matrix that applies `inner` and then `outer`. */
-export function compose(outer: Matrix, inner: Matrix): Matrix {
-  const [a, b, c, d, e, f] = outer;
-
-  return [
-    a * inner[0] + c * inner[1],
-    b * inner[0] + d * inner[1],
-    a * inner[2] + c * inner[3],
-    b * inner[2] + d * inner[3],
-    a * inner[4] + c * inner[5] + e,
-    b * inner[4] + d * inner[5] + f,
-  ];
-}
 
 export function mapPoint(m: Matrix, x: number, y: number): [number, number] {
   return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];

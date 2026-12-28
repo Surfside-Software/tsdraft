@@ -2,6 +2,16 @@
 // and the drawing its picture is made from: the entities of a layout's paper, and for each
 // viewport that is on, the entities of model space it shows, followed through inserts and xrefs
 // with the core's bounded `eachDrawn`, with each layer's state as the sheet holds it.
+import { boxOf as boxOfPoints } from "../box.ts";
+import {
+  mapBox,
+  boxesMeet,
+  inside,
+  cross,
+  cornersOf,
+  polygonMeetsBox,
+  polygonHoldsBox,
+} from "../polygons.ts";
 import type { Block, Entity, Insert, Point, Rgb } from "../drawing.ts";
 import {
   eachDrawn,
@@ -116,117 +126,6 @@ function invert(m: Matrix): Matrix | undefined {
   if (!Number.isFinite(det) || det === 0) return undefined;
 
   return [d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det];
-}
-
-function boxOfPoints(points: readonly Point[]): Box {
-  let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
-
-  for (const [x, y] of points) {
-    if (x < minX) minX = x;
-
-    if (y < minY) minY = y;
-
-    if (x > maxX) maxX = x;
-
-    if (y > maxY) maxY = y;
-  }
-
-  return [minX, minY, maxX, maxY];
-}
-
-function mapBox(m: Matrix | undefined, box: Box): Box {
-  if (m === undefined) return box;
-  const [x0, y0, x1, y1] = box;
-
-  return boxOfPoints([
-    mapPoint(m, [x0, y0]),
-    mapPoint(m, [x1, y0]),
-    mapPoint(m, [x1, y1]),
-    mapPoint(m, [x0, y1]),
-  ]);
-}
-
-const boxesMeet = (a: Box, b: Box): boolean =>
-  a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
-
-/** True when a point lies inside a polygon. */
-function inside(polygon: readonly Point[], [x, y]: Point): boolean {
-  let within = false;
-
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const [xi, yi] = polygon[i]!;
-    const [xj, yj] = polygon[j]!;
-
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) within = !within;
-  }
-
-  return within;
-}
-
-/** True when two segments cross or touch. */
-function cross(p: Point, q: Point, r: Point, s: Point): boolean {
-  const side = (a: Point, b: Point, c: Point) =>
-    Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
-
-  const [d1, d2, d3, d4] = [side(r, s, p), side(r, s, q), side(p, q, r), side(p, q, s)];
-
-  if (d1 !== d2 && d3 !== d4) return true;
-
-  const on = (a: Point, b: Point, c: Point) =>
-    Math.min(a[0], b[0]) <= c[0] &&
-    c[0] <= Math.max(a[0], b[0]) &&
-    Math.min(a[1], b[1]) <= c[1] &&
-    c[1] <= Math.max(a[1], b[1]);
-
-  return (
-    (d1 === 0 && on(r, s, p)) ||
-    (d2 === 0 && on(r, s, q)) ||
-    (d3 === 0 && on(p, q, r)) ||
-    (d4 === 0 && on(p, q, s))
-  );
-}
-
-const cornersOf = ([x0, y0, x1, y1]: Box): Point[] => [
-  [x0, y0],
-  [x1, y0],
-  [x1, y1],
-  [x0, y1],
-];
-
-/** True when a box and a polygon share a point. */
-function polygonMeetsBox(polygon: readonly Point[], box: Box): boolean {
-  if (polygon.length < 3 || !boxesMeet(boxOfPoints(polygon), box)) return false;
-  const [x0, y0, x1, y1] = box;
-
-  if (inside(polygon, [x0, y0])) return true;
-
-  for (const [x, y] of polygon) if (x >= x0 && x <= x1 && y >= y0 && y <= y1) return true;
-  const corners = cornersOf(box);
-
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    for (let k = 0; k < 4; k++) {
-      if (cross(polygon[j]!, polygon[i]!, corners[k]!, corners[(k + 1) % 4]!)) return true;
-    }
-  }
-
-  return false;
-}
-
-/** True when a box lies wholly inside a polygon, apart from its outline. */
-function polygonHoldsBox(polygon: readonly Point[], box: Box): boolean {
-  if (polygon.length < 3 || !cornersOf(box).every((corner) => inside(polygon, corner))) {
-    return false;
-  }
-
-  const corners = cornersOf(box);
-
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    for (let k = 0; k < 4; k++) {
-      if (cross(polygon[j]!, polygon[i]!, corners[k]!, corners[(k + 1) % 4]!)) return false;
-    }
-  }
-
-  return true;
 }
 
 /**
@@ -908,12 +807,12 @@ export function nearPoint(
 
     if (!shown) return undefined;
 
-    const search = grid(
+    const find = grid(
       shown.entities.map((e) => e.box),
       () => true,
     );
 
-    filed = { shown, limits, find: (box, found) => search(box, found) };
+    filed = { shown, limits, find };
     p.near.set(name, filed);
   }
 

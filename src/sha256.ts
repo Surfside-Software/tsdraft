@@ -131,42 +131,5 @@ export function sha256(bytes: Uint8Array): string {
  * `TextEncoder` encodes it.
  */
 export function sha256Text(text: string): string {
-  const bytes = new Uint8Array(text.length * 3);
-  let n = 0;
-
-  for (let i = 0; i < text.length; i++) {
-    let code = text.charCodeAt(i);
-
-    if (code < 0x80) {
-      bytes[n++] = code;
-      continue;
-    }
-
-    if (code >= 0xd800 && code <= 0xdbff) {
-      const low = text.charCodeAt(i + 1);
-
-      if (low >= 0xdc00 && low <= 0xdfff) {
-        code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
-        i++;
-      }
-    }
-
-    if (code >= 0xd800 && code <= 0xdfff) code = 0xfffd;
-
-    if (code < 0x800) {
-      bytes[n++] = 0xc0 | (code >> 6);
-      bytes[n++] = 0x80 | (code & 0x3f);
-    } else if (code < 0x10000) {
-      bytes[n++] = 0xe0 | (code >> 12);
-      bytes[n++] = 0x80 | ((code >> 6) & 0x3f);
-      bytes[n++] = 0x80 | (code & 0x3f);
-    } else {
-      bytes[n++] = 0xf0 | (code >> 18);
-      bytes[n++] = 0x80 | ((code >> 12) & 0x3f);
-      bytes[n++] = 0x80 | ((code >> 6) & 0x3f);
-      bytes[n++] = 0x80 | (code & 0x3f);
-    }
-  }
-
-  return sha256(bytes.subarray(0, n));
+  return sha256(new TextEncoder().encode(text));
 }

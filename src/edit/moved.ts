@@ -14,12 +14,12 @@ import { mirroredEntity } from "./mirror.ts";
 import { knotScale, type Applied } from "./transform.ts";
 
 /** An angle in degrees from 0 up to 360. */
-export const degrees360 = (a: number): number => {
+export function degrees360(a: number): number {
   if (a >= 0 && a < 360) return a;
   const r = a % 360;
 
   return r < 0 ? r + 360 : r === 0 ? 0 : r;
-};
+}
 
 /** An angle a kind leaves out at 0, turned, and left out again where it comes to 0. */
 const turned = (

@@ -4,6 +4,7 @@
 // record names the two vertices it runs between, its range of parameters, the curve it lies on and
 // whether it runs along the curve or against it. The body's `transform`, when it has one, places
 // all of it in the world.
+import { insertKnot } from "../curves.ts";
 import type { Point3, ReadEdge } from "./model.ts";
 
 /** The edges read from a solid's data, and how many it holds that the reader does not follow. */
@@ -77,7 +78,7 @@ function tokens(text: string, from: number): string[] {
 }
 
 /** The records of the text, or undefined for a text of a version or a form not read. */
-function satRecords(text: string): { version: number; list: SatRecord[] } | undefined {
+function satRecords(text: string): SatRecord[] | undefined {
   // The header: a line of the version and counts, a line of the product's names, and a line of
   // the units and the tolerances.
   let at = 0;
@@ -95,7 +96,7 @@ function satRecords(text: string): { version: number; list: SatRecord[] } | unde
 
   if (!Number.isInteger(version) || version < OLDEST) return undefined;
 
-  return { version, list: recordsOf(tokens(text, at)) };
+  return recordsOf(tokens(text, at));
 }
 
 /** What a true flag of the binary form reads as, which no word of the text form is. */
@@ -112,7 +113,7 @@ const set = (field: string | undefined): boolean =>
  * brace, or a record's end. Its header is a line of 15 characters and four numbers of 4 bytes, the
  * version first; the product's names and the units follow as tokens before the first record.
  */
-function sabRecords(bytes: Uint8Array): { version: number; list: SatRecord[] } | undefined {
+function sabRecords(bytes: Uint8Array): SatRecord[] | undefined {
   if (bytes.length < 31) return undefined;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const version = view.getInt32(15, true);
@@ -209,7 +210,7 @@ function sabRecords(bytes: Uint8Array): { version: number; list: SatRecord[] } |
     if (all.length > 8 * MOST_RECORDS) return undefined;
   }
 
-  return { version, list: recordsOf(all) };
+  return recordsOf(all);
 }
 
 /** The records of a list of tokens, each its name and its tokens up to its `#`. */
@@ -288,7 +289,7 @@ const numbers = (fields: readonly string[], from: number, count: number): number
   for (let i = from; i < from + count; i++) {
     const v = Number(fields[i]);
 
-    if (fields[i] === undefined || !Number.isFinite(v)) return undefined;
+    if (!Number.isFinite(v)) return undefined;
     out.push(v);
   }
 
@@ -400,7 +401,7 @@ interface Bspline {
  * control point, with its weight for `nurbs`. Each end knot repeats one time fewer than a clamped
  * B-spline's, so each is added once more.
  */
-function bsplineAt(data: readonly string[], from: number, end = data.length): Bspline | undefined {
+function bsplineAt(data: readonly string[], from: number, end: number): Bspline | undefined {
   const kind = data[from];
 
   if (kind !== "nubs" && kind !== "nurbs") return undefined;
@@ -495,16 +496,14 @@ function curveSpline(
   shared: readonly Subtype[],
   read: Map<Subtype, Bspline | undefined>,
   work: { left: number },
-  depth = 0,
 ): Bspline | undefined {
   const t = data.tokens;
 
   if (t[data.from] === "ref") {
     const target = shared[Number(t[data.from + 1])];
 
-    return target === undefined || depth > 8
-      ? undefined
-      : curveSpline(target, shared, read, work, depth + 1);
+    // No subtype the data defines is itself a `ref`, so this goes one step.
+    return target === undefined ? undefined : curveSpline(target, shared, read, work);
   }
 
   // A subtype many curves name is read once, and each read is paid for, whether or not it reads.
@@ -539,36 +538,6 @@ function ownSubtype(r: SatRecord): Subtype | undefined {
   return undefined;
 }
 
-/** Inserts the knot `u` into a B-spline in homogeneous form until it repeats `times` times. */
-function insertKnot(
-  degree: number,
-  knots: number[],
-  points: number[][],
-  u: number,
-  times: number,
-): void {
-  for (let r = 0; r < times; r++) {
-    let k = degree;
-
-    while (k + 1 < knots.length - degree - 1 && knots[k + 1]! <= u) k++;
-    const out: number[][] = [];
-
-    for (let i = 0; i < points.length + 1; i++) {
-      if (i <= k - degree) out.push(points[i]!);
-      else if (i > k) out.push(points[i - 1]!);
-      else {
-        const a = (u - knots[i]!) / (knots[i + degree]! - knots[i]!);
-        out.push(points[i]!.map((c, j) => (1 - a) * points[i - 1]![j]! + a * c));
-      }
-    }
-
-    knots.splice(k + 1, 0, u);
-    points.length = 0;
-
-    for (const q of out) points.push(q);
-  }
-}
-
 /** The B-spline cut to its parameters from `a` to `b`, clamped at both ends. */
 function cut(s: Bspline, a: number, b: number): Bspline | undefined {
   const p = s.degree;
@@ -589,9 +558,9 @@ function cut(s: Bspline, a: number, b: number): Bspline | undefined {
 
   const times = (u: number) => knots.filter((k) => k === u).length;
 
-  if (from > lo || times(from) < p + 1) insertKnot(p, knots, points, from, p + 1 - times(from));
+  insertKnot(p, knots, points, from, p + 1 - times(from));
 
-  if (to < hi || times(to) < p + 1) insertKnot(p, knots, points, to, p + 1 - times(to));
+  insertKnot(p, knots, points, to, p + 1 - times(to));
   const first = knots.indexOf(from);
   const last = knots.lastIndexOf(to);
   const kept = knots.slice(first, last + 1);
@@ -666,9 +635,8 @@ export function sabEdges(bytes: Uint8Array): ModelerEdges {
   return edgesOf(sabRecords(bytes));
 }
 
-function edgesOf(read: { version: number; list: SatRecord[] } | undefined): ModelerEdges {
-  if (read === undefined) return { edges: [], unread: -1 };
-  const { list } = read;
+function edgesOf(list: SatRecord[] | undefined): ModelerEdges {
+  if (list === undefined) return { edges: [], unread: -1 };
   const place = placementOf(list);
 
   if (place === null)

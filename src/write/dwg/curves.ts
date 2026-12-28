@@ -1,20 +1,12 @@
 // Ellipses and splines as toDWG writes them: the numbers the leading CAD app holds after it reads
 // the core's DXF of each.
-import { ellipseBox, fitSpline, splineBox } from "../../curves.ts";
+import { sixteenDigits } from "../../format.ts";
+import { ellipseBox, fitSpline, splineBox, boxTolerance, insertKnot } from "../../curves.ts";
 import { isFitSpline, type Ellipse, type Point, type Spline } from "../../drawing.ts";
 import { dxfDouble } from "./numbers.ts";
 import type { Rec } from "../../read/dwg/schema.ts";
 
 const TAU = 2 * Math.PI;
-
-/** How close a spline's box keeps to the curve: as near as the core's extents keep it. */
-function boxTolerance(points: readonly (readonly number[])[]): number {
-  let reach = 0;
-
-  for (const [x, y] of points) reach = Math.max(reach, Math.abs(x!), Math.abs(y!));
-
-  return 1e-7 + reach * 2 ** -44;
-}
 
 /**
  * How the leading CAD app reads a number of the core's DXF: `dxfDouble`, or as is for a number it
@@ -65,26 +57,6 @@ function unit(v: Point): number[] {
 }
 
 const NO_TANGENT = [0, 0, 0];
-
-/** Inserts the knot `u` once into a B-spline in homogeneous coordinates (Boehm). */
-function insertKnot(degree: number, knots: number[], points: number[][], u: number): void {
-  let k = degree;
-
-  while (k + 1 < knots.length - degree - 1 && knots[k + 1]! <= u) k++;
-  const next: number[][] = [];
-
-  for (let i = 0; i <= points.length; i++) {
-    if (i <= k - degree) next.push(points[i]!);
-    else if (i > k) next.push(points[i - 1]!);
-    else {
-      const a = (u - knots[i]!) / (knots[i + degree]! - knots[i]!);
-      next.push(points[i]!.map((c, d) => (1 - a) * points[i - 1]![d]! + a * c));
-    }
-  }
-
-  knots.splice(k + 1, 0, u);
-  points.splice(0, points.length, ...next);
-}
 
 /** A spline's knots and control points. */
 export interface ClampedSpline {
@@ -168,13 +140,7 @@ export function splineData(e: Spline, read: Read = dxfDouble): Rec {
   const weights = e.weights?.map(read) ?? e.controlPoints.map(() => 1);
 
   // The core's DXF writes knots with 16 digits, and below a millionth with 20 decimals.
-  const sixteen = (k: number) => {
-    const kept = Number(k.toPrecision(16));
-
-    return Math.abs(kept) < 1e-6 ? Number(kept.toFixed(20)) : kept;
-  };
-
-  let knots = e.knots.map(sixteen);
+  let knots = e.knots.map((k) => Number(sixteenDigits(k)));
   let points = e.controlPoints.map((p, i) => [read(p[0]), read(p[1]), weights[i]!]);
   const ends = [knots[e.degree]!, knots[knots.length - 1 - e.degree]!];
 

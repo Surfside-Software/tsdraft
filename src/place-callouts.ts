@@ -1,6 +1,7 @@
 // Clear places for the callouts an edit adds over a firm's sheet: each note and leader held
 // against what the file draws, and against each other, by the rules `inspectReadText` warns by
 // under a plot scale, read from the same checks.
+import { UNITS_BY_CODE } from "./units.ts";
 import {
   createDrawingInFile,
   drawNoteAsParagraph,
@@ -40,12 +41,13 @@ import {
   polygonsApart,
   segmentApart,
   type Box,
+  pointToSegment,
 } from "./inspect.ts";
 import { inspectReadTextWith, readTextFrame, type ReadTextOptions } from "./inspect-read-text.ts";
 import { layerAuditKey, layerKey } from "./layers.ts";
 import { fromPaper, plotRatioProblem, type PaperScale } from "./paper.ts";
 import type { DrawingRead, ReadMultileader } from "./read/model.ts";
-import { drawnName, UNITS, type XrefReads } from "./read/picture.ts";
+import { drawnName, type XrefReads } from "./read/picture.ts";
 import { LEADER_SIDES, XREF_DEPTH } from "./rules.ts";
 import type { Standard } from "./standard/document.ts";
 
@@ -696,7 +698,7 @@ export function drawCallouts<const C extends Placeable, Z extends Standard | und
     throw new RangeError(`ratio: ${ratio} is not the edit's, ${space.ratio}`);
   }
 
-  const file = UNITS.get(read.header.insunits ?? 0);
+  const file = UNITS_BY_CODE.get(read.header.insunits ?? 0);
 
   if (file !== undefined && d.units !== file) {
     throw new RangeError(`units: the builder draws in ${d.units}, and the file is in ${file}`);
@@ -859,7 +861,7 @@ function pathOf(path: readonly Point[]): Point[] {
 
 /** The units of model space: the file's, or those given for a file of none. */
 function unitsOf(read: DrawingRead, given: Units | undefined): Units {
-  const units = UNITS.get(read.header.insunits ?? 0) ?? given;
+  const units = UNITS_BY_CODE.get(read.header.insunits ?? 0) ?? given;
 
   if (units === undefined) {
     throw new RangeError(
@@ -1414,13 +1416,7 @@ function place(
     readonly curved: ReadonlySet<Made>;
   }
 
-  interface Ready {
-    readonly index: number;
-    readonly callout: Callout;
-    readonly leader: Leader;
-    readonly sides: readonly LeaderSide[];
-    readonly tips: readonly { readonly at: Point; readonly cost: number }[];
-    readonly to: boolean;
+  interface Ready extends Made {
     readonly templates: readonly Template[];
     readonly reach: number;
     readonly reachInches: number;
@@ -1433,16 +1429,16 @@ function place(
    * `landings`, measured as the file will hold them: written as an edit writes them and read
    * again, one preview for all, or one each where the writers refuse one of them.
    */
-  const measure = (
-    of: readonly Made[],
+  const measure = <M extends Made>(
+    of: readonly M[],
     landingsOf: (
-      m: Made,
+      m: M,
     ) => readonly { readonly landing: number | undefined; readonly cost: number }[],
   ): Measured => {
     const leaders: Leader[] = [];
 
     const wanted: {
-      m: Made;
+      m: M;
       k: number;
       template: Omit<Template, "corners" | "end" | "landing">;
     }[] = [];
@@ -1708,12 +1704,7 @@ function place(
   const longerOf = new Map<Ready, Map<number, Ready>>();
 
   const lengthened = (r: Ready, reachInches: number): Ready => {
-    let of = longerOf.get(r);
-
-    if (of === undefined) {
-      of = new Map();
-      longerOf.set(r, of);
-    }
+    const of = childOf(longerOf, r);
 
     let found = of.get(reachInches);
 
@@ -2087,19 +2078,7 @@ function place(
     stride = 1,
     inner = 0,
   ): void => {
-    let bySpacing = latticeOf.get(r.templates);
-
-    if (bySpacing === undefined) {
-      bySpacing = new Map();
-      latticeOf.set(r.templates, bySpacing);
-    }
-
-    let columns = bySpacing.get(r.step);
-
-    if (columns === undefined) {
-      columns = new Map();
-      bySpacing.set(r.step, columns);
-    }
+    const columns = childOf(childOf(latticeOf, r.templates), r.step);
 
     const [cx, cy] = center;
 
@@ -2124,11 +2103,7 @@ function place(
         // Each spot a place holds is paid for, one for each template.
         if (!spend(r.templates.length)) return;
 
-        if (rows === undefined) {
-          rows = new Map();
-          columns.set(i, rows);
-        }
-
+        rows ??= childOf(columns, i);
         let spots = rows.get(j);
 
         if (spots === undefined) {
@@ -2595,21 +2570,7 @@ function place(
     const bend = paper(BEND);
     const landEvery = Math.max(1, Math.round(paper(STEP) / each));
 
-    let byTip = stepsClear.get(tip.at);
-
-    if (byTip === undefined) {
-      byTip = new Map();
-      stepsClear.set(tip.at, byTip);
-    }
-
-    const lattice = `${each} ${most}`;
-    let fileSteps = byTip.get(lattice);
-
-    if (fileSteps === undefined) {
-      fileSteps = new Map();
-      byTip.set(lattice, fileSteps);
-    }
-
+    const fileSteps = childOf(childOf(stepsClear, tip.at), `${each} ${most}`);
     const laidSteps = new Map<number, boolean>();
 
     /** Whether the step from a place one way keeps clear of the file and of what is laid. */
@@ -2639,13 +2600,7 @@ function place(
 
     /** A template's spot at a place of the lattice, made once. */
     const spotAt = (t: Template, at: Point): Spot => {
-      let spots = routeSpots.get(t);
-
-      if (spots === undefined) {
-        spots = new Map();
-        routeSpots.set(t, spots);
-      }
-
+      const spots = childOf(routeSpots, t);
       const key = `${at[0]},${at[1]}`;
       let spot = spots.get(key);
 
@@ -2689,7 +2644,6 @@ function place(
       lengths.set(state, length);
 
       if (from !== undefined) parents.set(state, from);
-      else parents.delete(state);
       queue.push(cost, { state });
     };
 
@@ -2934,9 +2888,7 @@ function place(
 
       if (short.length > 0) {
         // Each one's short landing and none, measured all at once.
-        const again = measure(short, (m) => {
-          const r = short.find((s) => s === m)!;
-
+        const again = measure(short, (r) => {
           const scaleOf =
             built.leaderStyles?.find((s) => layerKey(s.name) === layerKey(r.leader.style))?.scale ??
             1;
@@ -4054,6 +4006,18 @@ function readable(degrees: number): number {
   return d === 0 ? 0 : d;
 }
 
+/** The map a map holds by a key, made where it holds none. */
+function childOf<K, C, V>(of: Map<K, Map<C, V>>, by: K): Map<C, V> {
+  let child = of.get(by);
+
+  if (child === undefined) {
+    child = new Map();
+    of.set(by, child);
+  }
+
+  return child;
+}
+
 /** A path's length. */
 function pathLength(path: readonly Point[]): number {
   let total = 0;
@@ -4067,11 +4031,10 @@ function pathLength(path: readonly Point[]): number {
 
 /** The distance from a point to a path. */
 function toPath(p: Point, path: readonly Point[]): number {
-  if (path.length === 1) return Math.hypot(p[0] - path[0]![0], p[1] - path[0]![1]);
   let least = Infinity;
 
   for (let k = 1; k < path.length; k++)
-    least = Math.min(least, toSegment(p, path[k - 1]!, path[k]!));
+    least = Math.min(least, pointToSegment(p, path[k - 1]!, path[k]!));
 
   return least;
 }
@@ -4377,11 +4340,7 @@ function tipsOf(
   const points = c.along;
 
   if (points.length === 1) return [{ at: [points[0]![0], points[0]![1]], cost: 0 }];
-  let total = 0;
-
-  for (let i = 1; i < points.length; i++) {
-    total += Math.hypot(points[i]![0] - points[i - 1]![0], points[i]![1] - points[i - 1]![1]);
-  }
+  const total = pathLength(points);
 
   // As many as fit 1/8 in on paper apart, up to `ALONG`, off the ends by half a step.
   const count = Math.max(1, Math.min(ALONG, Math.floor(total / step)));
@@ -4482,6 +4441,7 @@ function levelApart(box: Box, drawn: readonly Point[]): number {
     Math.hypot(Math.max(x0 - p[0], 0, p[0] - x1), Math.max(y0 - p[1], 0, p[1] - y1));
 
   let least = Infinity;
+  const corners = boxCorners(box);
   const sides = drawn.length > 2 ? drawn.length : 1;
 
   for (const p of drawn) least = Math.min(least, toBox(p));
@@ -4494,14 +4454,7 @@ function levelApart(box: Box, drawn: readonly Point[]): number {
 
     if (clipped(box, a, b)) return 0;
 
-    for (const c of [
-      [x0, y0],
-      [x1, y0],
-      [x1, y1],
-      [x0, y1],
-    ] as const) {
-      least = Math.min(least, toSegment(c, a, b));
-    }
+    for (const c of corners) least = Math.min(least, pointToSegment(c, a, b));
   }
 
   // A polygon around the whole box.
@@ -4537,18 +4490,6 @@ function clipped(box: Box, a: Point, b: Point): boolean {
   }
 
   return true;
-}
-
-/** The distance from a point to the segment from `a` to `b`. */
-function toSegment(p: Point, a: Point, b: Point): number {
-  const dx = b[0] - a[0];
-  const dy = b[1] - a[1];
-  const square = dx * dx + dy * dy;
-
-  const t =
-    square > 0 ? Math.min(1, Math.max(0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / square)) : 0;
-
-  return Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
 }
 
 /** Whether a point is inside a convex polygon. */

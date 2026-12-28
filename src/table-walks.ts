@@ -3,10 +3,8 @@
 import type { Table, TableCell } from "./drawing.ts";
 import { isObjectOrArray, isRecord, isString } from "./guards.ts";
 import { blockNameProblem, TABLE_CELLS, TABLE_COLUMNS } from "./rules.ts";
-import { filled, Strings } from "./shape.ts";
-
-/** The shortest text of a cell that `tableRepeats` tells apart by its value. */
-const LONG = 256;
+import { lineShares, listShares, type Share } from "./leader-walks.ts";
+import { filled } from "./shape.ts";
 
 /**
  * Collect the blocks that an edit's tables need before lint checks their cells. A space
@@ -53,27 +51,17 @@ export function tableBlockNames(use: (name: string) => void): (table: Table) => 
 
 /**
  * For the tables of one call, what reading a table again costs when it shares its rows, a row, a
- * cell or a text of `LONG` characters or more with a table read before, as a drawing made in code
+ * cell or a text of 256 characters or more with a table read before, as a drawing made in code
  * may: a unit for each row and each cell, and one for each 32 characters of a text. 0 for a table
  * that shares none, whose lists the drawing holds. A table of more cells than the rules allow
  * costs nothing here, since nothing reads its cells.
  */
 export function tableRepeats(): (table: unknown) => number {
-  const lists = new WeakMap<object, { readonly cost: number; readonly shares: boolean }>();
+  const shares = listShares();
+  const text = lineShares();
   const cells = new WeakSet<object>();
-  const texts = new Strings<true>();
 
-  const text = (value: unknown): [number, boolean] => {
-    if (!isString(value)) return [1, false];
-    const long = value.length >= LONG;
-    const again = long && (texts.get(value) !== undefined || texts.clashes(value));
-
-    if (long) texts.set(value, true);
-
-    return [1 + Math.floor(value.length / 32), again];
-  };
-
-  const cell = (value: unknown): [number, boolean] => {
+  const cell = (value: unknown): Share => {
     if (isString(value)) return text(value);
 
     if (!isObjectOrArray(value)) return [1, false];
@@ -84,26 +72,10 @@ export function tableRepeats(): (table: unknown) => number {
     return [cost, again || shared];
   };
 
-  const read = (list: unknown, item: (value: unknown) => [number, boolean]): [number, boolean] => {
-    if (!Array.isArray(list)) return [0, false];
-    const known = lists.get(list);
+  const read = (list: unknown, item: (value: unknown) => Share): Share =>
+    Array.isArray(list) ? shares(list, item) : [0, false];
 
-    if (known) return [known.cost, true];
-    let cost = 0;
-    let shares = false;
-
-    for (const value of filled(list)) {
-      const [more, again] = item(value);
-      cost += more;
-      shares ||= again;
-    }
-
-    lists.set(list, { cost, shares });
-
-    return [cost, shares];
-  };
-
-  const row = (value: unknown): [number, boolean] => {
+  const row = (value: unknown): Share => {
     const [cost, shares] = read(value, cell);
 
     return [1 + cost, shares];

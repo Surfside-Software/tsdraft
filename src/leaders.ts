@@ -412,6 +412,28 @@ export interface LeaderPicture {
   readonly lines: readonly LeaderLine[];
 }
 
+/** Gives `add` each point of a leader's shafts, then of its arrowheads. */
+export function leaderShaftPoints(
+  picture: LeaderPicture,
+  add: (x: number, y: number) => void,
+): void {
+  for (const shaft of picture.shafts) for (const p of shaft) add(...p);
+
+  for (const arrowhead of picture.arrowheads) {
+    for (const p of arrowhead.filled) add(...p);
+
+    for (const [a, b] of arrowhead.lines) {
+      add(...a);
+      add(...b);
+    }
+
+    for (const { center, radius } of arrowhead.disks) {
+      add(center[0] - radius, center[1] - radius);
+      add(center[0] + radius, center[1] + radius);
+    }
+  }
+}
+
 const RADIANS = Math.PI / 180;
 
 /** How far below a line's baseline an attachment's underline runs, in text heights. */

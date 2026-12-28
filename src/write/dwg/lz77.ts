@@ -145,12 +145,10 @@ export function encodeTokens(data: Uint8Array, tokens: readonly Token[]): Uint8A
   for (let t = 0; t < tokens.length; t++) {
     const tok = tokens[t]!;
 
-    if (t === 0) {
-      if (tok.literals > 0 && tok.literals < 4)
-        throw new RangeError("the first literal run of a stream must be 0 or at least 4 bytes");
+    if (t === 0 && tok.literals > 0 && tok.literals < 4)
+      throw new RangeError("the first literal run of a stream must be 0 or at least 4 bytes");
 
-      if (tok.literals > 0) pushLiteralHeader(out, tok.literals);
-    } else if (tok.literals > 3) pushLiteralHeader(out, tok.literals);
+    if (tok.literals > 3) pushLiteralHeader(out, tok.literals);
 
     for (let i = 0; i < tok.literals; i++) out.push(data[pos++]!);
 
@@ -226,13 +224,8 @@ export function parse(data: Uint8Array, options: CompressOptions = {}): Token[] 
     }
 
     if (i < skipUntil) continue;
-    let reach = Infinity;
+    let reach = cost[i]!;
     let reachLit = 0;
-
-    if (cost[i]! < reach) {
-      reach = cost[i]!;
-      reachLit = 0;
-    }
 
     for (let k = 1; k <= 3 && k < i; k++) {
       const c = cost[i - k]! + k;
@@ -398,7 +391,7 @@ export function quickParse(data: Uint8Array, chainDepth = 4): Token[] {
     // The first run of a stream is 0 or 4 bytes and more, so no match ends a run of 1 to 3.
     if (tokens.length > 0 || literals === 0 || literals >= 4) {
       const maxLen = n - i;
-      let p = i + 2 < n ? head[hashAt(i)]! : -1;
+      let p = head[hashAt(i)]!;
 
       for (let depth = 0; p >= 0 && depth < chainDepth; depth++, p = prev[p]!) {
         const dist = i - p;

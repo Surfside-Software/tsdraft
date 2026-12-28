@@ -1,6 +1,7 @@
 // What a move, a turn or a scale reaches in a DWG, and the refusals only the records tell: an
 // associative dimension or hatch moved apart from what it names, and an entity of a block's
 // definition that the block's own list inserts more than once or that is a dynamic block's.
+import { isDimensionRecord } from "../../edit/record-kinds.ts";
 import { EditError } from "../../edit/model.ts";
 import type { Applied } from "../../edit/transform.ts";
 import { isString } from "./guards.ts";
@@ -18,12 +19,6 @@ interface Moved {
   readonly world: Applied;
   readonly own: Applied;
 }
-
-const DIMENSIONS: ReadonlySet<string> = new Set([
-  "DIMENSION",
-  "LARGE_RADIAL_DIMENSION",
-  "ARC_DIMENSION",
-]);
 
 /** The records a list of handles of record `i` names. */
 export const handles = (records: Records, i: number, rec: Rec, field: string): number[] => {
@@ -141,24 +136,18 @@ export function moves(
     const kind = records.kind(i);
     const type = doc.types[i]!;
 
-    if (
-      kind === "INSERT" ||
-      type === EXTRA_TYPE.POLYLINE_2D ||
-      type === EXTRA_TYPE.POLYLINE_3D ||
-      DIMENSIONS.has(kind)
-    ) {
+    if (kind === "INSERT") {
       const { rec } = decodedFor(records, i, m.statement);
 
-      if (kind === "INSERT")
-        for (const a of handles(records, i, rec, "attributes")) reach(a, { ...m, own: m.world });
-      else if (type === EXTRA_TYPE.POLYLINE_2D || type === EXTRA_TYPE.POLYLINE_3D) {
-        const own = inFrame(m.world, polylineFace(rec));
+      for (const a of handles(records, i, rec, "attributes")) reach(a, { ...m, own: m.world });
+    } else if (type === EXTRA_TYPE.POLYLINE_2D || type === EXTRA_TYPE.POLYLINE_3D) {
+      const { rec } = decodedFor(records, i, m.statement);
+      const own = inFrame(m.world, polylineFace(rec));
 
-        for (const v of handles(records, i, rec, "vertices")) reach(v, { ...m, own });
-      }
+      for (const v of handles(records, i, rec, "vertices")) reach(v, { ...m, own });
     }
 
-    if (DIMENSIONS.has(kind)) {
+    if (isDimensionRecord(kind)) {
       // A dimension's picture is in the world's coordinates, inserted where the world's origin is.
       // A table's is in its own, and moves with it as it stands.
       const { rec } = decodedFor(records, i, m.statement);
@@ -172,7 +161,7 @@ export function moves(
           .from.find(
             (r) =>
               r !== i &&
-              (DIMENSIONS.has(records.kind(r)) || records.kind(r) === "INSERT") &&
+              (isDimensionRecord(records.kind(r)) || records.kind(r) === "INSERT") &&
               named.get(r)?.statement !== m.statement,
           );
 
@@ -237,7 +226,7 @@ export function moves(
     // What it depends on: an associative dimension's geometry, an associative hatch's boundary.
     const kind = records.kind(i);
 
-    if (DIMENSIONS.has(kind)) {
+    if (isDimensionRecord(kind)) {
       const dictionary = one(records, i, rec, "xDictionary");
 
       for (const a of dictionary === undefined ? [] : records.children(dictionary)) {

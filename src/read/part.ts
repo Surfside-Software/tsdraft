@@ -1,6 +1,7 @@
 // The part of a file a read with `only` keeps: what named layouts show of model space, and areas of
 // it. Both readers read the file once without geometry for its layouts and blocks, build the filter
 // here, and read again keeping what it lets through.
+import { boxOf } from "../box.ts";
 import type { Point } from "../drawing.ts";
 import { isNumber, isObjectOrArray, isPlainRecord, isString } from "../guards.ts";
 import { FIELD_DRAWN, FIELD_NAME, FIELD_PARTS, FIELD_STRING, partKind } from "./fields.ts";
@@ -163,7 +164,7 @@ export function partFilter(first: DrawingRead, only: ReadPart, fields?: FieldRea
       if (viewport.turnedView) everything = true;
       const corners = viewportWindow(viewport);
 
-      if (corners) windows.push(widened(boxOfPoints(corners)));
+      if (corners) windows.push(widened(boxOf(corners)));
     }
 
     if (windows.length > MOST_WINDOWS)
@@ -231,22 +232,6 @@ function widened(b: Box): Box {
   );
 
   return [b[0] - by, b[1] - by, b[2] + by, b[3] + by];
-}
-
-function boxOfPoints(points: readonly Point[]): Box {
-  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-
-  for (const [x, y] of points) {
-    if (x < x0) x0 = x;
-
-    if (y < y0) y0 = y;
-
-    if (x > x1) x1 = x;
-
-    if (y > y1) y1 = y;
-  }
-
-  return [x0, y0, x1, y1];
 }
 
 /** A growing box, which stays unknown once anything in it is. */

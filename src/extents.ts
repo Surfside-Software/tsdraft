@@ -16,10 +16,10 @@ import { dimensionMask, drawnLoops, loopOutline, maskOf, paragraphMaskCorners } 
 import { imageCorners, imageDrawable, imageFrame } from "./images.ts";
 import { underlayCorners, underlayDrawable, underlayFrame } from "./underlays.ts";
 import {
-  dimensionArcPoints,
   dimensionPicture,
   pictureTexts,
   type Dimension,
+  dimensionLinePoints,
 } from "./dimensions.ts";
 import type {
   AttributeDefinition,
@@ -39,7 +39,7 @@ import type {
 } from "./drawing.ts";
 import { layerKey, layerKeys } from "./layers.ts";
 import { hasArcsOrWidths, mayCurve, polylineBox, PolylineMemo } from "./polylines.ts";
-import { leaderPicture } from "./leaders.ts";
+import { leaderPicture, leaderShaftPoints } from "./leaders.ts";
 import { leaderBlockLookup } from "./leader-outline.ts";
 import { leaderRepeats } from "./leader-walks.ts";
 import {
@@ -60,7 +60,7 @@ import {
 } from "./paragraphs.ts";
 import { tableProblem } from "./rules.ts";
 import { filled } from "./shape.ts";
-import { ellipseBox, splineBox } from "./curves.ts";
+import { ellipseBox, splineBox, boxTolerance } from "./curves.ts";
 import { drawnEllipse, SplineMemo } from "./rules.ts";
 import { isObjectOrArray, isRecord, isString } from "./guards.ts";
 
@@ -552,10 +552,10 @@ export function boxer(
 
     if (known !== undefined) return known ?? undefined;
     const { degree, knots, controlPoints, weights } = drawn;
-    let reach = 0;
 
-    for (const [x, y] of controlPoints) reach = Math.max(reach, Math.abs(x), Math.abs(y));
-    const box = splineBox(degree, knots, controlPoints, weights, 1e-7 + reach * 2 ** -44) ?? null;
+    const box =
+      splineBox(degree, knots, controlPoints, weights, boxTolerance(controlPoints)) ?? null;
+
     splineBoxes.set(drawn, box);
 
     return box ?? undefined;
@@ -681,15 +681,7 @@ export function boxer(
 
     const picture = dimensionPicture(e, style, font);
 
-    for (const line of [...picture.extensionLines, ...picture.dimensionLines, ...picture.leader]) {
-      add(...line[0]);
-      add(...line[1]);
-    }
-
-    for (const arc of picture.dimensionArcs)
-      for (const p of dimensionArcPoints(arc)) add(p[0], p[1]);
-
-    for (const arrowhead of picture.arrowheads) for (const corner of arrowhead) add(...corner);
+    dimensionLinePoints(picture, add);
     // Each text by the box of what it draws, as its block's paragraph lays it out, and by its
     // mask where the style masks it.
     const mask = dimensionMask(style);
@@ -824,21 +816,7 @@ export function boxer(
     const textStyle = named === undefined ? undefined : from.textStyles.get(key(named));
     const picture = leaderPicture(e, style, textStyle, leaderBlockLookup(from.blocks, key));
 
-    for (const shaft of picture.shafts) for (const p of shaft) add(...p);
-
-    for (const arrowhead of picture.arrowheads) {
-      for (const p of arrowhead.filled) add(...p);
-
-      for (const [a, b] of arrowhead.lines) {
-        add(...a);
-        add(...b);
-      }
-
-      for (const { center, radius } of arrowhead.disks) {
-        add(center[0] - radius, center[1] - radius);
-        add(center[0] + radius, center[1] + radius);
-      }
-    }
+    leaderShaftPoints(picture, add);
 
     for (const p of [...(picture.landing ?? []), ...(picture.farLanding ?? [])]) add(...p);
 
@@ -1514,7 +1492,7 @@ export function byName<T extends { readonly name: string }>(
   return out;
 }
 
-function empty(): Bounds {
+export function empty(): Bounds {
   return [Infinity, Infinity, -Infinity, -Infinity];
 }
 
@@ -1585,19 +1563,19 @@ function kept(p: number, q: number, product: number): boolean {
 }
 
 /** The largest size of a number of a box, or 0 for a box of nothing. */
-function sizeOf(box: Bounds): number {
+export function sizeOf(box: Bounds): number {
   if (box[0] === Infinity) return 0;
 
   return Math.max(Math.abs(box[0]), Math.abs(box[1]), Math.abs(box[2]), Math.abs(box[3]));
 }
 
 /** How much a matrix's turn and scale can make a number larger. */
-function stretch(m: Matrix): number {
+export function stretch(m: Matrix): number {
   return Math.max(Math.abs(m[0]) + Math.abs(m[2]), Math.abs(m[1]) + Math.abs(m[3]));
 }
 
 /** The larger of a matrix's moves. */
-function reach(m: Matrix): number {
+export function reach(m: Matrix): number {
   return Math.max(Math.abs(m[4]), Math.abs(m[5]));
 }
 

@@ -79,12 +79,7 @@ function read(bytes: Uint8Array): TrueType {
 
   // A copy of its own of bytes of the file, since `slice` on a subclass of `Uint8Array`, such as
   // Node's, can share the file's memory.
-  const copy = (from: number, to: number): Uint8Array => {
-    const out = new Uint8Array(to - from);
-    out.set(bytes.subarray(from, to));
-
-    return out;
-  };
+  const copy = (from: number, to: number): Uint8Array => new Uint8Array(bytes.subarray(from, to));
 
   const size = bytes.byteLength;
   const u16 = (at: number): number => view.getUint16(at);
@@ -239,7 +234,7 @@ function read(bytes: Uint8Array): TrueType {
     g < metrics ? i16(hmtx.at + 4 * g + 2) : i16(hmtx.at + 4 * metrics + 2 * (g - metrics));
 
   return {
-    name: names.postScript ?? fromFamily(names.family),
+    name: names.postScript ?? pdfName(names.family ?? "") ?? "Font",
     family: names.family,
     unitsPerEm,
     box,
@@ -253,7 +248,7 @@ function read(bytes: Uint8Array): TrueType {
       (u16(head.at + 44) & 3) === 0 &&
       italicAngle === 0 &&
       !tables.has("fvar"),
-    italicAngle: Number.isFinite(italicAngle) ? italicAngle : 0,
+    italicAngle,
     capHeight: stated > 0 ? stated / unitsPerEm : undefined,
     glyph,
     advance,
@@ -633,10 +628,6 @@ function pdfName(text: string): string | undefined {
   const kept = text.replace(/[^\x21-\x7e]|[()<>[\]{}/%#]/g, "").slice(0, 63);
 
   return kept === "" ? undefined : kept;
-}
-
-function fromFamily(family: string | undefined): string {
-  return pdfName(family ?? "") ?? "Font";
 }
 
 /** The sum of a table's bytes as 32-bit words, the last padded with zeros. */

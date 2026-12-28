@@ -10,7 +10,7 @@ import type {
   Line,
   Point,
 } from "../drawing.ts";
-import { written } from "../format.ts";
+import { sameWritten, written } from "../format.ts";
 import { SPLINE_DEGREE_MOST } from "../rules.ts";
 import type {
   Point3,
@@ -33,9 +33,8 @@ const TURN = 2 * Math.PI;
 
 const toDegrees = (r: number): number => {
   const d = (r * 180) / Math.PI;
-  const turned = ((d % 360) + 360) % 360;
 
-  return turned >= 360 ? 0 : turned;
+  return ((d % 360) + 360) % 360;
 };
 
 /** The layer and the pen of a read entity, which each edge of a solid takes. */
@@ -83,9 +82,6 @@ export function penOf(s: ReadEntityBase): Pen {
 
 const flat = (p: Point3): Point => [p[0], p[1]];
 
-const samePoint = (a: Point, b: Point): boolean =>
-  written(a[0]) === written(b[0]) && written(a[1]) === written(b[1]);
-
 /**
  * The edges of a solid, a region or a body as seen from above, in the order it holds them, each
  * with the solid's layer and its own pen. A line edge stays a line, and a spline edge a spline by
@@ -118,7 +114,7 @@ function edgeInPlan(edge: ReadEdge): Curve | undefined {
     case "line": {
       const [from, to] = [flat(edge.from), flat(edge.to)];
 
-      return samePoint(from, to) ? undefined : { kind: "line", from, to };
+      return sameWritten(from, to) ? undefined : { kind: "line", from, to };
     }
 
     case "ellipse":
@@ -127,7 +123,7 @@ function edgeInPlan(edge: ReadEdge): Curve | undefined {
       if (edge.degree > SPLINE_DEGREE_MOST) return undefined;
       const controlPoints = edge.controlPoints.map(flat);
 
-      if (controlPoints.every((p) => samePoint(p, controlPoints[0]!))) return undefined;
+      if (controlPoints.every((p) => sameWritten(p, controlPoints[0]!))) return undefined;
 
       return {
         kind: "spline",
@@ -222,9 +218,9 @@ function ellipseInPlan(e: ReadEdgeEllipse): Curve | undefined {
     let to: Point = [c[0] + u[0] * hi, c[1] + u[1] * hi];
 
     // A short arc at the tip moves across the axis more than along it: its own two ends.
-    if (samePoint(from, to)) [from, to] = [at(s0), at(s1)];
+    if (sameWritten(from, to)) [from, to] = [at(s0), at(s1)];
 
-    return samePoint(from, to) ? undefined : { kind: "line", from, to };
+    return sameWritten(from, to) ? undefined : { kind: "line", from, to };
   }
 
   if (1 - ratio < ROUND) {
@@ -234,7 +230,7 @@ function ellipseInPlan(e: ReadEdgeEllipse): Curve | undefined {
     const angle = Math.atan2(u[1], u[0]);
     const [start, end] = [at(s0), at(s1)];
 
-    if (samePoint(start, end) && s1 - s0 < 1) return undefined;
+    if (sameWritten(start, end) && s1 - s0 < 1) return undefined;
 
     return {
       kind: "arc",

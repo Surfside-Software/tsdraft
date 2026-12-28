@@ -1,6 +1,7 @@
 // What a table needs worked out: the keys of the handles of a table style, of the dictionary that
 // holds the styles and of a table's picture, the cell style of each kind of row, and where each
 // cell of a table is once its spans are taken.
+import { mapPoint } from "./blocks.ts";
 import type { Matrix } from "./blocks.ts";
 import type {
   Insert,
@@ -70,13 +71,7 @@ function tableCellStyleCopy(
   try {
     const keys = keepKeys ? Object.keys(style) : undefined;
 
-    const textStyle = style.textStyle;
-    const textHeight = style.textHeight;
-    const align = style.align;
-    const valign = style.valign;
-    const color = style.color;
-    const fill = style.fill;
-    const lineweight = style.lineweight;
+    const { textStyle, textHeight, align, valign, color, fill, lineweight } = style;
 
     const copy: TableCellStyle = {
       ...(textStyle !== undefined && { textStyle }),
@@ -141,27 +136,14 @@ export function tableStyleCopy(
     const keys = keysOf?.(style);
     const keepCellKeys = keysOf !== undefined;
     name = style.name;
-    const textStyle = style.textStyle;
-    const textHeight = style.textHeight;
-    const horizontalMargin = style.horizontalMargin;
-    const verticalMargin = style.verticalMargin;
-    const titleField = style.title;
+    const { textStyle, textHeight, horizontalMargin, verticalMargin } = style;
 
-    const title = isRecord(titleField)
-      ? tableCellStyleCopy(titleField, copies, keepCellKeys)
-      : titleField;
+    const cell = <T>(given: T): T | TableCellStyle =>
+      isRecord(given) ? tableCellStyleCopy(given, copies, keepCellKeys) : given;
 
-    const headerField = style.header;
-
-    const header = isRecord(headerField)
-      ? tableCellStyleCopy(headerField, copies, keepCellKeys)
-      : headerField;
-
-    const dataField = style.data;
-
-    const data = isRecord(dataField)
-      ? tableCellStyleCopy(dataField, copies, keepCellKeys)
-      : dataField;
+    const title = cell(style.title);
+    const header = cell(style.header);
+    const data = cell(style.data);
 
     copy = {
       name,
@@ -311,11 +293,7 @@ export function tableRows(table: Table): {
   readonly cells: readonly (TableCell | null)[];
   readonly height: number | undefined;
 }[] {
-  const out: {
-    kind: TableRowKind;
-    cells: readonly (TableCell | null)[];
-    height: number | undefined;
-  }[] = [];
+  const out: ReturnType<typeof tableRows> = [];
 
   const count = table.columns.length;
 
@@ -833,42 +811,35 @@ export function tableBox(
 
 /** A cell's text as a paragraph, where the picture places it in the table's space. */
 export function tableParagraph(table: Table, text: TableText): Paragraph {
-  const [a, b, c, d, e, f] = tableMatrix(table);
-  const [x, y] = text.at;
-
-  const at: Point = [a * x + c * y + e, b * x + d * y + f];
+  const at = mapPoint(tableMatrix(table), text.at);
   const { height, value, width, align, valign, textStyle } = text;
   const { layer } = table;
   const rotation = table.rotation ?? 0;
 
-  return textStyle === undefined
-    ? { kind: "paragraph", layer, at, height, value, rotation, width, align, valign }
-    : {
-        kind: "paragraph",
-        layer,
-        at,
-        height,
-        value,
-        rotation,
-        width,
-        style: textStyle,
-        align,
-        valign,
-      };
+  return {
+    kind: "paragraph",
+    layer,
+    at,
+    height,
+    value,
+    rotation,
+    width,
+    ...(textStyle !== undefined && { style: textStyle }),
+    align,
+    valign,
+  };
 }
 
 /** The insert of each block a table's cells hold, where the picture places it, on the table's layer. */
 export function tableInserts(table: Table, picture: TablePicture): Insert[] {
-  const [a, b, c, d, e, f] = tableMatrix(table);
+  const matrix = tableMatrix(table);
 
   return picture.blocks.map((block) => {
-    const [x, y] = block.at;
-
     const placed: Insert = {
       kind: "insert",
       layer: table.layer,
       block: block.block,
-      at: [a * x + c * y + e, b * x + d * y + f],
+      at: mapPoint(matrix, block.at),
       scale: [block.scale, block.scale],
     };
 

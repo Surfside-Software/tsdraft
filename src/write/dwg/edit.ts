@@ -28,7 +28,7 @@ import { readDWGBytes } from "../../read/dwg/reader.ts";
 import { handleOf } from "../../read/dwg/handles.ts";
 import { compressQuickly } from "./lz77.ts";
 import { encodeObjectMap } from "./sections.ts";
-import { Sha256 } from "./sha256.ts";
+import { sha256 } from "../../sha256.ts";
 
 /** The one format an edit writes. */
 export const EDIT_VERSION = "AC1032";
@@ -51,9 +51,6 @@ const REBUILT: ReadonlySet<string> = new Set([
   "AcDb:Classes",
   "AcDb:ObjFreeSpace",
 ]);
-
-const hex = (bytes: Uint8Array): string =>
-  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 
 /** The edit this version makes: its shape checked, its statements of the kinds it makes. */
 export function editToMake(edit: Json | Edit): Edit {
@@ -250,7 +247,7 @@ export function copyOf(doc: DwgDocument, changes: CopyChanges = {}): Uint8Array 
  */
 export function checkMade(bytes: Uint8Array, edit: Edit, read: DrawingRead): Edit {
   const made = editToMake(edit);
-  const hash = hex(new Sha256().update(bytes).digest());
+  const hash = sha256(bytes);
 
   if (hash !== made.sha256)
     throw new EditError(

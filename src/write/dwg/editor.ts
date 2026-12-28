@@ -16,7 +16,7 @@ import { isString } from "./guards.ts";
 import { TYPE } from "../../read/dwg/object-schemas.ts";
 import { fieldOf } from "../../read/dwg/schema.ts";
 import { hexOf } from "../../read/dwg/handles.ts";
-import { Sha256 } from "./sha256.ts";
+import { sha256 as hashOf } from "../../sha256.ts";
 import { documentStructure } from "./structure.ts";
 import { readHeader } from "../../read/dwg/sections.ts";
 import { Malformed } from "../../read/dwg/bits.ts";
@@ -31,9 +31,6 @@ interface Held {
 }
 
 const held = new WeakMap<Uint8Array, Held>();
-
-const hashOf = (bytes: Uint8Array): string =>
-  Array.from(new Sha256().update(bytes).digest(), (b) => b.toString(16).padStart(2, "0")).join("");
 
 function readOf(
   bytes: Uint8Array,

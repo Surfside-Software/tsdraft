@@ -1295,11 +1295,9 @@ export function withDefaults(
 
   switch (node.kind) {
     case "font-files":
-      // SAFETY: readDocument checked each file name.
-      return Object.freeze([...(value as readonly string[])]);
     case "numbers":
-      // SAFETY: `readDocument` has read the value as an array of finite numbers.
-      return Object.freeze([...(value as readonly number[])]);
+      // SAFETY: `readDocument` has read the value as an array of file names or finite numbers.
+      return Object.freeze([...(value as readonly (string | number)[])]);
     case "drawing":
       return drawingOf(value, path);
     case "map":
@@ -1409,13 +1407,12 @@ export function standardSchema(version: string): Schema {
   const schemaOf = (node: Node): Schema => {
     switch (node.kind) {
       case "string":
-        return { type: "string", ...plain(node.schema) };
       case "number":
-        return { type: "number", ...plain(node.schema) };
+        return { type: node.kind, ...node.schema };
       case "boolean":
         return { type: "boolean" };
       case "numbers":
-        return { type: "array", items: { type: "number" }, ...plain(node.schema) };
+        return { type: "array", items: { type: "number" }, ...node.schema };
       case "font-files":
         return {
           type: "array",
@@ -1431,7 +1428,7 @@ export function standardSchema(version: string): Schema {
 
         return {
           type: "object",
-          propertyNames: plain(node.keys),
+          propertyNames: { ...node.keys },
           additionalProperties: node.nullable ? { anyOf: [value, { type: "null" }] } : value,
         };
       }
@@ -1491,9 +1488,4 @@ export function standardSchema(version: string): Schema {
       "A firm's CAD standard: its layers, pens, linetypes, text roles, scales, dimension styles, leader styles, title blocks and sheet formats. What a schema cannot hold, such as a name that refers to another entry, is checked by defineStandard",
     $defs: Object.fromEntries(Object.entries(definitions).sort(([a], [b]) => (a < b ? -1 : 1))),
   };
-}
-
-/** A schema fragment as plain data: its patterns worked out. */
-function plain(schema: Schema): Schema {
-  return { ...schema };
 }

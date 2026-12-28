@@ -4,15 +4,14 @@
 // that text into a double with a conversion that is not always correctly rounded. toDWG stores the
 // same double, so the leading CAD app holds the same drawing whichever of the two files it reads.
 
+import { readDecimal } from "../../format.ts";
 /** A number rounded to 6 decimals, as tsdraft's DXF writer prints it. */
+
 export function round6(value: number): number {
   const rounded = Number(value.toFixed(6));
 
   return rounded === 0 ? 0 : rounded;
 }
-
-/** A decimal as tsdraft prints one: digits, perhaps a point and more digits, perhaps `e+` and an exponent. */
-const DECIMAL = /^(-?)(\d+)(?:\.(\d+))?(?:e\+(\d+))?$/;
 
 /**
  * The largest number under 1e100. From 1e100 up, the leading CAD app's AUDIT calls a coordinate in
@@ -29,37 +28,13 @@ export function capped(value: number): number {
   return Math.max(-LARGEST_NUMBER, Math.min(LARGEST_NUMBER, value));
 }
 
-/**
- * The double the leading CAD app makes of a decimal in a DXF file. Its conversion is not correctly
- * rounded, and every step here is a double operation of its own:
- *
- * - The digits, without the point, build up a whole number one digit at a time. Past 16
- *   digits that sum is no longer exact.
- * - The power of ten left over, the exponent less the count of decimals, is applied one bit
- *   at a time, lowest first: by 10, by 100, by 10^4 and so on, each the square of the one
- *   before. So 6 decimals divide by 10^2 and then by 10^4.
- * - Only two digits of an exponent are read. `1e+100` is read as `1e+10`.
- *
- * About one 6-decimal value in six comes out one unit in the last place away from the nearest
- * double.
- */
+/** The double the leading CAD app makes of a decimal in a DXF file, as `readDecimal` works it out. */
 export function dxfNumber(text: string): number {
-  const match = DECIMAL.exec(text);
+  const held = readDecimal(text);
 
-  if (!match) throw new RangeError(`not a decimal number: ${text}`);
-  const [, sign, whole = "", fraction = "", exponent = ""] = match;
-  let v = 0;
+  if (held === undefined) throw new RangeError(`not a decimal number: ${text}`);
 
-  for (const digit of whole + fraction) v = v * 10 + (digit.charCodeAt(0) - 48);
-  const power = Number(exponent.slice(0, 2)) - fraction.length;
-  let step = 10;
-
-  for (let bits = Math.abs(power); bits > 0; bits >>= 1) {
-    if (bits & 1) v = power < 0 ? v / step : v * step;
-    step *= step;
-  }
-
-  return sign ? -v : v;
+  return held;
 }
 
 /**

@@ -16,11 +16,32 @@ export const BUILT_IN_SPECIFIER = "tsdraft/standard.json";
 
 const linetype = ({ description, pattern }: Linetype) => ({ description, pattern });
 
-const engineering = (feet: number) =>
+const engineering = <const F extends number>(feet: F) =>
   [`1in-${feet}ft`, { label: `1" = ${feet}'`, ratio: feet * 12 }] as const;
 
-const architectural = (id: string, label: string, inches: number) =>
+const architectural = <const I extends string>(id: I, label: string, inches: number) =>
   [id, { label: `${label} = 1'-0"`, ratio: 12 / inches }] as const;
+
+const SCALES = [
+  engineering(10),
+  engineering(20),
+  engineering(30),
+  engineering(40),
+  engineering(50),
+  engineering(60),
+  engineering(100),
+  architectural("1-8in-1ft", '1/8"', 1 / 8),
+  architectural("3-16in-1ft", '3/16"', 3 / 16),
+  architectural("1-4in-1ft", '1/4"', 1 / 4),
+  architectural("3-8in-1ft", '3/8"', 3 / 8),
+  architectural("1-2in-1ft", '1/2"', 1 / 2),
+  architectural("3-4in-1ft", '3/4"', 3 / 4),
+  architectural("1in-1ft", '1"', 1),
+  architectural("1-1-2in-1ft", '1 1/2"', 3 / 2),
+  architectural("3in-1ft", '3"', 3),
+] as const;
+
+type BuiltInScale = (typeof SCALES)[number][0];
 
 export const BUILT_IN_DOCUMENT = {
   id: "tsdraft",
@@ -75,24 +96,9 @@ export const BUILT_IN_DOCUMENT = {
     dimension: { font: "Arial", height: 0.09375 },
   },
   // SAFETY: the list has an entry for each BuiltInScale, and no other.
-  scales: Object.fromEntries([
-    engineering(10),
-    engineering(20),
-    engineering(30),
-    engineering(40),
-    engineering(50),
-    engineering(60),
-    engineering(100),
-    architectural("1-8in-1ft", '1/8"', 1 / 8),
-    architectural("3-16in-1ft", '3/16"', 3 / 16),
-    architectural("1-4in-1ft", '1/4"', 1 / 4),
-    architectural("3-8in-1ft", '3/8"', 3 / 8),
-    architectural("1-2in-1ft", '1/2"', 1 / 2),
-    architectural("3-4in-1ft", '3/4"', 3 / 4),
-    architectural("1in-1ft", '1"', 1),
-    architectural("1-1-2in-1ft", '1 1/2"', 3 / 2),
-    architectural("3in-1ft", '3"', 3),
-  ]) as Readonly<Record<BuiltInScale, { readonly label: string; readonly ratio: number }>>,
+  scales: Object.fromEntries(SCALES) as Readonly<
+    Record<BuiltInScale, { readonly label: string; readonly ratio: number }>
+  >,
   dimensionStyles: {
     dims: {
       role: "dimension",
@@ -171,21 +177,3 @@ export const BUILT_IN_DOCUMENT = {
     },
   },
 } as const;
-
-type BuiltInScale =
-  | "1in-10ft"
-  | "1in-20ft"
-  | "1in-30ft"
-  | "1in-40ft"
-  | "1in-50ft"
-  | "1in-60ft"
-  | "1in-100ft"
-  | "1-8in-1ft"
-  | "3-16in-1ft"
-  | "1-4in-1ft"
-  | "3-8in-1ft"
-  | "1-2in-1ft"
-  | "3-4in-1ft"
-  | "1in-1ft"
-  | "1-1-2in-1ft"
-  | "3in-1ft";
