@@ -886,7 +886,7 @@ class PdfFile {
     if (i < 0) return undefined;
     const value = this.lexer(stream.first + stream.offsets[i]!, stream.data).value();
 
-    return value === undefined ? undefined : { value };
+    return value === undefined ? undefined : { value, gen: 0 };
   }
 
   /**
