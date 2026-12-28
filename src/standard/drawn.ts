@@ -2,7 +2,7 @@
 // literal mistake is a compile error, and as a runtime message that is the same, as
 // `src/rules.ts` holds the rules of a drawing. A literal names an entry exactly as the standard
 // spells it, and the builder, as the leading CAD app does, finds one in any case.
-import type { LayerName, LinetypeName } from "../rules.ts";
+import { capitalized, type LayerName, type LinetypeName } from "../rules.ts";
 import type { Standard } from "./document.ts";
 
 /** How a message names a standard. */
@@ -564,5 +564,3 @@ export const layoutAuditTwin = (other: string): string =>
 /** What is wrong with a layout whose paper is not in the standard's paper units. */
 export const layoutPaperUnitsProblem = (paper: string, units: string, standard: Standard): string =>
   `the paper ${JSON.stringify(paper)} is in ${units}, and ${of(standard)} has its paper units in ${standard.paperUnits}: ${LAYOUT_PAPER_UNITS}`;
-
-const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);

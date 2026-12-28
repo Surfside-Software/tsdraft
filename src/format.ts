@@ -1,3 +1,4 @@
+import type { Point } from "./drawing.ts";
 import { isNumber } from "./guards.ts";
 
 /** The number of decimals the writers keep. */
@@ -21,6 +22,11 @@ export function written(value: number): number {
   const rounded = Number(value.toFixed(DECIMALS));
 
   return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+/** Whether two points are one as the writers write them. */
+export function sameWritten(a: Point, b: Point): boolean {
+  return written(a[0]) === written(b[0]) && written(a[1]) === written(b[1]);
 }
 
 /** A number as the writers print it: digits, perhaps a point and more, perhaps `e+` and more. */

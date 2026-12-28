@@ -5,6 +5,12 @@
 // whose boundaries are not all copied made one of none, which a boundary's copy no longer names, a
 // DIMASSOC left out of the copy's extension dictionary, and an addition's mark left
 // out.
+import {
+  firstOf as firstGroup,
+  followers as followersOf,
+  ownedBy,
+  recordsOf,
+} from "./dxf-records.ts";
 import { layerKey } from "../layers.ts";
 import type { DxfDocument } from "../read/document.ts";
 import { CENSUS_LIMIT, GEOMETRY_ITEMS, handleKey } from "../read/model.ts";
@@ -65,41 +71,10 @@ export function copiedRecords(
   erased: ReadonlySet<number> = new Set(),
 ): CopiedRecords {
   const utf8 = new TextDecoder("utf-8", { fatal: true });
-  const kind = (i: number): string => doc.names[doc.kinds[i]!] ?? "";
-  const section = (i: number): string => doc.names[doc.sections[i]!] ?? "";
+  const records = recordsOf(bytes, doc);
+  const { byHandle, twice, kind, section, groups } = records;
   const first = new TextDecoder("latin1").decode(bytes.subarray(0, Math.min(bytes.length, 64)));
   const eol = first.includes("\r\n") ? "\r\n" : "\n";
-  const byHandle = new Map<string, number>();
-  const twice = new Set<string>();
-
-  for (let i = 0; i < doc.count; i++) {
-    const h = doc.handle(i);
-
-    if (h === undefined) continue;
-    const k = canonicalHandle(h);
-
-    if (byHandle.has(k)) twice.add(k);
-    else byHandle.set(k, i);
-  }
-
-  const held = new Map<number, HeldGroup[]>();
-
-  const groups = (i: number): HeldGroup[] => {
-    let g = held.get(i);
-
-    if (g === undefined) {
-      const start = doc.starts[i]!;
-      g = groupsOf(bytes, start, start + doc.length(i));
-
-      if (g === undefined)
-        throw new EditError(
-          `The record ${doc.handle(i) ?? `at byte ${start}`} does not read as groups`,
-        );
-      held.set(i, g);
-    }
-
-    return g;
-  };
 
   const text = (from: number, to: number): string => {
     try {
@@ -109,60 +84,12 @@ export function copiedRecords(
     }
   };
 
-  const firstOf = (i: number, code: number): string | undefined => {
-    let braces = false;
-
-    for (const g of groups(i)) {
-      if (g.code === 1001) return undefined;
-
-      if (g.code === 102) braces = g.value.trim().startsWith("{");
-      else if (!braces && g.code === code) return g.value.trim();
-    }
-
-    return undefined;
-  };
+  const firstOf = (i: number, code: number): string | undefined => firstGroup(groups(i), code);
 
   // Each record's owned records, by the owner's place, in the file's order.
   let owned: Map<number, number[]> | undefined;
-
-  const ownedOf = (i: number): readonly number[] => {
-    if (owned === undefined) {
-      owned = new Map();
-
-      for (let k = 0; k < doc.count; k++) {
-        const o = doc.owner(k);
-        const at = o === undefined ? undefined : byHandle.get(canonicalHandle(o));
-
-        if (at === undefined || at === k) continue;
-        const list = owned.get(at);
-
-        if (list) list.push(k);
-        else owned.set(at, [k]);
-      }
-    }
-
-    return owned.get(i) ?? [];
-  };
-
-  const followers = (i: number): number[] => {
-    const k = kind(i);
-
-    if (k !== "INSERT" && k !== "POLYLINE") return [];
-
-    if (k === "INSERT" && Number(firstOf(i, 66) ?? 0) !== 1) return [];
-    const out: number[] = [];
-
-    for (let j = i + 1; j < doc.count; j++) {
-      const f = kind(j);
-
-      if (f !== "ATTRIB" && f !== "VERTEX" && f !== "SEQEND") break;
-      out.push(j);
-
-      if (f === "SEQEND") break;
-    }
-
-    return out;
-  };
+  const ownedOf = (i: number): readonly number[] => (owned ??= ownedBy(records)).get(i) ?? [];
+  const followers = (i: number): number[] => followersOf(records, i);
 
   // Each block record by its name, as the leading CAD app compares names.
   let blockRecords: Map<string, number> | undefined;

@@ -157,6 +157,12 @@ export function num(r: Rec, name: string): number {
   return v;
 }
 
+/** The items of a list field, whose type the caller names. */
+function listOf<T extends Value | Eed>(v: Value | undefined): T[] | undefined {
+  // SAFETY: the schema gives each list field one type, and `fieldOf` reads each by that type.
+  return Array.isArray(v) ? (v as T[]) : undefined;
+}
+
 /** A record's values by schema field type. Absent fields are undefined. */
 export const fieldOf = {
   number(r: Rec, name: string): number | undefined {
@@ -184,31 +190,19 @@ export const fieldOf = {
   },
   /** A list of records: a field of fields with a count, or one a zero ends. */
   records(r: Rec, name: string): Rec[] | undefined {
-    const v = r[name];
-
-    // SAFETY: the schema gives each list field one type, and this reads the fields of records.
-    return Array.isArray(v) ? (v as Rec[]) : undefined;
+    return listOf<Rec>(r[name]);
   },
   /** A list of texts: a "TV" field with a count. */
   texts(r: Rec, name: string): string[] | undefined {
-    const v = r[name];
-
-    // SAFETY: the schema gives each list field one type, and this reads those of texts.
-    return Array.isArray(v) ? (v as string[]) : undefined;
+    return listOf<string>(r[name]);
   },
   /** A list of numbers: a point, or the items of a scalar field with a count. */
   numbers(r: Rec, name: string): number[] | undefined {
-    const v = r[name];
-
-    // SAFETY: the schema gives each list field one type, and this reads those of numbers.
-    return Array.isArray(v) ? (v as number[]) : undefined;
+    return listOf<number>(r[name]);
   },
   /** A list of points: a "2RD", "3BD" or like field with a count. */
   points(r: Rec, name: string): number[][] | undefined {
-    const v = r[name];
-
-    // SAFETY: the schema gives each list field one type, and this reads those of points.
-    return Array.isArray(v) ? (v as number[][]) : undefined;
+    return listOf<number[]>(r[name]);
   },
   handle(r: Rec, name: string): Handle | undefined {
     const v = r[name];
@@ -217,10 +211,7 @@ export const fieldOf = {
   },
   /** A list of handles: an "H" field with a count. */
   handles(r: Rec, name: string): Handle[] | undefined {
-    const v = r[name];
-
-    // SAFETY: the schema gives each list field one type, and this reads those of handles.
-    return Array.isArray(v) ? (v as Handle[]) : undefined;
+    return listOf<Handle>(r[name]);
   },
   cmc(r: Rec, name: string): Cmc | undefined {
     const v = r[name];
@@ -234,10 +225,7 @@ export const fieldOf = {
   },
   /** An "EED" field: the blocks of extended data. */
   eed(r: Rec, name: string): Eed[] | undefined {
-    const v = r[name];
-
-    // SAFETY: the schema gives each list field one type, and this reads the "EED" ones.
-    return Array.isArray(v) ? (v as Eed[]) : undefined;
+    return listOf<Eed>(r[name]);
   },
 };
 

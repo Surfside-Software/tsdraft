@@ -102,8 +102,6 @@ interface Held {
   readonly box: Box;
   /** The index in `cells` of the cell whose inside holds it, for what is not an edge. */
   readonly cell?: number;
-  /** True for a line or a polyline that draws some of the grid's edges. */
-  readonly edge: boolean;
 }
 
 /** A schedule read, with what the row it is given needs of it. */
@@ -316,20 +314,38 @@ function placeOf(e: ReadEntity, box: Box, styles: ReadonlyMap<string, ReadTextSt
   return [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
 }
 
-/** The edge of `edges`, in order up, nearest `v`. */
-function nearestEdge(edges: readonly number[], v: number): number | undefined {
+/** The index of the edge of `edges`, in order up or down, nearest `v`: the first of two as near. */
+function nearestIndex(edges: readonly number[], v: number): number {
   let [lo, hi] = [0, edges.length - 1];
-
-  if (hi < 0) return undefined;
+  const down = edges[0]! > edges[hi]!;
 
   while (hi - lo > 1) {
     const mid = (lo + hi) >> 1;
 
-    if (edges[mid]! <= v) lo = mid;
+    if (down ? edges[mid]! >= v : edges[mid]! <= v) lo = mid;
     else hi = mid;
   }
 
-  return Math.abs(edges[lo]! - v) <= Math.abs(edges[hi]! - v) ? edges[lo] : edges[hi];
+  return Math.abs(edges[lo]! - v) <= Math.abs(edges[hi]! - v) ? lo : hi;
+}
+
+/** The edge of `edges`, in order up, nearest `v`. */
+function nearestEdge(edges: readonly number[], v: number): number | undefined {
+  return edges.length === 0 ? undefined : edges[nearestIndex(edges, v)];
+}
+
+/** What sides on one edge cover of it, as runs in order. */
+function mergedRuns(sides: Side[], tolerance: number): [number, number][] {
+  const runs: [number, number][] = [];
+
+  for (const s of sides.sort((a, b) => a.from - b.from)) {
+    const last = runs[runs.length - 1];
+
+    if (last !== undefined && s.from - tolerance <= last[1]) last[1] = Math.max(last[1], s.to);
+    else runs.push([s.from, s.to]);
+  }
+
+  return runs;
 }
 
 /** What the sides on each edge cover of it, as runs in order, by the edge. */
@@ -351,18 +367,7 @@ function runsOf(
 
   const out = new Map<number, [number, number][]>();
 
-  for (const [e, list] of lists) {
-    const runs: [number, number][] = [];
-
-    for (const s of list.sort((a, b) => a.from - b.from)) {
-      const last = runs[runs.length - 1];
-
-      if (last !== undefined && s.from - tolerance <= last[1]) last[1] = Math.max(last[1], s.to);
-      else runs.push([s.from, s.to]);
-    }
-
-    out.set(e, runs);
-  }
+  for (const [e, list] of lists) out.set(e, mergedRuns(list, tolerance));
 
   return out;
 }
@@ -506,14 +511,7 @@ function closesCell(
   tolerance: number,
 ): boolean {
   for (const [from, to] of runs) {
-    let [lo, hi] = [0, across.length];
-
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-
-      if (across[mid]! < from - tolerance) lo = mid + 1;
-      else hi = mid;
-    }
+    const lo = lowerBound(across, from - tolerance);
 
     if (lo + 1 < across.length && across[lo + 1]! <= to + tolerance) return true;
   }
@@ -802,13 +800,10 @@ function gridOf(read: DrawingRead, where: ScheduleWhere): Grid {
   }
 
   ys = ys.reverse();
-  const onX = new Set(xs);
-  const onY = new Set(ys);
 
   const nearKept = (
     sides: readonly Side[],
     edges: readonly number[],
-    kept: ReadonlySet<number>,
     runs: ReadonlyMap<number, [number, number][]>,
   ): Side[] =>
     sides.filter((s) => {
@@ -816,15 +811,14 @@ function gridOf(read: DrawingRead, where: ScheduleWhere): Grid {
 
       return (
         e !== undefined &&
-        kept.has(e) &&
         Math.abs(e - s.at) <= tolerance &&
         runAt(runs.get(e) ?? [], (s.from + s.to) / 2, tolerance) !== undefined
       );
     });
 
   const edgeSides = {
-    across: nearKept(across, [...ys].reverse(), onY, yRuns),
-    upDown: nearKept(upDown, xs, onX, xRuns),
+    across: nearKept(across, [...ys].reverse(), yRuns),
+    upDown: nearKept(upDown, xs, xRuns),
   };
 
   if (xs.length < 2 || ys.length < 2) return fail("its window holds no grid of lines");
@@ -836,58 +830,21 @@ function gridOf(read: DrawingRead, where: ScheduleWhere): Grid {
   if (nr * nc > SCHEDULE_LIMITS.cells)
     return fail(`it has more than ${SCHEDULE_LIMITS.cells} cells of one row and column`);
 
-  const nearest = (edges: readonly number[], v: number): number => {
-    let [lo, hi] = [0, edges.length - 1];
-    const down = edges[0]! > edges[edges.length - 1]!;
-
-    while (hi - lo > 1) {
-      const mid = (lo + hi) >> 1;
-
-      if (down ? edges[mid]! >= v : edges[mid]! <= v) lo = mid;
-      else hi = mid;
-    }
-
-    return Math.abs(edges[lo]! - v) <= Math.abs(edges[hi]! - v) ? lo : hi;
-  };
-
   // What the sides on each edge cover of it, as runs in order, so a wall between two cells is
   // found by the edge it is on.
   const onEdge = (sides: readonly Side[], edges: readonly number[]): [number, number][][] => {
     const out: Side[][] = edges.map(() => []);
 
-    for (const s of sides) out[nearest(edges, s.at)]!.push(s);
+    for (const s of sides) out[nearestIndex(edges, s.at)]!.push(s);
 
-    return out.map((list) => {
-      const runs: [number, number][] = [];
-
-      for (const s of list.sort((a, b) => a.from - b.from)) {
-        const last = runs[runs.length - 1];
-
-        if (last !== undefined && s.from - tolerance <= last[1]) last[1] = Math.max(last[1], s.to);
-        else runs.push([s.from, s.to]);
-      }
-
-      return runs;
-    });
+    return out.map((list) => mergedRuns(list, tolerance));
   };
 
   const ups = onEdge(edgeSides.upDown, xs);
   const acrosses = onEdge(edgeSides.across, ys);
 
-  const covers = (runs: readonly [number, number][], v: number): boolean => {
-    let [lo, hi] = [0, runs.length - 1];
-
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      const [from, to] = runs[mid]!;
-
-      if (v < from - tolerance) hi = mid - 1;
-      else if (v > to + tolerance) lo = mid + 1;
-      else return true;
-    }
-
-    return false;
-  };
+  const covers = (runs: readonly [number, number][], v: number): boolean =>
+    runAt(runs, v, tolerance) !== undefined;
 
   const parent = Array.from({ length: nr * nc }, (_, i) => i);
 
@@ -941,22 +898,26 @@ function gridOf(read: DrawingRead, where: ScheduleWhere): Grid {
   const held: Held[] = inside.map(({ e, box }, i) => {
     const handle = canonicalHandle(e.handle!);
 
-    if (edgesHeld.has(i)) return { entity: e, handle, box, edge: true };
+    if (edgesHeld.has(i)) return { entity: e, handle, box };
     const [x, y] = placeOf(e, box, stylesOf(read));
 
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return { entity: e, handle, box, edge: false };
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return { entity: e, handle, box };
 
     // A text beside the columns, in the rows' height, is in a column no line closes.
     if (isText(e) && y < ys[0]! && y > ys[nr]! && (x < xs[0]! || x > xs[nc]!))
       fail(
         `the text ${JSON.stringify(textOf(e))} is beside its columns, in a column no line up and down closes`,
       );
-    const c = x < xs[0]! || x > xs[nc]! ? -1 : Math.min(Math.max(nearestBelow(xs, x), 0), nc - 1);
-    const r = y > ys[0]! || y < ys[nr]! ? -1 : Math.min(Math.max(nearestAbove(ys, y), 0), nr - 1);
 
-    if (c < 0 || r < 0) return { entity: e, handle, box, edge: false };
+    const c =
+      x < xs[0]! || x > xs[nc]! ? -1 : Math.min(Math.max(lastEdgeAt(xs, x, false), 0), nc - 1);
 
-    return { entity: e, handle, box, edge: false, cell: cellAt[r * nc + c]! };
+    const r =
+      y > ys[0]! || y < ys[nr]! ? -1 : Math.min(Math.max(lastEdgeAt(ys, y, true), 0), nr - 1);
+
+    if (c < 0 || r < 0) return { entity: e, handle, box };
+
+    return { entity: e, handle, box, cell: cellAt[r * nc + c]! };
   });
 
   const byCell: Held[][] = order.map(() => []);
@@ -1005,28 +966,14 @@ function gridOf(read: DrawingRead, where: ScheduleWhere): Grid {
   };
 }
 
-/** The index of the last edge at or left of `v`, of edges left to right. */
-function nearestBelow(edges: readonly number[], v: number): number {
+/** The index of the last edge at or before `v`, of edges in order up, or down when `down`. */
+function lastEdgeAt(edges: readonly number[], v: number, down: boolean): number {
   let [lo, hi] = [0, edges.length - 1];
 
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
 
-    if (edges[mid]! <= v) lo = mid;
-    else hi = mid - 1;
-  }
-
-  return lo;
-}
-
-/** The index of the last edge at or above `v`, of edges top to bottom. */
-function nearestAbove(edges: readonly number[], v: number): number {
-  let [lo, hi] = [0, edges.length - 1];
-
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-
-    if (edges[mid]! >= v) lo = mid;
+    if (down ? edges[mid]! >= v : edges[mid]! <= v) lo = mid;
     else hi = mid - 1;
   }
 

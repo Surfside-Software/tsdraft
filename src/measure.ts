@@ -466,7 +466,11 @@ function placed(text: TextToMeasure, layout: TextLayout): TextMeasure {
 }
 
 /** How far below a text's point its baseline is, for its vertical justification. */
-function baselineOf(valign: TextVerticalAlign | undefined, height: number, below: number): number {
+export function baselineOf(
+  valign: TextVerticalAlign | undefined,
+  height: number,
+  below: number,
+): number {
   switch (valign) {
     case "top":
       return -height;

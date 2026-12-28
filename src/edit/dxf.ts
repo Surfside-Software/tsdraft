@@ -1,5 +1,6 @@
 // `editDXF`: the edited copy of a firm's DXF. Each record the edit does not change is copied as
 // the file holds it, line ends included, so an edit that changes nothing gives the file back.
+import { joinBytes } from "../bytes.ts";
 import { DxfDocumentReader, type DxfDocument } from "../read/document.ts";
 import { BINARY } from "../read/groups.ts";
 import type { DrawingRead } from "../read/model.ts";
@@ -208,15 +209,7 @@ export function editDXF(bytes: Uint8Array, edit: Edit, read: DrawingRead): Uint8
         "The file's $HANDSEED is in a record the additions change, so it is not written again",
       );
 
-    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-    let at = 0;
-
-    for (const p of parts) {
-      out.set(p, at);
-      at += p.length;
-    }
-
-    return out;
+    return joinBytes(parts);
   } catch (error) {
     if (error instanceof EditError) throw error;
     throw new EditError(

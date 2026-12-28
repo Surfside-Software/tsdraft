@@ -17,7 +17,6 @@ import {
   type ReadLeader,
   type ReadLeaderRoot,
   type ReadMultileaderStated,
-  type ReadModelerGeometry,
   type ReadRadialDimension,
   type ReadAngularDimension,
   type ReadOrdinateDimension,
@@ -34,8 +33,7 @@ import {
   type ReadTextPlacement,
   type ReadViewport,
 } from "../model.ts";
-import { fitSpline, ellipsePoint, splinePoint } from "../../curves.ts";
-import { SPLINE_DEGREE_MOST } from "../../rules.ts";
+import { fitSpline, ellipsePoint } from "../../curves.ts";
 import { fromImagePixels, wholeImageClip } from "../../images.ts";
 import { LINEWEIGHTS } from "../../linetypes.ts";
 import { readAlpha } from "../../transparency.ts";
@@ -55,8 +53,8 @@ import {
 import { isNumber, isObjectOrArray, isString } from "../../guards.ts";
 import { absolute } from "./document.ts";
 import { hexOf } from "./handles.ts";
-import { map } from "../records.ts";
-import { MAX_TAGS, MTEXT_CHARACTERS, sidesOf } from "../entities.ts";
+import { map, placed, turned, type Facing } from "../records.ts";
+import { hatchSplineEdge, MAX_TAGS, modelerKind, MTEXT_CHARACTERS, sidesOf } from "../entities.ts";
 import { heldText } from "./text.ts";
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -174,15 +172,20 @@ export const pointAt = (rec: Rec, field: string): Point => {
 
 const xy = pointAt;
 
+/** Whether a vector leaves the plane by more than a billionth of its length. */
+const leavesPlane = (rec: Rec, field: string): boolean => {
+  const [x, y] = xy(rec, field);
+  const [, , z = 0] = fieldOf.numbers(rec, field) ?? [];
+
+  return Math.abs(z) > 1e-9 * Math.hypot(x, y, z);
+};
+
 /** A number of a list, or `otherwise` where it has none or holds one that is not finite. */
 const numberIn = (list: Value | undefined, at: number, otherwise: number): number => {
   const v = Array.isArray(list) ? list[at] : undefined;
 
   return isNumber(v) && Number.isFinite(v) ? v : otherwise;
 };
-
-/** How an entity's own coordinates lie in the world: 1 as they are, -1 mirrored, 0 tilted. */
-export type Facing = 1 | -1 | 0;
 
 /** How its own coordinates lie, from its extrusion: as `facing` in the core's DXF reader. */
 export function facing(extrusion: readonly number[] | undefined): Facing {
@@ -192,13 +195,6 @@ export function facing(extrusion: readonly number[] | undefined): Facing {
 
   return z > 0 ? 1 : -1;
 }
-
-/** A point of an entity's own coordinates, in the world's, for an entity that faces up or down. */
-const placed = (p: Point, face: Facing): Point => (face === -1 ? [-p[0], p[1]] : p);
-
-/** An angle of an entity's own coordinates in the world's, in degrees. */
-const turned = (angle: number, face: Facing): number =>
-  face === -1 ? (((180 - angle) % 360) + 360) % 360 : angle;
 
 /** An angle in degrees, from 0 up to 360. */
 const degrees = (a: number): number => ((a % 360) + 360) % 360;
@@ -242,7 +238,6 @@ export function lineweightOf(index: number): number | undefined {
   return mm === undefined ? -3 : Math.round(mm * 100);
 }
 
-/** An entity's color: its index and its true color, as DXF groups 62 and 420 hold them. */
 /** An entity's color index, and its true color where it has one. */
 export interface EntityColor {
   index: number;
@@ -715,18 +710,6 @@ function readingOfKind(
  * form in a cipher, or the binary form, in a file before 2013. A file from 2013 on keeps the data
  * in its data storage, which is not read.
  */
-/** The kind a solid or a region reads as, and a body for any other. */
-function modelerKind(kind: string): ReadModelerGeometry["kind"] {
-  switch (kind) {
-    case "3DSOLID":
-      return "3dsolid";
-    case "REGION":
-      return "region";
-    default:
-      return "body";
-  }
-}
-
 function modeler(rec: Rec, kind: string, base: () => ReadEntityBase, version: number): Reading {
   const read = modelerKind(kind);
   let edges: ReturnType<typeof satEdges> | undefined;
@@ -819,13 +802,12 @@ function hatch(rec: Rec, base: () => ReadEntityBase, own: number): Reading {
   }
 
   const solid = n(rec, "solid") === 1;
-  // A pattern's lines as the file holds them, their angles in radians where the DXF has degrees.
-  const degrees = (radians: number) => (radians * 180) / Math.PI;
 
+  // A pattern's lines as the file holds them, their angles in radians where the DXF has degrees.
   const lines = solid
     ? []
     : (fieldOf.records(rec, "patternLines") ?? []).map((line) => {
-        const angle = degrees(n(line, "angle"));
+        const angle = inDegrees(n(line, "angle"));
         const dashes = (fieldOf.numbers(line, "dashes") ?? []).map((d) => d + 0);
 
         return {
@@ -847,7 +829,7 @@ function hatch(rec: Rec, base: () => ReadEntityBase, own: number): Reading {
       loops,
       ...(!solid && {
         patternType: n(rec, "patternType"),
-        patternAngle: degrees(n(rec, "patternAngle")),
+        patternAngle: inDegrees(n(rec, "patternAngle")),
         patternScale: n(rec, "patternScale"),
         ...(n(rec, "patternDouble") === 1 && { crossed: true as const }),
         patternLines: lines,
@@ -897,9 +879,8 @@ function pathLoop(path: Rec): PathLoop {
   };
 }
 
-/** The pieces of a turn an ellipse's edge is drawn as, and of a span of a spline's edge. */
+/** The pieces of a turn an ellipse's edge is drawn as. */
 const HATCH_ELLIPSE_STEPS = 64;
-const HATCH_SPLINE_STEPS = 16;
 
 /** The sweep of an arc edge, from 0 to a turn, and its first angle and direction. */
 function edgeSweep(edge: Rec) {
@@ -931,51 +912,6 @@ function ellipseEdge(edge: Rec): Point[] {
         from + (sign * sweep * k) / steps,
       ),
     );
-
-  return points;
-}
-
-/**
- * A spline edge as the ends of straight sides, all but the edge's own end, `HATCH_SPLINE_STEPS`
- * to each span of its knots. Undefined for a B-spline the core cannot draw.
- */
-function splineEdge(
-  degree: number,
-  knots: readonly number[],
-  controls: readonly Point[],
-  weights: readonly number[] | undefined,
-): Point[] | undefined {
-  if (
-    !Number.isInteger(degree) ||
-    degree < 1 ||
-    degree > SPLINE_DEGREE_MOST ||
-    controls.length <= degree ||
-    knots.length !== controls.length + degree + 1 ||
-    (weights !== undefined && weights.length !== controls.length)
-  )
-    return undefined;
-
-  const spans: number[] = [];
-
-  for (let i = degree; i <= controls.length; i++) {
-    const u = knots[i]!;
-
-    if (!Number.isFinite(u)) return undefined;
-
-    if (spans.length === 0 || u > spans[spans.length - 1]!) spans.push(u);
-  }
-
-  if (spans.length < 2) return undefined;
-  const points: Point[] = [];
-
-  for (let span = 0; span + 1 < spans.length; span++) {
-    const [u0, u1] = [spans[span]!, spans[span + 1]!];
-
-    for (let step = 0; step < HATCH_SPLINE_STEPS; step++) {
-      const u = u0 + ((u1 - u0) * step) / HATCH_SPLINE_STEPS;
-      points.push(splinePoint(degree, knots, controls, weights, u));
-    }
-  }
 
   return points;
 }
@@ -1051,7 +987,7 @@ function edgeLoop(path: Rec, face: 1 | -1, elevation: number): PathLoop | { malf
       const held = fieldOf.records(edge, "controls") ?? [];
       const controls = held.map((c) => xy(c, "point"));
       const weights = n(edge, "rational") === 1 ? held.map((c) => n(c, "weight", 1)) : undefined;
-      const curve = splineEdge(degree, knots, controls, weights);
+      const curve = hatchSplineEdge(degree, knots, controls, weights);
 
       if (curve === undefined)
         return {
@@ -1099,13 +1035,7 @@ function edgeLoop(path: Rec, face: 1 | -1, elevation: number): PathLoop | { malf
 function wipeout(rec: Rec, base: () => ReadEntityBase): Reading {
   const [at, u, v, pixels] = [xy(rec, "at"), xy(rec, "u"), xy(rec, "v"), xy(rec, "pixels")];
 
-  const tilted = (field: string, [x, y]: Point): boolean => {
-    const [, , z = 0] = fieldOf.numbers(rec, field) ?? [];
-
-    return Math.abs(z) > 1e-9 * Math.hypot(x, y, z);
-  };
-
-  if (tilted("u", u) || tilted("v", v)) return { other: "WIPEOUT in 3D" };
+  if (leavesPlane(rec, "u") || leavesPlane(rec, "v")) return { other: "WIPEOUT in 3D" };
   const rectangle = n(rec, "clipType") === 1;
   const held = fieldOf.points(rec, rectangle ? "clipCorners" : "clipPoints") ?? [];
   let points = held.map(([x = 0, y = 0]): Point => [x, y]);
@@ -1261,11 +1191,37 @@ export function polyline3DOf(rec: Rec, vertices: readonly Rec[], base: ReadEntit
       kind: "polyline",
       points,
       closed,
-      ...sidesOf(points.length, closed, [], [], 0, 1),
       // As the DXF's group 70 holds it: the DXF Reference's 128, linetype generation.
       ...((flags & 128) !== 0 && { linetypeGeneration: true as const }),
       heavy: true,
     },
+  };
+}
+
+/**
+ * What every dimension's record holds alike, in the order the read gives it: where its text is, what
+ * it measures, its text's parts, its style and its picture. `measurement` undefined is left out.
+ */
+function dimensionEnd(
+  rec: Rec,
+  own: number,
+  names: Names,
+  measurement: number | undefined,
+  partial = false,
+) {
+  const text = fieldOf.text(rec, "text");
+  const block = target(rec, "block", own);
+
+  return {
+    textAt: xy(rec, "textMidpoint"),
+    // Bit 0 of the flags off: the text stands where it was placed.
+    ...((n(rec, "flags") & 1) === 0 && { placed: true }),
+    ...(partial && { partial: true }),
+    ...(measurement !== undefined && { measurement }),
+    ...(text !== undefined && dimensionTextParts(heldText(text))),
+    style: names.dimensionStyle(target(rec, "style", own)),
+    ...(block !== undefined &&
+      names.block(block) !== "" && { block: names.block(block), blockHandle: hex(block) }),
   };
 }
 
@@ -1290,9 +1246,6 @@ function dimension(
 
   if (type !== 0x15 && type !== 0x16) return { other: "DIMENSION of another kind" };
   const angle = type === 0x15 ? inDegrees(n(rec, "rotation")) : 0;
-  const text = fieldOf.text(rec, "text");
-  const block = target(rec, "block", own);
-  const parts = text === undefined ? {} : dimensionTextParts(heldText(text));
 
   const entity: ReadDimension = {
     ...base(),
@@ -1302,13 +1255,7 @@ function dimension(
     to: xy(rec, "secondPoint"),
     line: xy(rec, "definitionPoint"),
     ...(angle !== 0 && { angle }),
-    textAt: xy(rec, "textMidpoint"),
-    ...((n(rec, "flags") & 1) === 0 && { placed: true }),
-    measurement: n(rec, "measurement"),
-    ...parts,
-    style: names.dimensionStyle(target(rec, "style", own)),
-    ...(block !== undefined &&
-      names.block(block) !== "" && { block: names.block(block), blockHandle: hex(block) }),
+    ...dimensionEnd(rec, own, names, n(rec, "measurement")),
   };
 
   return { entity };
@@ -1351,9 +1298,6 @@ function radialDimension(
   names: Names,
   base: () => ReadEntityBase,
 ): Reading {
-  const text = fieldOf.text(rec, "text");
-  const block = target(rec, "block", own);
-  const parts = text === undefined ? {} : dimensionTextParts(heldText(text));
   const point = xy(rec, "chordPoint");
   const definition = xy(rec, "definitionPoint");
 
@@ -1367,14 +1311,7 @@ function radialDimension(
     center,
     point,
     ...(type === JOGGED && { start: xy(rec, "start"), jog: xy(rec, "jog") }),
-    textAt: xy(rec, "textMidpoint"),
-    // Bit 0 of the flags off: the text stands where it was placed.
-    ...((n(rec, "flags") & 1) === 0 && { placed: true }),
-    measurement: n(rec, "measurement"),
-    ...parts,
-    style: names.dimensionStyle(target(rec, "style", own)),
-    ...(block !== undefined &&
-      names.block(block) !== "" && { block: names.block(block), blockHandle: hex(block) }),
+    ...dimensionEnd(rec, own, names, n(rec, "measurement")),
   };
 
   return { entity };
@@ -1393,9 +1330,6 @@ function arcLengthDimension(
 
   if (face !== 1)
     return { other: face === -1 ? "ARC_DIMENSION seen from below" : "ARC_DIMENSION in 3D" };
-  const text = fieldOf.text(rec, "text");
-  const block = target(rec, "block", own);
-  const parts = text === undefined ? {} : dimensionTextParts(heldText(text));
   const center = xy(rec, "center");
   const end = xy(rec, "firstPoint");
 
@@ -1413,15 +1347,7 @@ function arcLengthDimension(
     startAngle: degrees("startAngle"),
     endAngle: degrees("endAngle"),
     at: xy(rec, "definitionPoint"),
-    textAt: xy(rec, "textMidpoint"),
-    // Bit 0 of the flags off: the text stands where it was placed.
-    ...((n(rec, "flags") & 1) === 0 && { placed: true }),
-    ...(n(rec, "partial") !== 0 && { partial: true }),
-    measurement: n(rec, "measurement"),
-    ...parts,
-    style: names.dimensionStyle(target(rec, "style", own)),
-    ...(block !== undefined &&
-      names.block(block) !== "" && { block: names.block(block), blockHandle: hex(block) }),
+    ...dimensionEnd(rec, own, names, n(rec, "measurement"), n(rec, "partial") !== 0),
   };
 
   return { entity };
@@ -1441,10 +1367,6 @@ function ordinateDimension(
     return { other: "DIMENSION ordinate in a turned coordinate system" };
   }
 
-  const text = fieldOf.text(rec, "text");
-  const block = target(rec, "block", own);
-  const parts = text === undefined ? {} : dimensionTextParts(heldText(text));
-
   const entity: ReadOrdinateDimension = {
     ...base(),
     kind: "ordinate-dimension",
@@ -1452,14 +1374,7 @@ function ordinateDimension(
     origin: xy(rec, "origin"),
     feature: xy(rec, "feature"),
     leaderEnd: xy(rec, "leaderEnd"),
-    textAt: xy(rec, "textMidpoint"),
-    // Bit 0 of the flags off: the text stands where it was placed.
-    ...((n(rec, "flags") & 1) === 0 && { placed: true }),
-    measurement: n(rec, "measurement"),
-    ...parts,
-    style: names.dimensionStyle(target(rec, "style", own)),
-    ...(block !== undefined &&
-      names.block(block) !== "" && { block: names.block(block), blockHandle: hex(block) }),
+    ...dimensionEnd(rec, own, names, n(rec, "measurement")),
   };
 
   return { entity };
@@ -1476,9 +1391,6 @@ function angularDimension(
   names: Names,
   base: () => ReadEntityBase,
 ): Reading {
-  const text = fieldOf.text(rec, "text");
-  const block = target(rec, "block", own);
-  const parts = text === undefined ? {} : dimensionTextParts(heldText(text));
   const radians = n(rec, "measurement");
   // An angle of radians too large for degrees is left out, as no angle.
   const degrees = radians === -1 ? -1 : radians * (180 / Math.PI);
@@ -1499,14 +1411,7 @@ function angularDimension(
           second: [xy(rec, "secondStart"), xy(rec, "secondEnd")],
         }),
     at: xy(rec, "arcPoint"),
-    textAt: xy(rec, "textMidpoint"),
-    // Bit 0 of the flags off: the text stands where it was placed.
-    ...((n(rec, "flags") & 1) === 0 && { placed: true }),
-    ...(Number.isFinite(degrees) && { measurement: degrees }),
-    ...parts,
-    style: names.dimensionStyle(target(rec, "style", own)),
-    ...(block !== undefined &&
-      names.block(block) !== "" && { block: names.block(block), blockHandle: hex(block) }),
+    ...dimensionEnd(rec, own, names, Number.isFinite(degrees) ? degrees : undefined),
   };
 
   return { entity };
@@ -1769,8 +1674,7 @@ function underlay(rec: Rec, own: number, names: Names, base: () => ReadEntityBas
   const page = names.underlayPage(definition);
   const at = xy(rec, "at");
   const scale: [number, number] = [n(rec, "scaleX", 1), n(rec, "scaleY", 1)];
-  const degrees = (n(rec, "rotation") * 180) / Math.PI;
-  const rotation = ((degrees % 360) + 360) % 360;
+  const rotation = degrees(inDegrees(n(rec, "rotation")));
   const contrast = n(rec, "contrast", 100);
   const fade = n(rec, "fade");
   let clip: Point[] | undefined;
@@ -1819,14 +1723,7 @@ function underlay(rec: Rec, own: number, names: Names, base: () => ReadEntityBas
 function image(rec: Rec, own: number, names: Names, base: () => ReadEntityBase): Reading {
   const [at, u, v, pixels] = [xy(rec, "at"), xy(rec, "u"), xy(rec, "v"), xy(rec, "pixels")];
 
-  // A vector that leaves the plane by more than a billionth of its length.
-  const tilted = (field: string, [x, y]: Point): boolean => {
-    const [, , z = 0] = fieldOf.numbers(rec, field) ?? [];
-
-    return Math.abs(z) > 1e-9 * Math.hypot(x, y, z);
-  };
-
-  if (tilted("u", u) || tilted("v", v)) return { other: "IMAGE in 3D" };
+  if (leavesPlane(rec, "u") || leavesPlane(rec, "v")) return { other: "IMAGE in 3D" };
   const display = n(rec, "display");
   const definition = target(rec, "definition", own);
   // Flag 4 enables clipping regardless of the clip bit. A full-image boundary has no effect unless
@@ -1966,9 +1863,8 @@ function columnsOf(rec: Rec): { width: number; columns: ParagraphColumns } | Rec
   const width = n(rec, "columnWidth", 0);
   const height = n(rec, "rectHeight", 0);
   const gutter = n(rec, "gutter", 0);
-  const good = (value: number): boolean => Number.isFinite(value);
 
-  if ((type !== 1 && type !== 2) || !good(width) || width <= 0 || !good(height) || !(gutter >= 0)) {
+  if ((type !== 1 && type !== 2) || width <= 0 || gutter < 0) {
     return {};
   }
 

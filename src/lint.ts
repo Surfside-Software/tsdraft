@@ -61,7 +61,7 @@ import { isFitSpline } from "./drawing.ts";
 import { boxer, type Boxer } from "./extents.ts";
 import { exactKey, imagePathKey, imageReactorHandle, imageVectors } from "./images.ts";
 import { underlayVectors } from "./underlays.ts";
-import { written } from "./format.ts";
+import { sameWritten, written } from "./format.ts";
 import { validIdHandle } from "./handles.ts";
 import { frozenXrefLayer, validLayoutHandles, validViewportView, viewReaches } from "./layouts.ts";
 import {
@@ -541,16 +541,6 @@ interface EntityFields {
   readonly width?: unknown;
 }
 
-/** The fields of an attribute definition that only one of paragraph text has, as given. */
-interface DefinitionFields {
-  readonly tag?: unknown;
-  readonly width?: unknown;
-  readonly lineSpacing?: unknown;
-  readonly lineSpacingStyle?: unknown;
-  readonly align?: unknown;
-  readonly valign?: unknown;
-}
-
 /** The longest name a layout has, and the longest id an entity has. */
 const MAX_LAYOUT_NAME = 255;
 const MAX_ID = 64;
@@ -561,8 +551,11 @@ const NO_VALUES: Readonly<Record<string, string>> = Object.freeze({});
 /** The shortest text value the checks read once, however many places share it. */
 const LONG = 256;
 
-/** The text fields of an attribute definition, which one made by hand may hold of any type. */
+/** The fields of an attribute definition, which one made by hand may hold of any type. */
 interface DefinitionFields {
+  readonly width?: unknown;
+  readonly lineSpacing?: unknown;
+  readonly lineSpacingStyle?: unknown;
   readonly tag?: unknown;
   readonly value?: unknown;
   readonly prompt?: unknown;
@@ -709,7 +702,7 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
   };
 
   /** What is wrong with each columns object a paragraph gives, apart from its width. */
-  const columnForms = new WeakMap<object, string | undefined>();
+  const columnsProblem = problemOnce(paragraphColumnsTypeProblem);
   /** The strings of `LONG` characters or more the checks have read. */
   const long = new Strings<true>();
 
@@ -1239,7 +1232,7 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
   /** The key of each name a hatch gives its pattern, worked out once. */
   const patternKeys = new Map<string, string>();
   /** What is wrong with each object a hatch gives as its pattern, worked out once. */
-  const choices = new WeakMap<object, string | undefined>();
+  const choiceProblem = problemOnce(hatchPatternChoiceProblem);
 
   /**
    * Checks a hatch's pattern: its fields, the definition it names, and, for a hatch whose loops are
@@ -1247,12 +1240,7 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
    */
   const lintHatchPattern = (hatch: Hatch, add: Add, sound: boolean, here: () => string): void => {
     const choice: unknown = hatch.pattern;
-    let problem: string | undefined;
-
-    if (isObjectOrArray(choice)) {
-      if (choices.has(choice)) problem = choices.get(choice);
-      else choices.set(choice, (problem = hatchPatternChoiceProblem(choice)));
-    } else problem = hatchPatternChoiceProblem(choice);
+    const problem = choiceProblem(choice);
 
     if (problem) return add("hatch-pattern", "error", problem);
     const named: { readonly name?: unknown } = isObjectOrArray(choice) ? choice : {};
@@ -1293,18 +1281,13 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
   };
 
   /** What is wrong with each object a hatch gives as its gradient, worked out once. */
-  const gradients = new WeakMap<object, string | undefined>();
+  const gradientProblem = problemOnce(hatchGradientProblem);
 
   /** Checks a hatch's gradient: its fields, and that the hatch has no pattern beside it. */
   const lintHatchGradient = (hatch: Hatch, add: Add): void => {
     if (hatch.pattern !== undefined) return add("hatch-gradient", "error", GRADIENT_WITH_PATTERN);
     const gradient: unknown = hatch.gradient;
-    let problem: string | undefined;
-
-    if (isObjectOrArray(gradient)) {
-      if (gradients.has(gradient)) problem = gradients.get(gradient);
-      else gradients.set(gradient, (problem = hatchGradientProblem(gradient)));
-    } else problem = hatchGradientProblem(gradient);
+    const problem = gradientProblem(gradient);
 
     if (problem) add("hatch-gradient", "error", problem);
   };
@@ -1342,6 +1325,23 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
         : undefined;
 
   const unreadStyles = new Set<string>();
+
+  /** Whether a style's text style can be read. One the drawing lacks is reported by `error`. */
+  const readsTextStyle = (
+    name: string | undefined,
+    error: (rule: LintRule, message: string) => void,
+    missing: (name: string) => string,
+  ): boolean => {
+    if (!isString(name) || textStyleNameProblem(name) || isStandardTextStyle(name)) return true;
+
+    if (!textStyles.has(layerKey(name))) {
+      error("undefined-text-style", missing(name));
+
+      return false;
+    }
+
+    return !unreadStyles.has(layerKey(name));
+  };
 
   const textStylesAudited = new Map<string, string>([
     [layerAuditKey(STANDARD_TEXT_STYLE), STANDARD_TEXT_STYLE],
@@ -1630,19 +1630,8 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
       dimensionStylesAudited.set(auditKey, style.name);
       const key = layerKey(style.name);
       dimensionStyleNames.add(key);
-      const textStyle: unknown = style.textStyle;
-      let lettered = true;
-
-      if (
-        isString(textStyle) &&
-        !textStyleNameProblem(textStyle) &&
-        !isStandardTextStyle(textStyle)
-      ) {
-        if (!textStyles.has(layerKey(textStyle))) {
-          error("undefined-text-style", undefinedDimensionTextStyleProblem(textStyle));
-          lettered = false;
-        } else if (unreadStyles.has(layerKey(textStyle))) lettered = false;
-      }
+      const { textStyle } = style;
+      const lettered = readsTextStyle(textStyle, error, undefinedDimensionTextStyleProblem);
 
       const warning = dimensionStyleWarning(style);
 
@@ -1849,19 +1838,8 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
       leaderStylesAudited.set(auditKey, style.name);
       const key = layerKey(style.name);
       leaderStyleNames.set(key, style);
-      const textStyle: unknown = style.textStyle;
-      let lettered = true;
-
-      if (
-        isString(textStyle) &&
-        !textStyleNameProblem(textStyle) &&
-        !isStandardTextStyle(textStyle)
-      ) {
-        if (!textStyles.has(layerKey(textStyle))) {
-          error("undefined-text-style", undefinedLeaderTextStyleProblem(textStyle));
-          lettered = false;
-        } else if (unreadStyles.has(layerKey(textStyle))) lettered = false;
-      }
+      const { textStyle } = style;
+      const lettered = readsTextStyle(textStyle, error, undefinedLeaderTextStyleProblem);
 
       const clash = claim(
         validLeaderStyleHandle(style.name),
@@ -2010,7 +1988,7 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
     tableStyleNames.add(key);
     let lettered = true;
 
-    const named: readonly unknown[] = [
+    const named = [
       style.textStyle,
       style.title?.textStyle,
       style.header?.textStyle,
@@ -2018,18 +1996,13 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
     ];
 
     for (const textStyle of named) {
-      if (
-        !isString(textStyle) ||
-        textStyleNameProblem(textStyle) ||
-        isStandardTextStyle(textStyle)
-      ) {
-        continue;
-      }
+      const read = readsTextStyle(
+        textStyle,
+        error,
+        (missing) => `Text style ${shown(missing)} is not defined`,
+      );
 
-      if (!textStyles.has(layerKey(textStyle))) {
-        error("undefined-text-style", `Text style ${shown(textStyle)} is not defined`);
-        lettered = false;
-      } else if (unreadStyles.has(layerKey(textStyle))) lettered = false;
+      lettered &&= read;
     }
 
     const clash = claim(validTableStyleHandle(style.name), `the table style ${shown(style.name)}`);
@@ -3358,15 +3331,10 @@ export function lintWithin(drawing: Drawing, options: LintOptions, most: number)
         if (entity.columns !== undefined) {
           // Columns many paragraphs share are checked once.
           const given: unknown = entity.columns;
-          let formProblem: string | undefined;
-
-          if (isObjectOrArray(given)) {
-            if (columnForms.has(given)) formProblem = columnForms.get(given);
-            else columnForms.set(given, (formProblem = paragraphColumnsTypeProblem(given)));
-          } else formProblem = paragraphColumnsTypeProblem(given);
 
           const columns =
-            formProblem ?? paragraphColumnsSizeProblem(given, entity.width, entity.height);
+            columnsProblem(given) ??
+            paragraphColumnsSizeProblem(given, entity.width, entity.height);
 
           if (columns) add("paragraph", "error", columns);
         } else if (columnBreak) add("paragraph", "warning", PARAGRAPH_COLUMN_BREAK);
@@ -4155,13 +4123,9 @@ function geometryProblems(e: Entity): string[] {
       if (!e.points.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]))) {
         out.push("its points must be finite numbers");
       } else {
-        for (const [x, y] of e.points) {
-          const problem = magnitudeProblem(x) ?? magnitudeProblem(y);
+        const problem = pointsTooLarge(e.points);
 
-          if (!problem) continue;
-          out.push(`its points: ${problem}`);
-          break;
-        }
+        if (problem) out.push(`its points: ${problem}`);
       }
 
       if (e.points.length >= 2) {
@@ -4290,14 +4254,9 @@ function geometryProblems(e: Entity): string[] {
           return;
         }
 
-        for (const [x, y] of loop.points) {
-          const problem = magnitudeProblem(x) ?? magnitudeProblem(y);
+        const tooLarge = pointsTooLarge(loop.points);
 
-          if (problem) {
-            say(`its points: ${problem}`);
-            break;
-          }
-        }
+        if (tooLarge) say(`its points: ${tooLarge}`);
 
         if (n >= 2)
           for (const problem of polylineSidesProblems(n, loop.bulges, undefined, undefined))
@@ -4325,14 +4284,9 @@ function geometryProblems(e: Entity): string[] {
         break;
       }
 
-      for (const [x, y] of e.points) {
-        const problem = magnitudeProblem(x) ?? magnitudeProblem(y);
+      const tooLarge = pointsTooLarge(e.points);
 
-        if (!problem) continue;
-        out.push(`its points: ${problem}`);
-
-        return out;
-      }
+      if (tooLarge) return [...out, `its points: ${tooLarge}`];
 
       if (e.points.length >= 3 && onOneLine(e.points)) out.push(WIPEOUT_FLAT);
       break;
@@ -4366,24 +4320,36 @@ function zeroLength(e: Entity): string | undefined {
       return arcIsWrittenAsPoint(e.startAngle, e.endAngle)
         ? `the arc has no length ${rounded}`
         : undefined;
-    case "circle":
-    case "point":
-    case "text":
-    case "paragraph":
-    case "insert":
-    case "linear-dimension":
-    case "aligned-dimension":
-    case "leader":
-    case "image":
-    case "underlay":
+    default:
       return undefined;
   }
 }
 
-function same(a: Point, b: Point): boolean {
-  return a[0] === b[0] && a[1] === b[1];
+/** A check of a value that works out what is wrong with each object once, however many share it. */
+function problemOnce<T>(check: (value: T) => string | undefined): (value: T) => string | undefined {
+  const known = new WeakMap<object, string | undefined>();
+
+  return (value) => {
+    if (!isObjectOrArray(value)) return check(value);
+
+    if (!known.has(value)) known.set(value, check(value));
+
+    return known.get(value);
+  };
 }
 
-function sameWritten(a: Point, b: Point): boolean {
-  return written(a[0]) === written(b[0]) && written(a[1]) === written(b[1]);
+/** What is wrong with the size of the first of these points a file cannot hold, or undefined. */
+function pointsTooLarge(points: readonly Point[]): string | undefined {
+  // A loop, because a polyline can have more points than a call can take arguments.
+  for (const [x, y] of points) {
+    const problem = magnitudeProblem(x) ?? magnitudeProblem(y);
+
+    if (problem) return problem;
+  }
+
+  return undefined;
+}
+
+function same(a: Point, b: Point): boolean {
+  return a[0] === b[0] && a[1] === b[1];
 }

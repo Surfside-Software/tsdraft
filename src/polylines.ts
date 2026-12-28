@@ -3,7 +3,7 @@
 // shapes all read it. And the shapes the builder makes of polylines: a corner rounded by a
 // radius, a revision cloud along an outline, a donut, and the bulge of an arc through a point.
 import type { Point, Polyline } from "./drawing.ts";
-import { written } from "./format.ts";
+import { sameWritten, written } from "./format.ts";
 import { filled } from "./shape.ts";
 import { isNumber, isString } from "./guards.ts";
 
@@ -210,20 +210,23 @@ export function arcPoint(arc: SideArc, t: number, radius = arc.radius): Point {
 /** A box: least X, least Y, greatest X, greatest Y. */
 export type PolylineBox = [number, number, number, number];
 
+/** Widens `box` to hold a point. */
+function includePoint(box: PolylineBox, [x, y]: Point): void {
+  if (x < box[0]) box[0] = x;
+
+  if (y < box[1]) box[1] = y;
+
+  if (x > box[2]) box[2] = x;
+
+  if (y > box[3]) box[3] = y;
+}
+
 /**
  * Widens `box` to hold an arc of `radius` about the arc's center: its ends and each direction
  * along an axis that lies inside its sweep.
  */
 export function includeArc(box: PolylineBox, arc: SideArc, radius = arc.radius): void {
-  const include = ([x, y]: Point): void => {
-    if (x < box[0]) box[0] = x;
-
-    if (y < box[1]) box[1] = y;
-
-    if (x > box[2]) box[2] = x;
-
-    if (y > box[3]) box[3] = y;
-  };
+  const include = (p: Point): void => includePoint(box, p);
 
   include(arcPoint(arc, 0, radius));
   include(arcPoint(arc, 1, radius));
@@ -417,15 +420,7 @@ function meet(a0: Point, a1: Point, b0: Point, b1: Point): Point | undefined {
 export function polylineBox(e: Polyline): PolylineBox | undefined {
   const box: PolylineBox = [Infinity, Infinity, -Infinity, -Infinity];
 
-  const include = ([x, y]: Point): void => {
-    if (x < box[0]) box[0] = x;
-
-    if (y < box[1]) box[1] = y;
-
-    if (x > box[2]) box[2] = x;
-
-    if (y > box[3]) box[3] = y;
-  };
+  const include = (p: Point): void => includePoint(box, p);
 
   for (const p of filled(e.points)) include(p);
   const sides = polylineSides(e);
@@ -524,7 +519,7 @@ export function rounded(
     // A corner the arc would leave where it is, once written, needs no arc.
     const cut: Point = [p[0] - (ux / lu) * reach, p[1] - (uy / lu) * reach];
 
-    if (written(cut[0]) === written(p[0]) && written(cut[1]) === written(p[1])) {
+    if (sameWritten(cut, p)) {
       corners.push(undefined);
       continue;
     }
@@ -588,7 +583,7 @@ export function rounded(
   const add = (p: Point, bulge: number): void => {
     const last = out.at(-1);
 
-    if (last && written(last[0]) === written(p[0]) && written(last[1]) === written(p[1])) {
+    if (last && sameWritten(last, p)) {
       bulges[bulges.length - 1] = bulge;
 
       return;
@@ -611,7 +606,7 @@ export function rounded(
     // The last point may be the first again, where a side between two arcs had no length left.
     const [first, last] = [out[0]!, out.at(-1)!];
 
-    if (written(first[0]) === written(last[0]) && written(first[1]) === written(last[1])) {
+    if (sameWritten(first, last)) {
       out.pop();
       bulges.pop();
     }

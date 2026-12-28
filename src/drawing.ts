@@ -307,6 +307,7 @@ import {
   WIPEOUT_FLAT,
   WIPEOUT_POINTS,
   ORDINATE_AXIS,
+  capitalized,
 } from "./rules.ts";
 import { pointStyleProblems } from "./points.ts";
 import type {
@@ -803,8 +804,8 @@ interface DimensionTextPlacement {
   readonly textPlacement?: (typeof DIMENSION_TEXT_PLACEMENTS)[number];
 }
 
-/** What a linear and an aligned dimension share. */
-interface DimensionBase extends Placed, Viewed, DimensionTextPlacement {
+/** The style every dimension is drawn in, and its own overall scale. */
+interface DimensionStyled extends Placed, Viewed, DimensionTextPlacement {
   /** A dimension style of the drawing. */
   readonly style: string;
   /**
@@ -812,6 +813,10 @@ interface DimensionBase extends Placed, Viewed, DimensionTextPlacement {
    * style gives it. A firm's style whose sizes do not fit the view takes one. R2018 only.
    */
   readonly scale?: number;
+}
+
+/** What a linear and an aligned dimension share. */
+interface DimensionBase extends DimensionStyled {
   /** The first point it measures from, which its first extension line starts at. */
   readonly from: Point;
   /** The second point, which its second extension line starts at. */
@@ -866,14 +871,7 @@ export interface AlignedDimension extends DimensionBase, DimensionTextPosition {
 }
 
 /** What a radius, a diameter and a jogged radius dimension have. */
-interface RadialDimensionBase extends Placed, Viewed, DimensionTextPlacement {
-  /** A dimension style of the drawing. */
-  readonly style: string;
-  /**
-   * Its own overall scale, `DIMSCALE`, in place of its style's, which multiplies every size the
-   * style gives it. A firm's style whose sizes do not fit the view takes one. R2018 only.
-   */
-  readonly scale?: number;
+interface RadialDimensionBase extends DimensionStyled {
   /** The center of the circle or arc it measures. */
   readonly center: Point;
   /** The point of the circle or arc its line meets, which the radius reaches. */
@@ -930,15 +928,8 @@ export interface JoggedRadiusDimension extends RadialDimensionBase {
  * means nothing. Its extension lines run from near `from` and `to` along their lines to past the
  * arc, and its text stands at the middle of the arc.
  */
-export interface AngularDimension extends Placed, Viewed, DimensionTextPlacement {
+export interface AngularDimension extends DimensionStyled {
   readonly kind: "angular-dimension";
-  /** A dimension style of the drawing. */
-  readonly style: string;
-  /**
-   * Its own overall scale, `DIMSCALE`, in place of its style's, which multiplies every size the
-   * style gives it. A firm's style whose sizes do not fit the view takes one. R2018 only.
-   */
-  readonly scale?: number;
   /** Where the two lines meet. */
   readonly vertex: Point;
   /** A point of each line, which its extension line starts near. */
@@ -958,15 +949,8 @@ export interface AngularDimension extends Placed, Viewed, DimensionTextPlacement
  * right angle its extension lines run parallel to the arc's bisector; from one up they run along
  * radii. The arc symbol stands before its text, above it or nowhere, as its style says.
  */
-export interface ArcLengthDimension extends Placed, Viewed, DimensionTextPlacement {
+export interface ArcLengthDimension extends DimensionStyled {
   readonly kind: "arc-length-dimension";
-  /** A dimension style of the drawing. */
-  readonly style: string;
-  /**
-   * Its own overall scale, `DIMSCALE`, in place of its style's, which multiplies every size the
-   * style gives it. A firm's style whose sizes do not fit the view takes one. R2018 only.
-   */
-  readonly scale?: number;
   readonly center: Point;
   readonly radius: number;
   readonly startAngle: number;
@@ -985,16 +969,8 @@ export interface ArcLengthDimension extends Placed, Viewed, DimensionTextPlaceme
  * Y for `"x"` and along X for `"y"`, and jogs where `leaderEnd` is off that line. The distance has
  * no sign, so features either side of the origin read alike.
  */
-export interface OrdinateDimension
-  extends Placed, Viewed, DimensionTextPlacement, DimensionTextPosition {
+export interface OrdinateDimension extends DimensionStyled, DimensionTextPosition {
   readonly kind: "ordinate-dimension";
-  /** A dimension style of the drawing. */
-  readonly style: string;
-  /**
-   * Its own overall scale, `DIMSCALE`, in place of its style's, which multiplies every size the
-   * style gives it. A firm's style whose sizes do not fit the view takes one. R2018 only.
-   */
-  readonly scale?: number;
   /** `"x"` gives the feature's X from the origin, with its leader along Y; `"y"` its Y. */
   readonly axis: "x" | "y";
   /** The point it measures from. */
@@ -3557,15 +3533,10 @@ export interface TitleBlockFields {
   readonly [tag: string]: string | undefined;
 }
 
-/** The fields every entity's options may give, each as given, which the builder checks. */
-/** The view an annotation of model space was drawn for, as the entity keeps it. */
-interface EntityView {
-  readonly view?: string;
-}
-
 /** In a method body, the view is still unchecked until `#add` reads it. */
 type WithView<T> = Omit<T, "view"> & Pick<EntityGiven, "view">;
 
+/** The fields every entity's options may give, each as given, which the builder checks. */
 interface EntityGiven {
   readonly id?: unknown;
   readonly color?: unknown;
@@ -5601,25 +5572,8 @@ export class DrawingBuilder<
   }
 
   /** Checks a paragraph and returns it on the current layer. */
-  #paragraph(given: unknown, o: ParagraphOptions): Paragraph {
-    if (!isString(given)) return refuse("paragraph", "A paragraph's value must be a string");
-    // A backslash would escape the `\` of the `\P` a line feed becomes, as the type refuses it.
-    let backslashes = 0;
-
-    for (let i = 0; i < given.length; i++) {
-      const code = given.charCodeAt(i);
-
-      if (code === 92) backslashes++;
-      else {
-        if (code === 10 && backslashes % 2 === 1) {
-          return refuse("paragraph", paragraphUnknownCode("\n"));
-        }
-
-        backslashes = 0;
-      }
-    }
-
-    const value = given.replaceAll("\n", "\\P");
+  #paragraph(given: string, o: ParagraphOptions): Paragraph {
+    const value = paragraphText(given, "paragraph", "");
     const parsed = parseParagraph(value);
 
     if (parsed.problem) refuse("paragraph", parsed.problem);
@@ -5664,32 +5618,7 @@ export class DrawingBuilder<
 
     const { align, valign, lineSpacing, lineSpacingStyle } = o;
 
-    const choose = <F extends "align" | "valign" | "lineSpacingStyle">(
-      field: F,
-      chosen: Paragraph[F],
-      plain: Paragraph[F],
-    ): void => {
-      if (chosen === undefined) return;
-      const choiceProblem = paragraphChoiceProblem(field, chosen);
-
-      if (choiceProblem)
-        refuse(field === "lineSpacingStyle" ? "paragraph" : "text-align", choiceProblem);
-
-      if (chosen !== plain) paragraph[field] = chosen;
-    };
-
-    choose("align", align, "left");
-    choose("valign", valign, "top");
-    choose("lineSpacingStyle", lineSpacingStyle, "at-least");
-
-    if (lineSpacing !== undefined) {
-      const spacingProblem = lineSpacingProblem(lineSpacing);
-
-      if (spacingProblem) refuse("paragraph", spacingProblem);
-
-      if (lineSpacing !== 1) paragraph.lineSpacing = lineSpacing;
-    }
-
+    chooseLayout(paragraph, align, valign, lineSpacing, lineSpacingStyle);
     const columns = o.columns;
 
     if (columns !== undefined) {
@@ -8812,31 +8741,7 @@ export class DrawingBuilder<
     if (options.width !== undefined) definition.width = positive(options.width, "width");
     const { lineSpacing, lineSpacingStyle } = options;
 
-    const choose = <F extends "align" | "valign" | "lineSpacingStyle">(
-      field: F,
-      chosen: ParagraphAttributeDefinition[F],
-      plain: ParagraphAttributeDefinition[F],
-    ): void => {
-      if (chosen === undefined) return;
-      const choiceProblem = paragraphChoiceProblem(field, chosen);
-
-      if (choiceProblem)
-        refuse(field === "lineSpacingStyle" ? "paragraph" : "text-align", choiceProblem);
-
-      if (chosen !== plain) definition[field] = chosen;
-    };
-
-    choose("align", align, "left");
-    choose("valign", valign, "top");
-    choose("lineSpacingStyle", lineSpacingStyle, "at-least");
-
-    if (lineSpacing !== undefined) {
-      const spacingProblem = lineSpacingProblem(lineSpacing);
-
-      if (spacingProblem) refuse("paragraph", spacingProblem);
-
-      if (lineSpacing !== 1) definition.lineSpacing = lineSpacing;
-    }
+    chooseLayout(definition, align, valign, lineSpacing, lineSpacingStyle);
 
     // SAFETY: it holds each field of a definition of paragraph text but its tag, its prompt and
     // its layer, set above.
@@ -8848,24 +8753,7 @@ export class DrawingBuilder<
    * paragraph's in the font of `style`, or refused under `rule`.
    */
   #paragraphValue(given: unknown, style: string | undefined, rule: LintRule, about = ""): string {
-    if (!isString(given)) return refuse(rule, `${about}A paragraph's value must be a string`);
-    // A backslash would escape the `\` of the `\P` a line feed becomes, as the type refuses it.
-    let backslashes = 0;
-
-    for (let i = 0; i < given.length; i++) {
-      const code = given.charCodeAt(i);
-
-      if (code === 92) backslashes++;
-      else {
-        if (code === 10 && backslashes % 2 === 1) {
-          return refuse(rule, `${about}${paragraphUnknownCode("\n")}`);
-        }
-
-        backslashes = 0;
-      }
-    }
-
-    const value = given.replaceAll("\n", "\\P");
+    const value = paragraphText(given, rule, about);
 
     const font =
       style === undefined
@@ -8972,7 +8860,7 @@ export class DrawingBuilder<
   }
 
   /** The id the entity keeps. An annotation's own checks have already checked its view. */
-  #viewOf(options: EntityGiven): EntityView {
+  #viewOf(options: EntityGiven): Viewed {
     const { view } = options;
 
     if (view === undefined) return {};
@@ -9096,15 +8984,8 @@ export class DrawingBuilder<
   /** Refuses an id whose handle something else has. */
   #freeIdHandle(id: string): void {
     const handle = validIdHandle(id);
-    const other = this.#handles.get(handle);
 
-    if (other === undefined) return;
-    refuse(
-      "id-handle",
-      other.id !== undefined
-        ? idHandleProblem(id, other.id, handle)
-        : handleProblem(`the id ${JSON.stringify(id)}`, other.what, handle),
-    );
+    if (this.#handles.has(handle)) this.#free(handle, `the id ${JSON.stringify(id)}`, id);
   }
 
   /** Takes a handle that comes from a name, and refuses one that something else has. */
@@ -9694,10 +9575,8 @@ export function sweep(startAngle: number, endAngle: number): number {
 
 /** Brings an angle in degrees into [0, 360). */
 function turn(degrees: number): number {
-  const wrapped = ((degrees % 360) + 360) % 360;
-
-  // A tiny negative angle rounds up to exactly 360.
-  return wrapped === 360 ? 0 : wrapped;
+  // The sum of a tiny negative angle and 360 rounds to 360, which the last remainder makes 0.
+  return ((degrees % 360) + 360) % 360;
 }
 
 function num(value: number, label: string): number {
@@ -9719,9 +9598,66 @@ function positive(value: unknown, label: string): number {
   return value;
 }
 
-/** A problem as a sentence of its own. */
-function capitalized(problem: string): string {
-  return problem.charAt(0).toUpperCase() + problem.slice(1);
+/** A paragraph's value as the drawing holds it, with each line feed as `\P`, or refused under `rule`. */
+function paragraphText(given: unknown, rule: LintRule, about: string): string {
+  if (!isString(given)) return refuse(rule, `${about}A paragraph's value must be a string`);
+  // A backslash would escape the `\` of the `\P` a line feed becomes, as the type refuses it.
+  let backslashes = 0;
+
+  for (let i = 0; i < given.length; i++) {
+    const code = given.charCodeAt(i);
+
+    if (code === 92) backslashes++;
+    else {
+      if (code === 10 && backslashes % 2 === 1) {
+        return refuse(rule, `${about}${paragraphUnknownCode("\n")}`);
+      }
+
+      backslashes = 0;
+    }
+  }
+
+  return given.replaceAll("\n", "\\P");
+}
+
+type ParagraphLayoutChoices = Pick<
+  Paragraph,
+  "align" | "valign" | "lineSpacing" | "lineSpacingStyle"
+>;
+
+/** Checks where a paragraph's lines go and sets each field that is not the default. */
+function chooseLayout(
+  target: Writable<ParagraphLayoutChoices>,
+  align: ParagraphLayoutChoices["align"],
+  valign: ParagraphLayoutChoices["valign"],
+  lineSpacing: ParagraphLayoutChoices["lineSpacing"],
+  lineSpacingStyle: ParagraphLayoutChoices["lineSpacingStyle"],
+): void {
+  const choose = <F extends "align" | "valign" | "lineSpacingStyle">(
+    field: F,
+    chosen: ParagraphLayoutChoices[F],
+    plain: ParagraphLayoutChoices[F],
+  ): void => {
+    if (chosen === undefined) return;
+    const choiceProblem = paragraphChoiceProblem(field, chosen);
+
+    if (choiceProblem)
+      refuse(field === "lineSpacingStyle" ? "paragraph" : "text-align", choiceProblem);
+
+    if (chosen !== plain) target[field] = chosen;
+  };
+
+  choose("align", align, "left");
+  choose("valign", valign, "top");
+  choose("lineSpacingStyle", lineSpacingStyle, "at-least");
+
+  if (lineSpacing !== undefined) {
+    const spacingProblem = lineSpacingProblem(lineSpacing);
+
+    if (spacingProblem) refuse("paragraph", spacingProblem);
+
+    if (lineSpacing !== 1) target.lineSpacing = lineSpacing;
+  }
 }
 
 function lostSide(size: string, axis: string, at: number): string {

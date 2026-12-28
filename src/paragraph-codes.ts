@@ -284,9 +284,6 @@ const TOGGLES: ReadonlyMap<string, readonly [keyof RunFormat, boolean]> = new Ma
   ["k", ["strikeThrough", false]],
 ]);
 
-/** The codes tsdraft does not lay out that end with a `;`. */
-const ENDED = new Set(["H", "W", "Q", "T", "A", "C", "c"]);
-
 /**
  * The argument each code before a `;` takes, as its type in `src/rules.ts` reads it: a number of
  * at most 15 digits before its point and 64 after it, above 0, for `\H`, which may end in `x`,
@@ -301,10 +298,6 @@ const ARGUMENTS: ReadonlyMap<string, RegExp> = new Map([
   ["c", /^\d{1,8}$/],
 ]);
 
-/**
- * What each code before a `;` sets of the characters after it, from an argument it takes. `\C`
- * sets a color, which moves nothing but starts a run. A height or width factor of 0 is no argument.
- */
 /** What a code before a `;` sets of a run's format from its argument, or undefined for none. */
 interface CodeSets {
   readonly [code: string]: (argument: string, format: RunFormat) => RunFormat | undefined;
@@ -720,7 +713,7 @@ export function parseParagraphIn(
       return at + 1;
     }
 
-    if (ENDED.has(letter)) {
+    if (letter === "T" || ARGUMENTS.has(letter)) {
       const end = value.indexOf(";", at + 1);
 
       if (end < 0) {
@@ -742,7 +735,7 @@ export function parseParagraphIn(
         : undefined;
 
       if (set1 === undefined) {
-        // SAFETY: each code of ENDED but `\T`, which ends above, is one of PARAGRAPH_CODE_ARGUMENTS.
+        // SAFETY: `\T` ends above, and each code of ARGUMENTS is one of PARAGRAPH_CODE_ARGUMENTS.
         fail(paragraphCodeArgument(letter as ArgumentCode));
       } else set(set1);
 
@@ -1047,14 +1040,8 @@ export function readProperties(body: string): PropertiesRead {
       }
 
       case "t": {
-        if (body[k] === "*" || body[k] === undefined || body[k] === ",") {
-          if (body[k] === "*") k++;
-          out.tabs = [];
-          break;
-        }
-
-        if (body[k] === "z") {
-          k++;
+        if (body[k] === "*" || body[k] === "z" || body[k] === undefined || body[k] === ",") {
+          if (body[k] === "*" || body[k] === "z") k++;
           out.tabs = [];
           break;
         }
@@ -1137,15 +1124,7 @@ const OPTION_BITS = { b: 1, i: 2, c: 4, p: 8 } as const;
  * `ParagraphFontOption` in `src/rules.ts` is the same grammar.
  */
 function isNumbered(option: string): boolean {
-  if (option.length < 2 || (option[0] !== "c" && option[0] !== "p")) return false;
-
-  for (let k = 1; k < option.length; k++) {
-    const digit = option.charCodeAt(k);
-
-    if (digit < 48 || digit > 57) return false;
-  }
-
-  return true;
+  return /^[cp][0-9]+$/.test(option);
 }
 
 /**
@@ -1215,9 +1194,7 @@ function propertyNumber(value: number): string {
     throw new RangeError(`A paragraph's format takes numbers below 1e15, not ${value}`);
   }
 
-  const rounded = Math.round(value * 1e6) / 1e6;
-
-  return rounded === 0 ? "0" : String(rounded);
+  return String(Math.round(value * 1e6) / 1e6);
 }
 
 /** The letter `q` takes for each justification. */

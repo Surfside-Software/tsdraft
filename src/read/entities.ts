@@ -492,7 +492,7 @@ function readingOfKind(
  * in its record, as lines of groups 1 and 3 in a cipher with DXF's carets; a later one holds it in
  * the file's data storage, which is not read, and says so with group 290.
  */
-function modelerKind(type: string): "3dsolid" | "region" | "body" {
+export function modelerKind(type: string): "3dsolid" | "region" | "body" {
   switch (type) {
     case "3DSOLID":
       return "3dsolid";
@@ -639,7 +639,7 @@ const HATCH_SPLINE_STEPS = 16;
  * A spline edge of a hatch as the ends of straight sides, all but the edge's own end,
  * `HATCH_SPLINE_STEPS` to each span of its knots. Undefined for a B-spline the core cannot draw.
  */
-function hatchSplineEdge(
+export function hatchSplineEdge(
   degree: number,
   knots: readonly number[],
   controlPoints: readonly Point[],

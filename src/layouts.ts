@@ -2,7 +2,7 @@
 // block, and the view of model space each of its viewports shows.
 import type { Drawing, Layer, Layout, Point, Units, Viewport, Xref } from "./drawing.ts";
 import { written } from "./format.ts";
-import { keyHandle } from "./handles.ts";
+import { handleNameKey, keyHandle } from "./handles.ts";
 import { layerKey, layerZeroFirst, layoutNameKey } from "./layers.ts";
 import type { PaperUnit } from "./paper.ts";
 import {
@@ -59,16 +59,6 @@ export function drawingLayers(drawing: Drawing): readonly (Layer & { readonly xr
   return [...layers, ...dependent.values()];
 }
 
-/**
- * A layout's name as its handles are keyed: A to Z in lower case and nothing else changed, as
- * `idKey` treats an id. The leading CAD app takes two names with one key for one layout, so the
- * duplicate rule refuses the second. No table that can grow is part of
- * this, and it must never change.
- */
-function layoutKey(name: string): string {
-  return name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-}
-
 /** The handles of the objects a layout is made of in an R2018 drawing. */
 export interface LayoutHandles {
   /** The layout itself: its page setup and its sheet. */
@@ -84,7 +74,7 @@ export interface LayoutHandles {
 
 /** `layoutHandles` for a name the layout rules have passed. */
 export function validLayoutHandles(name: string): LayoutHandles {
-  const key = layoutKey(name);
+  const key = handleNameKey(name);
 
   return {
     layout: keyHandle(`layout:${key}`),

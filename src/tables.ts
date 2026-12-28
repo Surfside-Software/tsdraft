@@ -18,7 +18,7 @@ import type { Block, TableOptions, TextStyle } from "./drawing.ts";
 import { boxer } from "./extents.ts";
 import { layerKey, layerKeys } from "./layers.ts";
 import { isFinitePair, tableProblem, tableStyleProblem } from "./rules.ts";
-import { keyHandle } from "./handles.ts";
+import { handleNameKey, keyHandle } from "./handles.ts";
 import { layoutCellText, paragraphDirection, paragraphInStyle, placer } from "./paragraphs.ts";
 import { isRecord, isString } from "./guards.ts";
 import { filled } from "./shape.ts";
@@ -210,14 +210,9 @@ export const TABLE_ROW_KINDS = ["data", "title", "header"] as const;
 
 export type TableRowKind = (typeof TABLE_ROW_KINDS)[number];
 
-/** A name with A to Z in lower case, as the keys of the handles hold it. */
-function lower(name: string): string {
-  return name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-}
-
 /** The handle of a table style whose name the rules have passed. */
 export function validTableStyleHandle(name: string): string {
-  return keyHandle(`table-style:${lower(name)}`);
+  return keyHandle(`table-style:${handleNameKey(name)}`);
 }
 
 /** The handle of the dictionary of table styles. */
@@ -240,8 +235,8 @@ export interface TablePlace {
 export function tablePictureKey(place: TablePlace, part: string): string {
   const who =
     place.id !== undefined
-      ? lower(place.id)
-      : `@${place.layout === undefined ? "" : lower(place.layout)}/${place.index}`;
+      ? handleNameKey(place.id)
+      : `@${place.layout === undefined ? "" : handleNameKey(place.layout)}/${place.index}`;
 
   return `table-picture:${who}/${part}`;
 }

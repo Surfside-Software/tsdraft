@@ -7,10 +7,9 @@
 // lower-left corner the polygon's least X and Y and its side the larger of the polygon's width and
 // height, clipped by the polygon in that pixel's axes, y down from its top. It plots a text's mask
 // as the text's box grown by the mask's factor less one times its height, each side.
-import type { Matrix } from "./blocks.ts";
+import { compose, type Matrix } from "./matrix.ts";
 import type {
   Drawing,
-  Entity,
   GradientName,
   Hatch,
   HatchGradient,
@@ -34,9 +33,10 @@ import {
   PATTERN_REACH,
   patternDensityProblem,
   rgbOf,
+  type GradientFields,
 } from "./rules.ts";
-import { filled } from "./shape.ts";
-import { isNumber, isRecord, isString } from "./guards.ts";
+import { filled, drawingEntities } from "./shape.ts";
+import { isNumber, isRecord, isString, isFiniteNumber } from "./guards.ts";
 
 /**
  * A hatch's loops that can be drawn: each an object up to the list's first empty slot. One of
@@ -46,7 +46,7 @@ export function drawnLoops(loops: readonly HatchLoop[] | undefined): HatchLoop[]
   const out: HatchLoop[] = [];
 
   for (const loop of filled(loops)) {
-    if (isLoop(loop)) out.push(loop);
+    if (isRecord(loop)) out.push(loop);
   }
 
   return out;
@@ -523,15 +523,7 @@ const translate = (x: number, y: number): Matrix => [1, 0, 0, 1, x, y];
 const scale = (x: number, y: number): Matrix => [x, 0, 0, y, 0, 0];
 const turn = (a: number): Matrix => [Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), 0, 0];
 
-const times = (...ms: Matrix[]): Matrix =>
-  ms.reduce((m, n): Matrix => [
-    m[0] * n[0] + m[2] * n[1],
-    m[1] * n[0] + m[3] * n[1],
-    m[0] * n[2] + m[2] * n[3],
-    m[1] * n[2] + m[3] * n[3],
-    m[0] * n[4] + m[2] * n[5] + m[4],
-    m[1] * n[4] + m[3] * n[5] + m[5],
-  ]);
+const times = (...ms: Matrix[]): Matrix => ms.reduce(compose);
 
 /**
  * How many colors a curve's picture holds, each rounded to a whole level: enough that it strays
@@ -976,15 +968,9 @@ export function paragraphMaskCorners(
 
 /** How many wipeouts a drawing holds: in model space, on its layouts and in its blocks. */
 export function wipeoutCount(drawing: Drawing): number {
-  const lists: (readonly Entity[] | undefined)[] = [
-    drawing.entities,
-    ...filled(drawing.layouts ?? []).map((layout) => layout.entities),
-    ...filled(drawing.blocks ?? []).map((block) => block.entities),
-  ];
-
   let count = 0;
 
-  for (const list of lists) for (const e of filled(list ?? [])) if (e.kind === "wipeout") count++;
+  for (const e of drawingEntities(drawing)) if (e.kind === "wipeout") count++;
 
   return count;
 }
@@ -1023,25 +1009,10 @@ export function wipeoutFrameVariableHandle(): string {
 /** The application the classes of a wipeout and its variables name. */
 export const WIPEOUT_APPLICATION = "WipeOut";
 
-/** The fields of a gradient, as a hatch made by hand may hold them. */
-interface GradientFields {
-  readonly name?: unknown;
-  readonly angle?: unknown;
-  readonly centered?: unknown;
-  readonly colors?: unknown;
-  readonly color?: unknown;
-  readonly tint?: unknown;
-}
-
 /** The fields of a mask, as a text made by hand may hold them. */
 interface MaskFields {
   readonly color?: unknown;
   readonly offsetFactor?: unknown;
-}
-
-/** Whether a value is a finite number. */
-function isFiniteNumber(n: unknown): n is number {
-  return isNumber(n) && Number.isFinite(n);
 }
 
 /** Whether a mask's color is a color index, 1 to 256, which is ByLayer. */
@@ -1051,12 +1022,4 @@ function isColorIndex(color: unknown): color is number {
 
 function isGradientName(name: unknown): name is GradientName {
   return isString(name) && Object.hasOwn(GRADIENT_NAMES, name);
-}
-
-/**
- * Whether a value of a hatch's loops is drawn as one: an object that is no array. Each reader of
- * a loop reads its points and its bulges as lists of any values.
- */
-function isLoop(loop: unknown): loop is HatchLoop {
-  return isRecord(loop);
 }

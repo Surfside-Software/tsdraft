@@ -100,27 +100,16 @@ const FACES = {
 } as const satisfies Record<string, Face>;
 
 /**
- * The face a text in each font of `FONTS` is set in: the one with the same advances for Arial,
- * Times New Roman and Courier New, and the one of the font's generic family for any other.
+ * The face a text in each font of `FONTS` is set in: the one of the font's generic
+ * family, which has the same advances as Arial, Times New Roman and Courier New.
  */
-const FACE_OF_FONT: ReadonlyMap<string, Face> = new Map(
+const FACE_OF_FONT: ReadonlyMap<string, Face> = new Map<string, Face>(
   Object.entries(FONTS).map(([font, info]) => {
     const generic = info.family.split(",").at(-1)!.trim();
 
-    const face =
-      font === "Arial"
-        ? FACES.sans
-        : font === "Times New Roman"
-          ? FACES.serif
-          : font === "Courier New"
-            ? FACES.mono
-            : generic === "serif"
-              ? FACES.serif
-              : generic === "monospace"
-                ? FACES.mono
-                : FACES.sans;
+    if (generic === "serif") return [font, FACES.serif];
 
-    return [font, face];
+    return [font, generic === "monospace" ? FACES.mono : FACES.sans];
   }),
 );
 

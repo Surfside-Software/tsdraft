@@ -306,6 +306,26 @@ function unreadCensus(c: ReadCensus, gone: readonly ReadUnreadEntity[]): ReadCen
   return { ...c, layers };
 }
 
+/** The entities the plan leaves, as it changes and moves them, and whether it touched any. */
+function keptOf(plan: Plan, entities: readonly ReadEntity[]) {
+  const kept: ReadEntity[] = [];
+  let changed = false;
+
+  for (const e of entities) {
+    if (takes(plan, e.handle) === "erased") {
+      changed = true;
+      continue;
+    }
+
+    const placed = placedOf(plan, e);
+    const after = placed ?? changedOf(plan, e);
+    kept.push(after);
+    changed ||= placed !== undefined || after !== e;
+  }
+
+  return { kept, changed };
+}
+
 /**
  * A space's entities, its draw order and its unread list, after the edit. A layout is a space with
  * fields of its own, which the copy keeps, as `rest` holds them.
@@ -316,23 +336,9 @@ function space(s: ReadSpace, plan: Plan): ReadSpace {
   const entities = s.entities;
 
   if (entities === undefined) return s;
-  const kept: ReadEntity[] = [];
-  let changed = false;
-
-  for (const e of entities) {
-    const now = takes(plan, e.handle) === "erased" ? undefined : placedOf(plan, e);
-
-    if (takes(plan, e.handle) === "erased") changed = true;
-    else if (now !== undefined) {
-      kept.push(now);
-      changed = true;
-    } else {
-      const after = changedOf(plan, e);
-      kept.push(after);
-      changed ||= after !== e;
-    }
-  }
-
+  const taken = keptOf(plan, entities);
+  const { kept } = taken;
+  let { changed } = taken;
   let other = s.other;
   let unread = s.unread;
   const gone: ReadUnreadEntity[] = [];
@@ -442,22 +448,7 @@ function blocks(
     const h = key(b.handle);
 
     if (h !== undefined && gonePictures.has(h)) continue;
-    let changed = false;
-    const entities: ReadEntity[] = [];
-
-    for (const e of b.entities) {
-      const now = takes(plan, e.handle) === "erased" ? undefined : placedOf(plan, e);
-
-      if (takes(plan, e.handle) === "erased") changed = true;
-      else if (now !== undefined) {
-        entities.push(now);
-        changed = true;
-      } else {
-        const after = changedOf(plan, e);
-        entities.push(after);
-        changed ||= after !== e;
-      }
-    }
+    const { kept: entities, changed } = keptOf(plan, b.entities);
 
     if (!changed) out.push(b);
     else {

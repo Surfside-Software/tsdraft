@@ -18,6 +18,10 @@ export function isNumber(value: unknown): value is number {
   return typeof value === "number";
 }
 
+export function isFiniteNumber(value: unknown): value is number {
+  return isNumber(value) && Number.isFinite(value);
+}
+
 export function isBigint(value: unknown): value is bigint {
   return typeof value === "bigint";
 }

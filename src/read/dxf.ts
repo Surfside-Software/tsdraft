@@ -1,6 +1,8 @@
 // `readDXF`: the read model of an ASCII DXF, read as its bytes arrive. It keeps the tables, the
 // blocks, the xrefs, the layouts and the fields, counts what each space draws and, when asked,
 // keeps what each space draws.
+import { ItemRoom, type Target } from "./room.ts";
+import { Census, countUse } from "./census.ts";
 import type { Point } from "../drawing.ts";
 import { nearestFont, type Font } from "../fonts.ts";
 import { isFunction, isString } from "../guards.ts";
@@ -33,7 +35,14 @@ import {
   type PendingStart,
 } from "./entities.ts";
 import { GroupReader, ReadError, textOnce, textTwice, unescaped } from "./groups.ts";
-import { FIELD_CHARS, FIELD_PARTS, FIELD_STRING, placedParts } from "./fields.ts";
+import {
+  FIELD_CHARS,
+  FIELD_PARTS,
+  FIELD_STRING,
+  placedParts,
+  type FieldTextFound,
+  setFieldText,
+} from "./fields.ts";
 import { MARK_APP, recordAdditions } from "./mark.ts";
 import { TableGroups, tableStyleOf, type TableStyleHeld } from "./table.ts";
 import {
@@ -76,17 +85,12 @@ import {
   type ReadAttribute,
   type ReadAttributeDefinition,
   type ReadBlock,
-  type ReadCensus,
-  type ReadCensusDimension,
-  type ReadCensusInsert,
-  type ReadCensusText,
   type ReadDimensionStyle,
   type ReadUnreadEntity,
   type ReadEntity,
   type ReadEntityBase,
   type ReadField,
   type ReadFieldPart,
-  type ReadFieldText,
   type ReadHeader,
   type ReadImage,
   type ReadImageDefinition,
@@ -94,7 +98,6 @@ import {
   type ReadUnderlayDefinition,
   type ReadInsert,
   type ReadLayer,
-  type ReadLayerCensus,
   type ReadLayout,
   type ReadLeaderStyle,
   type ReadLinetype,
@@ -434,8 +437,11 @@ const CENSUS: ReadonlySet<number> = new Set([5, 6, 8, 60, 62, 67, 102, 330, 370,
 /** What a block reads of an entity of a kind it counts: whether it shows. */
 const VISIBILITY: ReadonlySet<number> = new Set([60]);
 
-/** The kinds a block's definition reads whole, and a space's with `geometry`. */
-const BLOCK_READS = new Set([
+/**
+ * The entity kinds the reader reads, and the records that belong to one of them: those a block's
+ * definition reads whole, and a space's with `geometry`.
+ */
+const READ_ENTITIES = new Set([
   "3DSOLID",
   "ACAD_TABLE",
   "ARC",
@@ -546,9 +552,6 @@ const HOUSEKEEPING = new Set([
   "XRECORD",
 ]);
 
-/** The entity kinds the reader reads, and the records that belong to one of them. */
-const READ_ENTITIES = BLOCK_READS;
-
 /** Whether xdata of `AcadAnnotative` marks the object annotative. */
 function annotative(r: Rec): boolean {
   const data = xdata(r, "AcadAnnotative");
@@ -615,80 +618,10 @@ type DimensionNumber = {
   [K in keyof ReadDimensionStyle]-?: NonNullable<ReadDimensionStyle[K]> extends number ? K : never;
 }[keyof ReadDimensionStyle];
 
-interface LayerRow extends Mutable<ReadLayerCensus> {
-  kinds: Record<string, number>;
-  lineweights: Record<string, number>;
-}
-
-class Census {
-  readonly layers: Record<string, LayerRow> = map();
-  readonly texts: ReadCensusText[] = [];
-  readonly dimensions: ReadCensusDimension[] = [];
-  readonly inserts: ReadCensusInsert[] = [];
-  readonly counts = { texts: 0, dimensions: 0, inserts: 0 };
-  capped = false;
-  readonly #limit: number;
-
-  constructor(limit: number) {
-    this.#limit = limit;
-  }
-
-  count(r: Rec, layer: string): void {
-    let row = this.layers[layer];
-
-    if (!row) {
-      row = { kinds: map(), ownColor: 0, ownLinetype: 0, ownLineweight: 0, lineweights: map() };
-      this.layers[layer] = row;
-    }
-
-    add(row.kinds, r.type);
-    const color = num(r, 62);
-
-    if ((color !== undefined && color !== 256) || first(r, 420) !== undefined) row.ownColor++;
-    const linetype = first(r, 6);
-
-    if (linetype !== undefined && linetype.trim().toUpperCase() !== "BYLAYER") row.ownLinetype++;
-    const weight = num(r, 370);
-
-    if (weight !== undefined && weight !== -1) {
-      row.ownLineweight++;
-      add(row.lineweights, String(weight));
-    }
-  }
-
-  list<T>(items: T[], kind: keyof Census["counts"], item: () => T): void {
-    this.counts[kind]++;
-
-    if (items.length < this.#limit) items.push(item());
-    else this.capped = true;
-  }
-
-  done(): ReadCensus {
-    return {
-      layers: this.layers,
-      texts: this.texts,
-      dimensions: this.dimensions,
-      inserts: this.inserts,
-      counts: this.counts,
-      capped: this.capped,
-    };
-  }
-}
-
 /** What a read with `only` keeps: the filter of model space, and the paper spaces, by their blocks in capitals. */
 interface PartKept {
   readonly filter: PartFilter;
   readonly papers: ReadonlySet<string>;
-}
-
-/** Where the entities a reading keeps go: a block's definition, or a space read with geometry. */
-interface Target {
-  entities: ReadEntity[];
-  other: Record<string, number>;
-  /** True for a block, whose items count against `blockItems`. */
-  block: boolean;
-  /** True for a block `ReadOptions.blocks` names, which keeps its items in a room of its own. */
-  ownRoom?: boolean;
 }
 
 /** What a space holds while the reader is in it. */
@@ -772,21 +705,6 @@ interface FieldObject {
   readonly children: readonly string[];
 }
 
-/** What a reader finds of the text of an `MTEXT`'s fields, and the work it took. */
-interface FieldTextFound {
-  /** None where it shows none, `"not kept"` where the reader cannot keep it. */
-  readonly text: ReadFieldText | "not kept" | undefined;
-  readonly work: number;
-  /** True where `FIELD_CHARS` ran out first. */
-  readonly spent?: boolean;
-}
-
-/** Gives an `MTEXT` the reader made the text of its fields, before the read is given out. */
-function setFieldText(e: ReadMtext, text: ReadFieldText | "not kept"): void {
-  // SAFETY: the reader made the entity, and finishes it here before the read is given out.
-  (e as { fieldText?: ReadFieldText | "not kept" }).fieldText = text;
-}
-
 interface PendingMtext {
   handle: string | undefined;
   dictionary: string;
@@ -834,12 +752,25 @@ const HEADER = new Set([
   "$HANDSEED",
 ]);
 
+/** The name of each of these, by its handle: the first's, where the file holds a handle twice. */
+function namesByHandle(
+  named: Iterable<{ readonly handle?: string | undefined; readonly name: string }>,
+): Map<string, string> {
+  const names = new Map<string, string>();
+
+  for (const { handle, name } of named) {
+    const key = handleKey(handle);
+
+    if (key !== undefined && !names.has(key)) names.set(key, name);
+  }
+
+  return names;
+}
+
 /** An insert whose attributes follow it, up to its `SEQEND`. */
 interface InsertOwner {
   readonly kind: "insert";
   readonly insert: ReadInsert & { tags: Record<string, boolean> };
-  /** Whether a space's census and its list of inserts list it. */
-  readonly place: boolean;
   /** Whether its target keeps it. */
   readonly keep: boolean;
   /** How many tags it has, and its attributes when the read keeps them. */
@@ -1028,11 +959,9 @@ class DxfReader {
   #keep: ReadonlySet<number> = NOTHING;
   /** True for a file of R12's format or older, as its `$ACADVER` says. */
   #r12 = false;
-  #blockItems = 0;
-  #geometryItems = 0;
-  /** The blocks `ReadOptions.blocks` names, and the items they keep in their own room. */
+  readonly #room: ItemRoom;
+  /** The blocks `ReadOptions.blocks` names, which keep their items in a room of their own. */
   readonly #ownBlocks: ReadonlySet<string>;
-  #ownItems = 0;
   /** MTEXTs with a dictionary, and fields, past the limit of either list. */
   #fieldsPast = 0;
   #overflow = false;
@@ -1128,6 +1057,7 @@ class DxfReader {
       this.#olePictures = new OlePictures(options);
     this.#part = this.#geometry ? part : undefined;
     this.#limits = limits;
+    this.#room = new ItemRoom(limits);
     this.#ownBlocks = ownBlocks(options.blocks);
   }
 
@@ -1219,7 +1149,7 @@ class DxfReader {
   #keepFor(type: string): ReadonlySet<number> {
     const inSpace = (): ReadonlySet<number> =>
       this.#geometry
-        ? BLOCK_READS.has(type)
+        ? READ_ENTITIES.has(type)
           ? ALL
           : CENSUS
         : SPACE_READS.has(type)
@@ -1250,7 +1180,7 @@ class DxfReader {
 
         if (this.#inDimensionPicture) return NOTHING;
 
-        if (this.#block) return BLOCK_READS.has(type) ? ALL : VISIBILITY;
+        if (this.#block) return READ_ENTITIES.has(type) ? ALL : VISIBILITY;
 
         return inSpace();
       case "ENTITIES":
@@ -1673,13 +1603,12 @@ class DxfReader {
    * `ENTITIES` is known at its end, and every space shares one budget.
    */
   #tableRoom(): number | undefined {
-    if (this.#section === "ENTITIES")
-      return this.#geometry ? this.#limits.geometryItems - this.#geometryItems : undefined;
+    if (this.#section === "ENTITIES") return this.#geometry ? this.#room.geometry : undefined;
 
     if (this.#section !== "BLOCKS" || this.#inDimensionPicture) return undefined;
     const target = this.#target();
 
-    return target === undefined ? undefined : this.#room(target);
+    return target === undefined ? undefined : this.#room.left(target);
   }
 
   /** Where the entity read now is kept: its block, or its space when the read keeps geometry. */
@@ -1701,43 +1630,6 @@ class DxfReader {
     );
   }
 
-  /** How many more items a target may keep. */
-  #room(target: Target): number {
-    if (!target.block) return this.#limits.geometryItems - this.#geometryItems;
-    const running = this.#limits.blockItems - this.#blockItems;
-
-    // A block named apart may take what either room has left, until its entity's cost is known.
-    return target.ownRoom ? Math.max(running, this.#limits.blockItems - this.#ownItems) : running;
-  }
-
-  /**
-   * Whether an entity of `cost` fits the room its target keeps it in. One of a block named apart
-   * that its own room cannot take still spends the running total where it would without the
-   * option, so every other block is kept as it would be.
-   */
-  #fits(target: Target, cost: number): boolean {
-    if (!target.ownRoom) return cost <= this.#room(target);
-
-    if (cost <= this.#limits.blockItems - this.#ownItems) return true;
-
-    if (cost <= this.#limits.blockItems - this.#blockItems) this.#blockItems += cost;
-
-    return false;
-  }
-
-  /** Spends `cost` items of the room `target` keeps them in. */
-  #spend(target: Target, cost: number): void {
-    if (!target.block) this.#geometryItems += cost;
-    else {
-      // A block named apart spends the running total as it would without the option, so every
-      // other block is kept as it would be.
-      if (target.ownRoom) this.#ownItems += cost;
-
-      if (!target.ownRoom || cost <= this.#limits.blockItems - this.#blockItems)
-        this.#blockItems += cost;
-    }
-  }
-
   /**
    * Keeps an entity in its target, within the target's limit, or counts it as past the limit.
    * True when it is kept.
@@ -1749,16 +1641,7 @@ class DxfReader {
       return false;
     }
 
-    if (!this.#fits(target, cost)) {
-      add(target.other, "past the limit");
-
-      return false;
-    }
-
-    this.#spend(target, cost);
-    target.entities.push(entity);
-
-    return true;
+    return this.#room.keep(target, entity, cost);
   }
 
   /**
@@ -1916,7 +1799,18 @@ class DxfReader {
     if (unread) add(this.unread.entities, r.type);
     const handle = handleAt(r, 5);
     const space = this.#space;
-    space?.census.count(r, layer);
+
+    if (space) {
+      const color = num(r, 62);
+      const linetype = first(r, 6);
+      const weight = num(r, 370);
+      space.census.count(r.type, layer, {
+        color: (color !== undefined && color !== 256) || first(r, 420) !== undefined,
+        linetype: linetype !== undefined && linetype.trim().toUpperCase() !== "BYLAYER",
+        lineweight: weight === -1 ? undefined : weight,
+      });
+    }
+
     const block = this.#block;
     const target = this.#target();
 
@@ -1945,8 +1839,6 @@ class DxfReader {
         return;
       case "INSERT": {
         const insert = { ...insertOf(r, baseOf(r, layer, handle), face), tags: map<boolean>() };
-        // A space lists an insert in any plane, as its census does; a block keeps it flat.
-        const place = face !== 0 || !block;
         let keep = target !== undefined;
 
         if (target && hidden(r)) {
@@ -1963,7 +1855,6 @@ class DxfReader {
         const owner = {
           kind: "insert" as const,
           insert,
-          place,
           keep,
           tags: 0,
           attributes: keep && this.#geometry ? [] : undefined,
@@ -2019,13 +1910,13 @@ class DxfReader {
           (paragraph ? 2 + nameCost(paragraph.paragraph.style) : 0) +
           Math.floor((tag.length + value.length + (prompt?.length ?? 0)) / 32);
 
-        if (!this.#fits(block, cost)) {
+        if (!this.#room.fits(block, cost)) {
           add(block.other, "past the limit");
 
           return;
         }
 
-        this.#spend(block, cost);
+        this.#room.spend(block, cost);
         const { placement, pending } = placementOf(text, face, value, 74);
 
         const definition = {
@@ -2069,21 +1960,11 @@ class DxfReader {
     // How many images name each definition, whatever the read keeps of them, for as many
     // definitions as the census holds.
     if (r.type === "IMAGE") {
-      const definition = handleKey(handleAt(r, 340));
-      const uses = definition === undefined ? undefined : this.#imageUses.get(definition);
-
-      if (uses !== undefined) this.#imageUses.set(definition!, uses + 1);
-      else if (definition !== undefined && this.#imageUses.size < this.#limits.census)
-        this.#imageUses.set(definition, 1);
+      countUse(this.#imageUses, handleKey(handleAt(r, 340)), this.#limits.census);
     }
 
     if (r.type === "PDFUNDERLAY") {
-      const definition = handleKey(handleAt(r, 340));
-      const uses = definition === undefined ? undefined : this.#underlayUses.get(definition);
-
-      if (uses !== undefined) this.#underlayUses.set(definition!, uses + 1);
-      else if (definition !== undefined && this.#underlayUses.size < this.#limits.census)
-        this.#underlayUses.set(definition, 1);
+      countUse(this.#underlayUses, handleKey(handleAt(r, 340)), this.#limits.census);
     }
 
     if (!target) return;
@@ -2109,26 +1990,10 @@ class DxfReader {
 
     if (reading === undefined) {
       if (isSpace(target) && unread && handle !== undefined)
-        this.#unreadEntity(target, r, handle, layer);
+        this.#room.unread(target, { handle, kind: r.type, layer });
       else add(target.other, r.type);
     } else if ("other" in reading) add(target.other, reading.other);
     else if ("malformed" in reading) add(this.unread.malformed, reading.malformed);
-  }
-
-  /** An entity of a kind the reader does not read, listed in its space within the limit. */
-  #unreadEntity(space: Space, r: Rec, handle: string, layer: string): void {
-    const kind = r.type;
-    const cost = 3 + nameCost(kind) + nameCost(layer);
-
-    if (cost > this.#room(space)) {
-      add(space.other, "past the limit");
-
-      return;
-    }
-
-    this.#geometryItems += cost;
-    add(space.other, kind);
-    space.unread.push({ handle, kind, layer });
   }
 
   /** A table, whose style and rows of title and header are named once the file is read. */
@@ -2306,7 +2171,7 @@ class DxfReader {
       owner.cost += attributeCost(read);
 
       // An insert whose attributes cannot fit what its target has left is counted, whole.
-      if (owner.cost > this.#room(target)) owner.over = true;
+      if (owner.cost > this.#room.left(target)) owner.over = true;
       else {
         owner.attributes.push(read);
         pushed = true;
@@ -2327,7 +2192,7 @@ class DxfReader {
     if ((flags & 16) === 0 && target && !owner.over) {
       // A polyline that cannot fit what its target may still keep holds no more points, nor
       // the bulge and the pair of widths of each.
-      if (owner.points.length >= this.#room(target)) {
+      if (owner.points.length >= this.#room.left(target)) {
         owner.over = true;
         owner.points = [];
         owner.bulges = [];
@@ -2366,7 +2231,7 @@ class DxfReader {
 
     const space = this.#space;
 
-    if (!space || !owner.place || this.#block) return;
+    if (!space) return;
     space.census.list(space.census.inserts, "inserts", () => ({
       handle: insert.handle,
       layer: insert.layer,
@@ -2402,7 +2267,7 @@ class DxfReader {
 
     // 8 is a 3D polyline, 16 a mesh and 64 a face mesh.
     const three = (flags & 8) !== 0;
-    const rises = owner.lowZ <= owner.highZ && owner.highZ - owner.lowZ > 1e-9;
+    const rises = owner.highZ - owner.lowZ > 1e-9;
 
     if (hidden(r)) add(target.other, "invisible");
     else if ((flags & (16 | 64)) !== 0 || (!three && owner.face === 0) || (three && rises))
@@ -2840,29 +2705,9 @@ class DxfReader {
 
     if (frame !== undefined && Number.isInteger(frame)) header.wipeoutFrame = frame;
 
-    const layerNames = new Map<string, string>();
-
-    for (const layer of this.layers) {
-      const key = handleKey(layer.handle);
-
-      if (key !== undefined && !layerNames.has(key)) layerNames.set(key, layer.name);
-    }
-
-    const styleNames = new Map<string, string>();
-
-    for (const style of this.textStyles) {
-      const key = handleKey(style.handle);
-
-      if (key !== undefined && !styleNames.has(key)) styleNames.set(key, style.name);
-    }
-
-    const linetypeNames = new Map<string, string>();
-
-    for (const linetype of this.linetypes) {
-      const key = handleKey(linetype.handle);
-
-      if (key !== undefined && !linetypeNames.has(key)) linetypeNames.set(key, linetype.name);
-    }
+    const layerNames = namesByHandle(this.layers);
+    const styleNames = namesByHandle(this.textStyles);
+    const linetypeNames = namesByHandle(this.linetypes);
 
     const blockName = (handle: string | undefined): string | undefined => {
       const name = byHandle(this.blockRecords, handle)?.name;
@@ -3047,7 +2892,6 @@ class DxfReader {
         continue;
       }
 
-      const seen = new Set<string>();
       const stack = [top];
       let cut = false;
 
@@ -3057,9 +2901,8 @@ class DxfReader {
         const key = canonicalHandle(handle);
 
         // A field is read once, however many MTEXTs reach it: it is kept for the first.
-        if (seen.has(key) || reached.has(key)) continue;
+        if (reached.has(key)) continue;
         work--;
-        seen.add(key);
         reached.add(key);
         const field = this.fieldObjects.get(key);
 
@@ -3340,14 +3183,14 @@ class DxfReader {
         }
       }
 
-      if (target && !this.#fits(target, cost)) {
+      if (target && !this.#room.fits(target, cost)) {
         add(target.other, "past the limit");
         left.add(entity);
         targets.add(target);
         continue;
       }
 
-      if (target) this.#spend(target, cost);
+      if (target) this.#room.spend(target, cost);
 
       // SAFETY: the reader made the entity, and finishes it here before the read is given out.
       const mutable = entity as {
@@ -3401,14 +3244,14 @@ class DxfReader {
         cost += nameCost(name);
       }
 
-      if (target && !this.#fits(target, cost)) {
+      if (target && !this.#room.fits(target, cost)) {
         add(target.other, "past the limit");
         left.add(entity);
         targets.add(target);
         continue;
       }
 
-      if (target) this.#spend(target, cost);
+      if (target) this.#room.spend(target, cost);
       // SAFETY: the reader made the entity, and finishes it here before the read is given out.
       const mutable = entity as { overrides?: ReadDimensionStyleOverrides };
       const overrides = { ...entity.overrides, ...named };
@@ -3469,14 +3312,14 @@ class DxfReader {
       const found = byHandle(named, style);
       const cost = nameCost(found?.name);
 
-      if (!this.#fits(target, cost)) {
+      if (!this.#room.fits(target, cost)) {
         add(target.other, "past the limit");
         left.add(entity);
         targets.add(target);
         continue;
       }
 
-      this.#spend(target, cost);
+      this.#room.spend(target, cost);
       const rows = entity.rows.length;
       const title = !(noTitle ?? found?.held.noTitle ?? false) && rows > 0;
       const header = !(noHeader ?? found?.held.noHeader ?? false) && rows > (title ? 1 : 0);

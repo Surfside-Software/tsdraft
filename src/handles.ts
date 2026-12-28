@@ -50,6 +50,15 @@ export function idHandle(id: string): string {
   return validIdHandle(id);
 }
 
+/**
+ * A name of a block, a layout or a style as its handles are keyed: A to Z in lower case and nothing
+ * else changed, as `idKey` treats an id. The leading CAD app takes two names of one kind with one
+ * key for one object. No table that can grow is part of this, and it must never change.
+ */
+export function handleNameKey(name: string): string {
+  return name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+}
+
 /** `idHandle` for an id that `idProblem` has already passed. */
 export function validIdHandle(id: string): string {
   return keyHandle(idKey(id));

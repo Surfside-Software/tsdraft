@@ -362,6 +362,25 @@ export function boxer(
 
   type Add = (x: number, y: number) => void;
 
+  /** Gives `add` the corners of a box, unless it holds nothing. */
+  const addBox = (add: Add, box: Readonly<Bounds>): void => {
+    if (box[0] === Infinity) return;
+    add(box[0], box[1]);
+    add(box[2], box[3]);
+  };
+
+  /** Gives `add` the frame of a clip: `frame`'s corners for a rectangle, or a polygon's points. */
+  const addClip = (
+    clip: readonly Point[] | undefined,
+    frame: () => readonly Point[],
+    add: Add,
+  ): void => {
+    if (clip === undefined) return;
+
+    if (clip.length === 2) for (const [x, y] of frame()) add(x, y);
+    else addBox(add, pointsBox(clip));
+  };
+
   /** The points that bound what an entity that is no insert draws, given to `add`. */
   const bounds = (e: Exclude<Entity, Insert>, from: Names, add: Add, made = false): void => {
     switch (e.kind) {
@@ -369,14 +388,9 @@ export function boxer(
         add(...e.from);
         add(...e.to);
         break;
-      case "polyline": {
-        const box = curvedBox(e) ?? pointsBox(e.points);
-
-        if (box[0] === Infinity) break;
-        add(box[0], box[1]);
-        add(box[2], box[3]);
+      case "polyline":
+        addBox(add, curvedBox(e) ?? pointsBox(e.points));
         break;
-      }
 
       case "point":
         // Its figure is not counted: a relative size takes the view, which the extents give.
@@ -477,32 +491,17 @@ export function boxer(
         break;
       }
 
-      case "leader": {
-        const box = leaderBox(e, from);
-
-        if (box[0] === Infinity) break;
-        add(box[0], box[1]);
-        add(box[2], box[3]);
+      case "leader":
+        addBox(add, leaderBox(e, from));
         break;
-      }
 
-      case "hatch": {
-        const box = loopsBox(e.loops, e.layer);
-
-        if (box[0] === Infinity) break;
-        add(box[0], box[1]);
-        add(box[2], box[3]);
+      case "hatch":
+        addBox(add, loopsBox(e.loops, e.layer));
         break;
-      }
 
-      case "wipeout": {
-        const box = pointsBox(e.points);
-
-        if (box[0] === Infinity) break;
-        add(box[0], box[1]);
-        add(box[2], box[3]);
+      case "wipeout":
+        addBox(add, pointsBox(e.points));
         break;
-      }
 
       case "image": {
         // The image, and the frame of a clip that reaches past it: a rectangle's four corners
@@ -511,18 +510,7 @@ export function boxer(
 
         for (const [x, y] of imageCorners(e)) add(x, y);
 
-        if (e.clip === undefined) break;
-
-        if (e.clip.length === 2) {
-          for (const [x, y] of imageFrame(e)) add(x, y);
-          break;
-        }
-
-        const box = pointsBox(e.clip);
-
-        if (box[0] === Infinity) break;
-        add(box[0], box[1]);
-        add(box[2], box[3]);
+        addClip(e.clip, () => imageFrame(e), add);
         break;
       }
 
@@ -532,18 +520,7 @@ export function boxer(
 
         for (const [x, y] of underlayCorners(e)) add(x, y);
 
-        if (e.clip === undefined) break;
-
-        if (e.clip.length === 2) {
-          for (const [x, y] of underlayFrame(e)) add(x, y);
-          break;
-        }
-
-        const box = pointsBox(e.clip);
-
-        if (box[0] === Infinity) break;
-        add(box[0], box[1]);
-        add(box[2], box[3]);
+        addClip(e.clip, () => underlayFrame(e), add);
         break;
       }
     }
@@ -904,10 +881,10 @@ export function boxer(
    * coordinates and those of paragraph text to `addPlaced`, in the coordinates of the space the
    * insert is in, the first `FREE` of them free of the limit. A value the insert holds is read
    * once for each time the insert is, so only a definition's value, which each insert without one
-   * repeats, is paid for by its length. False when the limit stopped it.
+   * repeats, is paid for by its length.
    */
-  const attributes = (insert: Insert, held: Held, add: Add, addPlaced: Add): boolean => {
-    if (!held.block) return true;
+  const attributes = (insert: Insert, held: Held, add: Add, addPlaced: Add): void => {
+    if (!held.block) return;
     const from = names(held.inside);
     const listed = definitionsOf(held.block);
     const set = insert.attributes;
@@ -924,7 +901,7 @@ export function boxer(
           ? Math.floor(Math.min(value.value.length, LONG) / 32)
           : 0);
 
-      if (cost > 0 && !spend(cost)) return false;
+      if (cost > 0 && !spend(cost)) return;
       const layer = definition.layer;
       const hidden = layer === "0" ? held.hidden : isHidden(layerOf(layer, held.inside));
 
@@ -947,8 +924,6 @@ export function boxer(
         placed.paragraph!.uneven,
       );
     }
-
-    return true;
   };
 
   /**
@@ -1440,6 +1415,19 @@ export function boxer(
   const ownBlocks = blocks.length > 0 || xrefs?.size ? blocksByKey(blocks) : undefined;
   const top = { inside: undefined, inner: ownBlocks ?? new Map<string, Block>(), hidden: false };
 
+  /** Includes an insert's block and its attributes, both where the insert places them. */
+  const placeWhole = (insert: Insert, held: Held, box: Bounds): void => {
+    const matrix = insertMatrix(insert, held.block?.base);
+    place(held, matrix, box);
+    const [a, b, c, d, x0, y0] = matrix;
+    attributes(
+      insert,
+      held,
+      (x, y) => include(box, a * x + c * y + x0, b * x + d * y + y0),
+      (x, y) => include(box, x, y),
+    );
+  };
+
   const fn = (entities: readonly Entity[]): [number, number, number, number] | undefined => {
     const box = empty();
     const add: Add = (x, y) => include(box, x, y);
@@ -1457,15 +1445,7 @@ export function boxer(
       const held = placedBy(e, top, true);
 
       if (!held) continue;
-      const matrix = insertMatrix(e, held.block?.base);
-      place(held, matrix, box);
-      const [a, b, c, d, x0, y0] = matrix;
-      attributes(
-        e,
-        held,
-        (x, y) => include(box, a * x + c * y + x0, b * x + d * y + y0),
-        (x, y) => include(box, x, y),
-      );
+      placeWhole(e, held, box);
     }
 
     boxing = undefined;
@@ -1498,19 +1478,7 @@ export function boxer(
       if (entity.kind === "insert") {
         const held = placedBy(entity, { inside, inner, hidden }, false);
 
-        if (held) {
-          const matrix = insertMatrix(entity, held.block?.base);
-
-          place(held, matrix, box);
-          const [a, b, c, d, x0, y0] = matrix;
-
-          attributes(
-            entity,
-            held,
-            (x, y) => include(box, a * x + c * y + x0, b * x + d * y + y0),
-            (x, y) => include(box, x, y),
-          );
-        }
+        if (held) placeWhole(entity, held, box);
       } else {
         const layer = layerOf(entity.layer, inside);
         const hiddenHere = entity.layer === "0" ? hidden : isHidden(layer) || isFrozen(layer);

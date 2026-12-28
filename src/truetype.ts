@@ -1,6 +1,7 @@
 // A TrueType font file, read to be embedded in a PDF and cut to the glyphs the PDF uses. The
 // file is untrusted input: every offset and count is held to the bytes before it is read, each
 // glyph is read once, and a font whose glyphs are built of each other in a cycle is refused.
+import { joinBytes } from "./bytes.ts";
 
 /** A TrueType font a PDF can embed, read from its file. */
 export interface TrueType {
@@ -313,7 +314,7 @@ function read(bytes: Uint8Array): TrueType {
         offsets.push(length);
       }
 
-      const glyfOut = join(pieces, length);
+      const glyfOut = joinBytes(pieces, length);
       const locaOut = new Uint8Array(4 * offsets.length);
       const locaView = new DataView(locaOut.buffer);
       offsets.forEach((offset, i) => locaView.setUint32(4 * i, offset));
@@ -636,18 +637,6 @@ function pdfName(text: string): string | undefined {
 
 function fromFamily(family: string | undefined): string {
   return pdfName(family ?? "") ?? "Font";
-}
-
-function join(pieces: readonly Uint8Array[], length: number): Uint8Array {
-  const out = new Uint8Array(length);
-  let at = 0;
-
-  for (const piece of pieces) {
-    out.set(piece, at);
-    at += piece.length;
-  }
-
-  return out;
 }
 
 /** The sum of a table's bytes as 32-bit words, the last padded with zeros. */

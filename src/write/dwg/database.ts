@@ -165,8 +165,6 @@ import type {
   TextStyle,
   Units,
   Wipeout,
-  ParagraphAlign,
-  ParagraphVerticalAlign,
   TableStyle,
   TableCellContent,
 } from "../../drawing.ts";
@@ -4837,11 +4835,6 @@ function contentFormat(fields: Rec = {}): Rec {
   };
 }
 
-/** Where a cell's content is: 1 to 3 along the top, 4 to 6 the middle, 7 to 9 the bottom. */
-function cellAlignment(align: ParagraphAlign, valign: ParagraphVerticalAlign): number {
-  return paragraphAttachment({ align, valign });
-}
-
 /** A text as a value holds it (spec 20.4.99): its UTF-16 units and a zero, and the text again. */
 function textValue(text: string): Rec {
   const bytes: number[] = [];
@@ -4958,7 +4951,10 @@ function tableCell(
       contentLayout: 1, // flows
       format: contentFormat({
         ...(aligned && {
-          alignment: cellAlignment(content.align ?? own.align, content.valign ?? own.valign),
+          alignment: paragraphAttachment({
+            align: content.align ?? own.align,
+            valign: content.valign ?? own.valign,
+          }),
         }),
       }),
       marginFlags: 0,
@@ -5025,7 +5021,7 @@ function tableStyleData(style: TableStyle, textStyle: (name: string | undefined)
           mergeFlags: kind === "title" ? 0x8000 : 0,
           background: cell.fill === undefined ? NO_FILL : aciColor(cell.fill),
           format: contentFormat({
-            alignment: cellAlignment(cell.align, cell.valign),
+            alignment: paragraphAttachment(cell),
             color: cell.color === undefined ? COLOR_BY_BLOCK : aciColor(cell.color),
             textStyle: hardPointer(textStyle(cell.textStyle)),
             textHeight: dxfDouble(cell.textHeight),

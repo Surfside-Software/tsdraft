@@ -2,28 +2,14 @@
 // file stores, and does not work that point out again from the alignment point, as it does when it
 // reads a DXF. So toDWG works it out, from the widths the leading CAD app gives the characters of
 // each font, which the core holds and its measureText lays a text out from.
-import { FONT_METRICS, FONT_METRICS_RANGES, type FontMetrics } from "../../font-metrics.ts";
-import { measureText, textStartOffset } from "../../measure.ts";
+import { STANDARD_FONT } from "../../fonts.ts";
+import { FONT_METRICS, type FontMetrics } from "../../font-metrics.ts";
+import { baselineOf, measureText, tableIndex, textStartOffset } from "../../measure.ts";
 import { textFontOf } from "../../text-font.ts";
 import type { Text, TextStyle } from "../../drawing.ts";
 
 /** What places a text along and across its line: a text's, an attribute's or a definition's. */
 export type Justified = Pick<Text, "value" | "align" | "valign">;
-
-/** The font of the `Standard` style, which every drawing has. */
-const STANDARD_FONT = "txt.shx";
-
-/** Where a character's numbers are in a font's tables, or undefined when the tables lack it. */
-function tableIndex(code: number): number | undefined {
-  let before = 0;
-
-  for (const [first, last] of FONT_METRICS_RANGES) {
-    if (code >= first && code <= last) return before + code - first;
-    before += last - first + 1;
-  }
-
-  return undefined;
-}
 
 /**
  * Where a text of height 1 and width factor 1 starts and ends to draw, from its first point. It
@@ -43,7 +29,7 @@ export function textSpan(
   for (let i = 0; i < value.length; i++) {
     const index = tableIndex(value.charCodeAt(i));
 
-    if (index === undefined) return undefined;
+    if (index < 0) return undefined;
 
     if (i === 0) head = metrics.heads[index]!;
     width += metrics.advances[index]!;
@@ -109,20 +95,6 @@ export function layoutProblem(text: Justified, style: TextStyle | undefined): st
   return undefined;
 }
 
-/** How far a text's point lies above where it starts, by its vertical alignment. */
-function rise(valign: string | undefined, height: number, below: number): number {
-  switch (valign) {
-    case "top":
-      return -height;
-    case "middle":
-      return -height / 2;
-    case "bottom":
-      return below * height;
-    default:
-      return 0;
-  }
-}
-
 /**
  * How far a justified text's first point is from its alignment point, along the text and up
  * it, before the text is turned. `height` and `widthFactor` are the numbers the file holds.
@@ -157,7 +129,7 @@ export function startOffset(
           font: style?.font ?? STANDARD_FONT,
           height,
         }).corners[0][1]
-      : rise(text.valign, height, metrics.below);
+      : baselineOf(text.valign, height, metrics.below);
 
   return [along, up];
 }

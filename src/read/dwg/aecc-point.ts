@@ -22,7 +22,6 @@ const MIN_COORDINATE = 1e-6;
 const MAX_COORDINATE = 1e9;
 
 interface Triple {
-  readonly at: number;
   readonly x: number;
   readonly y: number;
   readonly z: number;
@@ -35,9 +34,8 @@ function triplesIn(data: Uint8Array, start: number, end: number, budget?: Decode
   for (let at = start; at + 6 <= end; at++) {
     try {
       const bits = new BitReader(data, at, end);
-      const xAt = bits.pos;
       const x = bits.bd();
-      const xBits = bits.pos - xAt;
+      const xBits = bits.pos - at;
       const yAt = bits.pos;
       const y = bits.bd();
       const yBits = bits.pos - yAt;
@@ -47,7 +45,7 @@ function triplesIn(data: Uint8Array, start: number, end: number, budget?: Decode
       // instead plentiful in misaligned bit noise, as are tiny and astronomically large values.
       if (xBits !== 66 || yBits !== 66) continue;
 
-      if (![x, y, z].every(Number.isFinite)) continue;
+      if (!Number.isFinite(z)) continue;
 
       const plan =
         Math.abs(x) >= MIN_COORDINATE &&
@@ -57,7 +55,7 @@ function triplesIn(data: Uint8Array, start: number, end: number, budget?: Decode
 
       if (plan) {
         budget?.take(RECORD_WORDS + GROWTH_WORDS, "triples");
-        triples.push({ at, x, y, z });
+        triples.push({ x, y, z });
       }
     } catch (e) {
       if (!(e instanceof Malformed)) throw e;
@@ -102,12 +100,10 @@ export function aeccPointOf(
     (group) => group.length > 1 && group.some((triple) => triple.z === 0),
   );
 
-  if (repeated.length !== 1) return { malformed: "AECC_POINT whose position cannot be told" };
+  const position = repeated[0]?.findLast((triple) => triple.z === 0);
 
-  const planar = repeated[0]!.filter((triple) => triple.z === 0);
-  const position = planar.at(-1);
-
-  if (!position) return { malformed: "AECC_POINT whose position cannot be told" };
+  if (repeated.length !== 1 || !position)
+    return { malformed: "AECC_POINT whose position cannot be told" };
 
   const entity: ReadEntity = {
     ...baseOf(rec, own, names),
