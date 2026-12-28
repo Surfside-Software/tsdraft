@@ -512,10 +512,17 @@ test("pages are counted in order, whatever a stale /Count says", () => {
 test("a null entry is none, so the page takes its parent's", () => {
   const tree = "/MediaBox [0 0 1224 792] /CropBox [0 0 720 432] /Rotate 90";
   assert.deepEqual(size(classic(onePage("/CropBox null /Rotate null", tree))), [6, 10]);
+  assert.deepEqual(
+    size(modern(onePage("/CropBox 4 1 R", tree), [{ n: 4, body: "[0 0 432 432]" }])),
+    [6, 10],
+  );
 });
 
 test("a reference to a free object, or one of another generation, is null", () => {
   const parts = [...onePage("/MediaBox [0 0 1224 792] /CropBox 4 0 R")];
+  const compressed = modern(parts, [{ n: 4, body: "[0 0 432 432]" }]);
+  assert.deepEqual(size(compressed), [6, 6]);
+  assert.deepEqual(size(compressed.replace("/CropBox 4 0 R", "/CropBox 4 1 R")), [17, 11]);
   let pdf = classic([...parts, { n: 4, body: "[0 0 432 432]" }]);
   assert.deepEqual(size(pdf), [6, 6]);
   pdf = pdf.replace(/4 1\n(\d{10}) 00000 n /, "4 1\n$1 00001 n ");
@@ -597,7 +604,9 @@ test("a hybrid file's objects in object streams, which its table marks free, are
   const row = (n: number) => `${String(at[n]).padStart(10, "0")} 00000 n \n`;
   pdf += `xref\n0 7\n0000000000 65535 f \n${row(1)}${row(2)}${row(3)}0000000000 00000 f \n`;
   pdf += `${row(5)}${row(6)}trailer\n<< /Size 7 /Root 1 0 R /XRefStm ${at[6]} >>\n`;
-  assert.deepEqual(size(`${pdf}startxref\n${xref}\n%%EOF\n`), [3, 2]);
+  const file = `${pdf}startxref\n${xref}\n%%EOF\n`;
+  assert.deepEqual(size(file), [3, 2]);
+  assert.deepEqual(size(file.replace("/CropBox 4 0 R", "/CropBox 4 1 R")), [6, 10]);
 });
 
 test("an offset past the end of the file charges the budget, never refunds it", () => {
