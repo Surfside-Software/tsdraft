@@ -34,7 +34,7 @@ import {
 } from "../src/index.ts";
 import { isNumber } from "../src/guards.ts";
 import { extents } from "../src/extents.ts";
-import { paragraphMeasurer } from "../src/paragraphs.ts";
+import { layoutCellText, paragraphMeasurer } from "../src/paragraphs.ts";
 import { readProblems } from "./read-agreement.ts";
 import { within } from "./time-limit.ts";
 import { dataOf, fieldOf, ofKind, recordsIn, wrong, type Data } from "./values.ts";
@@ -257,6 +257,25 @@ test("a notes stack can start its next paragraph below the lowest ink, including
   const empty = measureParagraph({ value: "   ", at: [4, 12], height: 0.125 });
   assert.deepEqual([empty.box, empty.bottom, empty.height], [undefined, 12, 0]);
   assert.equal(measureParagraph({ value: " ", height: 1 }).bottom, 0);
+});
+
+test("only a low surrogate joins a high one when a paragraph is measured or a cell wraps", () => {
+  const text = { height: 1, font: "Arial" };
+
+  for (const value of ["\ud83d\uff21", "\ud83dA", "\ud83d\udc00", "\ud83d\udfff"]) {
+    const cell = layoutCellText({ ...text, value, width: 0.9 });
+    assert.match(cell.problem ?? "", /above U\+FFFF/);
+    assert.deepEqual(
+      cell.lines.map((line) => line.value),
+      [...value],
+    );
+  }
+
+  // Both characters have the font's fallback widths.
+  assert.deepEqual(
+    layoutParagraph({ ...text, value: "\ud83d\uff21" }).frame,
+    layoutParagraph({ ...text, value: "\uff21\uff21" }).frame,
+  );
 });
 
 test("a paragraph is laid out where the leading CAD app sets its lines and runs", () => {

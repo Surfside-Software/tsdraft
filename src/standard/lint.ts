@@ -7,6 +7,7 @@ import { JOG_ANGLE } from "../arrowheads.ts";
 import { dimensionTextMove, isDimension } from "../dimensions.ts";
 import { DEFAULT_ARROWHEAD, DEFAULT_LEADER_ARROWHEAD } from "../arrowheads.ts";
 import {
+  attributeParagraph,
   blocksByKey,
   eachDrawn,
   mapPoint,
@@ -45,7 +46,7 @@ import { leaderPicture } from "../leaders.ts";
 import { validViewportView, viewReaches } from "../layouts.ts";
 import { aboutWith, type Diagnostic, type LintRule } from "../lint.ts";
 import { inStyle, measureText, type TextToMeasure } from "../measure.ts";
-import { measureParagraph, paragraphInStyle } from "../paragraphs.ts";
+import { measureParagraph, paragraphInStyle, paragraphMeasurer } from "../paragraphs.ts";
 import { DEFAULT_PLOT_STYLE_TABLE, paperInfo, type PaperInfo } from "../papers.ts";
 import {
   idKey,
@@ -840,6 +841,7 @@ export function lintStandard(
 
   /** The first sound attribute definition of each tag a block has, worked out once a block. */
   const definitions = new Map<object, Map<string, AttributeDefinition>>();
+  const fieldParagraphs = paragraphMeasurer();
 
   const definitionsOf = (block: Block): ReadonlyMap<string, AttributeDefinition> => {
     // Read once for each list, however many blocks share it.
@@ -1132,7 +1134,9 @@ export function lintStandard(
       const definition = definitionsOf(definitionBlock).get(tag);
 
       // The value is measured for each layout that places it.
-      if (!definition || !spend(1 + Math.floor(value.length / 32))) continue;
+      const paid = Math.floor(value.length / 32);
+
+      if (!definition || !spend(1 + paid)) continue;
 
       const style =
         definition.style === undefined ? undefined : stylesByKey.get(layerKey(definition.style));
@@ -1141,6 +1145,17 @@ export function lintStandard(
         const attribute = placeAttribute(definition, style, fieldInsert, definitionBlock.base);
 
         if (attribute.mirrored) return undefined;
+
+        const paragraph = attributeParagraph(attribute);
+
+        if (paragraph) {
+          // An uneven scale adds a width code to the value the paragraph lays out.
+          const extra = Math.floor(paragraph.value.length / 32) - paid;
+
+          if (extra > 0 && !spend(extra)) return undefined;
+
+          return fieldParagraphs.box(paragraphInStyle(paragraph, style));
+        }
 
         let text: TextToMeasure = {
           value,

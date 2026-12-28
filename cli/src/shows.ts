@@ -68,7 +68,7 @@ export async function shows(request: ShowsRequest): Promise<{ json: unknown; cod
    * its attachments are followed, as CAD programs load no overlay of a referenced drawing.
    */
   const xrefsOf = async (of: DrawingRead, depth: number, chain: Set<string>) => {
-    const out: ReadXrefs = {};
+    const out: ReadXrefs = Object.create(null);
 
     if (depth >= XREF_DEPTH) {
       deep ||= of.xrefs.some((xref) => !xref.overlay && given.has(key(xref.name)));

@@ -405,8 +405,11 @@ test("a dimension style is checked as literals and when the code runs", () => {
   assert.throws(() => d.dimensionStyle({ ...style, precision: 9 }), /from 0 to 8/);
   // @ts-expect-error: or one that is no whole number.
   assert.throws(() => d.dimensionStyle({ ...style, precision: 1.5 }), /from 0 to 8/);
-  // @ts-expect-error: the arrowheads are a closed list.
-  assert.throws(() => d.dimensionStyle({ ...style, arrowhead: "dot" }), /one of ARROWHEADS/);
+  assert.throws(
+    // @ts-expect-error: the arrowheads are a closed list.
+    () => d.dimensionStyle({ ...style, arrowhead: "dot" }),
+    /one of ARROWHEADS: "closed-filled", "architectural-tick" or "oblique"/,
+  );
   // @ts-expect-error: the leading CAD app reads a backslash as formatting.
   assert.throws(() => d.dimensionStyle({ ...style, suffix: "\\P" }), /formatting/);
   // @ts-expect-error: and braces.

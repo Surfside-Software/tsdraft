@@ -517,7 +517,7 @@
       let svgTab;
       // For an edit file, whether the picture of what the edit changes is on screen.
       let showChanges = false;
-      /** Counts the pictures of changes asked for, so only the last one asked is shown. */
+      /** Each tab change supersedes any pending picture, even on a sheet with no changes. */
       let changesAsked = 0;
       let entities = [];
       let indexed = false;
@@ -705,14 +705,22 @@
         else if (event.key === "c" || event.key === "C") toggleChanges();
       });
 
+      /** A sheet from another file has no picture of what the edit changes. */
+      function changesUrl() {
+        const changes = lastGood?.outputs?.changes;
+        return tab === null ? changes?.svg : changes?.layouts.find((s) => s.name === tab)?.svg;
+      }
+
       /** Shows the picture of the chosen tab: a layout's sheet, or model space. */
       function showTab() {
         const names = pictures.layouts.map((sheet) => sheet.name);
         // A drawing with a layout opens on its first, as CAD does.
         if (tab === undefined || (tab !== null && !names.includes(tab))) tab = names[0] ?? null;
         const bar = $("tabs");
-        const changes = lastGood?.outputs?.changes ?? null;
-        bar.hidden = names.length === 0 && !changes;
+        const asked = ++changesAsked;
+        const url = changesUrl();
+        if (!url) showChanges = false;
+        bar.hidden = names.length === 0 && !url;
         // The plot of the sheet on screen, and of the set, as the server makes them.
         const plots = lastGood?.outputs;
         const sheetPdf = plots?.layouts?.find((sheet) => sheet.name === tab)?.pdf;
@@ -743,23 +751,22 @@
             return button;
           }),
           ...links,
-          ...(changes ? [changesButton()] : []),
+          ...(url ? [changesButton()] : []),
         );
-        if (showChanges && changes) {
-          // The server draws the picture of changes when first asked for.
-          const url = tab === null ? changes.svg : changes.layouts.find((s) => s.name === tab)?.svg;
-          if (!url) return;
-          const asked = ++changesAsked;
-          fetch(url)
-            .then((res) => (res.ok ? res.text() : null))
-            .then((source) => {
-              if (source && asked === changesAsked && showChanges) showDrawing(source);
-            });
-          return;
-        }
         const source =
           tab === null ? pictures.model : pictures.layouts.find((s) => s.name === tab)?.svg;
         if (source) showDrawing(source);
+        if (showChanges && url) {
+          // Keep this tab's drawing on screen while the server draws its changes.
+          fetch(url)
+            .then((res) => (res.ok ? res.text() : null))
+            .catch(() => null)
+            .then((picture) => {
+              if (asked !== changesAsked || !showChanges) return;
+              if (picture) showDrawing(picture);
+              else toggleChanges();
+            });
+        }
       }
 
       /** The toggle between the edited drawing and the picture of what the edit changes (C). */
@@ -773,7 +780,7 @@
       }
 
       function toggleChanges() {
-        if (!lastGood?.outputs?.changes) return;
+        if (!changesUrl()) return;
         showChanges = !showChanges;
         moved = true;
         showTab();

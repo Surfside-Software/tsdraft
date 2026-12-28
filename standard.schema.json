@@ -343,7 +343,7 @@
           "default": "degrees"
         },
         "anglePrecision": {
-          "type": "number",
+          "type": "integer",
           "minimum": 0,
           "maximum": 8,
           "description": "How many decimals an angle takes; in degrees, minutes and seconds, 0 writes the degrees, 1 and 2 the minutes too, and 3 and 4 the seconds",
@@ -490,7 +490,7 @@
           "description": "The units an angular dimension writes its angle in: degrees, degrees, minutes and seconds, grads or radians"
         },
         "anglePrecision": {
-          "type": "number",
+          "type": "integer",
           "minimum": 0,
           "maximum": 8,
           "description": "How many decimals an angle takes; in degrees, minutes and seconds, 0 writes the degrees, 1 and 2 the minutes too, and 3 and 4 the seconds"

@@ -109,7 +109,13 @@ function untrack(child: ChildProcess): void {
 
 // SAFETY: the command's own package.json, which gives its name and its version as strings.
 const own = JSON.parse(readFileSync(join(OWN_FOLDER, "package.json"), "utf8")) as ReadBy;
-const core: ReadBy = { name: own.name, version: own.version };
+
+/** The name and version a read reports, including one served from the cache. */
+export function readBy(reader: ReaderPackage | null): ReadBy {
+  const { name, version } = reader ?? own;
+
+  return { name, version };
+}
 
 let prlimit: boolean | undefined;
 
@@ -154,7 +160,7 @@ export function readDrawingFile(
   limits: ReadLimits = {},
   options: ReadOptions = {},
 ): Promise<FileRead> {
-  const by: ReadBy = reader ? { name: reader.name, version: reader.version } : core;
+  const by = readBy(reader);
   const skip = (skipped: string): FileRead => ({ file, reader: by, skipped });
 
   const {

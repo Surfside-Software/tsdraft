@@ -1444,6 +1444,35 @@ test("drawCallouts refuses a view its builder did not declare as bad-input, and 
   s.view("plan", { scale: "1in-10ft" });
 });
 
+test("a label and a leader both stop at the limit of the finest search grid", async () => {
+  const { read } = await inchFile(() => {});
+
+  const place = (x: number) =>
+    placeCallouts(
+      read,
+      [
+        { id: "c", text: "ONE", to: [x, 0], style: "N" },
+        { id: "l", kind: "label", text: "TWO", textHeight: 0.1, within: 0.1, near: [0, x] },
+      ],
+      { ratio: 1 },
+    );
+
+  for (const sign of [-1, 1]) {
+    assert.deepEqual(
+      place(sign * 33_554_431).map((p) => p.placed),
+      [true, true],
+    );
+
+    const at = place(sign * 33_554_432);
+    assert.equal(at.length, 2);
+
+    for (const p of at) {
+      assert.equal(p.placed || p.code, "bad-input");
+      assert.match(p.placed ? "" : p.reason, /at least 2147483648 steps of 1\/64 in on paper/);
+    }
+  }
+});
+
 test("a note of more lines than a note holds is bad input", async () => {
   const { read } = await inchFile(() => {});
   const lines = Array.from({ length: 65 }, () => "A");

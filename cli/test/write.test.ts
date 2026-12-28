@@ -401,13 +401,19 @@ test("write's reasons for a malformed answer are grammatical", async () => {
     const sha = createHash("sha256").update(bytes).digest("hex");
     writeFileSync(join(dir, "PLAN.dxf"), bytes);
 
-    const attackEdit = (attack: string) =>
-      `import { existsSync, writeFileSync, writeSync } from "node:fs";\n` +
+    const attackEdit = (attack: string, build = "") =>
+      `import { writeSync } from "node:fs";\n` +
       `const frame = (text) => { const json = Buffer.from(text); const head = Buffer.alloc(4); head.writeUInt32BE(json.length, 0); writeSync(3, head); writeSync(3, json); };\n` +
       attack +
-      editFile("PLAN.dxf", sha);
+      editFile("PLAN.dxf", sha).replace("});", `}, () => { ${build} });`);
 
-    const cases: readonly (readonly [string, string, string])[] = [
+    // Each attack runs as the file loads, or in the edit's build, once the process has its go.
+    const cases: readonly (readonly [
+      name: string,
+      attack: string,
+      reason: string,
+      build?: string,
+    ])[] = [
       ["bad-json", `frame("not json");\n`, "The edit's process gave an answer that is not JSON"],
       [
         "long-message",
@@ -418,19 +424,16 @@ test("write's reasons for a malformed answer are grammatical", async () => {
       ],
       [
         "large-file",
-        `const mark = new URL("./large-file-loaded", import.meta.url);\n` +
-          `if (existsSync(mark)) {\n` +
-          `  const answer = { kind: "done", bytes: 1024 * 1024 * 1024 + 1 };\n` +
-          `  setImmediate(() => frame(JSON.stringify(answer)));\n` +
-          `} else writeFileSync(mark, "");\n`,
+        "",
         "The edit's process wrote a file over the limit of 1024 MB",
+        `frame(JSON.stringify({ kind: "done", bytes: 1024 * 1024 * 1024 + 1 }));`,
       ],
       ["exit", `process.exit(3);\n`, "The edit's process ended with exit code 3"],
     ];
 
-    for (const [name, attack, reason] of cases) {
+    for (const [name, attack, reason, build] of cases) {
       const file = `${name}.edit.ts`;
-      writeFileSync(join(dir, file), attackEdit(attack));
+      writeFileSync(join(dir, file), attackEdit(attack, build));
       const outcome = write(dir, file, "--out", join(dir, name));
       assert.equal(outcome.status, 2, JSON.stringify(outcome.job));
       assert.equal(outcome.job.files[0].reason, reason);

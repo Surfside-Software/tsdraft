@@ -1282,7 +1282,7 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
       }
 
       for (let k = part.from; k < to; k++) {
-        const code = value.charCodeAt(k);
+        const code = value.codePointAt(k)!;
 
         if (code === TAB) {
           // The pen goes to a stop once the next character is known.
@@ -1296,7 +1296,7 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
           continue;
         }
 
-        let index = tableIndex(value.codePointAt(k)!);
+        let index = tableIndex(code);
 
         if (index < 0) index = UNKNOWN;
         const lefts = code === 32 ? 0 : face.lefts[index]! * along;
@@ -1378,11 +1378,7 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
 
         x += face.advances[index]! * along;
 
-        // A pair of surrogates is one character.
-        const pair =
-          code >= 0xd800 && code <= 0xdbff && k + 1 < to && value.charCodeAt(k + 1) >= 0xdc00;
-
-        if (pair) k++;
+        if (code > 0xffff && k + 1 < to) k++;
 
         if (run) {
           run.to = k + 1;
@@ -1502,15 +1498,8 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
       }
 
       for (let k = part.from; k < part.to;) {
-        const code = part.source.charCodeAt(k);
-
-        const next =
-          code >= 0xd800 &&
-          code <= 0xdbff &&
-          k + 1 < part.to &&
-          part.source.charCodeAt(k + 1) >= 0xdc00
-            ? k + 2
-            : k + 1;
+        const code = part.source.codePointAt(k)!;
+        const next = code > 0xffff && k + 1 < part.to ? k + 2 : k + 1;
 
         one.items[0] = { ...part, from: k, to: next };
         fit();
@@ -2240,18 +2229,17 @@ function layOut(settings: Settings, parsed: ParsedParagraph): ParagraphLayout {
       };
 
       for (let c = 0; c < drawn.length; c++) {
-        const code = drawn.charCodeAt(c);
+        const code = drawn.codePointAt(c)!;
         const space = code === 32;
 
         if (style === "distributed" || space || afterSpace) flush(c);
         afterSpace = space;
-        let index = tableIndex(drawn.codePointAt(c)!);
+        let index = tableIndex(code);
 
         if (index < 0) index = UNKNOWN;
         x += item.face.advances[index]! * item.along;
 
-        // A pair of surrogates is one character.
-        if (code >= 0xd800 && code <= 0xdbff && (drawn.charCodeAt(c + 1) & 0xfc00) === 0xdc00) c++;
+        if (code > 0xffff) c++;
       }
 
       flush(drawn.length);

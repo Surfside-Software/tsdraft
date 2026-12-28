@@ -423,6 +423,43 @@ test("a layout is on a sheet format of its paper, with its title block and insid
   );
 });
 
+test("a title block's paragraph field must fit its box after wrapping", () => {
+  const border = createDrawing({ units: "in" });
+  border.block("B", {}, () =>
+    border.attribute("PROJECT", [1, 10], { kind: "paragraph", width: 0.8, height: 0.1 }),
+  );
+  const block = border.build();
+
+  const check = (right: number, bottom: number) => {
+    const firm = defineStandard({
+      id: "fields",
+      version: "1",
+      extends: BUILT_IN_STANDARD,
+      titleBlocks: {
+        form: {
+          paper: "ARCH D",
+          layer: "G-ANNO-TTLB",
+          drawingArea: [0.5, 0.5, 35.5, 23.5],
+          blockName: "B",
+          block,
+          fields: { PROJECT: { fills: "project", box: [0, bottom, right, 12] } },
+        },
+      },
+      sheetFormats: { form: { paper: "ARCH D", titleBlock: "form" } },
+    });
+
+    const d = createDrawing({ standard: firm, fields: { project: "ONE TWO THREE FOUR FIVE SIX" } });
+    d.layout("A-101", { sheetFormat: "form" }, (s) => s.titleBlock());
+
+    return rules(d.build(), { standard: firm });
+  };
+
+  // The wrapped lines end before x = 2 and reach below y = 9.85.
+  assert.deepEqual(check(2, 1), []);
+  assert.deepEqual(check(10, 9.85), ["title-block-field-overflow"]);
+  assert.deepEqual(check(10, 1), []);
+});
+
 test("a title block is the standard's when its block, text styles and linetypes are", () => {
   const found = lint(
     {

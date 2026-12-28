@@ -95,6 +95,18 @@ test("canonical JSON counts an object's keys against its budget before it reads 
   assert.deepEqual([...new Set(read)], ["a", "b", "c"]);
 });
 
+test("the canonical JSON budget includes the last value and closing delimiters", () => {
+  for (const value of [false, null, -0, "\n", [1], { a: 1 }]) {
+    const json = canonical(value);
+    assert.equal(canonical(value, "A value", undefined, json.length), json);
+    assert.throws(() => canonical(value, "A value", undefined, json.length - 1), RangeError);
+  }
+
+  const known = () => '{"a":1}';
+  assert.equal(canonical({ a: 1 }, "An object", known, 7), known());
+  assert.throws(() => canonical({ a: 1 }, "An object", known, 6), /An object runs past 6/);
+});
+
 test("the JSON is canonical: sorted keys, whole numbers, negative zero and no white space", () => {
   const line = { kind: "line", layer: "0", from: [0, -0], to: [1e21, 0.1 + 0.2] } as const;
 
