@@ -8,8 +8,9 @@ import {
   type ReadEdge,
   type ReadModelerGeometry,
 } from "../src/index.ts";
-import { random } from "./read-fuzz.ts";
+import { random } from "./ordered.ts";
 import { timeLimit } from "./time-limit.ts";
+import { ofKind } from "./values.ts";
 
 /** A small body in the text form: a line, a whole circle and a B-spline, moved 10 along X. */
 const RECORDS = [
@@ -194,13 +195,9 @@ test("edgesInPlan draws each edge as it shows from above", () => {
 
   assert.equal(drawn.length, 3);
   assert.deepEqual(drawn[0], { layer: "SOLID", color: 3, kind: "line", from: [0, 0], to: [3, 4] });
-  const ellipse = drawn[1]!;
-  assert.equal(ellipse.kind, "ellipse");
-
-  if (ellipse.kind === "ellipse") {
-    assert.ok(Math.abs(Math.hypot(...ellipse.majorAxis) - 2) < 1e-12);
-    assert.ok(Math.abs(ellipse.ratio - 0.5) < 1e-12);
-  }
+  const ellipse = ofKind(drawn[1], "ellipse");
+  assert.ok(Math.abs(Math.hypot(...ellipse.majorAxis) - 2) < 1e-12);
+  assert.ok(Math.abs(ellipse.ratio - 0.5) < 1e-12);
 
   // Nearly edge on, at a ratio the writers would write as 0: a line too.
   const nearly = edgesInPlan(
@@ -234,12 +231,8 @@ test("edgesInPlan draws each edge as it shows from above", () => {
   );
 
   assert.equal(tip[0]?.kind, "line");
-  const line = drawn[2]!;
-  assert.equal(line.kind, "line");
-
-  if (line.kind === "line") {
-    assert.ok(Math.abs(Math.abs(line.to[0] - line.from[0]) - 4) < 1e-12);
-  }
+  const line = ofKind(drawn[2], "line");
+  assert.ok(Math.abs(Math.abs(line.to[0] - line.from[0]) - 4) < 1e-12);
 });
 
 test("edgesInPlan draws an edge whose parameters are a whole turn apart whole", () => {

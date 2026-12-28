@@ -26,6 +26,7 @@ import {
   type Drawing,
   type Entity,
   type OrdinateDimension,
+  type TextStyle,
 } from "../src/index.ts";
 import {
   angleNumber,
@@ -38,12 +39,7 @@ import {
 import { toDXFR2018 } from "../src/dxf-r2018.ts";
 import { heldNumber } from "../src/format.ts";
 import { extents } from "../src/extents.ts";
-import { dataOf, ofKind, wrong, type Data, type Field } from "./values.ts";
-
-const rule =
-  (name: string) =>
-  (thrown: unknown): thrown is DrawingError =>
-    thrown instanceof DrawingError && thrown.diagnostics[0]?.rule === name;
+import { dataOf, ofKind, wrong, type Data, type Field, rule } from "./values.ts";
 
 /** `entity`, which must be a dimension. */
 const dimension = (entity: Entity | undefined): Dimension => {
@@ -53,6 +49,17 @@ const dimension = (entity: Entity | undefined): Dimension => {
   );
 
   return entity;
+};
+
+/** The picture of a drawing's dimension in the style it names, with this text style. */
+const pictureOf = (drawing: Drawing, entity: Entity | undefined, text: TextStyle | undefined) => {
+  const e = dimension(entity);
+
+  return dimensionPicture(
+    e,
+    drawing.dimensionStyles!.find((s) => s.name === e.style)!,
+    text,
+  );
 };
 
 /** Sizes in drawing units, so that a picture's numbers are easy to read. */
@@ -1152,12 +1159,7 @@ test("a tight dimension can extend its line, draw a leader or move its text clea
   assert.deepEqual(lint(drawing), []);
   assert.deepEqual(fromJSON(toJSON(drawing)), drawing);
 
-  const pic = (i: number) => {
-    const e = dimension(drawing.entities[i]);
-    const s = drawing.dimensionStyles!.find((entry) => entry.name === e.style)!;
-
-    return dimensionPicture(e, s, drawing.textStyles![0]);
-  };
+  const pic = (i: number) => pictureOf(drawing, drawing.entities[i], drawing.textStyles![0]);
 
   const rounded = (i: number) => pic(i).textMiddle.map((v) => Number(v.toFixed(5)));
   assert.deepEqual(rounded(0), [-0.40685, 1.12713]);
@@ -1182,6 +1184,8 @@ test("a tight dimension can extend its line, draw a leader or move its text clea
     assert.ok(s);
     assert.deepEqual([s.textInside, s.textMove ?? 0], [inside, move]);
   }
+
+  assert.equal(back.model.entities!.length, 6);
 
   for (const [i, e] of back.model.entities!.entries())
     assert.deepEqual(
@@ -1221,12 +1225,7 @@ test("textAt moves the line, draws a leader or places the middle of the text", a
   assert.deepEqual(lint(built), []);
   assert.deepEqual(fromJSON(toJSON(built)), built);
 
-  const pictures = built.entities.map((item) => {
-    const e = dimension(item);
-    const s = built.dimensionStyles!.find((entry) => entry.name === e.style)!;
-
-    return dimensionPicture(e, s, built.textStyles![0]);
-  });
+  const pictures = built.entities.map((e) => pictureOf(built, e, built.textStyles![0]));
 
   const [line, leader, free, aligned, , near] = pictures;
   assert.ok(line && leader && free && aligned && near);
@@ -1248,6 +1247,8 @@ test("textAt moves the line, draws a leader or places the middle of the text", a
   assert.equal(aligned.dimensionLines.length, 2);
   assert.ok(near.textPoint[0] > 2.125);
   const back = await readDXF(toDXF(built), { geometry: true });
+
+  assert.equal(back.model.entities!.length, 6);
 
   for (const [i, entity] of back.model.entities!.entries()) {
     const e = ofKind(entity, "dimension");
@@ -1273,12 +1274,7 @@ test("a dimension can put its figure above or in the line without changing its s
   assert.deepEqual(lint(built), []);
   assert.deepEqual(fromJSON(toJSON(built)), built);
 
-  const pictures = built.entities.map((item) => {
-    const e = dimension(item);
-    const style = built.dimensionStyles!.find((s) => s.name === e.style)!;
-
-    return dimensionPicture(e, style, undefined);
-  });
+  const pictures = built.entities.map((e) => pictureOf(built, e, undefined));
 
   assert.deepEqual(
     pictures.map((p) => p.dimensionLines.length),
@@ -1488,12 +1484,9 @@ test("closed arrows turn out when their bases and two gaps no longer fit", () =>
   );
   const drawing = d.build();
 
-  const [short, exact, free, narrow, wide] = drawing.entities.map((e) => {
-    const dim = dimension(e);
-    const s = drawing.dimensionStyles!.find((entry) => entry.name === dim.style)!;
-
-    return dimensionPicture(dim, s, drawing.textStyles![0]);
-  });
+  const [short, exact, free, narrow, wide] = drawing.entities.map((e) =>
+    pictureOf(drawing, e, drawing.textStyles![0]),
+  );
 
   assert.deepEqual(short!.dimensionLines[0], [
     [-0.125, 1],

@@ -1095,7 +1095,6 @@
 
       // A name is written bare when it has no space or quote, and quoted as JSON when it does.
       const named = (name) => (/^[^\s"]+$/.test(name) ? name : JSON.stringify(name));
-      const quoted = (name) => JSON.stringify(name);
 
       /**
        * One line for the agent: the call that drew the entity, its path in the drawing as a
@@ -1117,7 +1116,7 @@
         // A viewport the picture leaves out moves the ones after it there.
         const port = (drawn) => sheet?.drawnViewports?.[drawn] ?? drawn;
         const on = (path) =>
-          sheetAt < 0 ? `layout ${quoted(onTab)} ${path}` : `layouts[${sheetAt}].${path}`;
+          sheetAt < 0 ? `layout ${JSON.stringify(onTab)} ${path}` : `layouts[${sheetAt}].${path}`;
         let item, call, through;
         if (viewportBorder !== undefined) {
           const v = port(Number(viewportBorder));
@@ -1133,9 +1132,9 @@
         return [
           call,
           item,
-          id !== undefined && `id ${quoted(id)}`,
+          id !== undefined && `id ${JSON.stringify(id)}`,
           layer !== undefined && `layer ${named(layer)}`,
-          block !== undefined && `block ${quoted(block)}`,
+          block !== undefined && `block ${JSON.stringify(block)}`,
           through,
         ]
           .filter(Boolean)
@@ -1159,7 +1158,7 @@
         const [[left, right], [bottom, top]] = [side(x0, x1), side(y0, y1)];
         if (!(right > left && top > bottom)) throw new Error("no area");
         const box = `view [${[left, bottom, right, top].join(", ")}]`;
-        return svgTab === null ? box : `${box} layout ${quoted(svgTab)}`;
+        return svgTab === null ? box : `${box} layout ${JSON.stringify(svgTab)}`;
       }
 
       function pick(clientX, clientY) {
@@ -1241,9 +1240,6 @@
           error.hidden = true;
           holder.classList.remove("stale");
           select(null);
-          renderLayers(state);
-          renderFacts(state);
-          renderStandard(state);
         } else {
           const e = state.error;
           holder.classList.toggle("stale", Boolean(svg));
@@ -1259,11 +1255,12 @@
           const more = [e.stack, state.log].filter(Boolean).join("\n\n");
           $("error-more").hidden = !more;
           $("error-stack").textContent = more;
-          if (lastGood) {
-            renderLayers(lastGood);
-            renderFacts(lastGood);
-            renderStandard(lastGood);
-          } else $("empty").textContent = "No drawing yet";
+          if (!lastGood) $("empty").textContent = "No drawing yet";
+        }
+        if (lastGood) {
+          renderLayers(lastGood);
+          renderFacts(lastGood);
+          renderStandard(lastGood);
         }
         renderDiagnostics(state);
         const time = new Date(state.finishedAt).toLocaleTimeString();

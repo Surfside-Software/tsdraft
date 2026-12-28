@@ -21,6 +21,7 @@ import {
   toDXF,
   toSVG,
   withTextFonts,
+  type Drawing,
 } from "../src/index.ts";
 import { paragraphMeasurer } from "../src/paragraphs.ts";
 import { isString } from "../src/guards.ts";
@@ -55,14 +56,27 @@ test("TrueType placement uses the top of A, the ink of each word and the Windows
   assert.throws(() => readTextFont("face.otf", bytes), /name alone/);
 });
 
+/** A drawing's DXF with its Arial style set in the supplied face. */
+const inFace = (drawing: Drawing): Uint8Array =>
+  new TextEncoder().encode(toDXF(drawing).replace("arial.ttf", file).replace("Arial", font.family));
+
+const TAG = {
+  name: "TAG",
+  textStyle: "LABEL",
+  textHeight: 0.73,
+  arrowSize: 0.1,
+  gap: 0.2,
+  landing: 0.4,
+};
+
+const TAGGED = { style: "TAG", at: [5, 5], to: [0, 0], side: "above", width: 5 } as const;
+
 const sample = () => {
   const d = createDrawing({ units: "in" });
   d.textStyle({ name: "LABEL", font: "Arial" });
   d.layer("NOTES", { color: 7 }, () => d.line([0, 0], [25, 0]));
 
-  return new TextEncoder().encode(
-    toDXF(d.build()).replace("arial.ttf", file).replace("Arial", font.family),
-  );
+  return inFace(d.build());
 };
 
 test("a file and a family must agree and another set of faces replaces the first", async () => {
@@ -172,8 +186,7 @@ test("a read paragraph measures, wraps and draws in its supplied regular face", 
   d.layer("NOTES", { color: 7 }, () =>
     d.paragraph("Dog II", { at: [0, 1], height: 730, width: 3000, style: "LABEL" }),
   );
-  const text = toDXF(d.build()).replace("arial.ttf", file).replace("Arial", font.family);
-  const read = await dxfEditor.read(new TextEncoder().encode(text));
+  const read = await dxfEditor.read(inFace(d.build()));
   const changed = withTextFonts(read, [font]);
   const style = changed.textStyles.find((s) => s.name === "LABEL");
   const mtext = changed.model.entities?.find((e) => e.kind === "mtext");
@@ -202,19 +215,10 @@ test("a read paragraph measures, wraps and draws in its supplied regular face", 
 test("change a leader in the file's face and keep its landing and arrow in place", async () => {
   const d = createDrawing({ units: "in" });
   d.textStyle({ name: "LABEL", font: "Arial" });
-  d.leaderStyle({
-    name: "TAG",
-    textStyle: "LABEL",
-    textHeight: 0.73,
-    arrowSize: 0.1,
-    gap: 0.2,
-    landing: 0.4,
-  });
-  d.leader("II", { style: "TAG", at: [5, 5], to: [0, 0], side: "above", width: 5 });
+  d.leaderStyle(TAG);
+  d.leader("II", TAGGED);
 
-  const original = new TextEncoder().encode(
-    toDXF(d.build()).replace("arial.ttf", file).replace("Arial", font.family),
-  );
+  const original = inFace(d.build());
 
   const plain = await dxfEditor.read(original);
   const read = withTextFonts(plain, [font]);
@@ -257,23 +261,9 @@ test("a supplied style places a new callout and a column break but refuses an un
   const add = (value: string) =>
     editDrawing({ file: "plan.dxf", sha256: read.sha256, name: "notes" }, (e) =>
       e.model((d) => {
-        d.leaderStyle({
-          name: "TAG",
-          textStyle: "LABEL",
-          textHeight: 0.73,
-          arrowSize: 0.1,
-          gap: 0.2,
-          landing: 0.4,
-        });
+        d.leaderStyle(TAG);
         d.layer("NOTES", () => {
-          d.leader(value, {
-            style: "TAG",
-            at: [5, 5],
-            to: [0, 0],
-            side: "above",
-            width: 5,
-            id: "callout",
-          });
+          d.leader(value, { ...TAGGED, id: "callout" });
           d.paragraph(value + "\\NII", {
             at: [10, 0],
             height: 0.73,
@@ -341,8 +331,7 @@ test("a supplied face places a changed Middle cell when copying a row", async ()
   for (const y of [0, 10, 20]) d.line([0, y], [10, y]);
   d.text([5, 15], "Dog", { height: 1, align: "middle", style: "LABEL" });
   d.text([5, 5], "Lot", { height: 1, align: "middle", style: "LABEL" });
-  const text = toDXF(d.build()).replace("arial.ttf", file).replace("Arial", font.family);
-  const bytes = new TextEncoder().encode(text);
+  const bytes = inFace(d.build());
   const read = withTextFonts(await dxfEditor.read(bytes), [font]);
   const picture = pictureDrawing(read);
   assert.equal(

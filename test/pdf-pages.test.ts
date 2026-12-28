@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { deflateSync } from "node:zlib";
 import { createDrawing, pdfPageSize, toPDF } from "../src/index.ts";
-import { isString } from "../src/guards.ts";
 import { timeLimit } from "./time-limit.ts";
 import { wrong } from "./values.ts";
+import { numbersBelow } from "./ordered.ts";
 
 const latin1 = (text: string): Uint8Array => Uint8Array.from(text, (c) => c.charCodeAt(0) & 255);
 const text = (bytes: Uint8Array): string => String.fromCharCode(...bytes);
@@ -130,8 +130,7 @@ const onePage = (page: string, tree = ""): Part[] => [
   { n: 3, body: `<< /Type /Page /Parent 2 0 R ${page} >>` },
 ];
 
-const size = (pdf: string | Uint8Array, page: string | number = 1) =>
-  pdfPageSize(isString(pdf) ? latin1(pdf) : pdf, page);
+const size = (pdf: string, page: string | number = 1) => pdfPageSize(latin1(pdf), page);
 
 test("a page's MediaBox, in inches", () => {
   assert.deepEqual(size(classic(onePage("/MediaBox [0 0 612 792]"))), [8.5, 11]);
@@ -239,9 +238,9 @@ test("a cross-reference stream with a predictor, and objects in an object stream
   const [catalog, tree, page] = onePage("/MediaBox [0 0 1224 792] /Rotate 90");
   assert.deepEqual(size(modern([catalog!, tree!, page!], [])), [11, 17]);
   assert.deepEqual(size(modern([], [catalog!, tree!, page!])), [11, 17]);
-  assert.deepEqual(size(modern([catalog!], [tree!, page!])), [11, 17]);
+  const plain = modern([catalog!], [tree!, page!]);
+  assert.deepEqual(size(plain), [11, 17]);
   // The predictor is needed: without it the rows are read wrong.
-  const plain = text(latin1(modern([catalog!], [tree!, page!])));
   assert.equal(size(plain.replace("/Predictor 12", "/Predictor 01")), undefined);
   // A filter it does not read.
   assert.equal(
@@ -322,14 +321,7 @@ test("a page tree that loops, or is too deep, gives undefined", () => {
   chain.push({ n: 400, body: "<< /Type /Page /MediaBox [0 0 612 792] >>" });
   assert.equal(size(classic(chain)), undefined);
   assert.deepEqual(
-    size(
-      classic(
-        chain
-          .slice(0, 1)
-          .concat(chain.slice(300))
-          .map((p, i) => (i === 0 ? { n: 1, body: "<< /Type /Catalog /Pages 301 0 R >>" } : p)),
-      ),
-    ),
+    size(classic([{ n: 1, body: "<< /Type /Catalog /Pages 301 0 R >>" }, ...chain.slice(300)])),
     [8.5, 11],
   );
   // A reference to a reference to itself.
@@ -366,22 +358,13 @@ test("the size of each page of a PDF toPDF writes", () => {
   d.layout("C", { paper: "ARCH D" }, () => {});
   const drawing = d.build();
 
-  for (const pdf of [toPDF(drawing), toPDF(drawing, { deflate: (b) => deflateSync(b) })]) {
+  for (const pdf of [toPDF(drawing), toPDF(drawing, { deflate: deflateSync })]) {
     assert.deepEqual(pdfPageSize(pdf, 1), [17, 11]);
     assert.deepEqual(pdfPageSize(pdf, "2"), [48, 36]);
     assert.deepEqual(pdfPageSize(pdf, 3), [36, 24]);
     assert.equal(pdfPageSize(pdf, 4), undefined);
   }
 });
-
-/** A seeded generator of whole numbers below `n`. */
-function seeded(seed: number): (n: number) => number {
-  return (n) => {
-    seed = (seed * 1103515245 + 12345) >>> 0;
-
-    return Math.floor((seed / 2 ** 32) * n);
-  };
-}
 
 test("mutated PDFs give a size or undefined, never a throw, within the time limit", () => {
   const d = createDrawing({ units: "ft" });
@@ -416,7 +399,7 @@ test("mutated PDFs give a size or undefined, never a throw, within the time limi
     "1 0 R ".repeat(50),
   ];
 
-  const random = seeded(12);
+  const random = numbersBelow(12);
 
   const checked = (bytes: Uint8Array, page: number): void => {
     const found = pdfPageSize(bytes, page);

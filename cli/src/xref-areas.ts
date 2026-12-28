@@ -89,10 +89,7 @@ export function xrefParts(
   for (let q = 0; q < queue.length; q++) {
     const block = byName.get(queue[q]!);
 
-    if (!block) continue;
-
-    for (const e of block.entities) if (e.kind === "insert") whole.add(library.layerKey(e.block));
-    reach(block.entities, false);
+    if (block) reach(block.entities, true);
   }
 
   return (xref) => {

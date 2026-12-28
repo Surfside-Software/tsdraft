@@ -26,7 +26,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { createDrawing, readDXF, toDXF } from "tsdraft";
+import { createDrawing, readDXF, toDXF, type Drawing } from "tsdraft";
 import { Builder } from "../src/build.ts";
 import type { BuildState } from "../src/state.ts";
 import { timeLimit } from "../../test/time-limit.ts";
@@ -35,6 +35,14 @@ import { projectPlotStyles } from "../src/plot-styles.ts";
 import { inScratch } from "./scratch.ts";
 
 const root = join(import.meta.dirname, "..");
+
+/** Writes a drawing as plan.dxf, and gives the bytes written. */
+function savePlan(dir: string, drawing: Drawing): Uint8Array {
+  const bytes = new TextEncoder().encode(toDXF(drawing));
+  writeFileSync(join(dir, "plan.dxf"), bytes);
+
+  return bytes;
+}
 
 /** A plan of a wall, a tag and a note, and a sheet that shows it through a viewport. */
 async function plan(dir: string) {
@@ -48,8 +56,7 @@ async function plan(dir: string) {
   d.layout("Sheet", { paper: "ARCH D" }, (s) => {
     s.viewport([2, 2], 20, 16, { center: [50, 30], ratio: 120 });
   });
-  const bytes = new TextEncoder().encode(toDXF(d.build()));
-  writeFileSync(join(dir, "plan.dxf"), bytes);
+  const bytes = savePlan(dir, d.build());
   const read = await readDXF(bytes, { geometry: true });
   const [wall, tag, circle] = (read.model.entities ?? []).map((e) => e.handle!);
 
@@ -65,8 +72,38 @@ const editFile = (sha256: string, ...statements: string[]) =>
     `});`,
   ].join("\n");
 
+/** The plan, and an edit file of it that moves its circle. */
+async function movedCircle(dir: string) {
+  const { sha, circle } = await plan(dir);
+  const file = join(dir, "rev-1.edit.ts");
+  writeFileSync(file, editFile(sha, `e.move(["${circle}"], { by: [20, 0] });`));
+
+  return { file, sha };
+}
+
 function run(...args: string[]) {
   return runIn({}, ...args);
+}
+
+/** Runs `use` on the address `tsdraft dev` serves the file at, and ends the server after it. */
+async function withDev(file: string, use: (base: string) => Promise<void>): Promise<void> {
+  const server = spawn(process.execPath, [join(root, "src/cli.ts"), "dev", file], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+
+  try {
+    const base = await new Promise<string>((resolve) =>
+      server.stdout.on("data", (b: Buffer) => {
+        const url = /http:\/\/\S+/.exec(b.toString())?.[0];
+
+        if (url) resolve(url);
+      }),
+    );
+
+    await use(base);
+  } finally {
+    server.kill();
+  }
 }
 
 /** Runs the command with `env` added to the environment. */
@@ -199,19 +236,7 @@ test("dev serves the picture of an edit's changes at ?changes=1, drawn when aske
     const file = join(dir, "rev-1.edit.ts");
     writeFileSync(file, editFile(sha, `e.erase(${JSON.stringify(tag)});`));
 
-    const server = spawn(process.execPath, [join(root, "src/cli.ts"), "dev", file], {
-      stdio: ["ignore", "pipe", "inherit"],
-    });
-
-    try {
-      const base = await new Promise<string>((resolve) =>
-        server.stdout.on("data", (b: Buffer) => {
-          const url = /http:\/\/\S+/.exec(b.toString())?.[0];
-
-          if (url) resolve(url);
-        }),
-      );
-
+    await withDev(file, async (base) => {
       // SAFETY: the server answers state.json with the JSON of a BuildState.
       const state = (await (await fetch(`${base}/state.json?after=0`)).json()) as BuildState;
       assert.equal(state.ok, true, JSON.stringify(state.error));
@@ -224,9 +249,7 @@ test("dev serves the picture of an edit's changes at ?changes=1, drawn when aske
       assert.equal(sheet.status, 200);
       const edited = await (await fetch(state.outputs.svg!)).text();
       assert.doesNotMatch(edited, /data-change=/);
-    } finally {
-      server.kill();
-    }
+    });
   }));
 
 test("an edit that gives an xref a new path has no picture of changes in render or dev", () =>
@@ -254,28 +277,14 @@ test("an edit that gives an xref a new path has no picture of changes in render 
     );
     assert.ok(state.diagnostics.some((g) => g.rule === "edit-xref" && g.severity === "warning"));
 
-    const server = spawn(process.execPath, [join(root, "src/cli.ts"), "dev", file], {
-      stdio: ["ignore", "pipe", "inherit"],
-    });
-
-    try {
-      const base = await new Promise<string>((resolve) =>
-        server.stdout.on("data", (b: Buffer) => {
-          const url = /http:\/\/\S+/.exec(b.toString())?.[0];
-
-          if (url) resolve(url);
-        }),
-      );
-
+    await withDev(file, async (base) => {
       // SAFETY: the server answers state.json with the JSON of a BuildState.
       const shown = (await (await fetch(`${base}/state.json?after=0`)).json()) as BuildState;
       assert.equal(shown.ok, true, JSON.stringify(shown.error));
       assert.equal(shown.outputs.changes, null);
       const asked = await fetch(`${shown.outputs.svg!}&changes=1`);
       assert.equal(asked.status, 404);
-    } finally {
-      server.kill();
-    }
+    });
   }));
 
 /** Runs `tsdraft write` with `args`, and gives its exit code and its JSON. */
@@ -571,19 +580,7 @@ test("dev draws an xref whose file appears after a build that found none, as the
     const background = readFileSync(join(dir, "bg.dxf"));
     rmSync(join(dir, "bg.dxf"));
 
-    const server = spawn(process.execPath, [join(root, "src/cli.ts"), "dev", file], {
-      stdio: ["ignore", "pipe", "inherit"],
-    });
-
-    try {
-      const base = await new Promise<string>((resolve) =>
-        server.stdout.on("data", (b: Buffer) => {
-          const url = /http:\/\/\S+/.exec(b.toString())?.[0];
-
-          if (url) resolve(url);
-        }),
-      );
-
+    await withDev(file, async (base) => {
       // SAFETY: the server answers state.json with the JSON of a BuildState.
       let state = (await (await fetch(`${base}/state.json?after=0`)).json()) as BuildState;
       assert.equal(state.ok, true, JSON.stringify(state.error));
@@ -606,9 +603,7 @@ test("dev draws an xref whose file appears after a build that found none, as the
       }
 
       assert.match(svg, />BACKGROUND</);
-    } finally {
-      server.kill();
-    }
+    });
   }));
 
 test("render --dxf of an edit file of a DXF writes the copy tsdraft write makes, and exits 0", () =>
@@ -704,9 +699,7 @@ test("render --dxf of an edit file writes nothing when the edit names another so
 
 test("render --dxf of an edit file whose source changed writes nothing, and exits 2", () =>
   inScratch(async (dir) => {
-    const { sha, circle } = await plan(dir);
-    const file = join(dir, "rev-1.edit.ts");
-    writeFileSync(file, editFile(sha, `e.move(["${circle}"], { by: [20, 0] });`));
+    const { file } = await movedCircle(dir);
     writeFileSync(join(dir, "plan.dxf"), `${readFileSync(join(dir, "plan.dxf"), "utf8")}\n`);
     const to = join(dir, "copy.dxf");
     writeFileSync(to, "an earlier copy");
@@ -720,9 +713,7 @@ test("render --dxf of an edit file whose source changed writes nothing, and exit
 
 test("render --dxf of an edit file gives a failure to set up the write as dxfError, and exits 1", () =>
   inScratch(async (dir) => {
-    const { sha, circle } = await plan(dir);
-    const file = join(dir, "rev-1.edit.ts");
-    writeFileSync(file, editFile(sha, `e.move(["${circle}"], { by: [20, 0] });`));
+    const { file } = await movedCircle(dir);
     const to = join(dir, "copy.dxf");
     const args = ["--out", dir, "--width", "400", "--dxf", to];
     const { status, json } = runIn({ TMPDIR: join(dir, "missing") }, "render", file, ...args);
@@ -791,9 +782,7 @@ const countedEdit = (sha: string, head: string, statement: string) =>
 
 test("render --dxf of an edit file never replaces a project's own file at the record's path", () =>
   inScratch(async (dir) => {
-    const { sha, circle } = await plan(dir);
-    const file = join(dir, "rev-1.edit.ts");
-    writeFileSync(file, editFile(sha, `e.move(["${circle}"], { by: [20, 0] });`));
+    const { file } = await movedCircle(dir);
     mkdirSync(join(dir, "copy"));
     const record = join(dir, "copy", ".tsdraft-write.json");
     writeFileSync(record, `{"owner":"project fixture"}`);
@@ -818,9 +807,7 @@ test("render --dxf of an edit file never replaces a file at the path it cannot r
       if (!(error instanceof Error && "code" in error && error.code === "EACCES")) throw error;
     }
 
-    const { sha, circle } = await plan(dir);
-    const file = join(dir, "rev-1.edit.ts");
-    writeFileSync(file, editFile(sha, `e.move(["${circle}"], { by: [20, 0] });`));
+    const { file } = await movedCircle(dir);
     const { status, state } = renderDxf(file, to);
     chmodSync(to, 0o600);
     assert.equal(status, 1);
@@ -830,9 +817,7 @@ test("render --dxf of an edit file never replaces a file at the path it cannot r
 
 test("a write to a path of its own keeps its copy when the record beside it cannot be saved", () =>
   inScratch(async (dir) => {
-    const { sha, circle } = await plan(dir);
-    const file = join(dir, "rev-1.edit.ts");
-    writeFileSync(file, editFile(sha, `e.move(["${circle}"], { by: [20, 0] });`));
+    const { file, sha } = await movedCircle(dir);
     const to = join(dir, "copy.dxf");
     // The record's rename fails, as when a folder came to its path after the checks.
     const renameSync = fs.renameSync;
@@ -997,9 +982,7 @@ test("render --dxf of an edit file writes nothing when its source is a link poin
 
 test("render --dxf of an edit file takes no link, nor a record whose copies or pictures are not of a write, for a write's", () =>
   inScratch(async (dir) => {
-    const { sha, circle } = await plan(dir);
-    const file = join(dir, "rev-1.edit.ts");
-    writeFileSync(file, editFile(sha, `e.move(["${circle}"], { by: [20, 0] });`));
+    const { file } = await movedCircle(dir);
     mkdirSync(join(dir, "copy"));
     const to = join(dir, "copy", "plan.dxf");
     const record = join(dir, "copy", ".tsdraft-write.json");
@@ -1162,8 +1145,7 @@ test("render warns of text an edit adds that lands on the file's text, and never
     // The firm's own two notes touch, as a firm's sheet often has them.
     d.text([0, -10], "1. DIMENSIONS ARE TO THE FACE OF STUD", { height: 4.5 });
     d.text([2, -11], "2. SEE SHEET A-601", { height: 4.5 });
-    const bytes = new TextEncoder().encode(toDXF(d.build()));
-    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const bytes = savePlan(dir, d.build());
     const sha = createHash("sha256").update(bytes).digest("hex");
     const file = join(dir, "rev-1.edit.ts");
     writeFileSync(
@@ -1248,8 +1230,7 @@ test("render checks an added arrow against its named switch, even on a nearby ci
     const d = createDrawing({ units: "in" });
     d.circle([-2, 0], 2);
     d.rect([1, -3], 6, 6);
-    const bytes = new TextEncoder().encode(toDXF(d.build()));
-    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const bytes = savePlan(dir, d.build());
     const read = await readDXF(bytes, { geometry: true });
     const target = read.model.entities![1]!.handle!;
     const file = join(dir, "rev-1.edit.ts");
@@ -1280,8 +1261,7 @@ test("render names only the new notes below the read viewport, paper or file hei
     d.layout("Plan", { paper: "ARCH D" }, (sheet) => {
       sheet.viewport([1, 1], 5, 5, { ratio: 96, center: [0, 0] });
     });
-    const bytes = new TextEncoder().encode(toDXF(d.build()));
-    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const bytes = savePlan(dir, d.build());
     const sha = createHash("sha256").update(bytes).digest("hex");
     const file = join(dir, "rev-1.edit.ts");
     writeFileSync(
@@ -1313,8 +1293,7 @@ test("an edit file's ratio holds the text it adds 1/32 in on paper clear of the 
   inScratch((dir) => {
     const d = createDrawing({ units: "ft" });
     d.text([0, 0], "9.30", { height: 1.875 });
-    const bytes = new TextEncoder().encode(toDXF(d.build()));
-    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const bytes = savePlan(dir, d.build());
     const sha = createHash("sha256").update(bytes).digest("hex");
     // A note 0.3 ft over the spot elevation: clear of it, but not by 0.625 ft, 1/32 in at 1" = 20'.
     const note = `e.model((d) => d.text([0, 2.175], "6 IN CLEANOUT", { height: 1.875 }));`;
@@ -1348,8 +1327,7 @@ test("an edit that fills in a title block's attribute hears nothing of the block
       d.attribute("BY", [40, 2], { value: "SCF", height: 3 });
     });
     d.insert("TB", [0, 0], { attributes: { REV: "0", BY: "SCF" } });
-    const bytes = new TextEncoder().encode(toDXF(d.build()));
-    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const bytes = savePlan(dir, d.build());
     const read = await readDXF(bytes, { geometry: true });
     const [tb] = (read.model.entities ?? []).map((e) => e.handle!);
     const sha = createHash("sha256").update(bytes).digest("hex");
@@ -1393,8 +1371,7 @@ test("an edit that moves an insert hears nothing of its block's own overlaps, an
     d.text([0, 0], "GENERAL NOTES", { height: 6 });
     d.insert("STAMP", [0, 100]);
     d.insert("LBL", [200, 0]);
-    const bytes = new TextEncoder().encode(toDXF(d.build()));
-    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const bytes = savePlan(dir, d.build());
     const read = await readDXF(bytes, { geometry: true });
     const [, stamp] = (read.model.entities ?? []).map((e) => e.handle!);
     const tag = read.blocks.find((b) => b.name === "LBL")?.entities?.[0]?.handle;
@@ -1404,21 +1381,34 @@ test("an edit that moves an insert hears nothing of its block's own overlaps, an
     const heard = (...statements: string[]) => {
       writeFileSync(file, editFile(sha, ...statements));
       const { state } = render(file, dir);
-      const moved = state.edit?.statements[0];
 
-      if (moved?.handles[0] === tag) {
-        assert.ok(moved?.box && moved.box.min[0] < 3 && moved.box.max[0] > 200);
-      }
-
-      return state.diagnostics.filter((w) => w.rule.startsWith("text-")).map((w) => w.rule);
+      return {
+        moved: state.edit?.statements[0],
+        rules: state.diagnostics.filter((w) => w.rule.startsWith("text-")).map((w) => w.rule),
+      };
     };
 
-    assert.deepEqual(heard(`e.move([${JSON.stringify(stamp)}], { by: [0, 50] });`), []);
+    const whole = heard(`e.move([${JSON.stringify(stamp)}], { by: [0, 50] });`);
+    assert.deepEqual(whole.rules, []);
     assert.ok(tag);
-    assert.deepEqual(heard(`e.move([${JSON.stringify(tag)}], { by: [-198, 1] });`), [
-      "text-overlaps-text",
-    ]);
+
+    const { moved, rules } = heard(`e.move([${JSON.stringify(tag)}], { by: [-198, 1] });`);
+    assert.deepEqual(rules, ["text-overlaps-text"]);
+    // The box runs from where the text lands to where it was.
+    assert.deepEqual(moved?.handles, [tag]);
+    assert.ok(moved.box && moved.box.min[0] < 3 && moved.box.max[0] > 200);
   }));
+
+/** Renders statements as an edit of the plan, and gives the rules of what it says of texts. */
+const textRules =
+  (dir: string, sha: string) =>
+  (...statements: string[]) => {
+    const file = join(dir, "rev-1.edit.ts");
+    writeFileSync(file, editFile(sha, ...statements));
+    const { state } = render(file, dir);
+
+    return state.diagnostics.filter((w) => w.rule.startsWith("text-")).map((w) => w.rule);
+  };
 
 test("an edit's own insert hears of its block's overlaps, a moved firm insert of none of them, and a change of color of nothing", () =>
   inScratch(async (dir) => {
@@ -1435,19 +1425,11 @@ test("an edit's own insert hears of its block's overlaps, a moved firm insert of
     d.text([0, 0], "FIRM A", { height: 4.5 });
     d.text([2, 0.5], "FIRM B", { height: 4.5 });
     d.insert("CELL", [0, 100]);
-    const bytes = new TextEncoder().encode(toDXF(d.build()));
-    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const bytes = savePlan(dir, d.build());
     const read = await readDXF(bytes, { geometry: true });
     const [firmA, , cell] = (read.model.entities ?? []).map((e) => e.handle!);
     const sha = createHash("sha256").update(bytes).digest("hex");
-    const file = join(dir, "rev-1.edit.ts");
-
-    const heard = (...statements: string[]) => {
-      writeFileSync(file, editFile(sha, ...statements));
-      const { state } = render(file, dir);
-
-      return state.diagnostics.filter((w) => w.rule.startsWith("text-")).map((w) => w.rule);
-    };
+    const heard = textRules(dir, sha);
 
     assert.deepEqual(
       heard(`e.model((d) => d.insert("TAG", [300, 0], { attributes: { MARK: "AHU-1" } }));`),
@@ -1472,8 +1454,7 @@ test("a block's definition edited: a line moved hears nothing of what its text a
     d.layer("HIDDEN", {}, () => d.text([300, 0], "OLD NOTE", { height: 3 }));
     d.text([301, 0.5], "FAR AWAY", { height: 3 });
     d.insert("TB", [0, 0]);
-    const bytes = new TextEncoder().encode(toDXF(d.build()));
-    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const bytes = savePlan(dir, d.build());
     const read = await readDXF(bytes, { geometry: true });
     const [, hidden] = (read.model.entities ?? []).map((e) => e.handle!);
 
@@ -1482,14 +1463,7 @@ test("a block's definition edited: a line moved hears nothing of what its text a
     );
 
     const sha = createHash("sha256").update(bytes).digest("hex");
-    const file = join(dir, "rev-1.edit.ts");
-
-    const heard = (...statements: string[]) => {
-      writeFileSync(file, editFile(sha, ...statements));
-      const { state } = render(file, dir);
-
-      return state.diagnostics.filter((w) => w.rule.startsWith("text-")).map((w) => w.rule);
-    };
+    const heard = textRules(dir, sha);
 
     assert.deepEqual(heard(`e.move([${JSON.stringify(line)}], { by: [0, -2] });`), []);
     assert.deepEqual(heard(`e.move([${JSON.stringify(project)}], { by: [1, -9.5] });`), [
@@ -1516,8 +1490,7 @@ test("render warns of a dimension an edit adds that measures blank paper, and ne
     d.rect([0, 0], 100, 60);
     // The firm's own, measuring nothing, as a template's sample does.
     d.linearDimension([200, 0], [230, 0], [200, -5], { style: "DIMS" });
-    const bytes = new TextEncoder().encode(toDXF(d.build()));
-    writeFileSync(join(dir, "plan.dxf"), bytes);
+    const bytes = savePlan(dir, d.build());
     const sha = createHash("sha256").update(bytes).digest("hex");
     const file = join(dir, "rev-1.edit.ts");
     writeFileSync(
@@ -1644,53 +1617,39 @@ test(
     }),
 );
 
+/** Builds an edit whose function never returns, and checks that it ends at `--timeout`. */
+async function expectTimeout(file: string, dir: string): Promise<void> {
+  const builder = new Builder({ timeout: 2_000, warm: false });
+  // Far short of the read's limit, and far past the build's own on a busy machine.
+  const late = new AbortController();
+
+  try {
+    const outcome = await Promise.race([
+      builder.build(file, dir),
+      delay(60_000, undefined, { signal: late.signal }).then(
+        () => undefined,
+        () => undefined,
+      ),
+    ]);
+
+    assert.ok(outcome, "the build was not ended within 60 s");
+    assert.equal(outcome.error?.name, "Timeout", JSON.stringify(outcome.error));
+    assert.match(outcome.error.message, /longer than 2000 ms to build/);
+  } finally {
+    late.abort();
+    builder.close();
+  }
+}
+
 test("an edit's function that never returns is ended at --timeout once the reads are done", () =>
   inScratch(async (dir) => {
     const { sha } = await plan(dir);
     const file = join(dir, "loop.edit.ts");
     writeFileSync(file, editFile(sha, "for (;;);"));
-    const builder = new Builder({ timeout: 2_000, warm: false });
-    // Far short of the read's limit, and far past the build's own on a busy machine.
-    const late = new AbortController();
-
-    try {
-      const outcome = await Promise.race([
-        builder.build(file, dir),
-        delay(60_000, undefined, { signal: late.signal }).then(
-          () => undefined,
-          () => undefined,
-        ),
-      ]);
-
-      assert.ok(outcome, "the build was not ended within 60 s");
-      assert.equal(outcome.error?.name, "Timeout", JSON.stringify(outcome.error));
-      assert.match(outcome.error.message, /longer than 2000 ms to build/);
-    } finally {
-      late.abort();
-      builder.close();
-    }
+    await expectTimeout(file, dir);
   }));
 
 test("an edit with an xref that never returns is ended at --timeout once the reads are done", () =>
   inScratch(async (dir) => {
-    const file = await overBackground(dir, "e, read, xrefs", ["for (;;);"]);
-    const builder = new Builder({ timeout: 2_000, warm: false });
-    const late = new AbortController();
-
-    try {
-      const outcome = await Promise.race([
-        builder.build(file, dir),
-        delay(60_000, undefined, { signal: late.signal }).then(
-          () => undefined,
-          () => undefined,
-        ),
-      ]);
-
-      assert.ok(outcome, "the build was not ended within 60 s");
-      assert.equal(outcome.error?.name, "Timeout", JSON.stringify(outcome.error));
-      assert.match(outcome.error.message, /longer than 2000 ms to build/);
-    } finally {
-      late.abort();
-      builder.close();
-    }
+    await expectTimeout(await overBackground(dir, "e, read, xrefs", ["for (;;);"]), dir);
   }));

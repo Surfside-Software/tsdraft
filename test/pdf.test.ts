@@ -15,6 +15,7 @@ const latin1 = (bytes: Uint8Array): string => Buffer.from(bytes).toString("latin
 /** Each object's offset in the cross-reference table points at that object. */
 function holdsTogether(pdf: string): void {
   const start = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(pdf)?.[1]);
+  assert.ok(start > 0 && pdf.startsWith("xref\n", start), `startxref ${start}`);
   const table = pdf.slice(start);
   const rows = [...table.matchAll(/^(\d{10}) 00000 n $/gm)].map(([, at]) => Number(at));
   assert.equal(Number(/\/Size (\d+)/.exec(table)?.[1]), rows.length + 1);
@@ -48,7 +49,7 @@ test("a sheet plots on its paper, with its pens, layers, clip and text", () => {
 
 test("the example sheet and the permit set plot every element of their pictures", () => {
   holdsTogether(latin1(toPDF(exampleSheet)));
-  const plotted = toPDF(set, { xrefs, deflate: (bytes) => deflateSync(bytes) });
+  const plotted = toPDF(set, { xrefs, deflate: deflateSync });
   const text = latin1(plotted);
   holdsTogether(text);
 
@@ -311,6 +312,21 @@ function program(bytes: Uint8Array) {
   };
 }
 
+/** Whether a glyph is of parts, other glyphs placed. */
+const isComposite = (glyph: Uint8Array): boolean =>
+  glyph.length >= 10 && new DataView(glyph.buffer, glyph.byteOffset).getInt16(0) < 0;
+
+/** Whether two glyphs hold the same bytes, but for the zeros that fill either to 4 bytes. */
+function samePadded(x: Uint8Array, y: Uint8Array): boolean {
+  const [short, long] = x.length < y.length ? [x, y] : [y, x];
+
+  return (
+    long.length - short.length < 4 &&
+    Buffer.from(short).equals(long.subarray(0, short.length)) &&
+    long.subarray(short.length).every((byte) => byte === 0)
+  );
+}
+
 /**
  * True when glyph `a` of one program draws what glyph `b` of the other does: the same bytes, or
  * for a composite the same bytes but its parts' numbers, and parts that draw the same.
@@ -323,24 +339,23 @@ function sameGlyph(
 ): boolean {
   const [x, y] = [one.glyph(a), other.glyph(b)];
 
-  if (x.length < 10 || new DataView(x.buffer, x.byteOffset).getInt16(0) >= 0) {
-    return Buffer.from(x).equals(Buffer.from(y.subarray(0, x.length)));
-  }
-
-  const [vx, vy] = [x, y].map((g) => new DataView(g.buffer, g.byteOffset, g.byteLength));
+  if (!isComposite(x) || !isComposite(y)) return samePadded(x, y);
+  const [p1, p2] = [x.slice(), y.slice()];
+  const [vx, vy] = [new DataView(p1.buffer), new DataView(p2.buffer)];
   let p = 10;
   let flags: number;
 
   do {
-    flags = vx!.getUint16(p);
+    flags = vx.getUint16(p);
 
-    if (!sameGlyph(one, vx!.getUint16(p + 2), other, vy!.getUint16(p + 2))) return false;
-
-    if (vx!.getUint16(p) !== vy!.getUint16(p)) return false;
+    if (!sameGlyph(one, vx.getUint16(p + 2), other, vy.getUint16(p + 2))) return false;
+    // The parts' numbers are each program's own.
+    vx.setUint16(p + 2, 0);
+    vy.setUint16(p + 2, 0);
     p += 4 + (flags & 1 ? 4 : 2) + (flags & 8 ? 2 : flags & 0x40 ? 4 : flags & 0x80 ? 8 : 0);
   } while (flags & 0x20);
 
-  return true;
+  return samePadded(p1, p2);
 }
 
 test("a TrueType font given a file is embedded, cut to the characters set, each in its own glyph", () => {
@@ -393,20 +408,17 @@ test("a TrueType font given a file is embedded, cut to the characters set, each 
 
   const glyphs = stream(pdf, /\/CIDToGIDMap (\d+)/.exec(pdf)![1]!);
   const unicode = Buffer.from(stream(pdf, /\/ToUnicode (\d+)/.exec(pdf)![1]!)).toString("latin1");
+  const characters = unicode.slice(unicode.indexOf("beginbfchar"));
   let composites = 0;
 
-  for (const [, code, character] of unicode.matchAll(/<([0-9A-F]{4})> <([0-9A-F]{4})>/g)) {
+  for (const [, code, character] of characters.matchAll(/<([0-9A-F]{4})> <([0-9A-F]{4})>/g)) {
     const at = Number.parseInt(code!, 16);
     const to = (glyphs[2 * at]! << 8) | glyphs[2 * at + 1]!;
     const from = font.glyph(Number.parseInt(character!, 16));
     assert.ok(sameGlyph(original, from, subset, to), `the glyph of U+${character}`);
     assert.equal(subset.advance(to), original.advance(from));
 
-    if (
-      new DataView(original.glyph(from).buffer, original.glyph(from).byteOffset).getInt16(0) < 0
-    ) {
-      composites++;
-    }
+    if (isComposite(original.glyph(from))) composites++;
   }
 
   assert.ok(composites >= 5);

@@ -185,7 +185,7 @@ test("a folder whose tsdraft is another copy finds readers where the running tsd
   mkdirSync(join(own, "cli/src"), { recursive: true });
   writeFileSync(join(own, "package.json"), JSON.stringify({ name: "tsdraft", version: "9.0.0" }));
 
-  for (const name of ["readers.ts", "guards.ts"])
+  for (const name of ["readers.ts", "real-paths.ts", "guards.ts"])
     cpSync(fileURLToPath(new URL(`../src/${name}`, import.meta.url)), join(own, "cli/src", name));
 
   // A job whose package.json lists the reader, with its tsdraft linked to another copy.
@@ -270,7 +270,7 @@ test("the walk from the running tsdraft's own install passes over the paths give
   mkdirSync(join(own, "cli/src"), { recursive: true });
   writeFileSync(join(own, "package.json"), JSON.stringify({ name: "tsdraft", version: "9.0.0" }));
 
-  for (const name of ["readers.ts", "guards.ts"])
+  for (const name of ["readers.ts", "real-paths.ts", "guards.ts"])
     cpSync(fileURLToPath(new URL(`../src/${name}`, import.meta.url)), join(own, "cli/src", name));
 
   writeFileSync(
@@ -354,6 +354,17 @@ function loadsAfter(dir: string, first: string): string {
   return folder;
 }
 
+/** Why a test of what a reader is denied is skipped, or false. */
+const noPermission = process.allowedNodeEnvironmentFlags.has("--permission")
+  ? false
+  : "needs Node's permission model";
+
+const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+
+/** Runs the command in the folder `cwd`. */
+const runCli = (cwd: string, ...args: string[]) =>
+  spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8", timeout: 120_000 });
+
 /** Why a read of a file by reader-a in `folder` was skipped. */
 const skippedBy = async (folder: string): Promise<string> => {
   const result = await readDrawingFile(file("good.dwg"), readerFor(reader(folder), ".dwg"));
@@ -363,11 +374,7 @@ const skippedBy = async (folder: string): Promise<string> => {
 
 test(
   "a reader denied a file it reads as it loads says which, and to link its tsdraft only for tsdraft's",
-  {
-    skip: process.allowedNodeEnvironmentFlags.has("--permission")
-      ? false
-      : "needs Node's permission model",
-  },
+  { skip: noPermission },
   async () => {
     // Its import of tsdraft finds a copy outside the two folders, further up.
     const dir = tempDir();
@@ -433,11 +440,7 @@ test("a reader whose error cannot be inspected, or holds a denial past eight cau
 
 test(
   "a reader that fails to load for any other reason keeps Node's message",
-  {
-    skip: process.allowedNodeEnvironmentFlags.has("--permission")
-      ? false
-      : "needs Node's permission model",
-  },
+  { skip: noPermission },
   async () => {
     const written = join(tempDir(), "written.txt");
 
@@ -476,11 +479,7 @@ test(
 
 test(
   "a reader that cannot load gives its reason where its file is left out: an xref in render, the file in shows",
-  {
-    skip: process.allowedNodeEnvironmentFlags.has("--permission")
-      ? false
-      : "needs Node's permission model",
-  },
+  { skip: noPermission },
   () => {
     // The project's reader reaches the running tsdraft through a second link, outside its folder.
     const links = tempDir();
@@ -495,10 +494,8 @@ test(
     d.xref("BASE", "base.dwg", { attach: true }).insert("BASE", [0, 0]);
     writeFileSync(join(dir, "host.dxf"), toDXF(d.build()));
     writeFileSync(join(dir, "base.dwg"), Buffer.alloc(100, 7));
-    const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
-    const run = (...args: string[]) =>
-      spawnSync(process.execPath, [cli, ...args], { cwd: dir, encoding: "utf8", timeout: 120_000 });
+    const run = (...args: string[]) => runCli(dir, ...args);
 
     const rendered = run("render", "host.dxf", "--out", tempDir(), "--width", "200");
     assert.equal(rendered.status, 0, rendered.stderr);
@@ -551,13 +548,8 @@ test("render names each xref it does not draw, and the file drawn for another of
   const base = createDrawing({ units: "ft" });
   base.line([0, 0], [1, 1]);
   writeFileSync(join(dir, "base.dxf"), toDXF(base.build()));
-  const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
-  const rendered = spawnSync(
-    process.execPath,
-    [cli, "render", "host.dxf", "--out", tempDir(), "--width", "200"],
-    { cwd: dir, encoding: "utf8", timeout: 120_000 },
-  );
+  const rendered = runCli(dir, "render", "host.dxf", "--out", tempDir(), "--width", "200");
 
   assert.equal(rendered.status, 0, rendered.stderr);
 
@@ -595,14 +587,8 @@ test("render names each xref it does not draw, and the file drawn for another of
 test("render never takes a reader from the folder of the drawing it was given", () => {
   const planted = project(tempDir(), { "reader-a": readerA });
   writeFileSync(join(planted, "plan.dwg"), Buffer.alloc(100, 7));
-  const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
   const out = tempDir();
-
-  const run = spawnSync(
-    process.execPath,
-    [cli, "render", join(planted, "plan.dwg"), "--out", out],
-    { cwd: tempDir(), encoding: "utf8", timeout: 120_000 },
-  );
+  const run = runCli(tempDir(), "render", join(planted, "plan.dwg"), "--out", out);
 
   assert.equal(run.status, 1, run.stderr);
   assert.match(
@@ -770,11 +756,9 @@ test(
   },
 );
 
-const permission = process.allowedNodeEnvironmentFlags.has("--permission");
-
 test(
   "a reader may not write files, and may import tsdraft through pnpm's link",
-  { skip: permission ? false : "needs Node's permission model" },
+  { skip: noPermission },
   async () => {
     const name = `writes-${process.pid}.dwg`;
     const result = await readDrawingFile(file(name), a!);
@@ -797,7 +781,7 @@ test(
 
 test(
   "a reader may not start a process or a worker, or read outside the two packages",
-  { skip: permission ? false : "needs Node's permission model" },
+  { skip: noPermission },
   async () => {
     const outside = `reads-outside-${process.pid}.dwg`;
     writeFileSync(join(tmpdir(), `${outside}.txt`), "outside");
@@ -1036,7 +1020,6 @@ test("shows prints the whole of a long answer into a pipe", () => {
 
   for (let i = 0; i < 1500; i++) d.text([i * 10, 0], `NOTE ${i}`, { height: 1 });
   writeFileSync(join(dir, "long.dxf"), toDXF(d.build()));
-  const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
   const run = spawnSync(process.execPath, [cli, "shows", join(dir, "long.dxf")], {
     encoding: "utf8",

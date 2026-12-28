@@ -1,7 +1,7 @@
 // Places diagnostics on the drawing and runs the optional text, dimension and intent
 // checks supported by the library the drawing loaded.
 import { readFileSync } from "node:fs";
-import type { Diagnostic, Drawing, Intent } from "tsdraft";
+import type { Diagnostic, DimensionWarning, Drawing, Intent, TextWarning } from "tsdraft";
 import type { Box, BuildDiagnostic } from "../state.ts";
 import { fitted, framed } from "../framed.ts";
 import { LEFT_OUT } from "../omit.ts";
@@ -23,6 +23,24 @@ function floatStep(size: number): number {
 
   return 2 ** (power - 23);
 }
+
+/** Errors before warnings, each in the order found. */
+export const errorsBefore = (a: { severity: string }, b: { severity: string }) =>
+  Number(a.severity === "warning") - Number(b.severity === "warning");
+
+/** A warning with the kind of the entity it names, in its layout or in model space. */
+const withKind =
+  (drawing: Drawing) =>
+  (warning: TextWarning | DimensionWarning): BuildDiagnostic => {
+    const entities =
+      warning.layout === undefined
+        ? drawing.entities
+        : drawing.layouts?.find((l) => l.name === warning.layout)?.entities;
+
+    const kind = warning.entity === undefined ? undefined : entities?.[warning.entity]?.kind;
+
+    return withPath(kind === undefined ? warning : { ...warning, kind });
+  };
 
 /** The width in pixels a picture is judged at when the request names none: the command's own. */
 const PICTURE_WIDTH = 1600;
@@ -171,16 +189,7 @@ export function textWarnings(
       message: `The copy of tsdraft this drawing imports reads no ${flag}, so the text was not held to it. Update it`,
     }));
 
-    const warnings = found.map((warning) => {
-      const entities =
-        warning.layout === undefined
-          ? drawing.entities
-          : drawing.layouts?.find((l) => l.name === warning.layout)?.entities;
-
-      const kind = warning.entity === undefined ? undefined : entities?.[warning.entity]?.kind;
-
-      return withPath(kind === undefined ? warning : { ...warning, kind });
-    });
+    const warnings = found.map(withKind(drawing));
 
     return [...warnings, ...unchecked];
   } catch (thrown) {
@@ -258,16 +267,7 @@ export function dimensionWarnings(
   try {
     const found = library.inspectDimensions?.(drawing, { drawNoPlot, xrefs: referenced }) ?? [];
 
-    return found.map((warning) => {
-      const entities =
-        warning.layout === undefined
-          ? drawing.entities
-          : drawing.layouts?.find((l) => l.name === warning.layout)?.entities;
-
-      const kind = warning.entity === undefined ? undefined : entities?.[warning.entity]?.kind;
-
-      return withPath(kind === undefined ? warning : { ...warning, kind });
-    });
+    return found.map(withKind(drawing));
   } catch {
     return [];
   }

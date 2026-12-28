@@ -10,6 +10,7 @@ import { pdfFonts, pngFonts, projectFaces } from "./fonts.ts";
 import { endOnFailedStdout } from "./guards.ts";
 import { plot } from "./pdf.ts";
 import { pngUnavailable, startRenderer, toPNG } from "./png.ts";
+import { emptyOutputs } from "./render.ts";
 import type { BuildState } from "./state.ts";
 import { fileVersion } from "./version.ts";
 import type { CallTable, FileVersion } from "./worker/protocol.ts";
@@ -278,17 +279,7 @@ export async function dev(
 
     const outputs: BuildState["outputs"] =
       shownBuild === null
-        ? {
-            svg: null,
-            png: null,
-            pngError: null,
-            pngFonts: [],
-            layouts: [],
-            view: null,
-            pdf: null,
-            pdfError: null,
-            changes: null,
-          }
+        ? emptyOutputs()
         : {
             svg: picture("svg"),
             png: noPng ? null : picture("png"),

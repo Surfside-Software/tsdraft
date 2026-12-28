@@ -20,7 +20,7 @@ import {
 import { join } from "node:path";
 import { test } from "node:test";
 import { createDrawing, readDXF, toDXF } from "tsdraft";
-import { inScratch } from "./scratch.ts";
+import { assertPassed, inScratch, write } from "./scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 
@@ -51,20 +51,6 @@ const editFile = (file: string, sha: string, tag: string, name = "rev-1", ...mor
     `});`,
   ].join("\n");
 
-function write(cwd: string, ...args: string[]) {
-  const run = spawnSync(process.execPath, [join(root, "src/cli.ts"), "write", ...args], {
-    cwd,
-    encoding: "utf8",
-    timeout: 120_000,
-  });
-
-  return {
-    status: run.status,
-    stderr: run.stderr,
-    job: run.stdout ? JSON.parse(run.stdout) : undefined,
-  };
-}
-
 /** What a folder holds but the edit files and the out folder: no temporary file, no `.bak`. */
 const held = (dir: string) =>
   readdirSync(dir)
@@ -86,16 +72,7 @@ test("--in-place writes the edited file into the firm's own, and keeps the firm'
     assert.equal(file.written, true);
     assert.equal(file.copy, source);
     assert.equal(file.backup, join(dir, "PLAN.bak"));
-    assert.deepEqual(
-      file.checks.map((c: { check: string; passed: boolean }) => [c.check, c.passed]),
-      [
-        ["read-back", true],
-        ["structure", true],
-        ["before-after", true],
-        ["lint", true],
-        ["sheets", true],
-      ],
-    );
+    assertPassed(file.checks);
     assert.deepEqual(readFileSync(join(dir, "PLAN.bak")), bytes);
     const written = await readDXF(readFileSync(source), { geometry: true });
     assert.equal(

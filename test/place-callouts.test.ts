@@ -152,11 +152,70 @@ async function edited(
     (w) => CLEARANCE.has(w.rule),
   );
 
-  return { after, warnings };
+  return { after, added, warnings };
 }
 
 /** The leader style the edits define. */
 const NOTE = { name: "NOTE", textHeight: 1.875, arrowSize: 2.5, landing: 2.5, gap: 1.25 } as const;
+
+/** A firm's standard whose note is in this leader style of the file. */
+const noteStandard = (styleName: string) =>
+  defineStandard({
+    id: "firm",
+    version: "1",
+    extends: BUILT_IN_STANDARD,
+    leaderStyles: {
+      "custom-note": { role: "note", styleName, arrowSize: 0.1, landing: 0.1, gap: 0.05 },
+    },
+  });
+
+/** The read of a file whose leader style `N` draws no leader lines. */
+async function noShaftFile(): Promise<DrawingRead> {
+  const { read } = await inchFile(() => {});
+
+  return {
+    ...read,
+    leaderStyles: read.leaderStyles!.map((s) => (s.name === "N" ? { ...s, shaft: "none" } : s)),
+  };
+}
+
+/** A file with a leader style `CURVED`, of curved leaders. */
+const curvedFile = () =>
+  inchFile((d) =>
+    d.leaderStyle({
+      name: "CURVED",
+      textHeight: 0.1,
+      arrowSize: 0.05,
+      landing: 0.1,
+      gap: 0.05,
+      shaft: "curved",
+    }),
+  );
+
+/** Asserts that an edit places no note in a leader style of the file, for this reason. */
+function assertRefused(read: DrawingRead, style: string, reason: RegExp): void {
+  let placements: CalloutPlacement[] = [];
+
+  editDrawing({ file: "f.dxf", sha256: read.sha256, name: "e", ratio: 1 }, (e) =>
+    e.model((d) => {
+      placements = drawCallouts(d, read, [
+        { id: "a", text: "NOTE", to: [0, 0], style, reachInches: 0.5 },
+      ]);
+    }),
+  ).build(read);
+
+  assert.match(placements[0]!.placed ? "" : placements[0]!.reason, reason);
+}
+
+/** A file that places one xref of a name at the origin, on the layer the callback sets. */
+const xrefFile = (name = "ARCH", layer?: { frozen?: boolean; off?: boolean; plot?: boolean }) =>
+  inchFile((d) => {
+    d.xref(name, `${name.toLowerCase()}.dwg`);
+
+    if (layer === undefined) return void d.insert(name, [0, 0]);
+    d.layer("X-REF", { color: 7, ...layer });
+    d.layer("X-REF", () => d.insert(name, [0, 0]));
+  });
 
 test("every callout on a crowded sheet is placed, and the render warns of no clearance", async () => {
   const { bytes, read, boxes } = await crowded();
@@ -165,7 +224,7 @@ test("every callout on a crowded sheet is placed, and the render warns of no cle
   let placements: CalloutPlacement[] = [];
 
   // The edit's ratio stands for drawCallouts' own.
-  const { after, warnings } = await edited(bytes, read, (e) =>
+  const { after, added, warnings } = await edited(bytes, read, (e) =>
     e.model((d) => {
       d.leaderStyle(NOTE);
       d.layer("E-COND", () => d.polyline(boxes));
@@ -179,13 +238,10 @@ test("every callout on a crowded sheet is placed, and the render warns of no cle
     placements.filter((p) => !p.placed),
     [],
   );
-  assert.deepEqual(
-    warnings.map((w) => w.message),
-    [],
-  );
+  assert.deepEqual(warnings, []);
 
   // Each is drawn as one multileader whose tip is where it was asked: on its point or its path.
-  const leaders = [...addedTo(read, after)].filter(
+  const leaders = [...added].filter(
     (h) => (after.model.entities ?? []).find((e) => e.handle === h)?.kind === "multileader",
   );
 
@@ -361,7 +417,6 @@ test("what the edit drew is held as the file will hold it: a dimension's lines a
   d0.line([40, 40], [41, 40]);
   const bytes = new TextEncoder().encode(toDXF(d0.build()));
   const read = await readDXF(bytes, { geometry: true });
-  const paper = { ratio: 1, units: "in" } as const;
   let placements: CalloutPlacement[] = [];
 
   const { warnings } = await edited(
@@ -383,14 +438,11 @@ test("what the edit drew is held as the file will hold it: a dimension's lines a
         placements = drawCallouts(d, read, [{ id: "note", text: "NOTE", to: [0, 0], style: "N" }]);
       }),
     {},
-    paper,
+    ONE,
   );
 
   assert.equal(placements[0]!.placed, true);
-  assert.deepEqual(
-    warnings.map((w) => w.message),
-    [],
-  );
+  assert.deepEqual(warnings, []);
 });
 
 test("a read without geometry, too many callouts, a bad ratio or no units throw", async () => {
@@ -418,7 +470,7 @@ test("a read without geometry, too many callouts, a bad ratio or no units throw"
 });
 
 test("drawCallouts takes the edit's ratio, refuses another, and places in model space alone", async () => {
-  const { bytes, read, boxes } = await crowded();
+  const { read, boxes } = await crowded();
   const callouts: Callout[] = [{ id: "a", text: "BOX", to: boxes[0]!, style: "FIRM" }];
 
   const build = (draw: Parameters<typeof editDrawing>[1], ratio?: number) =>
@@ -443,7 +495,19 @@ test("drawCallouts takes the edit's ratio, refuses another, and places in model 
   assert.doesNotThrow(() =>
     build((e) => e.model((d) => drawCallouts(d, read, callouts, { ratio: RATIO }))),
   );
-  void bytes;
+
+  const f = createDrawing({ units: "ft" });
+  f.line([0, 0], [10, 0]);
+  f.layout("S", { paper: "ANSI B" }, () => {});
+  const sheeted = await readDXF(toDXF(f.build()), { geometry: true });
+  assert.throws(
+    () =>
+      editDrawing(
+        { file: "sheeted.dxf", sha256: sheeted.sha256, name: "callouts", ratio: RATIO },
+        (e) => e.layout("S", (d) => drawCallouts(d, sheeted, callouts)),
+      ).build(sheeted),
+    /places in model space, and this builder draws on layout "S"/,
+  );
 });
 
 test("a leader style named by a standard's id is found as d.leader finds it", async () => {
@@ -453,20 +517,7 @@ test("a leader style named by a standard's id is found as d.leader finds it", as
   const bytes = new TextEncoder().encode(toDXF(d0.build()));
   const read = await readDXF(bytes, { geometry: true });
 
-  const standard = defineStandard({
-    id: "firm",
-    version: "1",
-    extends: BUILT_IN_STANDARD,
-    leaderStyles: {
-      "custom-note": {
-        role: "note",
-        styleName: "FILE-NOTES",
-        arrowSize: 0.1,
-        landing: 0.1,
-        gap: 0.05,
-      },
-    },
-  });
+  const standard = noteStandard("FILE-NOTES");
 
   let placements: CalloutPlacement[] = [];
   const paper = { ratio: 48, units: "in" } as const;
@@ -777,10 +828,7 @@ test("an xref's read is held as the render holds it, and one not given is refuse
   for (let k = -10; k <= 10; k++) b.line([-20, k * 0.15], [20, k * 0.15]);
   const background = await readDXF(toDXF(b.build()), { geometry: true });
 
-  const { bytes, read } = await inchFile((d) => {
-    d.xref("ARCH", "arch.dwg");
-    d.insert("ARCH", [0, 0]);
-  });
+  const { bytes, read } = await xrefFile();
 
   const callouts: Callout[] = [{ id: "a", text: "GFCI RECEPTACLE 20A", to: [0, 0], style: "N" }];
 
@@ -830,10 +878,7 @@ test("an xref shown through a block or inside a given xref needs a read, and an 
       })
     ).read;
 
-  const host = await inchFile((d) => {
-    d.xref("CHILD", "child.dwg");
-    d.insert("CHILD", [0, 0]);
-  });
+  const host = await xrefFile("CHILD");
 
   const attached = await child(true);
 
@@ -901,10 +946,7 @@ test("a missing xref is named from itself out to model space, and xrefs that hol
 test("an empty object is no read of an xref", async () => {
   const callouts: Callout[] = [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }];
 
-  const { read } = await inchFile((d) => {
-    d.xref("ARCH", "arch.dwg");
-    d.insert("ARCH", [0, 0]);
-  });
+  const { read } = await xrefFile();
 
   assert.throws(
     // SAFETY: the wrong shape is the case under test, as JavaScript can give it.
@@ -972,11 +1014,7 @@ test("an xref inserted on a frozen layer needs no read, as the render draws none
 });
 
 test("drawCallouts sees a layer thaw the edit states before it", async () => {
-  const { read } = await inchFile((d) => {
-    d.xref("ARCH", "arch.dwg");
-    d.layer("X-REF", { color: 7, frozen: true });
-    d.layer("X-REF", () => d.insert("ARCH", [0, 0]));
-  });
+  const { read } = await xrefFile("ARCH", { frozen: true });
 
   const callouts: Callout[] = [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }];
 
@@ -992,11 +1030,7 @@ test("drawCallouts sees a layer thaw the edit states before it", async () => {
 test("of a layer the file holds twice, the last row says whether an xref inserted on it is drawn, as the render takes it", async () => {
   const callouts: Callout[] = [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }];
 
-  const { read } = await inchFile((d) => {
-    d.xref("ARCH", "arch.dwg");
-    d.layer("X-REF", { color: 7 });
-    d.layer("X-REF", () => d.insert("ARCH", [0, 0]));
-  });
+  const { read } = await xrefFile("ARCH", {});
 
   const row = read.layers.find((l) => l.name === "X-REF")!;
   const others = read.layers.filter((l) => l !== row);
@@ -1020,11 +1054,7 @@ test("of a layer the file holds twice, the last row says whether an xref inserte
 test("frozen layers whose long names key alike are judged by the last row, as the picture keys them", async () => {
   const callouts: Callout[] = [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }];
 
-  const { read: before } = await inchFile((d) => {
-    d.xref("ARCH", "arch.dwg");
-    d.layer("X-REF", { color: 7 });
-    d.layer("X-REF", () => d.insert("ARCH", [0, 0]));
-  });
+  const { read: before } = await xrefFile("ARCH", {});
 
   const outer = `X-${"A".repeat(1024)}`;
   const inner = "Z".repeat(1024);
@@ -1057,10 +1087,7 @@ test("frozen layers whose long names key alike are judged by the last row, as th
 test("inside an xref, an insert on a layer its own file freezes still needs a read, as the render judges the layer by the host", async () => {
   const callouts: Callout[] = [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }];
 
-  const host = await inchFile((d) => {
-    d.xref("CHILD", "child.dwg");
-    d.insert("CHILD", [0, 0]);
-  });
+  const host = await xrefFile("CHILD");
 
   const child = await inchFile((d) => {
     d.xref("SUB", "sub.dwg", { attach: true });
@@ -1101,31 +1128,11 @@ test("an xref given as null is refused as not given, and a long name is cut in t
   const callouts: Callout[] = [{ id: "a", text: "NOTE", to: [0, 0], style: "N" }];
   const long = "A".repeat(5000);
 
-  const { read } = await inchFile((d) => {
-    d.xref("ARCH", "arch.dwg");
-    d.insert("ARCH", [0, 0]);
-  });
+  const { read } = await xrefFile();
 
   const given: XrefReads = JSON.parse('{ "ARCH": null }');
 
   assert.throws(() => placeCallouts(read, callouts, { ratio: 1, xrefs: given }), /xref "ARCH"/);
-  const renamed: DrawingRead = { ...read, xrefs: read.xrefs.map((x) => ({ ...x, name: long })) };
-
-  const model = {
-    ...read.model,
-    entities: read.model.entities!.map((e) => (e.kind === "insert" ? { ...e, block: long } : e)),
-  };
-
-  assert.throws(
-    () => placeCallouts({ ...renamed, model }, callouts, { ratio: 1 }),
-    (e: Error) =>
-      e.message.includes(`"${"A".repeat(255)}…"`) &&
-      e.message.includes("cut here") &&
-      e.message.length < 2000,
-  );
-
-  // Cut by code points: a pair of surrogates at the cut is kept whole.
-  const astral = `${"A".repeat(254)}😀${"B".repeat(10)}`;
 
   const named = (name: string): DrawingRead => ({
     ...read,
@@ -1135,6 +1142,17 @@ test("an xref given as null is refused as not given, and a long name is cut in t
       entities: read.model.entities!.map((e) => (e.kind === "insert" ? { ...e, block: name } : e)),
     },
   });
+
+  assert.throws(
+    () => placeCallouts(named(long), callouts, { ratio: 1 }),
+    (e: Error) =>
+      e.message.includes(`"${"A".repeat(255)}…"`) &&
+      e.message.includes("cut here") &&
+      e.message.length < 2000,
+  );
+
+  // Cut by code points: a pair of surrogates at the cut is kept whole.
+  const astral = `${"A".repeat(254)}😀${"B".repeat(10)}`;
 
   assert.throws(
     () => placeCallouts(named(astral), callouts, { ratio: 1 }),
@@ -1182,26 +1200,9 @@ test("a style of the file tsdraft cannot draw says why, not that it is not defin
 });
 
 test("a leader style the file holds that draws no leader lines is refused", async () => {
-  const file = await inchFile(() => {});
+  const read = await noShaftFile();
 
-  const read: DrawingRead = {
-    ...file.read,
-    leaderStyles: (file.read.leaderStyles ?? []).map((s) =>
-      s.name === "N" ? { ...s, shaft: "none" } : s,
-    ),
-  };
-
-  let placements: CalloutPlacement[] = [];
-
-  editDrawing({ file: "f.dxf", sha256: read.sha256, name: "e", ratio: 1 }, (e) =>
-    e.model((d) => {
-      placements = drawCallouts(d, read, [
-        { id: "a", text: "NOTE", to: [0, 0], style: "N", reachInches: 0.5 },
-      ]);
-    }),
-  ).build(read);
-
-  assert.match(placements[0]!.placed ? "" : placements[0]!.reason, /no leader lines/);
+  assertRefused(read, "N", /no leader lines/);
 });
 
 test("d.leader refuses a DXF's leader style that draws no leader lines", async () => {
@@ -1230,13 +1231,7 @@ test("d.leader refuses a DXF's leader style that draws no leader lines", async (
 });
 
 test("an edit cannot define a leader style under the name of the file's no-shaft style", async () => {
-  const file = await inchFile(() => {});
-
-  const read: DrawingRead = {
-    ...file.read,
-    leaderStyles:
-      file.read.leaderStyles?.map((s) => (s.name === "N" ? { ...s, shaft: "none" } : s)) ?? [],
-  };
+  const read = await noShaftFile();
 
   for (const name of ["N", "n"]) {
     assert.throws(
@@ -1253,28 +1248,9 @@ test("an edit cannot define a leader style under the name of the file's no-shaft
 });
 
 test("under a standard, an undrawn file leader style says why it cannot be drawn", async () => {
-  const file = await inchFile(() => {});
+  const read = await noShaftFile();
 
-  const read: DrawingRead = {
-    ...file.read,
-    leaderStyles:
-      file.read.leaderStyles?.map((s) => (s.name === "N" ? { ...s, shaft: "none" } : s)) ?? [],
-  };
-
-  const standard = defineStandard({
-    id: "firm",
-    version: "1",
-    extends: BUILT_IN_STANDARD,
-    leaderStyles: {
-      "custom-note": {
-        role: "note",
-        styleName: "N",
-        arrowSize: 0.1,
-        landing: 0.1,
-        gap: 0.05,
-      },
-    },
-  });
+  const standard = noteStandard("N");
 
   assert.throws(
     () =>
@@ -1286,16 +1262,7 @@ test("under a standard, an undrawn file leader style says why it cannot be drawn
 });
 
 test("an edit's leader in a curved leader style the file holds is written curved", async () => {
-  const { bytes, read } = await inchFile((d) =>
-    d.leaderStyle({
-      name: "CURVED",
-      textHeight: 0.1,
-      arrowSize: 0.05,
-      landing: 0.1,
-      gap: 0.05,
-      shaft: "curved",
-    }),
-  );
+  const { bytes, read } = await curvedFile();
 
   const edit = editDrawing({ file: "f.dxf", sha256: read.sha256, name: "e", ratio: 1 }, (e) =>
     e.model((d) => {
@@ -1322,20 +1289,7 @@ test("under a standard, the firm's own leader style refuses a view its builder d
   d0.line([0, 100], [10, 100]);
   const read = await readDXF(toDXF(d0.build()), { geometry: true });
 
-  const standard = defineStandard({
-    id: "firm",
-    version: "1",
-    extends: BUILT_IN_STANDARD,
-    leaderStyles: {
-      "custom-note": {
-        role: "note",
-        styleName: "FILE-NOTES",
-        arrowSize: 0.1,
-        landing: 0.1,
-        gap: 0.05,
-      },
-    },
-  });
+  const standard = noteStandard("FILE-NOTES");
 
   const foreign = createDrawing({ standard, units: "in" }).view("plan", { scale: "1-4in-1ft" });
 
@@ -1356,28 +1310,9 @@ test("under a standard, the firm's own leader style refuses a view its builder d
 });
 
 test("a curved leader style the file holds is refused", async () => {
-  const { read } = await inchFile((d) =>
-    d.leaderStyle({
-      name: "CURVED",
-      textHeight: 0.1,
-      arrowSize: 0.05,
-      landing: 0.1,
-      gap: 0.05,
-      shaft: "curved",
-    }),
-  );
+  const { read } = await curvedFile();
 
-  let placements: CalloutPlacement[] = [];
-
-  editDrawing({ file: "f.dxf", sha256: read.sha256, name: "e", ratio: 1 }, (e) =>
-    e.model((d) => {
-      placements = drawCallouts(d, read, [
-        { id: "a", text: "NOTE", to: [0, 0], style: "CURVED", reachInches: 0.5 },
-      ]);
-    }),
-  ).build(read);
-
-  assert.match(placements[0]!.placed ? "" : placements[0]!.reason, /curved leaders/);
+  assertRefused(read, "CURVED", /curved leaders/);
 });
 
 test("a curved Standard leader style the file holds is refused under the name the builder gives it", async () => {
@@ -1393,17 +1328,7 @@ test("a curved Standard leader style the file holds is refused under the name th
 
   assert.ok(read.leaderStyles?.some((s) => s.shaft === "curved"));
 
-  let placements: CalloutPlacement[] = [];
-
-  editDrawing({ file: "f.dxf", sha256: read.sha256, name: "e", ratio: 1 }, (e) =>
-    e.model((d) => {
-      placements = drawCallouts(d, read, [
-        { id: "a", text: "NOTE", to: [0, 0], style: "Standard", reachInches: 0.5 },
-      ]);
-    }),
-  ).build(read);
-
-  assert.match(placements[0]!.placed ? "" : placements[0]!.reason, /curved leaders/);
+  assertRefused(read, "Standard", /curved leaders/);
 });
 
 test("layer 0 frozen gives the preview's real reason, not that the note draws no text", async () => {
@@ -1560,6 +1485,8 @@ test("two callouts that need a short landing are measured together, and both pla
     { ratio: 1 },
   );
 
+  assert.equal(found.length, 2);
+
   for (const p of found) {
     assert.ok(p.placed);
     assert.ok(p.leader.landing !== undefined && p.leader.landing <= 1 / 16);
@@ -1690,7 +1617,7 @@ test('in an edit, as: "lines" draws on the current layer and the render warns of
   const callouts = calloutsOf(boxes);
   let placements: CalloutPlacement[] = [];
 
-  const { after, warnings } = await edited(bytes, read, (e) =>
+  const { after, added, warnings } = await edited(bytes, read, (e) =>
     e.model((d) => {
       d.leaderStyle(NOTE);
       d.layer("E-ANNO", () => {
@@ -1701,7 +1628,6 @@ test('in an edit, as: "lines" draws on the current layer and the render warns of
 
   assert.ok(placements.every((p) => p.placed));
   assert.deepEqual(warnings, []);
-  const added = addedTo(read, after);
 
   const kinds = (after.model.entities ?? []).flatMap((e) =>
     added.has(e.handle ?? "") ? [`${e.kind} ${e.layer}`] : [],
@@ -2120,8 +2046,9 @@ test("a new drawing's label keeps clear of the drawing's text on a layer the fil
   let placed: CalloutPlacement<ReturnType<typeof label>>[] = [];
   d.layer("LABELS", () => (placed = drawCallouts(d, read, [label("on-anno", [5, 1]), label("on-block", [5, 21]), label("on-zero", [5, 41]), label("on-tag", [5, 61])], { ratio: RATIO }))); // prettier-ignore
 
-  assert.ok(
-    placed.every((p) => p.placed),
+  assert.deepEqual(
+    placed.map((p) => p.placed),
+    [true, true, true, true],
     JSON.stringify(placed),
   );
   assert.deepEqual(
@@ -2435,7 +2362,11 @@ test("a new drawing's text style that AUDIT takes for the previews' own name lea
     { ratio: RATIO },
   );
 
-  for (const p of placed) assert.ok(p.placed, JSON.stringify(p));
+  assert.deepEqual(
+    placed.map((p) => p.placed),
+    [true, true],
+    JSON.stringify(placed),
+  );
 });
 
 test("the previews' own name for a style passes over a style of shapes the file holds under it", async () => {
@@ -2538,7 +2469,7 @@ test("callouts on an empty sheet with a long reach are placed at once, in one ca
   let started = performance.now();
   const found = placeCallouts(read, callouts, ONE);
 
-  assert.ok(found.every((p) => p.placed && p.lengthInches < 1));
+  assert.equal(found.filter((p) => p.placed && p.lengthInches < 1).length, 13);
   assert.ok(performance.now() - started < timeLimit(2000));
 
   started = performance.now();
@@ -2585,6 +2516,7 @@ test("a note keeps clear of a tip a callout placed after it must take, so a clos
   const { read, callouts } = await bareGrid(4, 4);
   const found = placeCallouts(read, callouts, { ratio: RATIO });
 
+  assert.equal(found.length, 16);
   assert.deepEqual(
     found.flatMap((p) => (p.placed ? [] : [`${p.id} ${p.code}`])),
     [],

@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createDrawing, readDXF, toDXF, type ReadInsert } from "tsdraft";
-import { inScratch } from "./scratch.ts";
+import { assertPassed, inScratch } from "./scratch.ts";
 
 const root = join(import.meta.dirname, "..");
 
@@ -55,16 +55,7 @@ test("write mirrors a door in place and copies another's mirror, with all five c
     const json = JSON.parse(done.stdout);
     assert.equal(done.status, 0, done.stdout);
     const checks: { check: string; passed: boolean; sheets?: unknown[] }[] = json.files[0].checks;
-    assert.deepEqual(
-      checks.map((c) => [c.check, c.passed]),
-      [
-        ["read-back", true],
-        ["structure", true],
-        ["before-after", true],
-        ["lint", true],
-        ["sheets", true],
-      ],
-    );
+    assertPassed(checks);
     assert.equal(checks.at(-1)!.sheets!.length, 1);
 
     const back = await readDXF(readFileSync(join(dir, "out/plan.dxf"), "latin1"), {

@@ -124,6 +124,22 @@ function isStampOf(value: Json, path: string): value is Json & Stamp {
 const sameStat = (a: Stamp, b: Stats): boolean =>
   a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs && a.ino === b.ino;
 
+/** The read a kept file's text holds, or an error where it is unsound or not of the stamped file. */
+function checkedRead(text: string, stamp: Stamp): DrawingRead {
+  const parsed: Json = JSON.parse(text);
+  bare(parsed);
+
+  if (checkDrawingRead(parsed).length > 0) throw new Error("not a sound read");
+  // SAFETY: checkDrawingRead found the fields of a DrawingRead in it, each of its type.
+  const read: DrawingRead = parsed as JsonObject & DrawingRead;
+
+  if (read.sha256 !== stamp.sha256 || read.bytes !== stamp.size) {
+    throw new Error("not this file's read");
+  }
+
+  return read;
+}
+
 const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 /** The SHA-256 of a file's bytes, or undefined once it holds more than `most` of them. */
@@ -525,17 +541,7 @@ export class ReadCache {
 
       if (!found.isFile() || found.size > maxBytes) throw new Error("too large");
       const text = await readFile(path, "utf8");
-      const parsed: Json = JSON.parse(text);
-      bare(parsed);
-
-      if (checkDrawingRead(parsed).length > 0) throw new Error("not a sound read");
-      // SAFETY: checkDrawingRead found the fields of a DrawingRead in it, each of its type.
-      const read: DrawingRead = parsed as JsonObject & DrawingRead;
-
-      if (read.sha256 !== stamp.sha256 || read.bytes !== stamp.size) {
-        throw new Error("not this file's read");
-      }
-
+      const read = checkedRead(text, stamp);
       const now = new Date();
       await utimes(path, now, now).catch(() => {});
 
@@ -557,17 +563,7 @@ export class ReadCache {
     try {
       if (statSync(path).size > maxBytes) throw new Error("too large");
       const text = readFileSync(path, "utf8");
-      const parsed: Json = JSON.parse(text);
-      bare(parsed);
-
-      if (checkDrawingRead(parsed).length > 0) throw new Error("not a sound read");
-      // SAFETY: checkDrawingRead found the fields of a DrawingRead in it, each of its type.
-      const read: DrawingRead = parsed as JsonObject & DrawingRead;
-
-      if (read.sha256 !== stamp.sha256 || read.bytes !== stamp.size) {
-        throw new Error("not this file's read");
-      }
-
+      const read = checkedRead(text, stamp);
       this.#remember(key, read, text.length);
 
       return read;

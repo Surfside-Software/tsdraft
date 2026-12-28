@@ -5,9 +5,10 @@
 // reading process may read only the running tsdraft's folder, the reader's own and the reader's
 // link to the running tsdraft.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isJsonObject, isObject, isString, type Json } from "./guards.ts";
+import { inside, realOf } from "./real-paths.ts";
 
 /** The folder of the package this command belongs to, by its real path. */
 export const OWN_FOLDER = realpathSync.native(fileURLToPath(new URL("../..", import.meta.url)));
@@ -104,20 +105,6 @@ export function lookup(from: string, name: string): string | null {
   }
 }
 
-const real = (path: string): string => {
-  try {
-    return realpathSync.native(path);
-  } catch {
-    return resolve(path);
-  }
-};
-
-const inside = (path: string, folder: string): boolean => {
-  const rest = relative(folder, path);
-
-  return rest === "" || (rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest));
-};
-
 /** Where the walk for a project ended. */
 interface Walk {
   /** The project, or `null`. */
@@ -130,18 +117,18 @@ interface Walk {
 
 /** The real path of each input, from the folder the command runs in. */
 const realInputs = (cwd: string, inputs: readonly string[]): string[] =>
-  inputs.map((input) => real(resolve(cwd, input)));
+  inputs.map((input) => realOf(resolve(cwd, input)));
 
 /** The walk up from `from` for a project, passing over each folder inside `within`. */
 function walk(from: string, within: readonly string[]): Walk {
-  for (let dir = real(from); ; dir = dirname(dir)) {
+  for (let dir = realOf(from); ; dir = dirname(dir)) {
     const listed =
       !within.some((input) => inside(dir, input)) &&
       dependencies(manifest(dir) ?? {}).includes("tsdraft");
 
     if (listed) {
       const found = lookup(dir, "tsdraft");
-      const copy = found === null ? null : real(found);
+      const copy = found === null ? null : realOf(found);
 
       return copy === OWN_FOLDER
         ? { project: dir, listed: dir, other: null }
@@ -170,7 +157,7 @@ function modulesOf(folder: string, entries: Json | undefined): ReaderPackage["mo
 
   for (const [extension, path] of Object.entries(entries)) {
     if (!extension.startsWith(".") || !isString(path) || isAbsolute(path)) continue;
-    const module = real(resolve(folder, path));
+    const module = realOf(resolve(folder, path));
 
     if (module !== folder && inside(module, folder)) modules[extension.toLowerCase()] = module;
   }
@@ -210,7 +197,7 @@ function readerPackage(folder: string): ReaderPackage | null {
 function besideOwn(name: string, usable: (folder: string) => boolean): string | null {
   const found = lookup(OWN_FOLDER, name);
 
-  if (found !== null) return real(found);
+  if (found !== null) return realOf(found);
 
   // A scoped name is never a direct child of the folder.
   if (!PACKAGE_NAME.test(name) || name.startsWith("@")) return null;
@@ -218,12 +205,12 @@ function besideOwn(name: string, usable: (folder: string) => boolean): string | 
   const path = join(parent, name);
 
   if (!existsSync(path)) return null;
-  const folder = real(path);
+  const folder = realOf(path);
 
   if (dirname(folder) !== parent || !usable(folder)) return null;
   const own = lookup(folder, "tsdraft");
 
-  return manifest(folder)?.name === name && own !== null && real(own) === OWN_FOLDER
+  return manifest(folder)?.name === name && own !== null && realOf(own) === OWN_FOLDER
     ? folder
     : null;
 }
@@ -264,7 +251,7 @@ export function findReaders(options: {
       throw new ReaderRefusal(`--reader ${reader}: no such package`);
     }
 
-    const found = readerPackage(real(folder));
+    const found = readerPackage(realOf(folder));
 
     if (!found) {
       throw new ReaderRefusal(
@@ -287,7 +274,7 @@ export function findReaders(options: {
 
     for (const name of dependencies(manifest(project) ?? {})) {
       const found = name === "tsdraft" ? null : lookup(project, name);
-      const folder = found === null ? null : real(found);
+      const folder = found === null ? null : realOf(found);
 
       if (!usable(folder)) continue;
       const reader = readerPackage(folder);
@@ -298,7 +285,7 @@ export function findReaders(options: {
     looked.push(
       `no project: ${listed} lists tsdraft and resolves ${other === null ? "no copy of it" : `another copy, ${other}`}, not this one, ${OWN_FOLDER}`,
     );
-  } else looked.push(`no project: no folder from ${real(cwd)} up lists tsdraft`);
+  } else looked.push(`no project: no folder from ${realOf(cwd)} up lists tsdraft`);
 
   // Then where the running tsdraft finds them: the names the folder that lists tsdraft gives,
   // and those of the project the running tsdraft itself is installed in.

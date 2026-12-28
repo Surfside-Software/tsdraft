@@ -23,8 +23,6 @@ import {
 import { builtInReader, lookup, OWN_FOLDER, type ReaderPackage } from "./readers.ts";
 import { READ_TIMEOUT } from "./read-timeout.ts";
 
-export { READ_TIMEOUT };
-
 const childPath = realpathSync.native(
   fileURLToPath(
     new URL(

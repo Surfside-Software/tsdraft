@@ -59,18 +59,20 @@ export function ofChangedBlocks(
   );
 }
 
+/** The entities of model space and the layouts by handle, or those of `handles` alone. */
+function byHandle(read: DrawingRead, handles?: ReadonlySet<string>): Map<string, ReadEntity> {
+  const out = new Map<string, ReadEntity>();
+
+  for (const list of [read.model.entities, ...read.layouts.map((l) => l.entities)]) {
+    for (const e of list ?? [])
+      if (e.handle !== undefined && (handles?.has(e.handle) ?? true)) out.set(e.handle, e);
+  }
+
+  return out;
+}
+
 /** The handles of the entities of model space and the layouts that an edit changed in place. */
 export function changedInPlace(read: DrawingRead, after: DrawingRead): string[] {
-  const byHandle = (r: DrawingRead) => {
-    const out = new Map<string, ReadEntity>();
-
-    for (const list of [r.model.entities, ...r.layouts.map((l) => l.entities)]) {
-      for (const e of list ?? []) if (e.handle !== undefined) out.set(e.handle, e);
-    }
-
-    return out;
-  };
-
   const was = byHandle(read);
 
   return [...byHandle(after)].flatMap(([handle, now]) => {
@@ -94,6 +96,10 @@ const LOOKS = new Set([
   "plotStyle",
 ]);
 
+/** An entity's own fields less how it looks; an attribute's look changes with its insert's. */
+const unlooked = (e: ReadEntity): string =>
+  JSON.stringify(Object.entries(e).filter(([key]) => !LOOKS.has(key)));
+
 /**
  * The handles to judge, less those of the entities the edit changed only in how they look, as a
  * text given another color or layer: its place is the file's, and so are its collisions.
@@ -103,29 +109,14 @@ export function placedOnly(
   after: DrawingRead,
   handles: Set<string>,
 ): Set<string> {
-  const byHandle = (r: DrawingRead) => {
-    const out = new Map<string, ReadEntity>();
-
-    for (const list of [r.model.entities, ...r.layouts.map((l) => l.entities)]) {
-      for (const e of list ?? [])
-        if (e.handle !== undefined && handles.has(e.handle)) out.set(e.handle, e);
-    }
-
-    return out;
-  };
-
-  // The entity's own fields less how it looks; an attribute's look changes with its insert's.
-  const placed = (e: ReadEntity) =>
-    JSON.stringify(Object.entries(e).filter(([key]) => !LOOKS.has(key)));
-
-  const [was, is] = [byHandle(read), byHandle(after)];
+  const [was, is] = [byHandle(read, handles), byHandle(after, handles)];
 
   return new Set(
     [...handles].filter((h) => {
       const before = was.get(h);
       const now = is.get(h);
 
-      return before === undefined || now === undefined || placed(before) !== placed(now);
+      return before === undefined || now === undefined || unlooked(before) !== unlooked(now);
     }),
   );
 }
@@ -163,9 +154,6 @@ export function attributesOnly(
     const { attributes: b, ...restNow } = now;
 
     // Its look may change with its attributes: an insert given a color is still where it was.
-    const unlooked = (rest: typeof restNow) =>
-      JSON.stringify(Object.entries(rest).filter(([k]) => !LOOKS.has(k)));
-
     // Only an insert whose attributes are all that changed: one the edit left as it was, as an
     // insert of a block it redefined, is judged whole.
     if (unlooked(restBefore) !== unlooked(restNow)) continue;

@@ -15,8 +15,9 @@ import { measurer } from "../src/measure.ts";
 const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-9;
 
 const same = (corners: readonly Point[], expected: readonly Point[]): void => {
-  corners.forEach(([x, y], i) => {
-    const [ex, ey] = expected[i]!;
+  assert.equal(corners.length, expected.length);
+  expected.forEach(([ex, ey], i) => {
+    const [x, y] = corners[i]!;
     assert.ok(near(x, ex) && near(y, ey), `corner ${i}: ${x}, ${y}, not ${ex}, ${ey}`);
   });
 };

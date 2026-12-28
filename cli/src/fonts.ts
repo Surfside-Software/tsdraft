@@ -12,6 +12,7 @@ import { capHeightOf, FONTS } from "#tsdraft/fonts";
 import { boldFontKey, pdfFace } from "#tsdraft/pdf-faces";
 import { readTextFont, type TextFont } from "#tsdraft/text-font";
 import { projectFontPath } from "./font-files.ts";
+import { attribute } from "./framed.ts";
 import type { PngFont } from "./state.ts";
 
 /** The font the command ships: JetBrains Mono, under the OFL in assets/fonts/OFL.txt. */
@@ -400,10 +401,6 @@ export function projectFaces(
 
   return known;
 }
-
-/** A value as `toSVG` writes it in an attribute. */
-const attribute = (value: string): string =>
-  value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
 
 /**
  * The faces a picture's PNG is set in, beside the shipped one: each face the machine has for

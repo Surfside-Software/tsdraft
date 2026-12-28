@@ -14,7 +14,6 @@ import {
   type LinetypeMark,
   type Standard,
   type StandardDocument,
-  type StandardOptions,
   type Units,
 } from "../src/index.ts";
 import { isNumber, isString } from "../src/guards.ts";
@@ -134,9 +133,9 @@ interface GivenData {
 }
 
 /** The problems `defineStandard` finds in a document, as `item: message`. */
-function problems(document: Given, files?: StandardOptions["files"]): string[] {
+function problems(document: Given): string[] {
   try {
-    defined(document, files ? { files } : {});
+    defined(document);
   } catch (thrown) {
     assert.ok(thrown instanceof DrawingError);
 
@@ -152,9 +151,9 @@ function problems(document: Given, files?: StandardOptions["files"]): string[] {
  * The standard `defineStandard` makes of a document its types cannot check: one of the wrong shape,
  * or one built as data.
  */
-function defined(document: Given, options?: StandardOptions): Standard {
+function defined(document: Given): Standard {
   // SAFETY: the document is checked when the code runs, which is what the test reads.
-  return defineStandard(document as never, options);
+  return defineStandard(document as never);
 }
 
 /** A title block's drawing, drawn by `draw`. */
@@ -746,13 +745,14 @@ test("a title block, sheet format and layout can use different names for the sam
   assert.ok(on("Ledger portrait").some((d) => d.rule === "sheet-format-outside-standard"));
 });
 
-test("how a firm keeps its sheets decides where a title block's fields come from", () => {
-  const area = {
-    paper: "ARCH D",
-    layer: "G-ANNO-TTLB",
-    drawingArea: [0.5, 0.5, 35.5, 23.5],
-  } as const;
+/** A title block's place on an ARCH D sheet. */
+const area = {
+  paper: "ARCH D",
+  layer: "G-ANNO-TTLB",
+  drawingArea: [0.5, 0.5, 35.5, 23.5],
+} as const;
 
+test("how a firm keeps its sheets decides where a title block's fields come from", () => {
   const xref = { name: "BORDER", path: "xref/border.dwg" } as const;
 
   const named = {
@@ -764,16 +764,12 @@ test("how a firm keeps its sheets decides where a title block's fields come from
     problems({ ...shared, titleBlocks: { firm: { ...area, xref, fields: named } } }),
     [],
   );
+  const found = problems({ ...base, titleBlocks: { firm: { ...area, xref, fields: named } } });
   assert.deepEqual(
-    problems({ ...base, titleBlocks: { firm: { ...area, xref, fields: named } } }).map(
-      (p) => p.split(": ")[0],
-    ),
+    found.map((p) => p.split(": ")[0]),
     [`titleBlocks["firm"].fields["NUMBER"].source`, `titleBlocks["firm"].fields["TITLE"].source`],
   );
-  assert.match(
-    problems({ ...base, titleBlocks: { firm: { ...area, xref, fields: named } } })[0]!,
-    /one drawing has one file name/i,
-  );
+  assert.match(found[0]!, /one drawing has one file name/i);
   assert.match(
     problems({
       ...base,
@@ -833,12 +829,6 @@ test("how a firm keeps its sheets decides where a title block's fields come from
 });
 
 test("a title block's names are one definition each in a drawing", () => {
-  const area = {
-    paper: "ARCH D",
-    layer: "G-ANNO-TTLB",
-    drawingArea: [0.5, 0.5, 35.5, 23.5],
-  } as const;
-
   const plain = BUILT_IN_STANDARD.titleBlocks.plain;
   // The same block and text style in two title blocks are one copy in a drawing.
   assert.deepEqual(
@@ -864,10 +854,13 @@ test("a title block's names are one definition each in a drawing", () => {
     `titleBlocks["other"].block: The title blocks "plain" and "other" both hold a text style "TITLE BLOCK", with different definitions. A drawing holds one text style of a name: give one of them another name`,
   ]);
 
-  const titled = fragment((d) => {
-    d.textStyle({ name: "Title", font: "Arial" });
-    d.block("SHEET", {}, () => d.text([1, 1], "X", { height: 0.1, style: "Title" }));
-  });
+  const sheetIn = (style: string) =>
+    fragment((d) => {
+      d.textStyle({ name: style, font: "Arial" });
+      d.block("SHEET", {}, () => d.text([1, 1], "X", { height: 0.1, style }));
+    });
+
+  const titled = sheetIn("Title");
 
   assert.match(
     problems({ ...base, titleBlocks: { t: { ...area, block: titled, blockName: "SHEET" } } })[0]!,
@@ -881,10 +874,7 @@ test("a title block's names are one definition each in a drawing", () => {
     [],
   );
 
-  const firmTitled = fragment((d) => {
-    d.textStyle({ name: "Firm", font: "Arial" });
-    d.block("SHEET", {}, () => d.text([1, 1], "X", { height: 0.1, style: "Firm" }));
-  });
+  const firmTitled = sheetIn("Firm");
 
   assert.match(
     problems({

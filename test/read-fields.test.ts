@@ -23,7 +23,14 @@ import { fieldReachOf, partFilter } from "../src/read/part.ts";
 import { FIELD_SAVED, FIELD_SPENT, PictureFields } from "../src/read/fields.ts";
 import { isString } from "../src/guards.ts";
 import { layoutNameKey } from "../src/layers.ts";
-import { mtextHandles, withFields, type FieldTextSpec } from "./fields-dxf.ts";
+import {
+  mtextHandleList,
+  mtextHandles,
+  one,
+  withFields,
+  type FieldTextSpec,
+  field,
+} from "./fields-dxf.ts";
 import { timeLimit } from "./time-limit.ts";
 
 const FN2 = '\\AcVar Filename \\f "%fn2"';
@@ -32,12 +39,6 @@ const CTAB = "\\AcVar ctab";
 const GETVAR = "\\AcDiesel $(getvar,ctab)";
 const SUBSTR = "\\AcDiesel $(substr,$(getvar,ctab),1)";
 const DATE = '\\AcVar Date \\f "M.d.yyyy"';
-
-/** A text of one field, after `before`. */
-const one = (before: string, code: string, value: string, evaluation = 63): FieldTextSpec => ({
-  template: `${before}%<\\_FldIdx 0>%`,
-  parts: [{ code, value, evaluation }],
-});
 
 /** A DXF of paragraph texts, each at its own height, with the fields `fieldsOf` gives by value. */
 function drawn(
@@ -127,7 +128,10 @@ test("readDXF keeps each MTEXT's template, fields, values and options", async ()
   assert.deepEqual(byValue.get("tb"), one("", FN2, "tb"));
   assert.deepEqual(byValue.get("D 1.2.2020"), one("D ", DATE, "1.2.2020", 32));
   assert.deepEqual(byValue.get("F Model"), one("F ", SUBSTR, "Model"));
-  assert.equal(byValue.get("E Model / tb") !== "not kept", true);
+  assert.deepEqual(byValue.get("E Model / tb"), {
+    template: "E %<\\_FldIdx 0>% / %<\\_FldIdx 1>%",
+    parts: [field(CTAB, "Model"), field(FN2, "tb")],
+  });
   assert.deepEqual(checkDrawingRead(read), []);
 
   // Without the option the read is as it was.
@@ -203,9 +207,7 @@ test("a FIELD an earlier text reaches gives a later one its text too", async () 
   d.paragraph("A Model", { at: [0, 1], height: 0.2 });
   const dxf = toDXF(d.build());
 
-  const [a, b] = [...dxf.matchAll(/\n\s*0\r?\nMTEXT\r?\n\s*5\r?\n([0-9A-F]+)\r?\n/g)].map(
-    (m) => m[1]!,
-  );
+  const [a, b] = mtextHandleList(dxf);
   // The second text's dictionary leads to the first's root.
 
   const shared = withFields(dxf, { [a!]: one("A ", CTAB, "Model"), [b!]: a! });
@@ -590,9 +592,7 @@ test("texts sharing one root whose template fails late are charged before it is 
   for (let i = 0; i < 1500; i++) d.paragraph(`${long}A`, { at: [0, i], height: 0.2 });
   const dxf = toDXF(d.build());
 
-  const handles = [...dxf.matchAll(/\n\s*0\r?\nMTEXT\r?\n\s*5\r?\n([0-9A-F]+)\r?\n/g)].map(
-    (m) => m[1]!,
-  );
+  const handles = mtextHandleList(dxf);
 
   // The template agrees with each text to its last character, and its field's value does not.
   const texts = Object.fromEntries([

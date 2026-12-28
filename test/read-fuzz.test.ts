@@ -3,12 +3,12 @@ import { test } from "node:test";
 import { MTEXT_CHARACTERS, SAT_CHARACTERS } from "../src/read/entities.ts";
 import { READ_LIMITS, readDXFWithin } from "../src/read/dxf.ts";
 import { GroupReader } from "../src/read/groups.ts";
+import { chunks } from "./dxf-groups.ts";
 import { fuzz, mutate, seedFiles } from "./read-fuzz.ts";
 import { timeLimit, within } from "./time-limit.ts";
 
-async function* chunks(bytes: Uint8Array, size: number): AsyncGenerator<Uint8Array> {
-  for (let i = 0; i < bytes.length; i += size) yield bytes.subarray(i, i + size);
-}
+/** Names of one length past 16,383 characters, which V8 hashes by their length alone. */
+const long = (i: number): string => "N".repeat(17_000) + String(i).padStart(5, "0");
 
 for (const chosen of [0, 1, 2]) {
   test(`a record deletion removes only record ${chosen}`, () => {
@@ -44,8 +44,6 @@ test("readDXF gives a sound read or a ReadError for each bent file, within its t
 });
 
 test("readDXF stays linear in names longer than a DXF holds", async () => {
-  // Many names of one length past 16,383 characters, which V8 hashes by their length alone.
-  const long = (i: number): string => "N".repeat(17_000) + String(i).padStart(5, "0");
   const lines = ["  0", "SECTION", "  2", "ENTITIES"];
 
   for (let i = 0; i < 1500; i++) {
@@ -67,7 +65,6 @@ test("readDXF stays linear in names longer than a DXF holds", async () => {
 });
 
 test("readDXF stays linear in long values where a dictionary holds a handle", async () => {
-  const long = (i: number): string => "N".repeat(17_000) + String(i).padStart(5, "0");
   const lines = ["  0", "SECTION", "  2", "ENTITIES"];
 
   // MTEXTs whose fields lead, through their dictionaries, to such values, and a dictionary of
@@ -520,68 +517,17 @@ test("an MTEXT past the reader's text cap is malformed", async () => {
 test("paragraph attribute text past the reader's cap is malformed", async () => {
   const half = "x".repeat(MTEXT_CHARACTERS / 2);
 
-  const embedded = [
-    "101",
-    "Embedded Object",
-    " 10",
-    "0",
-    " 20",
-    "0",
-    " 40",
-    "1",
-    " 41",
-    "2",
-    " 71",
-    "1",
-    " 72",
-    "1",
-    "  3",
-    half,
-    "  3",
-    half,
-    "  1",
-    "x",
-    "  7",
-    "Standard",
+  const attribute = (type: string, value: string): string[] => [
+    ...`  0|${type}|  8|0| 10|0| 20|0| 40|1|  1|${value}|  2|TAG`.split("|"),
+    ..."101|Embedded Object| 10|0| 20|0| 40|1| 41|2| 71|1| 72|1".split("|"),
+    ...`  3|${half}|  3|${half}|  1|x|  7|Standard`.split("|"),
   ];
 
   const lines = ["  0", "SECTION", "  2", "BLOCKS", "  0", "BLOCK", "  2", "B"];
-  lines.push(
-    "  0",
-    "ATTDEF",
-    "  8",
-    "0",
-    " 10",
-    "0",
-    " 20",
-    "0",
-    " 40",
-    "1",
-    "  1",
-    "",
-    "  2",
-    "TAG",
-    ...embedded,
-  );
+  lines.push(...attribute("ATTDEF", ""));
   lines.push("  0", "ENDBLK", "  0", "ENDSEC", "  0", "SECTION", "  2", "ENTITIES");
   lines.push("  0", "INSERT", "  8", "0", "  2", "B", " 66", "1");
-  lines.push(
-    "  0",
-    "ATTRIB",
-    "  8",
-    "0",
-    " 10",
-    "0",
-    " 20",
-    "0",
-    " 40",
-    "1",
-    "  1",
-    "x",
-    "  2",
-    "TAG",
-    ...embedded,
-  );
+  lines.push(...attribute("ATTRIB", "x"));
   lines.push("  0", "SEQEND", "  0", "ENDSEC", "  0", "EOF", "");
   const read = await readDXFWithin(lines.join("\n"), { geometry: true }, READ_LIMITS);
   assert.deepEqual(JSON.parse(JSON.stringify(read.unread.malformed)), {

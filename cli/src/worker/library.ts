@@ -72,7 +72,6 @@ export interface TextOptions {
 export interface LintOptions extends ShxFiles {
   standard?: unknown;
   xrefs?: GivenXrefs;
-  underlays?: Readonly<Record<string, Readonly<Record<string, Uint8Array>>>>;
 }
 
 export interface PictureOptions extends PictureFiles, ShxFiles {

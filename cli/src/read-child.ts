@@ -5,7 +5,7 @@
 import { writeSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import type { ReadDrawingFile, ReadOptions } from "tsdraft";
-import { isFunction, isObject, isString } from "./guards.ts";
+import { childMessage, isFunction, isObject, isString } from "./guards.ts";
 import { standardInput } from "./stdio.ts";
 
 /** What the process answers: the reader's result, or why there is none. */
@@ -31,9 +31,6 @@ const options: ReadOptions = {
   ...(asked.olePictures === true && { olePictures: true }),
   ...(asked.oleObjects === true && { oleObjects: true }),
 };
-
-const message = (cause: unknown): string =>
-  (cause instanceof Error ? cause.message : String(cause)).slice(0, 2_000);
 
 /** How many causes of a failed load's error are followed, after the error itself. */
 const CAUSES = 8;
@@ -87,7 +84,7 @@ function answer(value: ReadAnswer): never {
   try {
     text = JSON.stringify(value);
   } catch (error) {
-    text = JSON.stringify({ malformed: `it is not JSON: ${message(error)}` });
+    text = JSON.stringify({ malformed: `it is not JSON: ${childMessage(error)}` });
   }
 
   const bytes = Buffer.from(text);
@@ -125,11 +122,11 @@ try {
 
   if (!isFunction(read)) throw new Error(`${module} exports no readDrawingFile`);
 } catch (error) {
-  answer({ error: deniedRead(error) ?? message(error), loading: true });
+  answer({ error: deniedRead(error) ?? childMessage(error), loading: true });
 }
 
 try {
   answer({ read: await read(standardInput(), name, options) });
 } catch (error) {
-  answer({ error: message(error), loading: false });
+  answer({ error: childMessage(error), loading: false });
 }

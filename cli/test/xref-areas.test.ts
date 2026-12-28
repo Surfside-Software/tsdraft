@@ -21,22 +21,23 @@ import { pngUnavailable, toPNG } from "../src/png.ts";
 
 const tools = { layerKey, MOST_WINDOWS, xrefAreas };
 
+/** Writes a drawing as a DXF whose xrefs name DXF files, and gives its path. */
+function save(dir: string, name: string, drawing: Drawing): string {
+  const file = join(dir, name + ".dxf");
+  writeFileSync(file, toDXF(drawing).replaceAll(".dwg", ".dxf"));
+
+  return file;
+}
+
 test("a nested attachment is read through each parent and the sheet matches a whole read", () =>
   inScratch(async (dir) => {
-    const save = (name: string, drawing: Drawing) => {
-      const file = join(dir, name + ".dxf");
-      writeFileSync(file, toDXF(drawing).replaceAll(".dwg", ".dxf"));
-
-      return file;
-    };
-
     const detail = createDrawing({ units: "in" });
 
     for (const x of [0, 50, 100, 200]) detail.line([x - 1, x / 100], [x + 1, x / 100]);
 
     for (let i = 0; i < 500; i++) detail.line([1000 + i, 0], [1000 + i, 1]);
-    save("detail", detail.build());
-    save("overlay", detail.build());
+    save(dir, "detail", detail.build());
+    save(dir, "overlay", detail.build());
 
     const attach = (name: string, x: number, twice = false) => {
       const parent = createDrawing({ units: "in" });
@@ -48,7 +49,7 @@ test("a nested attachment is read through each parent and the sheet matches a wh
       parent.layout("Unused", { paper: "ARCH D" }, (s) =>
         s.viewport([1, 1], 4, 4, { center: [1250, 0], ratio: 1 }),
       );
-      save(name, parent.build());
+      save(dir, name, parent.build());
     };
 
     attach("west", -100, true);
@@ -56,7 +57,7 @@ test("a nested attachment is read through each parent and the sheet matches a wh
     attach("far", -200);
     const bridge = createDrawing({ units: "in" });
     bridge.xref("FAR", "far.dwg", { attach: true }).insert("FAR", [0, 0]);
-    save("bridge", bridge.build());
+    save(dir, "bridge", bridge.build());
     const host = createDrawing({ units: "in" });
     host.xref("WEST", "west.dwg", { attach: true }).insert("WEST", [100, 0]);
     host.xref("EAST", "east.dwg", { attach: true }).insert("EAST", [200, 0]);
@@ -64,7 +65,7 @@ test("a nested attachment is read through each parent and the sheet matches a wh
     host.layout("Plan", { paper: "ARCH D" }, (s) =>
       s.viewport([2, 2], 10, 10, { center: [0, 0], ratio: 1 }),
     );
-    const file = save("host", host.build());
+    const file = save(dir, "host", host.build());
     const read = await readDXF(readFileSync(file), { geometry: true });
     const requests: XrefPart[] = [];
 
@@ -150,20 +151,13 @@ test("a translated cycle stops at the first repeated drawing", () =>
       return drawing;
     };
 
-    const save = (name: string, d: ReturnType<typeof make>) => {
-      const path = join(dir, name + ".dxf");
-      writeFileSync(path, toDXF(d.build()).replaceAll(".dwg", ".dxf"));
-
-      return path;
-    };
-
-    save("A", make("B"));
-    save("B", make("A"));
+    save(dir, "A", make("B").build());
+    save(dir, "B", make("A").build());
     const host = make("A");
     host.layout("Plan", { paper: "ARCH D" }, (s) =>
       s.viewport([2, 2], 10, 10, { center: [0, 0], ratio: 1 }),
     );
-    const file = save("host", host);
+    const file = save(dir, "host", host.build());
     const reads: string[] = [];
     const read = (path: string) => readDXF(readFileSync(path), { geometry: true });
 

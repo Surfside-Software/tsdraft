@@ -2,7 +2,15 @@
 // a new plan, and the lines of a leader layer read as leaders.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDrawing, inspectText, measureText, readDXF, toDXF } from "../src/index.ts";
+import {
+  createDrawing,
+  inspectText,
+  measureText,
+  readDXF,
+  toDXF,
+  type Drawing,
+  type DrawingRead,
+} from "../src/index.ts";
 
 /** 1" = 40' in a drawing in feet: 1/32 in on paper is 1.25 ft. */
 const SCALE = { ratio: 480, units: "ft" } as const;
@@ -68,46 +76,38 @@ test("the file's linework warns under a plot scale, and a layer skipped is left 
   // Without a scale the linework is not looked at.
   assert.deepEqual(inspectText(nearFence, { over: { read } }), []);
 
+  /** The drawing's text warns over what the read draws, and not with the contours' layer left out. */
+  const skipsContour = (read: DrawingRead, drawing: Drawing, what?: string): void => {
+    const over = (skipLayers?: string[]) =>
+      inspectText(drawing, { scale: SCALE, over: { read, ...(skipLayers && { skipLayers }) } });
+
+    assert.notDeepEqual(over(), [], what);
+    assert.deepEqual(over(["TOPO-1FT"]), [], what);
+  };
+
   // A contour inside a block inserted on layer 0 is left out with its layer too.
   const nested = createDrawing({ units: "ft" });
-  nested.layer("TOPO-1FT", {}, () => undefined);
   nested.block("CONTOURS", {}, () =>
     nested.layer("TOPO-1FT", () => nested.line([0, 20], [200, 20])),
   );
   nested.insert("CONTOURS", [0, 0]);
   const inBlock = await readDXF(toDXF(nested.build()), { geometry: true });
 
-  const overBlock = (skipLayers?: string[]) =>
-    inspectText(onContour, {
-      scale: SCALE,
-      over: { read: inBlock, ...(skipLayers && { skipLayers }) },
-    });
-
-  assert.notDeepEqual(overBlock(), []);
-  assert.deepEqual(overBlock(["TOPO-1FT"]), []);
+  skipsContour(inBlock, onContour);
 
   // So is an insert on it inside a block, with what its own block draws on another layer.
   const deeper = createDrawing({ units: "ft" });
-  deeper.layer("TOPO-1FT", {}, () => undefined);
-  deeper.layer("GEOM", {}, () => undefined);
+  deeper.layer("TOPO-1FT");
   deeper.block("LINE", {}, () => deeper.layer("GEOM", () => deeper.line([0, 20], [200, 20])));
   deeper.block("OUTER", {}, () => deeper.layer("TOPO-1FT", () => deeper.insert("LINE", [0, 0])));
   deeper.insert("OUTER", [0, 0]);
   const inInsert = await readDXF(toDXF(deeper.build()), { geometry: true });
 
-  const overInsert = (skipLayers?: string[]) =>
-    inspectText(onContour, {
-      scale: SCALE,
-      over: { read: inInsert, ...(skipLayers && { skipLayers }) },
-    });
-
-  assert.notDeepEqual(overInsert(), []);
-  assert.deepEqual(overInsert(["TOPO-1FT"]), []);
+  skipsContour(inInsert, onContour);
 
   // And the attributes of an insert on it, which draw on a layer of their own.
   const tagged = createDrawing({ units: "ft" });
-  tagged.layer("TOPO-1FT", {}, () => undefined);
-  tagged.layer("GEOM", {}, () => undefined);
+  tagged.layer("TOPO-1FT");
   tagged.block("TAG", {}, () =>
     tagged.layer("GEOM", () => tagged.attribute("T", [100, 0], { value: "MH-9", height: H })),
   );
@@ -116,21 +116,11 @@ test("the file's linework warns under a plot scale, and a layer skipped is left 
   tagged.layer("TOPO-1FT", () => tagged.insert("TAG", [0, 60]));
   const withTags = await readDXF(toDXF(tagged.build()), { geometry: true });
 
-  for (const y of [0, 60]) {
-    const overTags = (skipLayers?: string[]) =>
-      inspectText(plan(100, y), {
-        scale: SCALE,
-        over: { read: withTags, ...(skipLayers && { skipLayers }) },
-      });
-
-    assert.notDeepEqual(overTags(), [], `at ${y}`);
-    assert.deepEqual(overTags(["TOPO-1FT"]), [], `at ${y}`);
-  }
+  for (const y of [0, 60]) skipsContour(withTags, plan(100, y), `at ${y}`);
 
   // In a block, an insert on layer 0 is on its own insert's layer, so skipping 0 keeps its attributes.
   const zeroed = createDrawing({ units: "ft" });
-  zeroed.layer("BASE", {}, () => undefined);
-  zeroed.layer("GEOM", {}, () => undefined);
+  zeroed.layer("BASE");
   zeroed.block("TAG", {}, () =>
     zeroed.layer("GEOM", () => zeroed.attribute("T", [100, 0], { value: "MH-9", height: H })),
   );

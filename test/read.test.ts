@@ -22,34 +22,45 @@ import {
 import { markHash } from "../src/edit/marks.ts";
 import { costOf } from "../src/read/entities.ts";
 import { inlineHeights, READ_LIMITS, readDXFDocument, readDXFWithin } from "../src/read/dxf.ts";
-import { isNumber } from "../src/guards.ts";
+import { isNumber, isString } from "../src/guards.ts";
 import { TextOnce, textOnce } from "../src/read/groups.ts";
 import { Sha256 } from "../src/sha256.ts";
+import { chunks, dxf, section, type Group } from "./dxf-groups.ts";
 import { assertRecordKind, readProblems } from "./read-agreement.ts";
 import { recordProblem, seedFiles } from "./read-fuzz.ts";
 import { within } from "./time-limit.ts";
-import { dataOf, isData, recordAt, recordsIn, type Data, type Field } from "./values.ts";
+import { dataOf, isData, recordAt, recordsIn, type Data, type Field, wrong } from "./values.ts";
+import { numbersBelow } from "./ordered.ts";
 
 const encoder = new TextEncoder();
 
 /** The JSON of a value read back as plain data, as JSON gives it: the read model's maps have no prototype. */
 const plain = (json: string): Field => JSON.parse(json);
 
-async function* chunks(bytes: Uint8Array, size: number): AsyncGenerator<Uint8Array> {
-  for (let i = 0; i < bytes.length; i += size) yield bytes.subarray(i, i + size);
-}
+/** The table of block records, by handle and name in order. */
+const blockTable = (...blocks: readonly (readonly [handle: string, name: string])[]): Group[] =>
+  section(
+    "TABLES",
+    [
+      [0, "TABLE"],
+      [2, "BLOCK_RECORD"],
+    ],
+    ...blocks.map(([handle, name]): Group[] => [
+      [0, "BLOCK_RECORD"],
+      [5, handle],
+      [2, name],
+    ]),
+    [[0, "ENDTAB"]],
+  );
 
-type Group = readonly [number, string | number];
-
-/** A DXF of groups, as `[code, value]` pairs, one per line pair, with CRLF as the leading CAD app writes. */
-const dxf = (groups: readonly Group[]): string =>
-  groups.map(([code, value]) => `${String(code).padStart(3)}\r\n${value}\r\n`).join("");
-
-const section = (name: string, ...records: (readonly Group[])[]): Group[] => [
-  [0, "SECTION"],
-  [2, name],
-  ...records.flat(),
-  [0, "ENDSEC"],
+/** A line one unit tall at `x`. */
+const upright = (x: number): Group[] => [
+  [0, "LINE"],
+  [8, "0"],
+  [10, x],
+  [20, 0],
+  [11, x],
+  [21, 1],
 ];
 
 test("readDXF reads what toDXF writes of the example sheet", async () => {
@@ -745,19 +756,7 @@ test("readDXF refuses a file of more layers, blocks or layouts than a read keeps
 test("readDXF gives a paper space to the first layout that names it, and counts another", async () => {
   const read = await readDXF(
     dxf([
-      ...section(
-        "TABLES",
-        [
-          [0, "TABLE"],
-          [2, "BLOCK_RECORD"],
-        ],
-        [
-          [0, "BLOCK_RECORD"],
-          [5, "A"],
-          [2, "*Paper_Space"],
-        ],
-        [[0, "ENDTAB"]],
-      ),
+      ...blockTable(["A", "*Paper_Space"]),
       ...section("ENTITIES", [
         [0, "TEXT"],
         [330, "A"],
@@ -795,24 +794,7 @@ test("readDXF gives a paper space to the first layout that names it, and counts 
 test("readDXF finds an entity's owner outside its reactors", async () => {
   const read = await readDXF(
     dxf([
-      ...section(
-        "TABLES",
-        [
-          [0, "TABLE"],
-          [2, "BLOCK_RECORD"],
-        ],
-        [
-          [0, "BLOCK_RECORD"],
-          [5, "A"],
-          [2, "*Paper_Space"],
-        ],
-        [
-          [0, "BLOCK_RECORD"],
-          [5, "B"],
-          [2, "*Paper_Space0"],
-        ],
-        [[0, "ENDTAB"]],
-      ),
+      ...blockTable(["A", "*Paper_Space"], ["B", "*Paper_Space0"]),
       ...section(
         "ENTITIES",
         [
@@ -881,39 +863,31 @@ function respelled(text: string): string {
   return lines.join("\r\n");
 }
 
+/** The fields of a read that hold what a drawing says or names, never a handle. */
+const WORDS = new Set([
+  "block",
+  "layer",
+  "linetype",
+  "name",
+  "path",
+  "style",
+  "tag",
+  "text",
+  "value",
+]);
+
 /** A read as JSON with every handle canonical, and without what the bytes alone decide. */
 const spellingFree = (read: DrawingRead): string =>
-  JSON.stringify({ ...read, sha256: "", bytes: 0 }).replace(
-    /"([0-9A-Fa-f]{1,16})"/g,
-    (_, h: string) => `"${canonicalHandle(h)}"`,
+  JSON.stringify({ ...read, sha256: "", bytes: 0 }, (key, value) =>
+    isString(value) && /^[0-9A-Fa-f]{1,16}$/.test(value) && !WORDS.has(key)
+      ? canonicalHandle(value)
+      : value,
   );
 
 /** Groups of records whose pointers spell their handles otherwise than the records do. */
 const spellingsFile = (): string =>
   dxf([
-    ...section(
-      "TABLES",
-      [
-        [0, "TABLE"],
-        [2, "BLOCK_RECORD"],
-      ],
-      [
-        [0, "BLOCK_RECORD"],
-        [5, "00A"],
-        [2, "*Paper_Space"],
-      ],
-      [
-        [0, "BLOCK_RECORD"],
-        [5, "1b"],
-        [2, "*Model_Space"],
-      ],
-      [
-        [0, "BLOCK_RECORD"],
-        [5, "0C"],
-        [2, "BOX"],
-      ],
-      [[0, "ENDTAB"]],
-    ),
+    ...blockTable(["00A", "*Paper_Space"], ["1b", "*Model_Space"], ["0C", "BOX"]),
     ...section(
       "BLOCKS",
       [
@@ -1055,6 +1029,17 @@ test("readDXF finds a record by its handle however a pointer spells it", async (
     );
   }
 
+  // Texts and layers that look like handles are not handles.
+  const said = async (value: string, layer: string) => {
+    const d = createDrawing();
+    d.layer(layer, () => d.text([0, 0], value, { height: 1 }));
+
+    return spellingFree(await readDXF(toDXF(d.build()), { geometry: true }));
+  };
+
+  assert.notEqual(await said("A", "B"), await said("00a", "B"));
+  assert.notEqual(await said("A", "B"), await said("A", "0B"));
+
   // The same files with every handle spelled otherwise read as the same.
   for (const bytes of [
     ...seedFiles(),
@@ -1073,39 +1058,8 @@ test("readDXF finds a record by its handle however a pointer spells it", async (
 });
 
 test("a block whose record collides keeps its own picture", async () => {
-  const line = (x: number): (readonly [number, string | number])[] => [
-    [0, "LINE"],
-    [8, "0"],
-    [10, x],
-    [20, 0],
-    [11, x],
-    [21, 1],
-  ];
-
   const text = dxf([
-    ...section(
-      "TABLES",
-      [
-        [0, "TABLE"],
-        [2, "BLOCK_RECORD"],
-      ],
-      [
-        [0, "BLOCK_RECORD"],
-        [5, "M"],
-        [2, "*Model_Space"],
-      ],
-      [
-        [0, "BLOCK_RECORD"],
-        [5, "A"],
-        [2, "FIRST"],
-      ],
-      [
-        [0, "BLOCK_RECORD"],
-        [5, "0A"],
-        [2, "SECOND"],
-      ],
-      [[0, "ENDTAB"]],
-    ),
+    ...blockTable(["M", "*Model_Space"], ["A", "FIRST"], ["0A", "SECOND"]),
     ...section(
       "BLOCKS",
       [
@@ -1115,7 +1069,7 @@ test("a block whose record collides keeps its own picture", async () => {
         [70, 0],
         [10, 0],
         [20, 0],
-        ...line(100),
+        ...upright(100),
         [0, "ENDBLK"],
       ],
       [
@@ -1125,7 +1079,7 @@ test("a block whose record collides keeps its own picture", async () => {
         [70, 0],
         [10, 0],
         [20, 0],
-        ...line(0),
+        ...upright(0),
         [0, "ENDBLK"],
       ],
     ),
@@ -1174,20 +1128,7 @@ test("a block whose record collides keeps its own picture", async () => {
 });
 
 test("a table's block handle is used only when its name agrees", async () => {
-  const line = (x: number): (readonly [number, string | number])[] => [
-    [0, "LINE"],
-    [8, "0"],
-    [10, x],
-    [20, 0],
-    [11, x],
-    [21, 1],
-  ];
-
-  const block = (
-    owner: string,
-    blockName: string,
-    x: number,
-  ): (readonly [number, string | number])[] => [
+  const block = (owner: string, blockName: string, x: number): Group[] => [
     [0, "BLOCK"],
     [5, `B${blockName}`],
     [330, owner],
@@ -1200,7 +1141,7 @@ test("a table's block handle is used only when its name agrees", async () => {
     [30, 0],
     [3, blockName],
     [1, ""],
-    ...line(x),
+    ...upright(x),
     [0, "ENDBLK"],
     [5, `E${blockName}`],
     [330, owner],
@@ -1208,7 +1149,7 @@ test("a table's block handle is used only when its name agrees", async () => {
     [100, "AcDbBlockEnd"],
   ];
 
-  const table: (readonly [number, string | number])[] = [
+  const table: Group[] = [
     [0, "ACAD_TABLE"],
     [5, "T"],
     [330, "5"],
@@ -1257,24 +1198,7 @@ test("a table's block handle is used only when its name agrees", async () => {
   ];
 
   const text = dxf([
-    ...section(
-      "TABLES",
-      [
-        [0, "TABLE"],
-        [2, "BLOCK_RECORD"],
-      ],
-      [
-        [0, "BLOCK_RECORD"],
-        [5, "A"],
-        [2, "FIRST"],
-      ],
-      [
-        [0, "BLOCK_RECORD"],
-        [5, "0a"],
-        [2, "SECOND"],
-      ],
-      [[0, "ENDTAB"]],
-    ),
+    ...blockTable(["A", "FIRST"], ["0a", "SECOND"]),
     ...section("BLOCKS", block("0a", "SECOND", 50), block("A", "FIRST", 0)),
     ...section("ENTITIES", table),
     [0, "EOF"],
@@ -1418,7 +1342,7 @@ test("entries named TEXT in specialized dictionaries keep their own meaning", as
 });
 
 test("a specialized dictionary entry past its own cap is not a field entry", async () => {
-  const fields: (readonly [number, string | number])[] = [
+  const fields: Group[] = [
     [0, "DICTIONARY"],
     [5, "C"],
     [3, "TEXT"],
@@ -1488,7 +1412,7 @@ test("a specialized dictionary entry past its own cap is not a field entry", asy
 });
 
 test("the first of two image definitions whose handles collide is the one lookups find", async () => {
-  const definition = (handle: string, path: string): (readonly [number, string | number])[] => [
+  const definition = (handle: string, path: string): Group[] => [
     [0, "IMAGEDEF"],
     [5, handle],
     [100, "AcDbRasterImageDef"],
@@ -1562,7 +1486,7 @@ test("the first of two image definitions whose handles collide is the one lookup
 });
 
 test("the first of two PDF definitions whose handles collide is the one lookups find", async () => {
-  const definition = (handle: string, path: string): (readonly [number, string | number])[] => [
+  const definition = (handle: string, path: string): Group[] => [
     [0, "PDFDEFINITION"],
     [5, handle],
     [100, "AcDbUnderlayDefinition"],
@@ -1677,7 +1601,7 @@ test("a field keeps its own handle's spelling, and the first of a collision wins
 });
 
 test("the first sort a table gives an entity is the one that orders it", async () => {
-  const line = (handle: string, x: number): (readonly [number, string | number])[] => [
+  const line = (handle: string, x: number): Group[] => [
     [0, "LINE"],
     [5, handle],
     [330, "1"],
@@ -1690,19 +1614,7 @@ test("the first sort a table gives an entity is the one that orders it", async (
 
   const read = await readDXF(
     dxf([
-      ...section(
-        "TABLES",
-        [
-          [0, "TABLE"],
-          [2, "BLOCK_RECORD"],
-        ],
-        [
-          [0, "BLOCK_RECORD"],
-          [5, "1"],
-          [2, "*Model_Space"],
-        ],
-        [[0, "ENDTAB"]],
-      ),
+      ...blockTable(["1", "*Model_Space"]),
       ...section("ENTITIES", line("10", 0), line("11", 1)),
       ...section("OBJECTS", [
         [0, "SORTENTSTABLE"],
@@ -1776,14 +1688,14 @@ test("a dictionary past the collision key set's limit is not read", async () => 
 });
 
 test("colliding layers, variables, edit records and spatial filters are counted", async () => {
-  const layer = (handle: string, layerName: string): (readonly [number, string | number])[] => [
+  const layer = (handle: string, layerName: string): Group[] => [
     [0, "LAYER"],
     [5, handle],
     [2, layerName],
     [70, 0],
   ];
 
-  const filter = (handle: string): (readonly [number, string | number])[] => [
+  const filter = (handle: string): Group[] => [
     [0, "SPATIAL_FILTER"],
     [5, handle],
     [100, "AcDbSpatialFilter"],
@@ -1929,7 +1841,7 @@ test("readDXF reads the widths of a polyline's sides, and leaves out widths of 0
 });
 
 test("readDXF counts an entity the file marks invisible, in a block and in a space, and hides such an attribute", async () => {
-  const hidden = (type: string): (readonly [number, string | number])[] => [
+  const hidden = (type: string): Group[] => [
     [0, type],
     [8, "0"],
     [60, 1],
@@ -2045,7 +1957,7 @@ test("an image dictionary's own entries win over root dictionary keys", async ()
 });
 
 test("an LTYPE whose handle or name another has is counted, and both records read", async () => {
-  const linetype = (handle: string): (readonly [number, string | number])[] => [
+  const linetype = (handle: string): Group[] => [
     [0, "LTYPE"],
     [5, handle],
     [2, "DASHED"],
@@ -2219,7 +2131,7 @@ test("readDXF with geometry reads each table as its Table, with its style and it
 });
 
 test("readDXF counts a table past the core's limits or a read's, and never lists it", async () => {
-  type Pairs = (readonly [number, string | number])[];
+  type Pairs = Group[];
 
   const cell = (text: string): Pairs => [
     [171, 1],
@@ -2311,19 +2223,15 @@ test("a text's pieces worked out as they arrive give textOnce of the whole, and 
     "\u00e9",
   ];
 
-  let seed = 7;
-
-  const next = (most: number): number => {
-    seed = (seed * 1103515245 + 12345) % 2 ** 31;
-
-    return seed % most;
-  };
+  const drawnFrom = new Set<string>();
+  const next = numbersBelow(7);
 
   for (let round = 0; round < 3000; round++) {
     const pieces = Array.from({ length: 1 + next(5) }, () =>
       Array.from({ length: next(9) }, () => alphabet[next(alphabet.length)]!).join(""),
     );
 
+    for (const c of pieces.join("")) drawnFrom.add(c);
     const text = new TextOnce();
     let made = 0;
 
@@ -2336,11 +2244,25 @@ test("a text's pieces worked out as they arrive give textOnce of the whole, and 
     assert.equal(text.end(), textOnce(pieces.join("")), JSON.stringify(pieces));
     assert.equal(text.empty, pieces.join("") === "");
   }
+
+  assert.equal(drawnFrom.size, alphabet.length);
+
+  // Escapes cut across two pieces.
+  for (const [pieces, whole] of [
+    [["a^", "Jb"], "a\nb"],
+    [["\\U+00", "B0"], "\u00b0"],
+    [["\\M+182", "A0"], "\u3042"],
+  ] as const) {
+    const text = new TextOnce();
+
+    for (const piece of pieces) text.push(piece);
+    assert.equal(text.end(), whole);
+  }
 });
 
 test("readDXF counts a table's text as it reads it, its escapes worked out wherever its groups split them", async () => {
   // One item, one row, one column and one cell, and one for each 32 characters of the text.
-  const table = (...pieces: string[]): (readonly [number, string | number])[] => [
+  const table = (...pieces: string[]): Group[] => [
     [0, "ACAD_TABLE"],
     [8, "0"],
     [100, "AcDbBlockReference"],
@@ -2430,7 +2352,7 @@ test("readDXF gives back a text that holds the leading CAD app's escapes as toDX
 });
 
 test("readDXF holds a text as the leading CAD app does from a DXF", async () => {
-  const record = (type: string, value: string): (readonly [number, string | number])[] => [
+  const record = (type: string, value: string): Group[] => [
     [0, type],
     [8, "0"],
     [10, 0],
@@ -2542,7 +2464,7 @@ test("readDXF works a justified text's start out from the widths where they are 
 });
 
 test("readDXF keeps the pen an entity sets itself, and counts what it reads only in part", async () => {
-  const line = (more: (readonly [number, string | number])[]) =>
+  const line = (more: Group[]) =>
     [[0, "LINE"], [8, "A"], ...more, [10, 0], [20, 0], [11, 1], [21, 1]] as const;
 
   const read = await readDXF(
@@ -2797,7 +2719,7 @@ test("A DXF comes back byte for byte from its document", async () => {
 });
 
 test("readDXF reads hatch ellipse and spline edges as stated and as straight sides", async () => {
-  const hatch = (edge: readonly (readonly [number, string | number])[]) => [
+  const hatch = (edge: readonly Group[]) => [
     [0, "HATCH"] as const,
     [5, "10"] as const,
     [100, "AcDbEntity"] as const,
@@ -3239,4 +3161,34 @@ test("a self-pointing image dictionary does not cost the table styles", async ()
     ["S"],
   );
   assert.equal(read.unread.malformed["DICTIONARY entry that points at itself"], 1);
+});
+
+test("the agreement check says when a hatch, a wipeout or an underlay reads as another kind", async () => {
+  const d = createDrawing({ units: "in" });
+  d.hatch([
+    [0, 0],
+    [1, 0],
+    [1, 1],
+  ]);
+  d.wipeout([
+    [0, 0],
+    [1, 0],
+    [1, 1],
+  ]);
+  d.underlay("arch.pdf", [0, 0], { pageSize: [11, 8.5] });
+  const drawing = d.build();
+  const read = await readDXF(toDXF(drawing), { geometry: true });
+  assert.deepEqual(readProblems(drawing, read, "tsdraft"), []);
+
+  for (const [i, { kind }] of drawing.entities.entries()) {
+    const entities = read.model.entities!.map((e, k) =>
+      k === i ? wrong<ReadEntity>({ ...dataOf(e), kind: "line" }) : e,
+    );
+
+    const found = readProblems(drawing, { ...read, model: { ...read.model, entities } }, "tsdraft");
+    assert.ok(
+      found.some((p) => p.endsWith(`read as line, expected ${kind}`)),
+      found.join("\n"),
+    );
+  }
 });

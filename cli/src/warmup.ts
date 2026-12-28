@@ -30,10 +30,7 @@ export default plan(lot);
 /** Stripping the types of a drawing file, which is slow the first time. */
 export const stripSteps: readonly (() => void)[] = [
   () => {
-    // A Node from before 22.13 has none.
-    const strip: ((source: string) => string) | undefined = nodeModule.stripTypeScriptTypes;
-
-    for (let i = 0; i < 8; i++) strip?.(SOURCE);
+    for (let i = 0; i < 8; i++) nodeModule.stripTypeScriptTypes(SOURCE);
   },
 ];
 

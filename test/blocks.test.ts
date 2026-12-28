@@ -24,7 +24,7 @@ import {
 } from "../src/index.ts";
 import { boxer, extents } from "../src/extents.ts";
 import { inspectWithin } from "../src/inspect.ts";
-import { dataOf, ofKind, wrong, type Data } from "./values.ts";
+import { dataOf, ofKind, wrong, type Data, rule } from "./values.ts";
 
 /** A tree with a tag, inserted three ways, and a block that holds an insert of it. */
 function sample(): Drawing {
@@ -52,11 +52,6 @@ function sample(): Drawing {
 
   return d.build();
 }
-
-const rule =
-  (name: string) =>
-  (thrown: unknown): thrown is DrawingError =>
-    thrown instanceof DrawingError && thrown.diagnostics[0]?.rule === name;
 
 const line: Entity = { kind: "line", layer: "0", from: [0, 0], to: [1, 0] };
 

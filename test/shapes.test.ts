@@ -35,6 +35,13 @@ function shxBytes(glyphs: readonly [number, string, readonly number[]][], kind =
   return new Uint8Array(bytes);
 }
 
+/** A shape file of `more` and of A, which draws B 1,200 times, which draws C 1,200 times. */
+function expanding(...more: readonly [number, string, number[]][]): Uint8Array {
+  const calls = (next: number) => Array.from({ length: 1200 }, () => [7, next]).flat();
+
+  return shxBytes([...more, [1, "A", [...calls(2), 0]], [2, "B", [...calls(3), 0]], [3, "C", [0]]]);
+}
+
 const round = (points: readonly (readonly [number, number])[]) =>
   points.map(([x, y]) => [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000]);
 
@@ -274,13 +281,7 @@ test("a polyline's clockwise arc is cut the way the polyline runs", () => {
 
 test("parseLinetypes reads the files it is given within one budget, whatever their names", () => {
   // About 4.3 million codes: one file is within SHX_STEPS, two copies are not.
-  const calls = (next: number) => Array.from({ length: 1200 }, () => [7, next]).flat();
-
-  const big = shxBytes([
-    [1, "A", [...calls(2), 0]],
-    [2, "B", [...calls(3), 0]],
-    [3, "C", [0]],
-  ]);
+  const big = expanding();
 
   const text = "*L0\nA,1,[A,f0],-1\n*L1\nA,1,[A,f1],-1\n";
   assert.equal(parseLinetypes(text, { shx: { f0: big } }).length, 2);
@@ -304,14 +305,7 @@ test("hostile shape inputs are refused with RangeError, and one file under two n
   assert.throws(() => parseLinetypes("*X\nA,1,-1\n", { shx: throwing }), RangeError);
   assert.ok(lint(fence(), { shx: throwing }).some((d) => d.rule === "linetype-shape"));
   // About 4.3 million codes, within SHX_STEPS once: both names draw from the one read.
-  const calls = (next: number) => Array.from({ length: 1200 }, () => [7, next]).flat();
-
-  const big = shxBytes([
-    [133, "CIRC1", [10, 1, -0x40 & 255, 0]],
-    [1, "A", [...calls(2), 0]],
-    [2, "B", [...calls(3), 0]],
-    [3, "C", [0]],
-  ]);
+  const big = expanding([133, "CIRC1", [10, 1, -0x40, 0]]);
 
   assert.equal(
     lint(fence(), { shx: { fence: big, "./fence": big } }).filter(

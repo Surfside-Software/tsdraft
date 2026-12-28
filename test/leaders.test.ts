@@ -437,6 +437,12 @@ test("under a standard a leader names its style by id, and model space has one f
   assert.ok(!offRules.includes("height-off-role"));
 });
 
+/** The rule of each error a drawing has under the standard. */
+const errorRules = (drawing: Drawing) =>
+  lint(drawing, { standard })
+    .filter((found) => found.severity === "error")
+    .map((found) => found.rule);
+
 test("under a standard a leader's note is held to its role and to the least height", () => {
   const d = createDrawing({ standard, units: "ft" });
   const plan = d.view("plan", { scale: "1in-10ft" });
@@ -471,9 +477,7 @@ test("under a standard a leader's note is held to its role and to the least heig
           entities: [{ ...ofKind(drawing.entities[0], "leader"), ...change }, drawing.entities[1]!],
         };
 
-    return lint(changed, { standard })
-      .filter((found) => found.severity === "error")
-      .map((found) => found.rule);
+    return errorRules(changed);
   };
 
   assert.deepEqual(errors({}), []);
@@ -501,31 +505,16 @@ test("a leader style at a height other than its role's is reported once, not for
   });
   const drawing = d.build();
 
-  const taller = {
-    ...drawing,
-    leaderStyles: [{ ...drawing.leaderStyles![0]!, textHeight: 0.125 }],
-  };
-
-  // A leader with a height of its own is still held to its role.
-  assert.deepEqual(
-    lint(taller, { standard })
-      .filter((found) => found.severity === "error")
-      .map((found) => found.rule),
-    ["leader-style-differs-from-standard"],
-  );
-
-  // The same holds for a style in another role's text style.
-  const restyled = {
-    ...drawing,
-    leaderStyles: [{ ...drawing.leaderStyles![0]!, textStyle: "SMALL" }],
-  };
-
-  assert.deepEqual(
-    lint(restyled, { standard })
-      .filter((found) => found.severity === "error")
-      .map((found) => found.rule),
-    ["leader-style-differs-from-standard"],
-  );
+  // A leader with a height of its own is still held to its role, and the same holds for a style in
+  // another role's text style.
+  for (const change of [{ textHeight: 0.125 }, { textStyle: "SMALL" }]) {
+    const changed = { ...drawing, leaderStyles: [{ ...drawing.leaderStyles![0]!, ...change }] };
+    assert.deepEqual(
+      errorRules(changed),
+      ["leader-style-differs-from-standard"],
+      JSON.stringify(change),
+    );
+  }
 });
 
 test("a shared leader block takes its nested outline from the drawing being drawn", () => {

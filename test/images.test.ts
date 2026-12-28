@@ -65,6 +65,17 @@ function png(
     }
   }
 
+  return pngOf(width, height, color, deflateSync(raw), transparent);
+}
+
+/** A PNG of 8 bits a sample whose image data is given compressed. */
+function pngOf(
+  width: number,
+  height: number,
+  color: number,
+  data: Uint8Array,
+  transparent = false,
+): Uint8Array {
   const header = new Uint8Array(13);
   new DataView(header.buffer).setUint32(0, width);
   new DataView(header.buffer).setUint32(4, height);
@@ -79,19 +90,11 @@ function png(
           ...(transparent ? [chunk("tRNS", new Uint8Array([255, 255, 255]))] : []),
         ]
       : []),
-    chunk("IDAT", new Uint8Array(deflateSync(raw))),
+    chunk("IDAT", data),
     chunk("IEND", new Uint8Array()),
   ];
 
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let at = 0;
-
-  for (const p of parts) {
-    out.set(p, at);
-    at += p.length;
-  }
-
-  return out;
+  return new Uint8Array(Buffer.concat(parts));
 }
 
 /** The smallest JPEG header: a start of image, an APP1 of EXIF, a start of frame and its end. */
@@ -424,7 +427,7 @@ test("toPDF reads a file once however many times a sheet places it", () => {
   });
   const drawing = d.build();
   const start = performance.now();
-  const pdf = toPDF(drawing, { images: { "aerial.png": bytes }, deflate: (b) => deflateSync(b) });
+  const pdf = toPDF(drawing, { images: { "aerial.png": bytes }, deflate: deflateSync });
   assert.ok(performance.now() - start < timeLimit(1500), "plotted in time");
   // The file is embedded once.
   assert.equal(new TextDecoder("latin1").decode(pdf).match(/\/Subtype \/Image/g)?.length, 1);
@@ -588,7 +591,7 @@ test("an image not marked transparent is pictured with the colors of its transpa
   });
 
   const pdf = new TextDecoder("latin1").decode(
-    toPDF(d.build(), { images: { "a.png": file }, deflate: (b) => deflateSync(b) }),
+    toPDF(d.build(), { images: { "a.png": file }, deflate: deflateSync }),
   );
 
   assert.doesNotMatch(pdf, /SMask/);
@@ -640,7 +643,7 @@ test("a damaged PNG is left out of the PDF, which stays whole", () => {
   });
 
   const pdf = new TextDecoder("latin1").decode(
-    toPDF(d.build(), { images: { "a.png": broken }, deflate: (b) => deflateSync(b) }),
+    toPDF(d.build(), { images: { "a.png": broken }, deflate: deflateSync }),
   );
 
   assert.doesNotMatch(pdf, /undefined/);
@@ -728,24 +731,7 @@ test("a clip many images share is read once a picture, and one with other keys i
 test("a PNG stored without compression that is too large to decode is embedded as it is", () => {
   // A header of 10,001 by 10,000 gray pixels, its data an empty stored block and then any:
   // the PDF holds it as it is, and does not decode it.
-  const header = new Uint8Array(13);
-  new DataView(header.buffer).setUint32(0, 10_001);
-  new DataView(header.buffer).setUint32(4, 10_000);
-  header.set([8, 0, 0, 0, 0], 8);
-
-  const file = new Uint8Array([
-    137,
-    80,
-    78,
-    71,
-    13,
-    10,
-    26,
-    10,
-    ...chunk("IHDR", header),
-    ...chunk("IDAT", new Uint8Array([0x78, 0x01, 0, 0, 0, 255, 255, 3, 0])),
-    ...chunk("IEND", new Uint8Array()),
-  ]);
+  const file = pngOf(10_001, 10_000, 0, new Uint8Array([0x78, 0x01, 0, 0, 0, 255, 255, 3, 0]));
 
   const d = createDrawing({ units: "in", dxf: "R2018" });
   d.layout("S", { paper: "ANSI B" }, () => {
@@ -753,7 +739,7 @@ test("a PNG stored without compression that is too large to decode is embedded a
   });
 
   const pdf = new TextDecoder("latin1").decode(
-    toPDF(d.build(), { images: { "big.png": file }, deflate: (b) => deflateSync(b) }),
+    toPDF(d.build(), { images: { "big.png": file }, deflate: deflateSync }),
   );
 
   assert.equal(pdf.match(/\/Subtype \/Image/g)?.length, 1);
@@ -781,24 +767,7 @@ test("a PNG with an alpha channel too large to copy is pictured as it is and plo
     for (let x = 0; x < side; x++) raw[y * (side * 4 + 1) + 1 + x * 4] = 255;
   }
 
-  const header = new Uint8Array(13);
-  new DataView(header.buffer).setUint32(0, side);
-  new DataView(header.buffer).setUint32(4, side);
-  header.set([8, 6, 0, 0, 0], 8);
-
-  const file = new Uint8Array([
-    137,
-    80,
-    78,
-    71,
-    13,
-    10,
-    26,
-    10,
-    ...chunk("IHDR", header),
-    ...chunk("IDAT", new Uint8Array(deflateSync(raw))),
-    ...chunk("IEND", new Uint8Array()),
-  ]);
+  const file = pngOf(side, side, 6, deflateSync(raw));
 
   const d = createDrawing({ units: "in", dxf: "R2018" });
   d.layout("S", { paper: "ANSI B" }, () => {
@@ -810,9 +779,7 @@ test("a PNG with an alpha channel too large to copy is pictured as it is and plo
   assert.match(svg, /<use [^>]*data-opaque=""/);
   assert.ok(svg.length < file.length * 2, "the file is held as it is");
 
-  const pdf = new TextDecoder("latin1").decode(
-    toPDF(drawing, { images, deflate: (b) => deflateSync(b) }),
-  );
+  const pdf = new TextDecoder("latin1").decode(toPDF(drawing, { images, deflate: deflateSync }));
 
   assert.equal(pdf.match(/\/Subtype \/Image/g)?.length, 1);
   assert.doesNotMatch(pdf, /SMask/);
@@ -833,24 +800,7 @@ test("base64 is one flat string, and a file too long for the picture is refused 
 });
 
 test("a PNG the plot must decode past the most pixels it decodes is its frame and path in both", () => {
-  const header = new Uint8Array(13);
-  new DataView(header.buffer).setUint32(0, 10_001);
-  new DataView(header.buffer).setUint32(4, 10_000);
-  header.set([8, 6, 0, 0, 0], 8);
-
-  const file = new Uint8Array([
-    137,
-    80,
-    78,
-    71,
-    13,
-    10,
-    26,
-    10,
-    ...chunk("IHDR", header),
-    ...chunk("IDAT", new Uint8Array([0x78, 0x9c, 3, 0])),
-    ...chunk("IEND", new Uint8Array()),
-  ]);
+  const file = pngOf(10_001, 10_000, 6, new Uint8Array([0x78, 0x9c, 3, 0]));
 
   const d = createDrawing({ units: "in", dxf: "R2018" });
   d.layout("S", { paper: "ANSI B" }, () => {
@@ -862,9 +812,7 @@ test("a PNG the plot must decode past the most pixels it decodes is its frame an
   assert.doesNotMatch(svg, /<image /);
   assert.match(svg, />big\.png</);
 
-  const pdf = new TextDecoder("latin1").decode(
-    toPDF(drawing, { images, deflate: (b) => deflateSync(b) }),
-  );
+  const pdf = new TextDecoder("latin1").decode(toPDF(drawing, { images, deflate: deflateSync }));
 
   assert.doesNotMatch(pdf, /\/Subtype \/Image/);
 });

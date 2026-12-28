@@ -2,7 +2,7 @@
 // makes the pictures and diagnostics returned to the command.
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { Diagnostic, Drawing, Intent } from "tsdraft";
+import type { Drawing, Intent } from "tsdraft";
 import type { BuildDiagnostic, BuildError } from "../state.ts";
 import { framed } from "../framed.ts";
 import { without } from "../omit.ts";
@@ -15,6 +15,7 @@ import { moduleCounts, track, findLibrary, readFiles } from "./imports.ts";
 import { callTable, jsonOf, dxfOf } from "./output.ts";
 import { isEditFile, buildEdit } from "./edit.ts";
 import {
+  errorsBefore,
   farFromOrigin,
   writesViewsNearOrigin,
   aboutEntity,
@@ -115,7 +116,6 @@ export async function buildCode(request: BuildRequest): Promise<WorkerResult> {
     t = now();
     // A copy of tsdraft from before standards would take the export and check nothing of it.
     const checked = standard !== undefined && isFunction(library.defineStandard);
-    // A copy that draws attachments says why a drawing the export gives is not drawn.
     // The export with one name for each xref, the first, which the pictures and lint both take.
     const exported = exportedXrefs(library, drawing, referenced);
     // A copy that draws attachments says why a drawing the export gives is not drawn.
@@ -149,9 +149,6 @@ export async function buildCode(request: BuildRequest): Promise<WorkerResult> {
     const size = (list: readonly unknown[] | undefined): number =>
       Array.isArray(list) ? list.length : 0;
 
-    const errorsFirst = (a: Diagnostic, b: Diagnostic) =>
-      Number(a.severity === "warning") - Number(b.severity === "warning");
-
     // The file drawn over is read once, for whichever drawing is reported.
     const textChecked = await textCheckOptions(drawing, textCheck);
 
@@ -161,7 +158,7 @@ export async function buildCode(request: BuildRequest): Promise<WorkerResult> {
       const drawn = drawnOf(given);
 
       const linted = [...found, ...givenErrors(given, [])]
-        .sort(errorsFirst)
+        .sort(errorsBefore)
         .map((d) => aboutEntity(library, shown, drawn, d));
 
       timings.lint ??= now() - t;
@@ -412,7 +409,7 @@ export async function buildCode(request: BuildRequest): Promise<WorkerResult> {
 
         return report(without(drawing, items), [...items].sort());
       } catch {
-        const diagnostics = [...[...found].sort(errorsFirst).map(withPath), ...unchecked];
+        const diagnostics = [...[...found].sort(errorsBefore).map(withPath), ...unchecked];
 
         return { ...fail(describe(thrown, root)), diagnostics, linted: true };
       }

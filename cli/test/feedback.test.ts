@@ -693,8 +693,6 @@ interface Server {
   readonly ask: (method: string, params?: JsonObject) => Promise<Line>;
   /** Asks each of `calls` in one write to the server's input. */
   readonly burst: (calls: readonly JsonObject[]) => Promise<Line>[];
-  /** The ids of the answers, in the order the server wrote them. */
-  readonly order: (number | string | null | undefined)[];
 }
 
 /** Starts `tsdraft mcp` in the scratch folder, initialized, for `use`. */
@@ -712,7 +710,6 @@ async function withServer(
 
   child.stderr.setEncoding("utf8").on("data", (text: string) => options.stderr?.(text));
   const waiting = new Map<number | string, (line: Line) => void>();
-  const order: (number | string | null | undefined)[] = [];
   const write = (value: JsonObject) => void child.stdin.write(`${JSON.stringify(value)}\n`);
   let next = 0;
 
@@ -741,7 +738,6 @@ async function withServer(
   createInterface({ input: child.stdout }).on("line", (text) => {
     // SAFETY: every line on stdout is JSON-RPC, which each test reads.
     const line = JSON.parse(text) as Line;
-    order.push(line.id);
 
     if (line.id !== undefined && line.id !== null) waiting.get(line.id)?.(line);
   });
@@ -754,7 +750,7 @@ async function withServer(
     });
 
     write({ jsonrpc: "2.0", method: "notifications/initialized" });
-    await use({ ask, burst, order });
+    await use({ ask, burst });
   } finally {
     child.stdin.end();
     await new Promise((resolve) => child.once("exit", resolve));

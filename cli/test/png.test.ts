@@ -31,6 +31,11 @@ import { standardFontFiles } from "../src/font-files.ts";
 import { pngUnavailable, toPNG } from "../src/png.ts";
 import { decode, ink } from "./pixels.ts";
 
+/** A picture of one word set in a font family. */
+const word = (family: string): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 12"><text y="10" font-size="10" ` +
+  `font-family="${family.replaceAll('"', "&quot;")}" fill="#fff">WIDTH</text></svg>`;
+
 test("a standard lists plain file names and does not invoke getters or proxies", () => {
   const fail = (): never => assert.fail("called user code");
   assert.deepEqual(standardFontFiles({ fontFiles: ["office/type.ttf"] }), ["office/type.ttf"]);
@@ -243,11 +248,7 @@ test("a font file is a face of the font only when it names itself so", (t) => {
   const none = findFaces([dir, join(dir, "missing")]);
   assert.equal(none.size, 0);
 
-  const svg = (family: string): string =>
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 12"><text y="10" font-size="10" ` +
-    `font-family="${family.replaceAll('"', "&quot;")}" fill="#fff">WIDTH</text></svg>`;
-
-  const [arialText, timesText] = [svg(FONTS.Arial.family), svg(FONTS["Times New Roman"].family)];
+  const [arialText, timesText] = [word(FONTS.Arial.family), word(FONTS["Times New Roman"].family)];
   assert.deepEqual(pngFonts(["Arial", "romans.shx"], arialText, none), [
     { font: "Arial", face: "JetBrains Mono" },
     { font: "romans.shx", face: "JetBrains Mono" },
@@ -456,13 +457,9 @@ test(
   "the face the JSON names for Arial is the face the PNG is in",
   { skip: pngUnavailable() ?? false },
   async () => {
-    const svg = (family: string): string =>
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 12"><text y="10" font-size="10" ` +
-      `font-family="${family.replaceAll('"', "&quot;")}" fill="#fff">WIDTH</text></svg>`;
-
-    const arial = svg(FONTS.Arial.family);
+    const arial = word(FONTS.Arial.family);
     // The same text in a family no machine has a face for is in the renderer's own typeface.
-    const [inArial, inOwn] = await Promise.all([toPNG(arial, 240), toPNG(svg("monospace"), 240)]);
+    const [inArial, inOwn] = await Promise.all([toPNG(arial, 240), toPNG(word("monospace"), 240)]);
     const [named] = pngFonts(["Arial"], arial);
     assert.equal(named!.face !== SHIPPED.face, !inArial.png.equals(inOwn.png));
   },

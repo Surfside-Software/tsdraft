@@ -27,7 +27,7 @@ import {
   readFailed,
 } from "./reads.ts";
 import { type KeptSheet, type SheetRead, keptSheets, laidOver } from "./sheets.ts";
-import { farFromOrigin } from "./diagnostics.ts";
+import { errorsBefore, farFromOrigin } from "./diagnostics.ts";
 import {
   ofChangedBlocks,
   changedInPlace,
@@ -39,10 +39,6 @@ import {
   scaleOf,
   editTextWarnings,
 } from "./edit-checks.ts";
-
-/** Errors before warnings, each in the order found. */
-const errorsBefore = (a: { severity: string }, b: { severity: string }) =>
-  Number(a.severity === "warning") - Number(b.severity === "warning");
 
 /** What the process that keeps the reads holds of the last source it drew, for the next edit. */
 interface KeptPreview {

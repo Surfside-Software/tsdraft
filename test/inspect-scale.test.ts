@@ -18,9 +18,23 @@ const H = 1.875;
 const rules = (warnings: readonly TextWarning[]) =>
   warnings.map((w) => [w.rule, w.entity, w.other?.entity]);
 
-/** Where a text of height `H` at `x` starts and ends its box, along its baseline. */
-const ends = (value: string, x = 0): [number, number] => {
-  const [start, end] = measureText({ value, height: H, at: [x, 0] }).corners;
+/** A leader of the style `BARE`, one straight shaft from its tip. */
+const leader = (tip: [number, number], at: [number, number]) =>
+  ({ kind: "leader", layer: "0", style: "BARE", at, shafts: [[tip]] }) as const;
+
+/** The warnings of leaders in a style that draws their shafts alone. */
+function bareLeaders() {
+  const d = createDrawing({ units: "ft" });
+  d.leaderStyle({ name: "BARE", textHeight: 1, arrowSize: 0, landing: 0, gap: 0 });
+  const built = d.build();
+
+  return (...entities: Drawing["entities"]) =>
+    rules(inspectText({ ...built, entities }, { scale: SCALE }));
+}
+
+/** Where a text of height `H` at the origin starts and ends its box, along its baseline. */
+const ends = (value: string): [number, number] => {
+  const [start, end] = measureText({ value, height: H, at: [0, 0] }).corners;
 
   return [start[0], end[0]];
 };
@@ -83,15 +97,7 @@ test("under a plot scale a leader keeps clear of every text but its own note, it
 });
 
 test("under a plot scale two leaders cross 1/64 in on paper from all four ends, or run together that far", () => {
-  const d = createDrawing({ units: "ft" });
-  d.leaderStyle({ name: "BARE", textHeight: 1, arrowSize: 0, landing: 0, gap: 0 });
-  const built = d.build();
-
-  const crossing = (...entities: Drawing["entities"]) =>
-    rules(inspectText({ ...built, entities }, { scale: SCALE }));
-
-  const leader = (tip: [number, number], at: [number, number]) =>
-    ({ kind: "leader", layer: "0", style: "BARE", at, shafts: [[tip]] }) as const;
+  const crossing = bareLeaders();
 
   // Across the first 0.5 ft from its tip, and 0.2 ft from it.
   assert.deepEqual(crossing(leader([0, 0], [10, 0]), leader([0.5, -5], [0.5, 5])), [
@@ -121,18 +127,15 @@ test("under a plot scale linework within 1/32 in on paper of a text warns, and a
   d.insert("SMALL", [0, 100]);
   d.insert("LARGE", [0, 200]);
   // Each text's right end 0.3 ft left of its symbol's box, far from its diagonal.
-  const [start, end] = ends("TAG");
-  d.text([-1 - 0.3 - end + start - start, 100], "TAG", { height: H });
-  d.text([-6 - 0.3 - end + start - start, 200], "TAG", { height: H });
+  const [, end] = ends("TAG");
+  d.text([-1 - 0.3 - end, 100], "TAG", { height: H });
+  d.text([-6 - 0.3 - end, 200], "TAG", { height: H });
   const built = d.build();
 
-  assert.deepEqual(
-    overLinework(built, 1, 4, 5).map((w) => [w.rule, w.entity, w.other?.entity]),
-    [
-      ["text-over-linework", 1, 0],
-      ["text-over-linework", 4, 2],
-    ],
-  );
+  assert.deepEqual(rules(overLinework(built, 1, 4, 5)), [
+    ["text-over-linework", 1, 0],
+    ["text-over-linework", 4, 2],
+  ]);
 
   const [line, symbol] = overLinework(built, 1, 4);
 
@@ -235,30 +238,17 @@ test("under a plot scale a spline or an ellipse is linework a text keeps clear o
 });
 
 test("under a plot scale two shafts on parallel lines a hair apart do not cross", () => {
-  const d = createDrawing({ units: "ft" });
-  d.leaderStyle({ name: "BARE", textHeight: 1, arrowSize: 0, landing: 0, gap: 0 });
-  const built = d.build();
+  const crossing = bareLeaders();
 
-  const leader = (tip: [number, number], at: [number, number]) =>
-    ({ kind: "leader", layer: "0", style: "BARE", at, shafts: [[tip]] }) as const;
-
-  const crossing = (shift: number) =>
-    rules(
-      inspectText(
-        {
-          ...built,
-          entities: [
-            leader([20000, 20000], [20010, 20010]),
-            leader([20000 + shift, 20000], [20010 + shift, 20010]),
-          ],
-        },
-        { scale: SCALE },
-      ),
+  const apart = (shift: number) =>
+    crossing(
+      leader([20000, 20000], [20010, 20010]),
+      leader([20000 + shift, 20000], [20010 + shift, 20010]),
     );
 
   // 0.00002 ft over, 0.000014 ft apart: no more on one line than a sheet reads two as.
-  assert.deepEqual(crossing(0.00002), []);
-  assert.deepEqual(crossing(0), [["leader-crosses-leader", 1, 0]]);
+  assert.deepEqual(apart(0.00002), []);
+  assert.deepEqual(apart(0), [["leader-crosses-leader", 1, 0]]);
 });
 
 test("under a plot scale an old leader's note found by its end is a text that concerns the caller and no other leader has", () => {
@@ -270,12 +260,11 @@ test("under a plot scale an old leader's note found by its end is a text that co
   d.paragraph("NOTE", { at: [21.5, 0], height: H, valign: "middle" });
   const built = d.build();
 
-  const ending = (x: number, ...more: Drawing["entities"]): Drawing => ({
+  const ending = (x: number): Drawing => ({
     ...built,
     entities: [
       ...built.entities,
       { kind: "leader", layer: "0", style: "OLD", at: [x, 0], shafts: [[[0, 0]]] },
-      ...more,
     ],
   });
 
@@ -414,19 +403,7 @@ test("under a plot scale an ellipse an insert enlarges is held as closely as one
 });
 
 test("under a plot scale two shafts on one line a ten-millionth of a foot apart run together", () => {
-  const d = createDrawing({ units: "ft" });
-  d.leaderStyle({ name: "BARE", textHeight: 1, arrowSize: 0, landing: 0, gap: 0 });
-  const built = d.build();
-
-  const drawing: Drawing = {
-    ...built,
-    entities: [
-      { kind: "leader", layer: "0", style: "BARE", at: [10, 0], shafts: [[[0, 0]]] },
-      { kind: "leader", layer: "0", style: "BARE", at: [10, 4e-7], shafts: [[[0, 4e-7]]] },
-    ],
-  };
-
-  assert.deepEqual(rules(inspectText(drawing, { scale: SCALE })), [
+  assert.deepEqual(bareLeaders()(leader([0, 0], [10, 0]), leader([0, 4e-7], [10, 4e-7])), [
     ["leader-crosses-leader", 1, 0],
   ]);
 });

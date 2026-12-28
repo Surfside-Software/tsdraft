@@ -198,18 +198,16 @@ test("the R2018 DXF holds the layout, its page setup, its block and its viewport
   // The drawing opens on the sheet, and every pointer leads to an object.
   assert.ok(dxf.includes("$TILEMODE\r\n70\r\n0\r\n"));
 
-  const owned = new Set(
-    pairs(dxf)
-      .filter(([c]) => c === 5 || c === 105)
-      .map(([, v]) => v),
-  );
+  const groups = pairs(dxf);
+  const handleGroups = groups.filter(([c]) => c === 5 || c === 105);
+  const owned = new Set(handleGroups.map(([, v]) => v));
 
-  const pointers = pairs(dxf).filter(([c]) => [330, 331, 340, 350].includes(c));
+  const pointers = groups.filter(([c]) => [330, 331, 340, 350].includes(c));
   assert.deepEqual(
     pointers.filter(([, v]) => v !== "0" && !owned.has(v)),
     [],
   );
-  assert.equal(owned.size, pairs(dxf).filter(([c]) => c === 5 || c === 105).length);
+  assert.equal(owned.size, handleGroups.length);
 });
 
 test("a layout's handles come from its name, and never change", () => {
@@ -815,20 +813,17 @@ test("toSVG draws a layout as it plots: the sheet, each view clipped at its scal
   assert.match(svg, /data-block="TAG">\n      <text [^>]*>A-101<\/text>/);
   assert.ok(svg.indexOf("data-viewport=") < svg.indexOf('data-id="border"'));
 
+  const plotted = (plotStyle: PlotStyleTable): string =>
+    toSVG({ ...drawing, layouts: [{ ...drawing.layouts![0]!, plotStyle }] }, { layout: "A-101" });
+
   // acad.ctb plots each pen in its color, and index 7 black.
-  const colored = toSVG(
-    { ...drawing, layouts: [{ ...drawing.layouts![0]!, plotStyle: "acad.ctb" }] },
-    { layout: "A-101" },
-  );
+  const colored = plotted("acad.ctb");
 
   assert.match(colored, /stroke="#ff0000" stroke-width="0.196850393701" [^>]*data-id="wall"/);
   assert.match(colored, /stroke="#000000" data-layer="0" data-entity="0" data-id="border"/);
 
   // Grayscale.ctb plots red in a gray of its own, and DWF Virtual Pens.ctb plots every pen
   // 0.254 mm wide.
-  const plotted = (plotStyle: PlotStyleTable): string =>
-    toSVG({ ...drawing, layouts: [{ ...drawing.layouts![0]!, plotStyle }] }, { layout: "A-101" });
-
   assert.match(
     plotted("Grayscale.ctb"),
     /stroke="#4c4c4c" stroke-width="0.196850393701" [^>]*data-id="wall"/,
@@ -864,12 +859,6 @@ test("a view keeps its scale and its place when the scale is small or the model 
     return [cx! + scale! * (point[0] - x + x1!), cy! + scale! * (point[1] - y + y1!)];
   };
 
-  const close = (got: readonly number[], want: readonly number[]): void => {
-    got.forEach((value, i) =>
-      assert.ok(Math.abs(value - want[i]!) < 1e-9, `${got} is not ${want}`),
-    );
-  };
-
   const one = (units: "mm" | "ft", center: [number, number], ratio: number): Drawing => {
     const d = createDrawing({ units });
     d.line(center, [center[0] + 1, center[1] + 1]);
@@ -879,11 +868,11 @@ test("a view keeps its scale and its place when the scale is small or the model 
   };
 
   // Millimetres at 1:500 on paper in inches: 12,700 mm of the model take one inch.
-  close(placed(one("mm", [0, 0], 500), [127000, 0]), [15, 5]);
-  close(placed(one("mm", [0, 0], 1000), [254000, -127000]), [15, 0]);
+  near(placed(one("mm", [0, 0], 500), [127000, 0]), [15, 5], 1e-9);
+  near(placed(one("mm", [0, 0], 1000), [254000, -127000]), [15, 0], 1e-9);
   // A view a million units from the origin is still centered on its rectangle.
-  close(placed(one("mm", [1000000, 0], 50), [1000000, 0]), [5, 5]);
-  close(placed(one("mm", [1000000, 0], 50), [1001270, 1270]), [6, 6]);
+  near(placed(one("mm", [1000000, 0], 50), [1000000, 0]), [5, 5], 1e-9);
+  near(placed(one("mm", [1000000, 0], 50), [1001270, 1270]), [6, 6], 1e-9);
   // A default pen is 0.25 mm of paper at any scale: its width in model units times the scale.
   const svg = toSVG(one("mm", [0, 0], 1000), { layout: "S" });
   const [, scale, width] = /scale\((\S+)\)" stroke-width="(\S+)"/.exec(svg)!.map(Number);
