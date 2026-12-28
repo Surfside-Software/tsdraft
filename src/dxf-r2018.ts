@@ -308,6 +308,7 @@ export function toDXFR2018(
     pageDefinitionOf.set(underlayKey(definition.path, definition.page), definition);
   const underlayUsers = new Map<string, string[]>();
   const pdfFrame = underlayFrameValue(drawing.underlayFrame);
+  const pdfFrameWritten = underlays.length > 0 && pdfFrame !== 1;
 
   g(0, "SECTION");
   g(2, "CLASSES");
@@ -376,7 +377,7 @@ export function toDXFR2018(
       entity: false,
     });
     writeClass(g, "DICTIONARYVAR", "AcDbDictionaryVar", "ObjectDBX Classes", 0, {
-      count: 1,
+      count: pdfFrameWritten ? 2 : 1,
       entity: false,
     });
   }
@@ -1106,8 +1107,6 @@ export function toDXFR2018(
     g(3, "ACAD_WIPEOUT_VARS");
     g(350, wipeoutVariablesHandle());
   }
-
-  const pdfFrameWritten = underlays.length > 0 && pdfFrame !== 1;
 
   if (wipeouts > 0 || pdfFrameWritten) {
     g(3, "AcDbVariableDictionary");

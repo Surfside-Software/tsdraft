@@ -23,6 +23,7 @@ import {
 import { storedPng } from "../src/raster.ts";
 import { pictureFits } from "../src/underlays.ts";
 import { dataOf, ofKind, wrong, type Data } from "./values.ts";
+import { records } from "./dxf-groups.ts";
 
 /** A page's picture: `w` by `h` pixels, a black square on a clear ground in its lower-left quarter. */
 function page(w: number, h: number): Uint8Array {
@@ -148,6 +149,39 @@ test("toDXF writes an underlay as the leading CAD app saves one, and readDXF rea
   assert.equal(read.underlays.length, 1);
   assert.equal(read.underlays[0]!.underlays, 2);
   assert.equal(read.underlayFrame, "screen");
+});
+
+test("the DICTIONARYVAR class counts the underlay and wipeout frame records together", () => {
+  for (const frame of [true, false, "screen"] as const) {
+    for (const hasUnderlay of [false, true]) {
+      for (const hasWipeout of [false, true]) {
+        for (const wipeoutFrame of [false, true]) {
+          const d = createDrawing({ units: "in" });
+
+          if (hasUnderlay) d.underlay("arch.pdf", [0, 0], { pageSize: [11, 8.5] });
+
+          if (hasWipeout)
+            d.wipeout([
+              [0, 0],
+              [1, 0],
+              [1, 1],
+              [0, 1],
+            ]);
+          const written = records(toDXF({ ...d.build(), underlayFrame: frame, wipeoutFrame }));
+          const variables = written.filter((r) => r[0]?.[1] === "DICTIONARYVAR");
+
+          const classes = written.filter(
+            (r) => r[0]?.[1] === "CLASS" && r.some(([c, v]) => c === 1 && v === "DICTIONARYVAR"),
+          );
+
+          const expected = Number(hasWipeout) + Number(hasUnderlay && frame !== true);
+          assert.equal(variables.length, expected);
+          assert.equal(classes.length, expected === 0 ? 0 : 1);
+          assert.equal(Number(classes[0]?.find(([c]) => c === 91)?.[1] ?? 0), expected);
+        }
+      }
+    }
+  }
 });
 
 test("pages are named by their file and page, and a file of another folder takes a number", () => {
