@@ -5,7 +5,8 @@ import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import type { renderAsync as RenderAsync } from "@resvg/resvg-js";
-import { sheetPlotScale } from "./framed.ts";
+import type { Face } from "./fonts.ts";
+import { attribute, sheetPlotScale } from "./framed.ts";
 import { sheetCoverage } from "./sheet-coverage.ts";
 import type { SheetCoverage } from "./state.ts";
 
@@ -34,14 +35,7 @@ export interface PngRequest {
    * The font file to set a font family of the SVG in, with the family name the file has and
    * the height of its capitals as a share of its size.
    */
-  readonly faces: readonly {
-    readonly family: string;
-    readonly face: string;
-    readonly file: string;
-    readonly capHeight: number;
-    /** The file of its bold, of the same family name, and the height of a capital in it. */
-    readonly bold?: { readonly file: string; readonly capHeight: number };
-  }[];
+  readonly faces: readonly Face[];
   /** The height of a capital of this process's own font, as a share of its size. */
   readonly capHeight: number;
 }
@@ -61,9 +55,6 @@ try {
 } catch {
   // Not Linux, or not allowed: the heap's cap and the picture's deadline still hold.
 }
-
-const attribute = (value: string): string =>
-  value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
 
 async function draw({
   svg,

@@ -19,6 +19,7 @@ import {
 } from "../src/index.ts";
 import { canonicalHandle } from "../src/read/model.ts";
 import { sha256 } from "../src/sha256.ts";
+import { passes } from "./edits.ts";
 
 /** A host that attaches BASE, overlays SURVEY and inserts a block TREE. */
 async function host() {
@@ -76,8 +77,7 @@ test("a new path is written as given, every other record kept, and reads back as
   );
   assert.equal(now.size, was.size);
 
-  for (const c of await checkEditedCopy(dxfEditor, bytes, read, edit, copy))
-    assert.ok(c.passed, `${c.check}: ${c.problems.join("; ")}`);
+  await passes(bytes, read, edit, copy);
 });
 
 test("an edit file states it, and checkEdit takes it", async () => {
@@ -285,12 +285,6 @@ test("before and after compares a copy of new paths with the source whole, past 
   await failsAt(bytes, read, edit, after);
 });
 
-/** Every check of the copy passes. */
-async function passes(bytes: Uint8Array, read: DrawingRead, edit: Edit, copy: Uint8Array) {
-  for (const c of await checkEditedCopy(dxfEditor, bytes, read, edit, copy))
-    assert.ok(c.passed, `${c.check}: ${c.problems.join("; ")}`);
-}
-
 /** `before-after` fails on the copy, which is not the source with the new paths alone. */
 async function failsAt(bytes: Uint8Array, read: DrawingRead, edit: Edit, copy: Uint8Array) {
   const check = (await checkEditedCopy(dxfEditor, bytes, read, edit, copy)).find(
@@ -430,7 +424,7 @@ test("an edit that gives an xref a new path holds nothing else, in lintEdit and 
   );
 
   const addedRead = await dxfEditor.read(added);
-  const later = { ...editOf(added, [xref("BASE", "moved.dwg")]) };
+  const later = editOf(added, [xref("BASE", "moved.dwg")]);
   const found = lintEdit(later, addedRead).filter((d) => d.rule === "edit-xref");
   assert.match(found[0]?.message ?? "", /earlier edit named "repath".*give it a name of its own/);
   assert.throws(() => editDXF(added, later, addedRead), /give it a name of its own/);

@@ -24,6 +24,7 @@ import {
   type EditBuilder,
 } from "../src/index.ts";
 import { DxfDocumentReader } from "../src/read/document.ts";
+import { passes } from "./edits.ts";
 
 /** A firm's file: a layer, a text style and a line of its own. */
 function firmFile(): Uint8Array {
@@ -48,11 +49,7 @@ async function edited(bytes: Uint8Array, name: string, draw: (e: EditBuilder) =>
   if (errors.length > 0) return { errors, warnings, read, edit, out: undefined };
   const out = editDXF(bytes, edit, read);
 
-  const failed = (await checkEditedCopy(dxfEditor, bytes, read, edit, out)).filter(
-    (c) => !c.passed,
-  );
-
-  assert.deepEqual(failed, []);
+  await passes(bytes, read, edit, out);
 
   return { errors, warnings, read, edit, out };
 }
@@ -421,7 +418,7 @@ test("a role's styleName names the firm's style, and Standard is a firm's file's
   assert.throws(() => sheet("plain"), /only an edit of a firm's file draws in it/);
 });
 
-/** A firm's file with two layouts, a block and its insert, and a leader style of its own. */
+/** A firm's file with two layouts, and a block and its insert. */
 function sheets(): Uint8Array {
   const d = createDrawing({ units: "in" });
   d.layer("A-NOTE", { color: 2 }, () => d.line([0, 0], [100, 0]));
@@ -486,7 +483,7 @@ test("a leader style two spaces add is one, an insert of a block with no list of
   const first = await edited(sheets(), "rev", draw(true));
   const back = await geometry(first.out!);
   assert.deepEqual((back.leaderStyles ?? []).filter((s) => s.name === "NOTES").length, 1);
-  await edited(first.out!, "rev", draw(false));
+  assert.ok((await edited(first.out!, "rev", draw(false))).out);
 });
 
 test("two leader styles two spaces add, in a file with no dictionary of them, are both named in the one dictionary", async () => {
@@ -691,11 +688,7 @@ test("an addition with no id on a layout named layers is erased by an edit of it
 });
 
 test("a style of the file in a font tsdraft does not hold takes a paragraph, and refuses what tsdraft would lay out in it", async () => {
-  const d = createDrawing({ units: "in" });
-  d.textStyle({ name: "TB-TITLE", font: "Arial" });
-  d.textStyle({ name: "CAPS", font: "romans.shx" });
-  d.dimensionStyle({
-    name: "TB-DIMS",
+  const dims = {
     textStyle: "TB-TITLE",
     textHeight: 2,
     arrowhead: "closed-filled",
@@ -705,6 +698,14 @@ test("a style of the file in a font tsdraft does not hold takes a paragraph, and
     textGap: 0.5,
     scale: 1,
     precision: 1,
+  } as const;
+
+  const d = createDrawing({ units: "in" });
+  d.textStyle({ name: "TB-TITLE", font: "Arial" });
+  d.textStyle({ name: "CAPS", font: "romans.shx" });
+  d.dimensionStyle({
+    name: "TB-DIMS",
+    ...dims,
   });
   d.block("TAG", {}, () =>
     d.attribute("NO", [0, 0], { value: "1", height: 2, style: "TB-TITLE", align: "center" }),
@@ -765,15 +766,7 @@ test("a style of the file in a font tsdraft does not hold takes a paragraph, and
     await refused((d) => {
       d.dimensionStyle({
         name: "NEW-DIMS",
-        textStyle: "TB-TITLE",
-        textHeight: 2,
-        arrowhead: "closed-filled",
-        arrowSize: 1,
-        extensionOffset: 0.5,
-        extensionBeyond: 1,
-        textGap: 0.5,
-        scale: 1,
-        precision: 1,
+        ...dims,
       });
       d.linearDimension([0, 0], [8, 0], [0, -5], { style: "NEW-DIMS" });
     }),
@@ -865,7 +858,9 @@ test("an edit follows the file style's text fit, warns on unsupported fit and re
   assert.ok(tight.out);
   assert.equal(tight.warnings.length, 1);
   assert.match(tight.warnings[0]!.message, /span.*textGap 0.*clearance/);
-  assert.deepEqual((await draw(long, zeroGap)).warnings, []);
+  const loose = await draw(long, zeroGap);
+  assert.ok(loose.out);
+  assert.deepEqual(loose.warnings, []);
 
   for (const [length, style, leader] of [
     [short, source, true],

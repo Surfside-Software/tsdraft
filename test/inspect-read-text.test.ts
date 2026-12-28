@@ -241,8 +241,8 @@ test("a text an edit adds over linework warns, the firm's, its own or a symbol's
   );
 
   // At 1:1 on paper the gap is a hair: what passes into a text, or touches it.
-  const found = (handles: ReadonlySet<string>, scale = { ratio: 1, units: "ft" } as const) =>
-    inspectReadText(read, { handles, ...(scale && { scale }) })
+  const found = (handles: ReadonlySet<string>) =>
+    inspectReadText(read, { handles, scale: { ratio: 1, units: "ft" } })
       .filter((w) => w.rule === "text-over-linework")
       .map((w) => [w.handle, w.otherHandle]);
 
@@ -353,44 +353,38 @@ test("under a plot scale an old leader's note is the text its group 340 names, w
     [0, "SECTION"],
     [2, "ENTITIES"],
     // A leader whose group 73 says it has no note, and whose group 340 names one all the same.
-    ...([
-      [0, "LEADER"],
-      [5, "20"],
-      [8, "0"],
-      [3, "Standard"],
-      [71, 1],
-      [73, 3],
-      [76, 2],
-      [10, 0],
-      [20, 0],
-      [10, 100],
-      [20, 0],
-      [340, "30"],
-    ] as const),
+    [0, "LEADER"],
+    [5, "20"],
+    [8, "0"],
+    [3, "Standard"],
+    [71, 1],
+    [73, 3],
+    [76, 2],
+    [10, 0],
+    [20, 0],
+    [10, 100],
+    [20, 0],
+    [340, "30"],
     // Its note, 1 in past its end, and a spot elevation 0.3 in under its end, nearer to it.
-    ...([
-      [0, "MTEXT"],
-      [5, "30"],
-      [8, "0"],
-      [10, 101],
-      [20, 0],
-      [40, 1.875],
-      [71, 4],
-      [1, "8 IN PVC"],
-    ] as const),
-    ...([
-      [0, "TEXT"],
-      [5, "31"],
-      [8, "0"],
-      [10, 100.2],
-      [20, -0.3],
-      [40, 1],
-      [1, "12.3"],
-      [72, 2],
-      [73, 3],
-      [11, 100.2],
-      [21, -0.3],
-    ] as const),
+    [0, "MTEXT"],
+    [5, "30"],
+    [8, "0"],
+    [10, 101],
+    [20, 0],
+    [40, 1.875],
+    [71, 4],
+    [1, "8 IN PVC"],
+    [0, "TEXT"],
+    [5, "31"],
+    [8, "0"],
+    [10, 100.2],
+    [20, -0.3],
+    [40, 1],
+    [1, "12.3"],
+    [72, 2],
+    [73, 3],
+    [11, 100.2],
+    [21, -0.3],
     [0, "ENDSEC"],
     [0, "EOF"],
   ];

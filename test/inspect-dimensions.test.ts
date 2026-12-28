@@ -11,6 +11,7 @@ import {
   type Point,
 } from "../src/index.ts";
 import { inspectDimensionsWithin } from "../src/inspect-dimensions.ts";
+import { idHandle } from "../src/handles.ts";
 
 /** A style whose text is 6 inches high in model space: 1/8" at 1/4" = 1'-0". */
 const DIMS = {
@@ -361,6 +362,40 @@ test("a ray, an array of a block and a multiline are what a read file's dimensio
     ...groups: (string | number)[]
   ) => [0, type, 5, handle, 330, 1, 100, "AcDbEntity", 8, 0, 100, subclass, ...groups];
 
+  // A vertex of the multiline, with the offsets of its two elements.
+  const vertex = (y: number) => [
+    11,
+    900,
+    21,
+    y,
+    31,
+    0,
+    12,
+    0,
+    22,
+    1,
+    32,
+    0,
+    13,
+    -1,
+    23,
+    0,
+    33,
+    0,
+    74,
+    1,
+    41,
+    6,
+    75,
+    0,
+    74,
+    1,
+    41,
+    -6,
+    75,
+    0,
+  ];
+
   const dxf = spliced(
     drawing,
     // A vertical ray up from (400, -500): the first dimension's `to`.
@@ -410,76 +445,18 @@ test("a ray, an array of a block and a multiline are what a read file's dimensio
       0,
       30,
       0,
-      11,
-      900,
-      21,
-      0,
-      31,
-      0,
-      12,
-      0,
-      22,
-      1,
-      32,
-      0,
-      13,
-      -1,
-      23,
-      0,
-      33,
-      0,
-      74,
-      1,
-      41,
-      6,
-      75,
-      0,
-      74,
-      1,
-      41,
-      -6,
-      75,
-      0,
-      11,
-      900,
-      21,
-      60,
-      31,
-      0,
-      12,
-      0,
-      22,
-      1,
-      32,
-      0,
-      13,
-      -1,
-      23,
-      0,
-      33,
-      0,
-      74,
-      1,
-      41,
-      6,
-      75,
-      0,
-      74,
-      1,
-      41,
-      -6,
-      75,
-      0,
+      ...vertex(0),
+      ...vertex(60),
     ),
   );
 
   const read = await readDXF(dxf, { geometry: true });
   const kinds = (read.model.entities ?? []).map((e) => e.kind);
   assert.ok(kinds.includes("ray") && kinds.includes("mline"));
-  const ids = new Map((read.model.entities ?? []).map((e) => [e.handle, e]));
+  assert.ok(read.model.entities!.some((e) => e.handle === "F002" && e.kind === "insert"));
   assert.deepEqual(
-    inspectReadDimensions(read).map((w) => [w.handle && ids.get(w.handle)?.kind, w.point]),
-    [["dimension", "to"]],
+    inspectReadDimensions(read).map((w) => [w.handle, w.point]),
+    [[idHandle("off"), "to"]],
   );
 });
 

@@ -1,5 +1,25 @@
 import assert from "node:assert/strict";
 
+/** A group of a DXF: its code and its value. */
+export type Group = readonly [code: number, value: string | number];
+
+/** A DXF of groups, one per line pair, with CRLF as the leading CAD app writes. */
+export const dxf = (groups: readonly Group[]): string =>
+  groups.map(([code, value]) => `${String(code).padStart(3)}\r\n${value}\r\n`).join("");
+
+/** A section of a DXF, of the records given. */
+export const section = (name: string, ...records: (readonly Group[])[]): Group[] => [
+  [0, "SECTION"],
+  [2, name],
+  ...records.flat(),
+  [0, "ENDSEC"],
+];
+
+/** The bytes of a file as a stream gives them, `size` at a time. */
+export async function* chunks(bytes: Uint8Array, size: number): AsyncGenerator<Uint8Array> {
+  for (let i = 0; i < bytes.length; i += size) yield bytes.subarray(i, i + size);
+}
+
 /** Parses DXF text into [code, value] pairs. */
 export function pairs(dxf: string): [number, string][] {
   const lines = dxf.split("\r\n");

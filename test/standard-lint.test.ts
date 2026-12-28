@@ -31,6 +31,7 @@ import {
   type Data,
   type Field,
 } from "./values.ts";
+import { seeded } from "./ordered.ts";
 
 const layout = sheet.layouts![0]!;
 const titleBlock = ofKind(layout.entities[0], "insert");
@@ -477,6 +478,7 @@ test("a title block is the standard's when its block, text styles and linetypes 
     'The title block "plain" of the standard: its block "TITLE BLOCK" is not the standard\'s. Place it with sheet.titleBlock(), which copies it from the standard',
   );
   // Read as any other block, its texts have no role.
+  assert.equal(found.length, 20);
   assert.ok(
     found
       .slice(1)
@@ -800,17 +802,6 @@ test("lint stops at the first empty slot of a list, as the other rules do", () =
   ]);
 });
 
-/** Numbers from 0 up to 1, the same from one seed on every run. */
-function seeded(seed: number): () => number {
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 test("the checks of a standard stay bounded on any data, and never throw", () => {
   const random = seeded(4);
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
@@ -1130,12 +1121,11 @@ test("a viewport that shows what another view of its scale draws is warned of, o
   // Without the field, as a drawing built before it or by other code, nothing is warned of.
   const bare = {
     ...near,
-    entities: near.entities.map((e) => {
-      // SAFETY: the builder keeps the view an annotation was drawn for, which Entity does not name.
-      const { view: _, ...rest } = e as Entity & { view?: string };
+    entities: near.entities.map((e): Entity => {
+      if (!("view" in e)) return e;
+      const { view: _, ...rest } = e;
 
-      // SAFETY: an entity without its view field is still an entity of its kind.
-      return rest as Entity;
+      return rest;
     }),
   };
 

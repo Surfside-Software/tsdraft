@@ -30,6 +30,16 @@ const rect = (x0: number, y0: number, x1: number, y1: number): Point[] => [
   [x0, y1],
 ];
 
+/** An L-shaped lot, its upright arm on the left. */
+const lotWithNotch = (): Point[] => [
+  [0, 0],
+  [100, 0],
+  [100, 60],
+  [50, 60],
+  [50, 140],
+  [0, 140],
+];
+
 /** A circle as a polygon of `n` corners. */
 const circle = (r: number, n: number, center: Point = [0, 0]): Point[] =>
   Array.from({ length: n }, (_, i): Point => [
@@ -91,14 +101,7 @@ test("the example's residence keeps out of its setbacks, and moved into two it i
 
 test("a setback is measured from the side itself, so a footprint past the end of a side keeps clear of it", () => {
   // An L-shaped lot. Side 2 is the top of its right wing and side 3 the inner side of its left.
-  const lot: Point[] = [
-    [0, 0],
-    [100, 0],
-    [100, 60],
-    [50, 60],
-    [50, 140],
-    [0, 140],
-  ];
+  const lot = lotWithNotch();
 
   // 5 from the line of side 3, but beyond its end, 15.8 from the side.
   const clear = rect(55, 10, 90, 45);
@@ -138,14 +141,7 @@ test("a footprint across its property line or outside it is off the property, an
 });
 
 test("a footprint whose sides run through the lot's corners is off it where it fills a corner the lot lacks", () => {
-  const l: Point[] = [
-    [0, 0],
-    [100, 0],
-    [100, 60],
-    [50, 60],
-    [50, 140],
-    [0, 140],
-  ];
+  const l = lotWithNotch();
 
   // Its long side runs from one corner of the L to another, across the corner the L lacks.
   const corner: Point[] = [
@@ -155,12 +151,7 @@ test("a footprint whose sides run through the lot's corners is off it where it f
   ];
 
   // The L's upright arm itself, which shares three of its sides and two of its corners.
-  const arm: Point[] = [
-    [0, 0],
-    [50, 0],
-    [50, 140],
-    [0, 140],
-  ];
+  const arm = rect(0, 0, 50, 140);
 
   const u: Point[] = [
     [0, 0],
@@ -174,12 +165,7 @@ test("a footprint whose sides run through the lot's corners is off it where it f
   ];
 
   // Its top lies along the tops of both arms of the U, and across the gap between them.
-  const bridge: Point[] = [
-    [5, 5],
-    [25, 5],
-    [25, 30],
-    [5, 30],
-  ];
+  const bridge = rect(5, 5, 25, 30);
 
   const check = (lot: Point[], footprint: Point[], distance: number) =>
     found(site({ lot, footprint }), {
@@ -229,26 +215,10 @@ test("a footprint on its setback line passes at any angle up to 1e8 from the ori
     [1e8, 1e8],
   ] as const) {
     for (const angle of ANGLES) {
-      const place = ([x, y]: Point): Point => turned([[x, y]], angle, origin)[0]!;
-
       const footprint = (rear: number): Point[] =>
-        (
-          [
-            [offsets.side, offsets.front],
-            [100 - offsets.side, offsets.front],
-            [100 - offsets.side, 140 - rear],
-            [offsets.side, 140 - rear],
-          ] satisfies Point[]
-        ).map(place);
+        turned(rect(offsets.side, offsets.front, 100 - offsets.side, 140 - rear), angle, origin);
 
-      const lot = (
-        [
-          [0, 0],
-          [100, 0],
-          [100, 140],
-          [0, 140],
-        ] satisfies Point[]
-      ).map(place);
+      const lot = turned(rect(0, 0, 100, 140), angle, origin);
 
       const setbacks = [{ property: "lot", footprints: ["footprint"], distance }];
       const on = found(site({ lot, footprint: footprint(offsets.rear) }), { setbacks });
@@ -279,12 +249,7 @@ test("a footprint short of its setback by less than the sixth decimal shows warn
     [100, 100],
   ];
 
-  const footprint: Point[] = [
-    [50, 10],
-    [60, 10],
-    [60, 40],
-    [50, 40],
-  ];
+  const footprint = rect(50, 10, 60, 40);
 
   // Its corner at [50, 40] is 7.071067811865475 from the long side, as measured.
   const drawing = site({ lot, footprint });
@@ -404,12 +369,7 @@ test("what cannot be checked is warned of with the reason, and the rest is check
 });
 
 test("each outline is read once and paid for first, and past 200 warnings the check stops", () => {
-  const square: Point[] = [
-    [-10, -10],
-    [10, -10],
-    [10, 10],
-    [-10, 10],
-  ];
+  const square = rect(-10, -10, 10, 10);
 
   const drawing = site({ lot: circle(100, 10_000), house: circle(95, 10_000), small: square });
   // One footprint named 500 times is one footprint, too large to check, and the small one is

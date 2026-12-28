@@ -2,6 +2,7 @@
 // of the wrong type, given on purpose, data that a fuzz test changes in ways no type allows, and
 // an entity of the kind a test expects.
 import assert from "node:assert/strict";
+import { DrawingError } from "../src/index.ts";
 import { isObjectOrArray } from "../src/guards.ts";
 
 /** A field of data a fuzz test builds and changes. JSON is one. */
@@ -31,6 +32,12 @@ export function dataOf<T extends object>(value: T): Data {
 /** Copies of the records in `list`, as data. */
 export const copies = <T extends object>(list: readonly T[] | undefined): Data[] =>
   (list ?? []).map((item) => ({ ...dataOf(item) }));
+
+/** Whether a thrown value is a `DrawingError` whose first diagnostic is of this rule. */
+export const rule =
+  (name: string) =>
+  (thrown: unknown): thrown is DrawingError =>
+    thrown instanceof DrawingError && thrown.diagnostics[0]?.rule === name;
 
 function isKind<E extends { readonly kind: string }, K extends E["kind"]>(
   item: E,

@@ -578,22 +578,10 @@ export async function feedbackCommand(
     return 0;
   }
 
-  if (action !== undefined) {
-    throw new FeedbackUsage(
-      `feedback has no ${JSON.stringify(action)}: give a report, mode or list.`,
-    );
-  }
-
   let report: ReportInput;
 
   try {
-    report = decodeReport({
-      kind: flags.kind,
-      subject: flags.subject,
-      expected: flags.expected,
-      actual: flags.actual,
-      workaround: flags.workaround,
-    });
+    report = decodeReport(flags);
   } catch (error) {
     if (error instanceof FeedbackRefusal) throw new FeedbackUsage(error.message);
     throw error;

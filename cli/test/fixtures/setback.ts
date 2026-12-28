@@ -1,4 +1,4 @@
-// A drawing file whose footprint, drawn on line 8, is 15 from the front of its lot, inside the
+// A drawing file whose footprint is 15 from the front of its lot, inside the
 // front setback of 25 that its export `intent` gives.
 import { createDrawing, type Intent } from "tsdraft";
 

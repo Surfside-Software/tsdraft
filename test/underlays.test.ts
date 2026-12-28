@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deflateSync } from "node:zlib";
+import { deflateSync, inflateSync } from "node:zlib";
 import {
   createDrawing,
   drawnXrefs,
@@ -249,12 +249,34 @@ test("the plot draws a page given, its frame by the drawing's setting, and a pag
   );
   const sheet: Layout = { name: "S", paper: "ANSI A", viewports: [], entities: [underlay()] };
 
-  const pdf = toPDF(base([], { layouts: [sheet] }), {
-    underlays: pictures,
-    deflate: (b) => new Uint8Array(deflateSync(b)),
-  });
+  const plotted = (layout: Layout) =>
+    Buffer.from(
+      toPDF(base([], { layouts: [layout] }), {
+        underlays: pictures,
+        deflate: (b) => new Uint8Array(deflateSync(b)),
+      }),
+    ).toString("latin1");
 
-  assert.ok(pdf.length > 0);
+  const paints = (pdf: string): (string | undefined)[] =>
+    [...pdf.matchAll(/stream\n(.*?)\nendstream/gs)].flatMap(([, data]) => {
+      try {
+        const page = inflateSync(Buffer.from(data!, "latin1")).toString("latin1");
+
+        return [...page.matchAll(/\/(\w+) Do\b/g)].map((m) => m[1]);
+      } catch {
+        return [];
+      }
+    });
+
+  const pdf = plotted(sheet);
+  const [name, ...more] = paints(pdf);
+  assert.deepEqual(more, []);
+  const image = new RegExp(`/XObject <<[^>]*/${name} (\\d+) 0 R`).exec(pdf)?.[1];
+  assert.match(
+    pdf,
+    new RegExp(`\\n${image} 0 obj\\n<<[^>]*/Subtype /Image[^>]*/Width 110 /Height 85`),
+  );
+  assert.deepEqual(paints(plotted({ ...sheet, entities: [] })), []);
 });
 
 test("fade, contrast and monochrome give the colors the leading CAD app plots", () => {

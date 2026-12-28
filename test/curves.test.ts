@@ -12,6 +12,7 @@ import {
   type DrawingRead,
   type Entity,
   type Point,
+  type DrawingBuilder,
 } from "../src/index.ts";
 import {
   clamped,
@@ -426,16 +427,23 @@ test("a curve's dashes run along its whole length, as a line's or a circle's do"
 });
 
 test("toPDF plots a spline's Bézier pieces and an arc of an ellipse", () => {
-  const d = createDrawing({ units: "in" });
-  d.layout("S", { paper: "ANSI B" }, () => {
+  const spline = (d: DrawingBuilder) =>
     d.controlSpline([
       [1, 1],
       [2, 3],
       [3, 1],
       [4, 3],
     ]);
+
+  const arc = (d: DrawingBuilder) =>
     d.ellipse([6, 4], [1, 0], 0.5, { startParameter: 0, endParameter: 270 });
-  });
-  const pdf = new TextDecoder("latin1").decode(toPDF(d.build()));
-  assert.match(pdf, / c\n/);
+
+  const curves = (...draw: ((d: DrawingBuilder) => void)[]): number => {
+    const d = createDrawing({ units: "in" });
+    d.layout("S", { paper: "ANSI B" }, () => draw.forEach((curve) => curve(d)));
+
+    return new TextDecoder("latin1").decode(toPDF(d.build())).match(/ c\n/g)?.length ?? 0;
+  };
+
+  assert.deepEqual([curves(), curves(spline), curves(arc), curves(spline, arc)], [0, 1, 3, 4]);
 });

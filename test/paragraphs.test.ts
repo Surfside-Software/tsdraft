@@ -52,6 +52,13 @@ const drawn = (value: string) =>
     }
   });
 
+/** The value of each line a paragraph of height 1 wraps into. */
+const lines = (value: string, width: number, font = "Arial") =>
+  layoutParagraph({ value, height: 1, width, font }).lines.map((line) => line.value);
+
+/** A drawing with the text style `NOTES`. */
+const noted = () => createDrawing({ units: "in" }).textStyle({ name: "NOTES", font: "Arial" });
+
 test("a paragraph's codes draw what the DXF Reference gives them", () => {
   assert.deepEqual(drawn("ONE\\PTWO"), ["ONE", "|", "TWO"]);
   assert.deepEqual(drawn("A\\~B \\\\ \\{ \\}"), ["A\u00a0B \\ { }"]);
@@ -281,9 +288,6 @@ test("only a low surrogate joins a high one when a paragraph is measured or a ce
 test("a paragraph is laid out where the leading CAD app sets its lines and runs", () => {
   const arial = { font: "Arial" } as const;
 
-  const lines = (value: string, width: number, font = "Arial") =>
-    layoutParagraph({ value, height: 1, width, font }).lines.map((line) => line.value);
-
   // A line starts at its first character's ink and ends at its last one's, and keeps the spaces
   // it starts with. The width moves no line.
   for (const width of [0, 24]) {
@@ -390,9 +394,6 @@ test("a paragraph is laid out where the leading CAD app sets its lines and runs"
 
 test("a list hangs its items under their marks, and its tabs and indents fall where the leading CAD app puts them", () => {
   const arial = { font: "Arial" } as const;
-
-  const lines = (value: string, width: number) =>
-    layoutParagraph({ value, height: 1, width, ...arial }).lines.map((line) => line.value);
 
   assert.equal(
     list(["ONE", { text: "TWO", items: ["UNDER"] }]),
@@ -822,8 +823,7 @@ test("a line feed a file holds in a paragraph ends its line, as \\P does", async
   // tsdraft still writes a line's end as \P alone.
   assert.ok(parseParagraph("ONE\nTWO").problem);
 
-  const d = createDrawing({ units: "in" });
-  d.textStyle({ name: "NOTES", font: "Arial" });
+  const d = noted();
   d.layout("SHEET", { paper: "ARCH D" }, () => {
     d.paragraph("ALPHA\nBETA\nGAMMA", { at: [1, 20], height: 0.1, width: 3, style: "NOTES" });
     // A text over the third line, which inspectText finds only where that line is.
@@ -865,8 +865,7 @@ test("a line feed a file holds in a paragraph ends its line, as \\P does", async
 });
 
 test("readDXF gives back each paragraph as toDXF wrote it, in model space, a block and a layout", async () => {
-  const d = createDrawing({ units: "in" });
-  d.textStyle({ name: "NOTES", font: "Arial" });
+  const d = noted();
   const long = Array.from({ length: 80 }, (_, i) => `WORD${i} ^ CARET`).join(" ");
   d.paragraph(
     `${bold("NOTES", "Arial")}\n1. ${underline("ALL")} WORK 3${stack("1", "2")}" \\U+00B0 %%d`,
@@ -903,7 +902,7 @@ test("readDXF gives back each paragraph as toDXF wrote it, in model space, a blo
   assert.deepEqual(readProblems(drawing, read, "tsdraft"), []);
   const mtexts = read.model.entities!.filter((e) => e.kind === "mtext");
   assert.equal(mtexts.length, 7);
-  assert.equal(mtexts[1]!.kind === "mtext" && mtexts[1]!.value, long);
+  assert.equal(mtexts[1]!.value, long);
 
   // The embedded object's direction wins over group 50.
   const turned = await readDXF(
@@ -912,7 +911,7 @@ test("readDXF gives back each paragraph as toDXF wrote it, in model space, a blo
   );
 
   const thirty = turned.model.entities!.filter((e) => e.kind === "mtext")[4]!;
-  assert.equal(thirty.kind === "mtext" && thirty.rotation, 30);
+  assert.equal(thirty.rotation, 30);
 
   const both = dataOf(structuredClone(read));
   const entities = recordsIn(fieldOf(both.model, "entities"));
@@ -922,7 +921,7 @@ test("readDXF gives back each paragraph as toDXF wrote it, in model space, a blo
     /columns must be \{ height, count\?, gutter\? \}/,
   );
   assert.deepEqual(
-    mtexts.slice(3).map((e) => e.kind === "mtext" && [e.width, e.columns]),
+    mtexts.slice(3).map((e) => [e.width, e.columns]),
     [
       [2, { count: 2, height: 1, gutter: 0.25 }],
       [2, { height: 1, gutter: 0.625 }],
@@ -933,8 +932,7 @@ test("readDXF gives back each paragraph as toDXF wrote it, in model space, a blo
 });
 
 test("a paragraph is laid out from its numbers as written, as a read of the file lays it out", async () => {
-  const d = createDrawing({ units: "in" });
-  d.textStyle({ name: "NOTES", font: "Arial" });
+  const d = noted();
   // Each is within the writers' rounding of where its second word wraps.
   d.paragraph("HHHH HHHH", { at: [0, 0], height: 1, width: 8.234652113580001, style: "NOTES" });
   d.paragraph("HHHH HHHH", { at: [0, 5], height: 0.1000004, width: 0.823466, style: "NOTES" });
@@ -953,8 +951,7 @@ test("a paragraph is laid out from its numbers as written, as a read of the file
 });
 
 test("a paragraph is placed in the direction the DXF holds: its rotation within a turn, as written", async () => {
-  const d = createDrawing({ units: "in" });
-  d.textStyle({ name: "NOTES", font: "Arial" });
+  const d = noted();
   const rotations = [8571234567891230000, 400.5, -30, 4e-7, 359.9999996];
 
   for (const [i, rotation] of rotations.entries()) {
@@ -1059,8 +1056,7 @@ test("a read of an attribute of paragraph text is held to where its text starts"
 });
 
 test("a run and a text in a TrueType font are plotted from their first point at their advances", () => {
-  const d = createDrawing({ units: "in" });
-  d.textStyle({ name: "NOTES", font: "Arial" });
+  const d = noted();
   // An "f" reaches past its advance, which stretches no glyph: the leading CAD app plots 100 Tz.
   d.layout("SHEET", { paper: "ARCH D" }, () => {
     d.paragraph("f {\\Lf}", { at: [1, 20], height: 1, style: "NOTES" });
@@ -1075,8 +1071,7 @@ test("a run and a text in a TrueType font are plotted from their first point at 
 });
 
 test("a bold run is drawn bold, and plotted in a bold face or the bold file given", () => {
-  const d = createDrawing({ units: "in" });
-  d.textStyle({ name: "NOTES", font: "Arial" });
+  const d = noted();
   d.layout("SHEET", { paper: "ARCH D" }, () =>
     d.paragraph(`${bold("BOLD", "Arial")} REGULAR`, { at: [1, 20], height: 0.125, style: "NOTES" }),
   );

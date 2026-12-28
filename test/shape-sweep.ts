@@ -985,15 +985,16 @@ function failure(value: Field): string | undefined {
   let others: [how: string, refused: Diagnostic[]][];
 
   try {
+    // Neither may throw; which errors a standard adds is its own tests' to say.
     const under = (standard: Standard) =>
       lint(drawing, { standard }).filter((d) => d.severity === "error");
 
     others = [
       ["R12", errors(drawing, "R12")],
       ["R2018", errors(drawing, "R2018")],
-      ["the built-in standard", under(BUILT_IN_STANDARD)],
-      ["a standard", under(treeStandard)],
     ];
+    under(BUILT_IN_STANDARD);
+    under(treeStandard);
     found = errors(drawing);
   } catch (thrown) {
     return `lint threw ${String(thrown)}`;
@@ -1297,7 +1298,7 @@ export function* cases(): Generator<Case> {
         value,
         count: count++,
         smallest: hole ? { drawing, path } : part,
-        whole: !hole && index === wholeAt,
+        whole: index === wholeAt,
       };
     }
   }

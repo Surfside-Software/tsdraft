@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { isString } from "../src/guards.ts";
 import { readTrueType, type TrueType } from "../src/truetype.ts";
+import { numbersBelow } from "./ordered.ts";
 
 /** The command's own font, under the OFL, with composite glyphs. */
 const shipped = new Uint8Array(
@@ -111,13 +112,7 @@ test("a font file is refused, never thrown on: cut short, counts past its tables
   new DataView(disordered.buffer).setUint16(capital + 10, view.getUint16(capital + 12) + 1);
   assert.match(reason(disordered), /contours that end out of order/);
   // Cut short, and with bytes changed at random: a reason or a font, which cuts without a throw.
-  let seed = 7;
-
-  const random = (n: number): number => {
-    seed = (seed * 1103515245 + 12345) >>> 0;
-
-    return Math.floor((seed / 2 ** 32) * n);
-  };
+  const random = numbersBelow(7);
 
   for (let i = 0; i < 400; i++) {
     const bytes = i < 100 ? shipped.slice(0, random(shipped.length)) : shipped.slice();

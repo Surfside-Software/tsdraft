@@ -24,33 +24,25 @@ import { join } from "node:path";
 import { test } from "node:test";
 import sheet from "../../examples/site-plan.ts";
 import { createDrawing, readDWG, toDWG, toDXF } from "../../src/index.ts";
-import { inScratch } from "./scratch.ts";
+import { assertPassed, inScratch, write } from "./scratch.ts";
 import { timeLimit } from "../../test/time-limit.ts";
 
 const root = join(import.meta.dirname, "..");
 
-function write(cwd: string, ...args: string[]) {
-  const run = spawnSync(process.execPath, [join(root, "src/cli.ts"), "write", ...args], {
-    cwd,
-    encoding: "utf8",
-    timeout: 120_000,
-  });
+/** The example sheet as a DXF's bytes, and their SHA-256. */
+function sheetFile() {
+  const bytes = Buffer.from(toDXF(sheet));
 
-  return {
-    status: run.status,
-    stderr: run.stderr,
-    job: run.stdout ? JSON.parse(run.stdout) : undefined,
-  };
+  return { bytes, sha: createHash("sha256").update(bytes).digest("hex") };
 }
 
 const editFile = (file: string, sha256: string, name = "rev-1") =>
   `import { editDrawing } from "tsdraft";\n` +
   `export default editDrawing({ file: ${JSON.stringify(file)}, sha256: ${JSON.stringify(sha256)}, name: ${JSON.stringify(name)} });\n`;
 
-test("write makes the edited copy of a DXF under out, at its path from the root, and leaves the source", async () => {
-  await inScratch((dir) => {
-    const bytes = Buffer.from(toDXF(sheet));
-    const sha = createHash("sha256").update(bytes).digest("hex");
+test("write makes the edited copy of a DXF under out, at its path from the root, and leaves the source", () =>
+  inScratch((dir) => {
+    const { bytes, sha } = sheetFile();
     mkdirSync(join(dir, "project/1_Model"), { recursive: true });
     mkdirSync(join(dir, "project/edits"), { recursive: true });
     const source = join(dir, "project/1_Model/PLAN.dxf");
@@ -64,16 +56,7 @@ test("write makes the edited copy of a DXF under out, at its path from the root,
     assert.equal(file.copy, join(dir, "project/edits/out/PLAN.dxf"));
     assert.deepEqual(readFileSync(file.copy), bytes);
     assert.deepEqual(readFileSync(source), bytes);
-    assert.deepEqual(
-      file.checks.map((c: { check: string; passed: boolean }) => [c.check, c.passed]),
-      [
-        ["read-back", true],
-        ["structure", true],
-        ["before-after", true],
-        ["lint", true],
-        ["sheets", true],
-      ],
-    );
+    assertPassed(file.checks);
     // No temporary file is left beside the copy, and the record names the copy it wrote.
     assert.deepEqual(readdirSync(join(dir, "project/edits/out")).sort(), [
       ".tsdraft-write.json",
@@ -113,11 +96,10 @@ test("write makes the edited copy of a DXF under out, at its path from the root,
 
     assert.equal(again.status, 0);
     assert.equal(again.job.files[0].copy, join(dir, "copies/1_Model/PLAN.dxf"));
-  });
-});
+  }));
 
-test("write gives lintEdit's warnings in the diagnostics of a copy it made", async () => {
-  await inScratch((dir) => {
+test("write gives lintEdit's warnings in the diagnostics of a copy it made", () =>
+  inScratch((dir) => {
     const d = createDrawing({ units: "ft" });
     d.paragraph("{\\fArial;FIRM}", { at: [0, 0], height: 1, width: 20 });
     d.paragraph("PLAIN", { at: [0, 10], height: 1, width: 20 });
@@ -144,11 +126,10 @@ test("write gives lintEdit's warnings in the diagnostics of a copy it made", asy
       ),
       ["warning edit-font"],
     );
-  });
-});
+  }));
 
-test("write keeps lintEdit's warnings in the diagnostics of a copy the writer refused after lint passed", async () => {
-  await inScratch((dir) => {
+test("write keeps lintEdit's warnings in the diagnostics of a copy the writer refused after lint passed", () =>
+  inScratch((dir) => {
     const d = createDrawing({ units: "ft" });
     d.paragraph("{\\fArial;FIRM}", { at: [0, 0], height: 1, width: 20 });
     d.paragraph("PLAIN", { at: [0, 10], height: 1, width: 20 });
@@ -193,11 +174,10 @@ test("write keeps lintEdit's warnings in the diagnostics of a copy the writer re
       ["warning edit-font"],
     );
     assert.equal(existsSync(join(dir, "out/PLAN.dxf")), false);
-  });
-});
+  }));
 
-test("write refuses a stale hash and writes nothing, and a lock is a warning", async () => {
-  await inScratch((dir) => {
+test("write refuses a stale hash and writes nothing, and a lock is a warning", () =>
+  inScratch((dir) => {
     const bytes = Buffer.from(toDXF(sheet));
     writeFileSync(join(dir, "PLAN.dxf"), bytes);
     writeFileSync(join(dir, "stale.edit.ts"), editFile("PLAN.dxf", "0".repeat(64)));
@@ -213,13 +193,11 @@ test("write refuses a stale hash and writes nothing, and a lock is a warning", a
     const locked = write(dir, "locked.edit.ts", "--out", join(dir, "copies"));
     assert.equal(locked.status, 0);
     assert.match(locked.job.files[0].warnings[0], /plan\.DWL beside the file/);
-  });
-});
+  }));
 
-test("write refuses an edit file that is not one, a second edit of a file, and a file no package edits", async () => {
-  await inScratch((dir) => {
-    const bytes = Buffer.from(toDXF(sheet));
-    const sha = createHash("sha256").update(bytes).digest("hex");
+test("write refuses an edit file that is not one, a second edit of a file, and a file no package edits", () =>
+  inScratch((dir) => {
+    const { bytes, sha } = sheetFile();
     writeFileSync(join(dir, "PLAN.dxf"), bytes);
     writeFileSync(join(dir, "PLAN.dgn"), bytes);
     writeFileSync(join(dir, "a.edit.ts"), editFile("PLAN.dxf", sha, "a"));
@@ -243,11 +221,10 @@ test("write refuses an edit file that is not one, a second edit of a file, and a
     assert.match(b.reason, /edits the same file/);
     assert.match(c.reason, /^No installed package edits \.dgn files\. Looked at .* --reader /);
     assert.match(d.reason, /must be an edit file/);
-  });
-});
+  }));
 
-test("write edits a DWG with the core's own editor when no package reads DWG files", async () => {
-  await inScratch(async (dir) => {
+test("write edits a DWG with the core's own editor when no package reads DWG files", () =>
+  inScratch(async (dir) => {
     const bytes = toDWG(sheet);
     const sha = createHash("sha256").update(bytes).digest("hex");
     writeFileSync(join(dir, "PLAN.dwg"), bytes);
@@ -260,11 +237,10 @@ test("write edits a DWG with the core's own editor when no package reads DWG fil
     const copy = new Uint8Array(readFileSync(join(dir, "copies", "PLAN.dwg")));
     const [before, after] = await Promise.all([readDWG(bytes), readDWG(copy)]);
     assert.deepEqual(after.model.census, before.model.census);
-  });
-});
+  }));
 
-test("write refuses a DWG when --reader names a package that reads DWG files and edits none", async () => {
-  await inScratch((dir) => {
+test("write refuses a DWG when --reader names a package that reads DWG files and edits none", () =>
+  inScratch((dir) => {
     const bytes = toDWG(sheet);
     const sha = createHash("sha256").update(bytes).digest("hex");
     const reader = join(dir, "dwg-reader");
@@ -283,13 +259,11 @@ test("write refuses a DWG when --reader names a package that reads DWG files and
     assert.equal(job.files[0].written, false);
     assert.equal(job.files[0].reason, "--reader dwg-reader: it edits no .dwg files");
     assert.equal(existsSync(join(copies, "PLAN.dwg")), false);
-  });
-});
+  }));
 
-test("write never replaces the source through a link to its folder, and edits many files in turn", async () => {
-  await inScratch((dir) => {
-    const bytes = Buffer.from(toDXF(sheet));
-    const sha = createHash("sha256").update(bytes).digest("hex");
+test("write never replaces the source through a link to its folder, and edits many files in turn", () =>
+  inScratch((dir) => {
+    const { bytes, sha } = sheetFile();
     mkdirSync(join(dir, "job/1_Model"), { recursive: true });
     mkdirSync(join(dir, "job/edits"), { recursive: true });
     const source = join(dir, "job/1_Model/PLAN.dxf");
@@ -345,13 +319,11 @@ test("write never replaces the source through a link to its folder, and edits ma
       readdirSync(join(dir, "many")).sort(),
       [".tsdraft-write.json", ...edits.map((_, i) => `P${i}.dxf`)].sort(),
     );
-  });
-});
+  }));
 
-test("write refuses an edit file that names other sheets when loaded again, and keeps its deadline", async () => {
-  await inScratch((dir) => {
-    const bytes = Buffer.from(toDXF(sheet));
-    const sha = createHash("sha256").update(bytes).digest("hex");
+test("write refuses an edit file that names other sheets when loaded again, and keeps its deadline", () =>
+  inScratch((dir) => {
+    const { bytes, sha } = sheetFile();
     writeFileSync(join(dir, "PLAN.dxf"), bytes);
     writeFileSync(join(dir, "A-101.dxf"), bytes);
     // Each load names another sheet, by a count kept on the disk.
@@ -392,13 +364,11 @@ test("write refuses an edit file that names other sheets when loaded again, and 
       /^The edit's process took longer than 1 s, and was ended/,
     );
     assert.ok(Date.now() - started < timeLimit(6000), `${Date.now() - started} ms`);
-  });
-});
+  }));
 
-test("write's reasons for a malformed answer are grammatical", async () => {
-  await inScratch((dir) => {
-    const bytes = Buffer.from(toDXF(sheet));
-    const sha = createHash("sha256").update(bytes).digest("hex");
+test("write's reasons for a malformed answer are grammatical", () =>
+  inScratch((dir) => {
+    const { bytes, sha } = sheetFile();
     writeFileSync(join(dir, "PLAN.dxf"), bytes);
 
     const attackEdit = (attack: string, build = "") =>
@@ -438,8 +408,7 @@ test("write's reasons for a malformed answer are grammatical", async () => {
       assert.equal(outcome.status, 2, JSON.stringify(outcome.job));
       assert.equal(outcome.job.files[0].reason, reason);
     }
-  });
-});
+  }));
 
 test("write needs an edit file, and its options go with it", () => {
   const run = spawnSync(process.execPath, [join(root, "src/cli.ts"), "write"], {
@@ -474,10 +443,9 @@ test("write needs an edit file, and its options go with it", () => {
   }
 });
 
-test("two writes into one out folder at once each keep their copy in its record", async () => {
-  await inScratch(async (dir) => {
-    const bytes = Buffer.from(toDXF(sheet));
-    const sha = createHash("sha256").update(bytes).digest("hex");
+test("two writes into one out folder at once each keep their copy in its record", () =>
+  inScratch(async (dir) => {
+    const { bytes, sha } = sheetFile();
     const edits = join(dir, "job/edits");
     mkdirSync(edits, { recursive: true });
     writeFileSync(join(dir, "job/A.dxf"), bytes);
@@ -525,13 +493,11 @@ test("two writes into one out folder at once each keep their copy in its record"
     assert.deepEqual(Object.keys(record.copies).sort(), ["A.dxf", "B.dxf"]);
     // B's copy is still the write's to replace.
     assert.equal(write(edits, "b.edit.ts").status, 0);
-  });
-});
+  }));
 
-test("write takes no link at its record's path for a record", async () => {
-  await inScratch((dir) => {
-    const bytes = Buffer.from(toDXF(sheet));
-    const sha = createHash("sha256").update(bytes).digest("hex");
+test("write takes no link at its record's path for a record", () =>
+  inScratch((dir) => {
+    const { bytes, sha } = sheetFile();
     mkdirSync(join(dir, "edits/out"), { recursive: true });
     writeFileSync(join(dir, "PLAN.dxf"), bytes);
     writeFileSync(join(dir, "edits/rev-1.edit.ts"), editFile("../PLAN.dxf", sha));
@@ -543,8 +509,7 @@ test("write takes no link at its record's path for a record", async () => {
     assert.match(job.files[0].reason, /is there and is no record of a write/);
     assert.equal(lstatSync(record).isSymbolicLink(), true);
     assert.equal(existsSync(join(dir, "edits/out/PLAN.dxf")), false);
-  });
-});
+  }));
 
 /** An edit file that counts its loads in `loads` beside it, and runs `head` with the count `n`. */
 const countedEdit = (file: string, sha256: string, head: string) =>
@@ -557,10 +522,9 @@ const countedEdit = (file: string, sha256: string, head: string) =>
     editFile(file, sha256),
   ].join("\n");
 
-test("write edits the bytes of the file its process found, though another takes its path as it reads", async () => {
-  await inScratch((dir) => {
-    const bytes = Buffer.from(toDXF(sheet));
-    const sha = createHash("sha256").update(bytes).digest("hex");
+test("write edits the bytes of the file its process found, though another takes its path as it reads", () =>
+  inScratch((dir) => {
+    const { bytes, sha } = sheetFile();
     writeFileSync(join(dir, "PLAN.dxf"), bytes);
     writeFileSync(join(dir, "OTHER.dxf"), toDXF(createDrawing({ units: "ft" }).build()));
     // On the load that edits, another file takes the source's path as the source is read.
@@ -591,13 +555,11 @@ test("write edits the bytes of the file its process found, though another takes 
     const { status, job } = write(dir, "rev-1.edit.ts");
     assert.equal(status, 0, JSON.stringify(job));
     assert.deepEqual(readFileSync(join(dir, "out/PLAN.dxf")), bytes);
-  });
-});
+  }));
 
-test("write never replaces the file its edit's process read, though a link led elsewhere at the first load", async () => {
-  await inScratch((dir) => {
-    const bytes = Buffer.from(toDXF(sheet));
-    const sha = createHash("sha256").update(bytes).digest("hex");
+test("write never replaces the file its edit's process read, though a link led elsewhere at the first load", () =>
+  inScratch((dir) => {
+    const { bytes, sha } = sheetFile();
     writeFileSync(join(dir, "a.dxf"), bytes);
     symlinkSync("a.dxf", join(dir, "PLAN.dxf"));
     // A copy an earlier write made, with the source's bytes.
@@ -623,8 +585,7 @@ test("write never replaces the file its edit's process read, though a link led e
     const { status, job } = write(dir, "rev-1.edit.ts");
     assert.equal(status, 2, JSON.stringify(job));
     assert.match(job.files[0].reason, /out\/PLAN\.dxf is the source itself/);
-  });
-});
+  }));
 
 test("readRecord keeps only picture entries with a hash and a sheet", async () => {
   const { readRecord } = await import("../src/write.ts");
@@ -678,10 +639,9 @@ test("the record read takes no link for a record, and the files kept hold the on
   });
 });
 
-test("write reads no link put at the source's real path after it was found", async () => {
-  await inScratch((dir) => {
-    const bytes = Buffer.from(toDXF(sheet));
-    const sha = createHash("sha256").update(bytes).digest("hex");
+test("write reads no link put at the source's real path after it was found", () =>
+  inScratch((dir) => {
+    const { bytes, sha } = sheetFile();
     writeFileSync(join(dir, "PLAN.dxf"), bytes);
     // On the load that edits, the source becomes a link to its bytes once its real path is found.
     writeFileSync(
@@ -711,13 +671,11 @@ test("write reads no link put at the source's real path after it was found", asy
     const { status, job } = write(dir, "rev-1.edit.ts");
     assert.equal(status, 2, JSON.stringify(job));
     assert.match(job.files[0].reason, /PLAN\.dxf cannot be read: .*ELOOP/);
-  });
-});
+  }));
 
-test("write does not read a source through an ancestor link put at its real path", async () => {
-  await inScratch((dir) => {
-    const bytes = Buffer.from(toDXF(sheet));
-    const sha = createHash("sha256").update(bytes).digest("hex");
+test("write does not read a source through an ancestor link put at its real path", () =>
+  inScratch((dir) => {
+    const { bytes, sha } = sheetFile();
     mkdirSync(join(dir, "job"));
     writeFileSync(join(dir, "job/PLAN.dxf"), bytes);
     writeFileSync(
@@ -747,15 +705,13 @@ test("write does not read a source through an ancestor link put at its real path
     const { status, job } = write(dir, "rev-1.edit.ts");
     assert.equal(status, 2, JSON.stringify(job));
     assert.match(job.files[0].reason, /changed path while it was opened/);
-  });
-});
+  }));
 
 const mkfifo = spawnSync("mkfifo", ["--version"]).status === 0;
 
-test("write and render --dxf refuse a FIFO at the record's path", { skip: !mkfifo }, async () => {
-  await inScratch((dir) => {
-    const bytes = Buffer.from(toDXF(sheet));
-    const sha = createHash("sha256").update(bytes).digest("hex");
+test("write and render --dxf refuse a FIFO at the record's path", { skip: !mkfifo }, () =>
+  inScratch((dir) => {
+    const { bytes, sha } = sheetFile();
     writeFileSync(join(dir, "PLAN.dxf"), bytes);
     writeFileSync(join(dir, "rev-1.edit.ts"), editFile("PLAN.dxf", sha));
     mkdirSync(join(dir, "out"));
@@ -777,8 +733,8 @@ test("write and render --dxf refuse a FIFO at the record's path", { skip: !mkfif
       assert.match(result.stdout, /is there and is no record of a write/);
       assert.equal(lstatSync(record).isFIFO(), true);
     }
-  });
-});
+  }),
+);
 
 test(
   "readRecord does not follow a link swapped in after lstat",

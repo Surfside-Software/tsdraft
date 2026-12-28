@@ -967,7 +967,6 @@ export default d.build();
         );
 
         const outcome = await Promise.race([builder.build(join(dir, "stale.ts"), dir), expired]);
-        late.abort();
 
         if (outcome === "late") assert.fail("the build kept retrying stale");
         assert.ok(outcome);

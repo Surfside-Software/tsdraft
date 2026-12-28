@@ -353,16 +353,12 @@ async function main(): Promise<number | undefined> {
 
     const { feedbackCommand, FeedbackUsage } = await import("./feedback.ts");
 
-    let code;
-
     try {
-      code = await feedbackCommand(positionals.slice(1), values);
+      return await feedbackCommand(positionals.slice(1), values);
     } catch (error) {
       if (error instanceof FeedbackUsage) usage(error.message);
       throw error;
     }
-
-    return code;
   }
 
   for (const flag of FEEDBACK_FLAGS) {

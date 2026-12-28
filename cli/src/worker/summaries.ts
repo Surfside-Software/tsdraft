@@ -368,19 +368,16 @@ export function dimensionSummaries(
 ): DimensionSummary[] {
   return entities.flatMap((e, entity): DimensionSummary[] => {
     if (!isSummarized(e)) return [];
-    const dimension = e;
     let read: { measurement: number; text: string } | undefined;
 
     try {
-      const style = isString(dimension.style)
-        ? library.findDimensionStyle?.(drawing, dimension.style)
-        : undefined;
+      const style = isString(e.style) ? library.findDimensionStyle?.(drawing, e.style) : undefined;
 
-      const picture = style && library.dimensionPicture?.(dimension, style);
+      const picture = style && library.dimensionPicture?.(e, style);
 
       if (picture && Number.isFinite(picture.measurement)) {
         // An angle in degrees, as every angle of a drawing is.
-        const degrees = dimension.kind === "angular-dimension";
+        const degrees = e.kind === "angular-dimension";
         const measurement = degrees ? (picture.measurement * 180) / Math.PI : picture.measurement;
         read = { measurement, text: picture.label.value };
       }
@@ -392,9 +389,9 @@ export function dimensionSummaries(
       {
         entity,
         id: e.id ?? null,
-        layer: dimension.layer,
-        kind: SUMMARY_KINDS[dimension.kind],
-        style: dimension.style,
+        layer: e.layer,
+        kind: SUMMARY_KINDS[e.kind],
+        style: e.style,
         measurement: read?.measurement ?? null,
         text: read?.text ?? null,
       },

@@ -12,7 +12,7 @@ import {
   type Entity,
 } from "../src/index.ts";
 
-import { pairs } from "./dxf-groups.ts";
+import { pairs, records } from "./dxf-groups.ts";
 import { wrong } from "./values.ts";
 
 function sample() {
@@ -109,7 +109,13 @@ test("R2018 DXF has AC1032 sections, units and valid handles", () => {
   const layers = p.filter(([c, v]) => c === 0 && v === "LAYER").length;
   assert.equal(p.filter(([c]) => c === 390).length, layers, "every layer has a plot style");
   assert.ok(has(0, "ACDBDICTIONARYWDFLT") && has(3, "ACAD_PLOTSTYLENAME"), "plot styles");
-  assert.ok(has(0, "LWPOLYLINE") && has(90, "4") && has(70, "1"), "closed 4-point polyline");
+
+  const line = records(toDXF(sample(), { version: "R2018" })).find(
+    (r) => r[0]![1] === "LWPOLYLINE",
+  );
+
+  const held = (code: number) => line?.find(([c]) => c === code)?.[1];
+  assert.deepEqual([held(90), held(70)], ["4", "1"], "closed 4-point polyline");
   assert.ok(has(100, "AcDbArc") && has(51, "180"), "arc");
   assert.ok(has(1, "LOT 1 <A&B>") && has(50, "90"), "text");
   assert.ok(!has(0, "POLYLINE") && !has(0, "VERTEX"), "no R12 polylines");
@@ -446,23 +452,20 @@ test("SVG keeps two texts apart in single precision, in a view far from the orig
 
 test("SVG sizes a TrueType font by its capital A, which the leading CAD app makes the text's height", () => {
   // The top of each font's `A` in the units of its file, 2048 to the em.
-  const tops = {
-    Arial: 1466,
-    Calibri: 1300,
-    Consolas: 1307,
-    "Courier New": 1170,
-    Georgia: 1439,
-    "Segoe UI": 1434,
-    Tahoma: 1489,
-    "Times New Roman": 1387,
-    "Trebuchet MS": 1485,
-    Verdana: 1489,
-  } as const;
+  const tops = [
+    ["Arial", 1466],
+    ["Calibri", 1300],
+    ["Consolas", 1307],
+    ["Courier New", 1170],
+    ["Georgia", 1439],
+    ["Segoe UI", 1434],
+    ["Tahoma", 1489],
+    ["Times New Roman", 1387],
+    ["Trebuchet MS", 1485],
+    ["Verdana", 1489],
+  ] as const;
 
-  const isFont = (name: string): name is keyof typeof tops => name in tops;
-
-  for (const [font, top] of Object.entries(tops)) {
-    assert.ok(isFont(font));
+  for (const [font, top] of tops) {
     const d = createDrawing();
     d.text([0, 0], "A", { height: 1, style: { name: "F", font } });
 

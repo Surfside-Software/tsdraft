@@ -26,8 +26,8 @@ interface PictureEntityFields {
   readonly pageSize?: unknown;
 }
 
-/** A page or its PNG can change at either its named path or the target of a link. */
-function readPageFile(at: string): Uint8Array | null {
+/** A picture's file can change at either its named path or the target of a link. */
+function readTracked(at: string): Uint8Array | null {
   track(at, fileVersion(at));
 
   try {
@@ -70,7 +70,7 @@ export function pageSizesOf(
       const at = join(dirname(file), e.path.replaceAll("\\", "/"));
       let pdf = pdfs.get(at);
 
-      if (pdf === undefined) pdfs.set(at, (pdf = readPageFile(at)));
+      if (pdf === undefined) pdfs.set(at, (pdf = readTracked(at)));
 
       const size = pdf === null ? undefined : library.pdfPageSize(pdf, e.page);
 
@@ -271,18 +271,7 @@ export function rasterFiles(
 
       seen.add(path);
       const at = join(dirname(file), path.replaceAll("\\", "/"));
-      // A link is watched beside the file it leads to, whose change it does not see.
-      track(at, fileVersion(at));
-
-      try {
-        const real = realpathSync(at);
-
-        if (real !== at) track(real, fileVersion(real));
-      } catch {
-        // A missing file has no file behind it.
-      }
-
-      const bytes = readNamed(at);
+      const bytes = readTracked(at);
 
       if (bytes === null) {
         diagnostics.push({
@@ -417,7 +406,7 @@ export function pageFiles(
         const pdfAt = join(dirname(file), path.replaceAll("\\", "/"));
         let pdf = pdfs.get(pdfAt);
 
-        if (pdf === undefined) pdfs.set(pdfAt, (pdf = readPageFile(pdfAt)));
+        if (pdf === undefined) pdfs.set(pdfAt, (pdf = readTracked(pdfAt)));
         const sizeOf = isFunction(library.pdfPageSize) ? library.pdfPageSize : undefined;
         const size = pdf === null ? null : sizeOf?.(pdf, page);
         let readable = pdf === null ? undefined : firstPages.get(pdf);
@@ -428,7 +417,7 @@ export function pageFiles(
 
         const absent = size === undefined && readable === true;
         const pictureAt = `${pdfAt}.page${page}.png`;
-        const picture = pdf === null || absent ? null : readPageFile(pictureAt);
+        const picture = pdf === null || absent ? null : readTracked(pictureAt);
 
         if (picture !== null) budget.total += picture.length;
 

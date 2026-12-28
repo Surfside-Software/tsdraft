@@ -21,21 +21,10 @@ import {
 import type { DxfDocument } from "../src/read/document.ts";
 import { READ_LIMITS, readDXFDocument, readDXFWithin } from "../src/read/dxf.ts";
 import { readPictureWithin } from "../src/read/picture.ts";
-import { mtextHandles, withFields } from "./fields-dxf.ts";
+import { dxf as dxfOf } from "./dxf-groups.ts";
+import { field, mtextHandles, one, withFields } from "./fields-dxf.ts";
+import { random } from "./ordered.ts";
 import { timeLimit, withinWallTime as within } from "./time-limit.ts";
-
-/** A random number from 0 up to 1, the same for a seed. */
-export function random(seed: number): () => number {
-  let state = seed >>> 0 || 1;
-
-  return () => {
-    state ^= state << 13;
-    state ^= state >>> 17;
-    state ^= state << 5;
-
-    return (state >>> 0) / 2 ** 32;
-  };
-}
 
 type Group = [code: string, value: string];
 
@@ -222,12 +211,6 @@ function fieldsFile(): Uint8Array {
   });
   const dxf = toDXF(d.build());
   const handles = mtextHandles(dxf);
-  const field = (code: string, value: string, evaluation = 63) => ({ code, value, evaluation });
-
-  const one = (before: string, code: string, value: string, evaluation = 63) => ({
-    template: `${before}%<\\_FldIdx 0>%`,
-    parts: [field(code, value, evaluation)],
-  });
 
   return encoder.encode(
     withFields(dxf, {
@@ -450,9 +433,7 @@ function leaderFile(): Uint8Array {
     ] satisfies Pair[]),
   ];
 
-  return encoder.encode(
-    groups.map(([code, value]) => `${String(code).padStart(3)}\r\n${value}\r\n`).join(""),
-  );
+  return encoder.encode(dxfOf(groups));
 }
 
 /** The groups of a multileader line's own color: an index, a true color, ByBlock, none, another. */
@@ -794,16 +775,8 @@ export function recordProblem(document: DxfDocument, bytes: Uint8Array): string 
   return undefined;
 }
 
-/** A layout of a file, when a read of it gives one, and an area of model space about the origin. */
-async function partOf(bytes: Uint8Array, next: () => number): Promise<ReadPart> {
-  let names: string[] = [];
-
-  try {
-    names = (await readDXFWithin(bytes, {}, READ_LIMITS)).layouts.map((l) => l.name);
-  } catch {
-    // A file the reader refuses is read by an area alone.
-  }
-
+/** One of the layouts named, when there is one, and an area of model space about the origin. */
+export function partFrom(names: readonly string[], next: () => number): ReadPart {
   const r = (): number => (next() - 0.5) * 1e4;
   const name = names[Math.floor(next() * names.length)];
 
@@ -816,6 +789,19 @@ async function partOf(bytes: Uint8Array, next: () => number): Promise<ReadPart> 
       ],
     ],
   };
+}
+
+/** A layout of a file, when a read of it gives one, and an area of model space about the origin. */
+async function partOf(bytes: Uint8Array, next: () => number): Promise<ReadPart> {
+  let names: string[] = [];
+
+  try {
+    names = (await readDXFWithin(bytes, {}, READ_LIMITS)).layouts.map((l) => l.name);
+  } catch {
+    // A file the reader refuses is read by an area alone.
+  }
+
+  return partFrom(names, next);
 }
 
 /** Runs `runs` bent files from `seed`, and gives each one that fails with its problem. */

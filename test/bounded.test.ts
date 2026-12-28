@@ -44,6 +44,7 @@ import { toDXFR2018 } from "../src/dxf-r2018.ts";
 import { isObjectOrArray, isString } from "../src/guards.ts";
 import { within } from "./time-limit.ts";
 import { copies, dataOf, fieldOf, hasKey, ofKind, wrong, type Data, type Field } from "./values.ts";
+import { seeded } from "./ordered.ts";
 
 /** The drawings a test gives for xrefs, by name, which it may change. */
 interface Given {
@@ -439,16 +440,41 @@ function walkedExtents(
   return box;
 }
 
-/** Numbers from 0 up to 1, the same from one seed on every run. */
-function seeded(seed: number): () => number {
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+/** The letters of some findings' messages. */
+const shown = (found: readonly { message: string }[]) =>
+  found.reduce((sum, d) => sum + d.message.length, 0);
 
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+/** A paragraph with these fields over sound ones. */
+const paragraph = (fields: Data): Entity =>
+  wrong({
+    kind: "paragraph",
+    layer: "0",
+    at: [0, 0],
+    height: 1,
+    value: "N",
+    rotation: 0,
+    ...fields,
+  });
+
+/** The checks of a drawing's dimensions, extents and picture, each within a budget, by name. */
+const measured = (d: Drawing): [string, () => Outcome][] => [
+  ["inspectDimensions", () => inspectDimensionsWithin(d, {}, 200_000)],
+  [
+    "extents",
+    () =>
+      boxer(
+        d.textStyles,
+        d.blocks,
+        undefined,
+        undefined,
+        undefined,
+        d.dimensionStyles,
+        d.leaderStyles,
+        20_000,
+      )(d.entities),
+  ],
+  ["toSVG", () => svgWithin(d, {}, 20_000)],
+];
 
 /** True when `outer` holds all of `inner`. */
 const holds = (outer: readonly number[], inner: readonly number[]): boolean =>
@@ -1649,10 +1675,9 @@ test("toDXF refuses nothing lint passed, and toSVG refuses only what its walk wo
 
   const found = within(2000, () => lint(drawing));
   const refused = settled(2000, () => toDXF(drawing));
-  assert.equal(
-    refused instanceof DrawingError,
-    found.some((d) => d.rule === "check-capped"),
-  );
+
+  if (found.some((d) => d.rule === "check-capped")) assert.ok(refused instanceof DrawingError);
+  else assert.ok(isString(refused), String(refused));
   // A drawing given as its own xref: the walk skips the block it is in, and so does its cost.
   const blocks: Block[] = [{ name: "A", base: [0, 0], entities: [at("X"), at("T0")] }];
 
@@ -1697,9 +1722,6 @@ test("what many places share is paid for through every field that reads it", () 
     entities: [line],
     attributes: definitions,
   }));
-
-  const shown = (found: readonly { message: string }[]) =>
-    found.reduce((sum, d) => sum + d.message.length, 0);
 
   // A list of definitions in 400 blocks, read for the text checks and under a standard.
   const defined: Drawing = { ...base, blocks, entities: blocks.map((b, i) => insert(b.name, i)) };
@@ -1808,9 +1830,6 @@ test("what many places share is paid for through every field that reads it", () 
 
 test("an object that is not sound is reported once, and past the limit nothing more is read", () => {
   const base = createDrawing({ units: "ft" }).build();
-
-  const shown = (found: readonly { message: string }[]) =>
-    found.reduce((sum, d) => sum + d.message.length, 0);
 
   // One entity whose kind is 4,000,000 letters long, at 2,000 places, is quoted where it is
   // first met.
@@ -2249,17 +2268,6 @@ test("lint, inspectText, extents and toSVG stay bounded on any drawing, and lint
       text: ["N"],
       at: [10, 10],
       shafts: [[[0, 0]]],
-      ...fields,
-    });
-
-  const paragraph = (fields: Data): Entity =>
-    wrong({
-      kind: "paragraph",
-      layer: "0",
-      at: [0, 0],
-      height: 1,
-      value: "N",
-      rotation: 0,
       ...fields,
     });
 
@@ -2712,22 +2720,7 @@ test("lint, inspectText, extents and toSVG stay bounded on any drawing, and lint
             200_000,
           ),
       ],
-      ["inspectDimensions", () => inspectDimensionsWithin(d, {}, 200_000)],
-      [
-        "extents",
-        () =>
-          boxer(
-            d.textStyles,
-            d.blocks,
-            undefined,
-            undefined,
-            undefined,
-            d.dimensionStyles,
-            d.leaderStyles,
-            20_000,
-          )(d.entities),
-      ],
-      ["toSVG", () => svgWithin(d, {}, 20_000)],
+      ...measured(d),
       ["toSVG of the layout", () => svgWithin(d, { layout: "C-101" }, 20_000)],
       [
         "the PDF of the layout",
@@ -3025,17 +3018,6 @@ test("masked paragraphs that share a long value read its mask's box once", () =>
 });
 
 test("a paragraph of many lines, runs or braces, a long word and numbers past drawing stay bounded", () => {
-  const paragraph = (fields: Data): Entity =>
-    wrong({
-      kind: "paragraph",
-      layer: "0",
-      at: [0, 0],
-      height: 1,
-      value: "N",
-      rotation: 0,
-      ...fields,
-    });
-
   const hostile = [
     paragraph({ value: "WORD ".repeat(100_000), width: 1 }),
     paragraph({ value: "\\La\\l\\S1/2;".repeat(50_000) }),
@@ -3094,22 +3076,7 @@ test("a paragraph of many lines, runs or braces, a long word and numbers past dr
     const fns: [string, () => Outcome][] = [
       ["lint", () => lintWithin(d, {}, 20_000)],
       ["inspectText", () => inspectWithin(d, {}, 200_000)],
-      ["inspectDimensions", () => inspectDimensionsWithin(d, {}, 200_000)],
-      [
-        "extents",
-        () =>
-          boxer(
-            d.textStyles,
-            d.blocks,
-            undefined,
-            undefined,
-            undefined,
-            d.dimensionStyles,
-            d.leaderStyles,
-            20_000,
-          )(d.entities),
-      ],
-      ["toSVG", () => svgWithin(d, {}, 20_000)],
+      ...measured(d),
       [
         "the PDF of the layout",
         () => svgToPDF([svgWithin(d, { layout: "C-101" }, 20_000)], { fonts: embedded }),

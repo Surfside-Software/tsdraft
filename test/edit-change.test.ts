@@ -43,6 +43,7 @@ import { isString } from "../src/guards.ts";
 import { sha256 } from "../src/sha256.ts";
 import { wrong } from "./values.ts";
 import { timeLimit } from "./time-limit.ts";
+import { bytesOf, editBy, passes } from "./edits.ts";
 
 test("a replacement in paragraph text takes the format in force where it starts, and keeps the rest", () => {
   const value = "Plain {\\fArial|b1|i0|c0|p34;BOLD WORDS} and {\\H1.5x;BIG} 1\\S1/2; INCH\\PNEXT";
@@ -114,19 +115,11 @@ async function sample() {
   return { bytes, read, text: handle("text"), paragraph: handle("mtext"), column: column.handle! };
 }
 
-const editOf = (bytes: Uint8Array, statements: EditStatement[]): Edit => ({
-  format: 0,
-  file: "plan.dxf",
-  sha256: sha256(bytes),
-  name: "rev-1",
-  statements,
-});
-
 test("lintEdit refuses a change the read can tell is wrong, and the DXF writer refuses it too", async () => {
   const { bytes, read, text, paragraph, column } = await sample();
 
   const refused = (statements: EditStatement[], rule: string, why: RegExp): void => {
-    const edit = editOf(bytes, statements);
+    const edit = editBy(bytes, statements);
     const found = lintEdit(edit, read).filter((d) => d.severity === "error");
     assert.ok(
       found.some((d) => d.rule === rule && why.test(d.message)),
@@ -192,7 +185,7 @@ test("lintEdit refuses a change the read can tell is wrong, and the DXF writer r
     layers: [...read.layers, { ...read.layers[0]!, name: "BASE|WALL", xref: true }],
   };
 
-  const onXref = editOf(bytes, [{ kind: "change", handle: text, changes: { layer: "BASE|WALL" } }]);
+  const onXref = editBy(bytes, [{ kind: "change", handle: text, changes: { layer: "BASE|WALL" } }]);
   assert.ok(
     lintEdit(onXref, host).some(
       (d) => d.severity === "error" && /a layer of an xref/.test(d.message),
@@ -220,7 +213,7 @@ test("lintEdit refuses a change the read can tell is wrong, and the DXF writer r
 test("a change of a text, its pen and its layer reads back as editedRead says", async () => {
   const { bytes, read, text } = await sample();
 
-  const edit = editOf(bytes, [
+  const edit = editBy(bytes, [
     {
       kind: "change",
       handle: text,
@@ -266,7 +259,7 @@ test("a changed text keeps its carets, and one seen from below is not placed aga
   const of = (kind: string, value: string) =>
     read.model.entities!.find((e) => e.kind === kind && "value" in e && e.value === value)!.handle!;
 
-  const edit = editOf(bytes, [
+  const edit = editBy(bytes, [
     {
       kind: "change",
       handle: of("text", "PITCH 1^B AT 2"),
@@ -312,7 +305,7 @@ test("a changed text keeps its carets, and one seen from below is not placed aga
     () =>
       editDXF(
         flippedBytes,
-        editOf(flippedBytes, [{ kind: "change", handle: lot, changes: { text: "LOT 123456" } }]),
+        editBy(flippedBytes, [{ kind: "change", handle: lot, changes: { text: "LOT 123456" } }]),
         flippedRead,
       ),
     (e: Error) => e instanceof EditError && /seen from below/.test(e.message),
@@ -402,7 +395,7 @@ test("a pen set to ByLayer with a linetype added in its place leaves the color o
   const read = await readDXF(bytes, { geometry: true });
   const line = read.model.entities![0]!;
 
-  const edit = editOf(bytes, [
+  const edit = editBy(bytes, [
     { kind: "change", handle: line.handle!, changes: { color: 256, linetype: "ByBlock" } },
   ]);
 
@@ -426,7 +419,7 @@ test("a viewport's frozen layers are the ones it freezes after the edit", async 
   const viewport = read.layouts[0]!.viewports.find((v) => v.frozenLayers.length > 0)!;
 
   const frozen = async (freeze: string[], thaw: string[]): Promise<readonly string[]> => {
-    const edit = editOf(bytes, [
+    const edit = editBy(bytes, [
       { kind: "viewport", handle: viewport.handle!, changes: { freeze, thaw } },
     ]);
 
@@ -450,27 +443,25 @@ async function viewportSheet() {
     }),
   );
   const text = toDXF(d.build());
-  const read = await readDXF(new TextEncoder().encode(text), { geometry: true });
+  const bytes = bytesOf(text);
+  const read = await readDXF(bytes, { geometry: true });
 
   return {
     text,
-    viewport: read.layouts[0]!.viewports[0]!,
+    bytes,
+    read,
+    viewport: structuredClone(read.layouts[0]!.viewports[0]!),
     outline: read.layouts[0]!.entities![0]!,
   };
 }
 
 test("a viewport's frame is resized and moved about the view it shows, within what the read keeps", async () => {
-  const { text, viewport } = await viewportSheet();
-  const bytes = new TextEncoder().encode(text);
-  const read = await readDXF(bytes, { geometry: true });
+  const { bytes, read, viewport } = await viewportSheet();
   const changes = { corner: [2, 0.5], width: 9, height: 8 } as const;
-  const edit = editOf(bytes, [{ kind: "viewport", handle: viewport.handle!, changes }]);
+  const edit = editBy(bytes, [{ kind: "viewport", handle: viewport.handle!, changes }]);
   assert.deepEqual(lintEdit(edit, read), []);
   const out = editDXF(bytes, edit, read);
-  assert.deepEqual(
-    (await checkEditedCopy(dxfEditor, bytes, read, edit, out)).filter((c) => !c.passed),
-    [],
-  );
+  await passes(bytes, read, edit, out);
   const back = (await readDXF(out, { geometry: true })).layouts[0]!.viewports[0]!;
   assert.deepEqual([back.center, back.width, back.height], [[6.5, 4.5], 9, 8]);
   assert.deepEqual(back.viewCenter, viewport.viewCenter);
@@ -489,7 +480,7 @@ test("a viewport's frame is resized and moved about the view it shows, within wh
   });
 
   const resized = (c: ViewportChanges): string[] =>
-    lintEdit(editOf(bytes, [{ kind: "viewport", handle: viewport.handle!, changes: c }]), part).map(
+    lintEdit(editBy(bytes, [{ kind: "viewport", handle: viewport.handle!, changes: c }]), part).map(
       (x) => x.message,
     );
 
@@ -500,9 +491,7 @@ test("a viewport's frame is resized and moved about the view it shows, within wh
 });
 
 test("a moved or enlarged viewport warns past the paper and still appears in the edit", async () => {
-  const { text, viewport } = await viewportSheet();
-  const bytes = new TextEncoder().encode(text);
-  const read = await readDXF(bytes, { geometry: true });
+  const { bytes, read, viewport } = await viewportSheet();
   const handle = viewport.handle!;
 
   const change = (changes: ViewportChanges): EditStatement => ({
@@ -518,7 +507,7 @@ test("a moved or enlarged viewport warns past the paper and still appears in the
   });
 
   for (const statement of [change({ corner: [-1, 1] }), change({ height: 12 }), move(11)]) {
-    const edit = editOf(bytes, [statement]);
+    const edit = editBy(bytes, [statement]);
     const warnings = lintEdit(edit, read);
     assert.deepEqual(
       warnings.map((w) => [w.rule, w.severity, w.statement, w.handle]),
@@ -533,13 +522,11 @@ test("a moved or enlarged viewport warns past the paper and still appears in the
 
   // These end exactly at the paper edge.
   for (const statement of [change({ width: 17, height: 11 }), move(10)])
-    assert.deepEqual(lintEdit(editOf(bytes, [statement]), read), []);
+    assert.deepEqual(lintEdit(editBy(bytes, [statement]), read), []);
 });
 
 test("a viewport flush with a custom paper edge tolerates the stored millimetre precision", async () => {
-  const { text, viewport } = await viewportSheet();
-  const bytes = new TextEncoder().encode(text);
-  const read = await readDXF(bytes, { geometry: true });
+  const { bytes, read, viewport } = await viewportSheet();
   const handle = viewport.handle!;
 
   for (const [paperUnits, plotScale] of [
@@ -558,7 +545,7 @@ test("a viewport flush with a custom paper edge tolerates the stored millimetre 
     const check = (width: number) => {
       const changes = { corner: [0, 0], width, height: 11 } as const;
 
-      return lintEdit(editOf(bytes, [{ kind: "viewport", handle, changes }]), {
+      return lintEdit(editBy(bytes, [{ kind: "viewport", handle, changes }]), {
         ...read,
         layouts: [sheet],
       });
@@ -570,9 +557,7 @@ test("a viewport flush with a custom paper edge tolerates the stored millimetre 
 });
 
 test("a viewport frame is checked in the layout's units on a turned custom sheet", async () => {
-  const { text, viewport } = await viewportSheet();
-  const bytes = new TextEncoder().encode(text);
-  const read = await readDXF(bytes, { geometry: true });
+  const { bytes, read, viewport } = await viewportSheet();
 
   const layout = {
     ...read.layouts[0]!,
@@ -584,7 +569,7 @@ test("a viewport frame is checked in the layout's units on a turned custom sheet
   };
 
   const check = (changes: ViewportChanges) =>
-    lintEdit(editOf(bytes, [{ kind: "viewport", handle: viewport.handle!, changes }]), {
+    lintEdit(editBy(bytes, [{ kind: "viewport", handle: viewport.handle!, changes }]), {
       ...read,
       layouts: [layout],
     });
@@ -606,7 +591,7 @@ test("a viewport clipped by an entity, or whose frame has no height, is refused 
 
   const refusals = async (bytes: Uint8Array, changes: ViewportChanges): Promise<string[]> => {
     const read = await readDXF(bytes, { geometry: true });
-    const edit = editOf(bytes, [{ kind: "viewport", handle: h, changes }]);
+    const edit = editBy(bytes, [{ kind: "viewport", handle: h, changes }]);
     const found = lintEdit(edit, read).map((x) => x.message);
     assert.throws(() => editDXF(bytes, edit, read), { name: "EditError", message: found[0] });
 
@@ -674,7 +659,7 @@ test("a fitted attribute and a fitted text drop an old width factor when the new
     const [insert, text] = read.model.entities ?? [];
     assert.ok(insert?.kind === "insert" && insert.handle && text?.kind === "text" && text.handle);
 
-    const edit = editOf(bytes, [
+    const edit = editBy(bytes, [
       { kind: "change", handle: insert.handle, changes: { attributes: { NO: value } } },
       { kind: "change", handle: text.handle, changes: { text: value } },
     ]);
@@ -713,7 +698,7 @@ test("a Middle text sits by its ink when read and after a change of value", asyn
   // anchor. Turn it a quarter turn at a height of 2 and a width factor of 0.7.
   assert.ok(Math.abs(text.at[0] - (10 + 2 * 0.3530013643)) < 1e-9);
   assert.ok(Math.abs(text.at[1] - (5 - 1.4 * 1.281377899)) < 1e-9);
-  const edit = editOf(bytes, [{ kind: "change", handle: text.handle!, changes: { text: "go" } }]);
+  const edit = editBy(bytes, [{ kind: "change", handle: text.handle!, changes: { text: "go" } }]);
   assert.deepEqual(lintEdit(edit, read, { format: "dwg" }), []);
   const back = await readDXF(editDXF(bytes, edit, read), { geometry: true });
   const after = back.model.entities![0]!;
@@ -813,7 +798,7 @@ test("a justified text's start is worked out only in a font tsdraft measures, an
   const read = await readDXF(bytes, { geometry: true });
   assert.equal(read.fileFormat, "dxf");
   const handle = read.model.entities!.find((e) => e.kind === "text")!.handle!;
-  const edit = editOf(bytes, [{ kind: "change", handle, changes: { text: "LONGER" } }]);
+  const edit = editBy(bytes, [{ kind: "change", handle, changes: { text: "LONGER" } }]);
   assert.deepEqual(lintEdit({ ...edit, file: "PLAN.DWG" }, read), []);
 
   const back = await readDXF(editDXF(bytes, { ...edit, file: "PLAN.DWG" }, read), {
@@ -832,7 +817,7 @@ test("a justified text's start is worked out only in a font tsdraft measures, an
 
   // A DWG holds at most 65,534 characters in a text, as it stores them: an escape takes eight.
   const long = (value: string) =>
-    lintEdit(editOf(bytes, [{ kind: "change", handle, changes: { text: value } }]), read, {
+    lintEdit(editBy(bytes, [{ kind: "change", handle, changes: { text: value } }]), read, {
       format: "dwg",
     })
       .filter((f) => /65534/.test(f.message))
@@ -867,7 +852,7 @@ test("a whole value may keep a font code the file holds, as it is written", asyn
   const { bytes, read, plain } = await firmFile("{\\fFirm Serif|b0;FIRM}");
 
   const named = (code: string) =>
-    editOf(bytes, [{ kind: "change", handle: plain, changes: { text: `{\\f${code};NEW NOTE}` } }]);
+    editBy(bytes, [{ kind: "change", handle: plain, changes: { text: `{\\f${code};NEW NOTE}` } }]);
 
   const edit = named("Firm Serif|b0");
   const found = lintEdit(edit, read);
@@ -931,11 +916,11 @@ test("a replacement keeps a column break it does not reach, and refuses one that
   const [handle, marked] = [handleOf("FIRST\\NSECOND NOTE"), handleOf("ONE\\PTWO\\NMARK")];
 
   const errors = (changes: EntityChanges, h = handle, from = read) =>
-    lintEdit(editOf(bytes, [{ kind: "change", handle: h, changes }]), from)
+    lintEdit(editBy(bytes, [{ kind: "change", handle: h, changes }]), from)
       .filter((f) => f.severity === "error")
       .map((f) => f.message);
 
-  const replaced = editOf(bytes, [
+  const replaced = editBy(bytes, [
     { kind: "change", handle, changes: { text: { replace: ["SECOND", "LAST"] } } },
   ]);
 
@@ -989,7 +974,7 @@ test("a replacement keeps a column break it does not reach, and refuses one that
   const mostHandle = mostRead.model.entities!.find((e) => e.kind === "mtext")!.handle!;
 
   const capped = lintEdit(
-    editOf(mostBytes, [
+    editBy(mostBytes, [
       {
         kind: "change",
         handle: mostHandle,
@@ -1040,7 +1025,7 @@ test("a whole value may keep a \\p code its text holds in the same place, and th
   )!.handle!;
 
   const value = "\\pxi-3,l3,tr3;- ONE\\P- TWO";
-  const edit = editOf(bytes, [{ kind: "change", handle, changes: { text: value } }]);
+  const edit = editBy(bytes, [{ kind: "change", handle, changes: { text: value } }]);
   const found = lintEdit(edit, read);
 
   assert.deepEqual(
@@ -1066,7 +1051,7 @@ test("the cases reviewers raised: case, a path, an empty name and a stack", asyn
   assert.equal(wholeIn(path.read, "{\\fC:/Firm/romans.shx|b1;X}"), "ok");
 
   const kept = lintEdit(
-    editOf(path.bytes, [
+    editBy(path.bytes, [
       { kind: "change", handle: path.plain, changes: { text: "{\\fC:/Firm/romans.shx|b1;X}" } },
     ]),
     path.read,
@@ -1156,7 +1141,7 @@ test("a stand-in font decides how a run is drawn, never whether it is taken", as
 
   // The warning names each font that stands in for one.
   const [warning] = lintEdit(
-    editOf(bytes, [
+    editBy(bytes, [
       {
         kind: "change",
         handle: plain,

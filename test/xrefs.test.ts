@@ -19,7 +19,7 @@ import {
   type Layer,
 } from "../src/index.ts";
 import type { XrefDrawing, XrefDrawings } from "../src/blocks.ts";
-import { dataOf, recordsIn, wrong, type Data, type Field } from "./values.ts";
+import { dataOf, recordsIn, wrong, type Data, type Field, rule } from "./values.ts";
 
 /** A sheet that references a base drawing twice, once scaled and turned under an id. */
 function host(): Drawing {
@@ -45,11 +45,6 @@ function base(): Drawing {
 
   return d.build();
 }
-
-const rule =
-  (name: string) =>
-  (thrown: unknown): thrown is DrawingError =>
-    thrown instanceof DrawingError && thrown.diagnostics[0]?.rule === name;
 
 const withXrefs = (xrefs: Field, entities: readonly Entity[] = []): Drawing => ({
   format: 0,

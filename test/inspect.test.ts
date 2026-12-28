@@ -939,42 +939,30 @@ test("texts piled on one spot are checked up to a limit, and it says so once", (
   assert.equal(rules.filter((rule) => rule === "text-check-capped").length, 1);
 });
 
-test("a contour of a few hundred points with thousands of texts in it is checked in full", () => {
+/** A circle of `corners` points with `texts` labels in rows of `columns`, from the first's place. */
+function labelled(corners: number, texts: number, columns: number, at: [number, number]): Drawing {
   const d = createDrawing();
 
-  const contour = Array.from({ length: 300 }, (_, i): [number, number] => {
-    const turn = (i / 300) * 2 * Math.PI;
-
-    return [1000 * Math.cos(turn), 1000 * Math.sin(turn)];
-  });
-
-  d.polyline(contour, true);
-
-  for (let i = 0; i < 3000; i++) {
-    d.text([(i % 60) * 20 - 600, Math.floor(i / 60) * 2 - 50], "IN", { height: 1 });
-  }
-
-  const rules = timed(d.build());
-  assert.deepEqual(rules, []);
-});
-
-test("texts in one outline of many points are checked up to a limit, and it says so", () => {
-  const d = createDrawing();
-
-  const circle = Array.from({ length: 20_000 }, (_, i): [number, number] => {
-    const turn = (i / 20_000) * 2 * Math.PI;
+  const circle = Array.from({ length: corners }, (_, i): [number, number] => {
+    const turn = (i / corners) * 2 * Math.PI;
 
     return [1000 * Math.cos(turn), 1000 * Math.sin(turn)];
   });
 
   d.polyline(circle, true);
 
-  for (let i = 0; i < 5000; i++) {
-    d.text([(i % 70) * 20 - 700, Math.floor(i / 70) * 2 - 70], "IN", { height: 1 });
-  }
+  for (let i = 0; i < texts; i++)
+    d.text([(i % columns) * 20 + at[0], Math.floor(i / columns) * 2 + at[1]], "IN", { height: 1 });
 
-  const rules = timed(d.build());
-  assert.deepEqual(rules, ["text-check-capped"]);
+  return d.build();
+}
+
+test("a contour of a few hundred points with thousands of texts in it is checked in full", () => {
+  assert.deepEqual(timed(labelled(300, 3000, 60, [-600, -50])), []);
+});
+
+test("texts in one outline of many points are checked up to a limit, and it says so", () => {
+  assert.deepEqual(timed(labelled(20_000, 5000, 70, [-700, -70])), ["text-check-capped"]);
 });
 
 test("a text whose value is no string draws nothing, in a block or not", () => {

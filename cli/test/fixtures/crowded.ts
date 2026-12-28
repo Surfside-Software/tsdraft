@@ -1,5 +1,5 @@
-// A drawing file whose text plots badly: a note that runs past its border on line 8, a text
-// over another, and on the sheet a tag that runs off the paper.
+// A drawing file whose text plots badly: a note that runs past its border, a text over
+// another, and on the sheet a tag that runs off the paper.
 import { createDrawing } from "tsdraft";
 
 const d = createDrawing({ units: "in" });

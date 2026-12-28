@@ -53,6 +53,18 @@ function sheet(i: number, frozen?: string): Drawing {
 const texts = (shown: { entities: readonly { text?: string }[] }) =>
   shown.entities.flatMap((e) => (e.text === undefined ? [] : [e.text])).sort();
 
+test("a sheet leaves out what is on an xref's layer its viewport freezes", async () => {
+  const xrefs = { MODEL: await readDXF(toDXF(model()), { geometry: true }) };
+
+  const shownWith = async (frozen?: string) =>
+    texts(
+      sheetShows(await readDXF(toDXF(sheet(2, frozen)), { geometry: true }), "Sheet 2", { xrefs })!,
+    );
+
+  assert.deepEqual(await shownWith(), ["NOTE 2", "PLAN 2", "SHEET 2"]);
+  assert.deepEqual(await shownWith("MODEL|A-NOTE"), ["PLAN 2", "SHEET 2"]);
+});
+
 test("each sheet shows its own plan of eight stacked ones, through the xref", async () => {
   const modelRead = await readDXF(toDXF(model()), { geometry: true });
 

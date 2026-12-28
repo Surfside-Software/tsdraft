@@ -39,7 +39,7 @@ import { editHash } from "./edit-hash.ts";
 import { workbookKey } from "./workbooks.ts";
 import { suppliedFaces } from "./fonts.ts";
 import { standardFontFiles } from "./font-files.ts";
-import { isFunction, isObject, isString } from "./guards.ts";
+import { childMessage, isFunction, isObject, isString } from "./guards.ts";
 import { locks } from "./locks.ts";
 import { cacheFolder, ReadCache } from "./read-cache.ts";
 import { ReaderRefusal, readerOrRefuse, type Readers } from "./readers.ts";
@@ -126,7 +126,7 @@ export type WriteMessage =
     };
 
 /** A file by its real path, and by its device and inode as `dev:ino`. */
-interface Found {
+export interface Found {
   readonly real: string;
   readonly file: string;
 }
@@ -146,9 +146,6 @@ function send(message: WriteMessage, bytes?: Uint8Array): void {
 
 /** A call's file as a path, as a build gives it, from the URL an ES module's stack has. */
 const toPath = (file: string): string => (file.startsWith("file:") ? fileURLToPath(file) : file);
-
-const message = (cause: unknown): string =>
-  (cause instanceof Error ? cause.message : String(cause)).slice(0, 2_000);
 
 /** Whether `cause` is an error named `name`, from whichever copy of tsdraft threw it. */
 const isNamed = (cause: unknown, name: string): boolean =>
@@ -203,7 +200,7 @@ try {
     );
   file = module.default;
 } catch (error) {
-  fail(`The edit file could not be loaded: ${message(error)}`);
+  fail(`The edit file could not be loaded: ${childMessage(error)}`);
 }
 
 const folder = dirname(editPath);
@@ -284,7 +281,7 @@ try {
     closeSync(fd);
   }
 } catch (error) {
-  refuse(`${file.source.file} cannot be read: ${message(error)}`);
+  refuse(`${file.source.file} cannot be read: ${childMessage(error)}`);
 }
 
 const hash = createHash("sha256").update(bytes).digest("hex");
@@ -309,7 +306,7 @@ else {
 
     if (!isFunction(editor?.edit)) throw new Error(`${editorModule} exports no editor`);
   } catch (error) {
-    fail(`The editor could not be loaded: ${message(error)}`);
+    fail(`The editor could not be loaded: ${childMessage(error)}`);
   }
 }
 
@@ -407,10 +404,10 @@ try {
   );
 } catch (error) {
   if (error instanceof EditError || isNamed(error, "EditError"))
-    refuse(message(error), warned.length > 0 ? warned : undefined);
+    refuse(childMessage(error), warned.length > 0 ? warned : undefined);
 
-  if (isNamed(error, "ReadError")) refuse(`The file does not read: ${message(error)}`);
-  fail(`The edit failed: ${message(error)}`);
+  if (isNamed(error, "ReadError")) refuse(`The file does not read: ${childMessage(error)}`);
+  fail(`The edit failed: ${childMessage(error)}`);
 }
 
 process.exit(0);

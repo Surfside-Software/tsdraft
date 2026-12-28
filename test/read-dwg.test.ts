@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { checkDrawingRead, readDWG, ReadError, readPicture, sheetShows } from "../src/index.ts";
+import { chunks } from "./dxf-groups.ts";
 
 const bytes = readFileSync(new URL("workshop.dwg", import.meta.url));
 
@@ -25,11 +26,7 @@ test("readDWG reads a census by default and reports the hash of the original byt
 });
 
 test("a streamed DWG gives the same geometry, sheet coordinates and picture", async () => {
-  async function* chunks() {
-    for (let i = 0; i < bytes.length; i += 5) yield bytes.subarray(i, i + 5);
-  }
-
-  const read = await readDWG(chunks(), { geometry: true });
+  const read = await readDWG(chunks(bytes, 5), { geometry: true });
 
   assert.deepEqual(read, await readDWG(bytes, { geometry: true }));
   assert.deepEqual(checkDrawingRead(read), []);

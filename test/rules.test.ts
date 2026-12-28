@@ -337,27 +337,28 @@ test("sizes, lines and arcs that rounding would collapse", () => {
   assert.throws(() => toDXF(byHand), DrawingError);
 });
 
-test("layer names are compared the way the leading CAD app compares them", () => {
-  const drawing = (layers: string[], used: string[]): Drawing => ({
-    format: 0,
-    units: "in",
-    dxf: "R2018",
-    layers: [{ name: "0", color: 7 }, ...layers.map((name) => ({ name, color: 1 }))],
-    entities: used.map((layer) => ({ kind: "line", layer, from: [0, 0], to: [1, 1] })),
-  });
+/** A drawing of these layers, with a line on each layer named in `used`. */
+const layered = (layers: string[], used: string[] = []): Drawing => ({
+  format: 0,
+  units: "in",
+  dxf: "R2018",
+  layers: [{ name: "0", color: 7 }, ...layers.map((name) => ({ name, color: 1 }))],
+  entities: used.map((layer) => ({ kind: "line", layer, from: [0, 0], to: [1, 1] })),
+});
 
+test("layer names are compared the way the leading CAD app compares them", () => {
   const found = (d: Drawing) => lint(d).map((p) => `${p.rule} ${p.entity ?? p.layer}`);
 
   // The leading CAD app puts each of these lines on the declared layer.
   const declared = ["MixedCase", "CAFÉ", "ΑΒΓ", "Слой", "ǄURO", "ＡＢＣ"];
   assert.deepEqual(
-    found(drawing(declared, ["mixedcase", "café", "αβγ", "СЛОЙ", "ǆuro", "ａｂｃ"])),
+    found(layered(declared, ["mixedcase", "café", "αβγ", "СЛОЙ", "ǆuro", "ａｂｃ"])),
     [],
   );
   // The leading CAD app makes a new layer for each of these, because its table does not pair the letters.
   assert.deepEqual(
     found(
-      drawing(
+      layered(
         ["ΟΔΟΣ", "STRASSE", "TITLE", "ŸVES", "ǅ", "İ", "ᲐᲑ"],
         ["οδος", "οδοσ", "straße", "tıtle", "ÿves", "ǆ", "i", "აბ"],
       ),
@@ -374,12 +375,12 @@ test("layer names are compared the way the leading CAD app compares them", () =>
   );
 
   // One layer to the leading CAD app, which keeps only the first.
-  assert.deepEqual(found(drawing(["ΑΒΓ", "αβγ", "Αβγ"], [])), [
+  assert.deepEqual(found(layered(["ΑΒΓ", "αβγ", "Αβγ"], [])), [
     "duplicate-layer αβγ",
     "duplicate-layer Αβγ",
   ]);
   // Two layers to the leading CAD app, and one duplicate name to its AUDIT.
-  const twins = lint(drawing(["ΟΔΟΣ", "οδος", "ŸVES", "ÿves", "ǅ", "ǆ", "STRAẞE", "straße"], []));
+  const twins = lint(layered(["ΟΔΟΣ", "οδος", "ŸVES", "ÿves", "ǅ", "ǆ", "STRAẞE", "straße"], []));
   assert.deepEqual(
     twins.map((p) => `${p.severity} ${p.rule} ${p.layer}`),
     [
@@ -391,7 +392,7 @@ test("layer names are compared the way the leading CAD app compares them", () =>
   );
   assert.match(twins[0]?.message ?? "", /"οδος": The leading CAD app keeps this layer and "ΟΔΟΣ"/);
   // Neither the leading CAD app nor its AUDIT takes these for the same.
-  assert.deepEqual(found(drawing(["µm", "μm", "TITLE", "tıtle", "ᲐᲑ", "აბ"], [])), []);
+  assert.deepEqual(found(layered(["µm", "μm", "TITLE", "tıtle", "ᲐᲑ", "აბ"], [])), []);
 
   const b = createDrawing({ dxf: "R2018" });
   b.layer("ΟΔΟΣ", { color: 1 });
@@ -521,16 +522,8 @@ test("lint refuses a number the leading CAD app would misread", () => {
 });
 
 test("lint refuses layer names that AUDIT would report as duplicates", () => {
-  const drawing = (layers: string[], used: string[] = []): Drawing => ({
-    format: 0,
-    units: "in",
-    dxf: "R2018",
-    layers: [{ name: "0", color: 7 }, ...layers.map((name) => ({ name, color: 1 }))],
-    entities: used.map((layer) => ({ kind: "line", layer, from: [0, 0], to: [1, 1] })),
-  });
-
   const duplicates = (layers: string[]) =>
-    lint(drawing(layers)).map((p) => `${p.severity} ${p.rule} ${p.layer}`);
+    lint(layered(layers)).map((p) => `${p.severity} ${p.rule} ${p.layer}`);
 
   const softHyphen = "\u00ad";
 
@@ -566,7 +559,7 @@ test("lint refuses layer names that AUDIT would report as duplicates", () => {
     assert.deepEqual(duplicates([other, name]), [`error duplicate-layer ${name}`], other);
   }
 
-  const [problem] = lint(drawing(["straße", "STRASSE"]));
+  const [problem] = lint(layered(["straße", "STRASSE"]));
   assert.equal(
     problem?.message,
     'Layer "STRASSE": The leading CAD app keeps this layer and "straße" as two layers, but its AUDIT reports them as one duplicate name',
@@ -598,7 +591,7 @@ test("lint refuses layer names that AUDIT would report as duplicates", () => {
   );
 
   // An entity on the other spelling is on no declared layer: the leading CAD app would add one for it.
-  const strays = lint(drawing(["straße", "café"], ["STRASSE", "cafe\u0301", "strase"]));
+  const strays = lint(layered(["straße", "café"], ["STRASSE", "cafe\u0301", "strase"]));
   assert.deepEqual(
     strays.map((p) => `${p.severity} ${p.rule} ${p.entity}`),
     ["error undefined-layer 0", "error undefined-layer 1", "error undefined-layer 2"],
@@ -1739,15 +1732,16 @@ test("a paragraph's height, width, line spacing and codes are checked twice", ()
   assert.throws(() => r12.paragraph("NOTE", { at }), /no paragraphs to R12/);
 });
 
+/** The outline the hatch tests fill. */
+const box: readonly Point[] = [
+  [0, 0],
+  [8, 0],
+  [8, 4],
+  [0, 4],
+];
+
 test("hatch patterns and a hatch's pattern are checked by the builder and by lint", () => {
   const file = "*STRIPES, Dashed stripes\n45, 0,0, 0,0.25, 0.5,-0.25\n*STRIPES\n0, 0,0, 0,1\n";
-
-  const box: Point[] = [
-    [0, 0],
-    [8, 0],
-    [8, 4],
-    [0, 4],
-  ];
 
   const d = createDrawing({ units: "in" }).patterns(file);
   d.hatch(box, { pattern: { name: "stripes", scale: 2, angle: 30, origin: [1, 1] } });
@@ -1976,13 +1970,6 @@ test("an attribute of paragraph text and each insert's value of it are checked a
 });
 
 test("a hatch's gradient is checked by the builder and by lint", () => {
-  const box: Point[] = [
-    [0, 0],
-    [8, 0],
-    [8, 4],
-    [0, 4],
-  ];
-
   const d = createDrawing({ units: "in" });
   d.hatch(box, {
     gradient: {
@@ -2023,49 +2010,17 @@ test("a hatch's gradient is checked by the builder and by lint", () => {
     assert.match(found[0]!, expected);
   };
 
-  both(
-    {
-      name: "radial",
-      colors: [
-        [0, 0, 0],
-        [1, 1, 1],
-      ],
-    },
-    /name must be one of "linear"/,
-  );
-  both(
-    {
-      name: "linear",
-      colors: [
-        [0, 0, 256],
-        [1, 1, 1],
-      ],
-    },
-    /whole number from 0 to 255/,
-  );
-  both(
-    {
-      name: "linear",
-      colors: [
-        [0, 0.5, 0],
-        [1, 1, 1],
-      ],
-    },
-    /whole number from 0 to 255/,
-  );
+  const toWhite = (name: string, first: readonly number[]) => ({
+    name,
+    colors: [first, [1, 1, 1]],
+  });
+
+  both(toWhite("radial", [0, 0, 0]), /name must be one of "linear"/);
+  both(toWhite("linear", [0, 0, 256]), /whole number from 0 to 255/);
+  both(toWhite("linear", [0, 0.5, 0]), /whole number from 0 to 255/);
   both({ name: "linear", color: [0, 0, 0], tint: 1.5 }, /tint must be a number from 0/);
   both({ name: "linear", color: [0, 0, 0] }, /radient must be \{ name/);
-  both(
-    {
-      name: "linear",
-      colors: [
-        [0, 0, 0],
-        [1, 1, 1],
-      ],
-      tint: 0.5,
-    },
-    /radient must be \{ name/,
-  );
+  both({ ...toWhite("linear", [0, 0, 0]), tint: 0.5 }, /radient must be \{ name/);
   both({ name: "linear", angle: NaN, color: [0, 0, 0], tint: 0 }, /angle must be a finite number/);
   both(
     { name: "linear", centered: 1, color: [0, 0, 0], tint: 0 },
@@ -2301,55 +2256,32 @@ test("ellipses and splines are checked by the builder and by lint", () => {
     /no ellipses or splines to R12/,
   );
   assert.throws(() => createDrawing({ dxf: "R12" }).spline(zigzag), /no ellipses or splines/);
+
+  const arch: readonly Point[] = [
+    [10, 0],
+    [20, 15],
+    [50, 15],
+    [60, 0],
+  ];
+
+  const square: readonly Point[] = [
+    [0, 0],
+    [10, 0],
+    [10, 10],
+    [0, 10],
+  ];
+
   // Clamped knots make an open curve, which a closed spline's flag would not close.
   assert.throws(
-    () =>
-      d.controlSpline(
-        [
-          [10, 0],
-          [20, 15],
-          [50, 15],
-          [60, 0],
-        ],
-        { closed: true, knots: [0, 0, 0, 0, 1, 1, 1, 1] },
-      ),
+    () => d.controlSpline(arch, { closed: true, knots: [0, 0, 0, 0, 1, 1, 1, 1] }),
     /end where it starts/,
   );
-  d.controlSpline(
-    [
-      [10, 0],
-      [20, 15],
-      [50, 15],
-      [60, 0],
-    ],
-    { closed: true },
-  );
+  d.controlSpline(arch, { closed: true });
   // Knots that differ by less than the 16 digits tsdraft writes would print as one.
   const b = 1 + Number.EPSILON;
+  assert.throws(() => d.controlSpline(square, { knots: [1, 1, 1, 1, b, b, b, b] }), /16 digits/);
   assert.throws(
-    () =>
-      d.controlSpline(
-        [
-          [0, 0],
-          [10, 0],
-          [10, 10],
-          [0, 10],
-        ],
-        { knots: [1, 1, 1, 1, b, b, b, b] },
-      ),
-    /16 digits/,
-  );
-  assert.throws(
-    () =>
-      d.controlSpline(
-        [
-          [0, 0],
-          [10, 0],
-          [10, 10],
-          [0, 10],
-        ],
-        { knots: [0, 0, 0, 0, 1e-21, 1e-21, 1e-21, 1e-21] },
-      ),
+    () => d.controlSpline(square, { knots: [0, 0, 0, 0, 1e-21, 1e-21, 1e-21, 1e-21] }),
     /16 digits/,
   );
   // A knot repeated inside, as the leading CAD app's own splines hold one, is kept.
@@ -2365,15 +2297,7 @@ test("ellipses and splines are checked by the builder and by lint", () => {
     { knots: [0, 0, 0, 0, 1, 1, 2, 2, 2, 2] },
   );
   // A polygon closes with a corner, and a small closed outline far from the origin closes too.
-  d.controlSpline(
-    [
-      [0, 0],
-      [10, 0],
-      [10, 10],
-      [0, 10],
-    ],
-    { closed: true, degree: 1 },
-  );
+  d.controlSpline(square, { closed: true, degree: 1 });
   d.controlSpline(
     Array.from({ length: 7 }, (_, i): Point => [
       612345.25 + 0.5 * Math.cos(i * 0.9),

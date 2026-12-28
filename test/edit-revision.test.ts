@@ -5,9 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   checkEdit,
-  checkEditedCopy,
   createDrawing,
-  dxfEditor,
   editDrawing,
   EditError,
   editDXF,
@@ -28,6 +26,7 @@ import {
 } from "../src/index.ts";
 import { arcPoint, sideArc } from "../src/polylines.ts";
 import { timeLimit } from "./time-limit.ts";
+import { passes } from "./edits.ts";
 
 interface FirmOptions {
   /** Leaves out the delta block. */
@@ -155,11 +154,7 @@ async function edited(bytes: Uint8Array, draw: (e: EditBuilder, read: DrawingRea
   assert.deepEqual(errors, []);
   const out = editDXF(bytes, edit, read);
 
-  const failed = (await checkEditedCopy(dxfEditor, bytes, read, edit, out)).filter(
-    (c) => !c.passed,
-  );
-
-  assert.deepEqual(failed, []);
+  await passes(bytes, read, edit, out);
 
   return { read, edit, diagnostics, back: await geometry(out) };
 }
@@ -538,8 +533,7 @@ test("a revision row in a grid is added below the last filled row, or written in
   const texts = (read: DrawingRead) =>
     (read.layouts.find((l) => l.name === "A-101")?.entities ?? [])
       .flatMap((x) => (x.kind === "text" ? [[x.value, Number(x.at[1].toFixed(2))] as const] : []))
-      .filter(([, y]) => y < 2.6)
-      .sort(([, a], [, b]) => b - a || 0);
+      .filter(([, y]) => y < 2.6);
 
   const added = await edited(firm(), (e) =>
     e.revision(REV).row({ grid: { window: GRID_WINDOW, layout: "A-101" } }),
@@ -1201,8 +1195,9 @@ test("a title block's revision fields are its revision tags from their start, an
   );
 });
 
-test("a cloud goes on the sheet a move leaves the entity on, follows a moved viewport, and holds only what a viewport shows", async () => {
-  const twoSheets = bytesOf(
+/** Sheet A shows the origin, and sheet B shows (30, 0). */
+const twoSheets = (): Uint8Array =>
+  bytesOf(
     plain("A", (d) =>
       d.layout("B", { paper: "ARCH D" }, (s) =>
         s.viewport([2, 3], 10, 10, { center: [30, 0], ratio: 1 }),
@@ -1210,7 +1205,8 @@ test("a cloud goes on the sheet a move leaves the entity on, follows a moved vie
     ),
   );
 
-  const moved = await edited(twoSheets, (e, r) => {
+test("a cloud goes on the sheet a move leaves the entity on, follows a moved viewport, and holds only what a viewport shows", async () => {
+  const moved = await edited(twoSheets(), (e, r) => {
     e.revision(REV).cloud([lineOf(r)]);
     e.move([lineOf(r)], { by: [30, 0] });
   });
@@ -1509,13 +1505,7 @@ test("a cloud around a shortened wall or a shorter note holds where each was, an
 
 test("lint judges a copy where its copy is, and counts no model cloud through a viewport that freezes its layer", async () => {
   // Sheet A shows the origin and sheet B shows (30, 0), where the line is copied to.
-  const two = bytesOf(
-    plain("A", (d) =>
-      d.layout("B", { paper: "ARCH D" }, (s) =>
-        s.viewport([2, 3], 10, 10, { center: [30, 0], ratio: 1 }),
-      ),
-    ),
-  );
+  const two = twoSheets();
 
   const copied = await edited(two, (e, r) => {
     e.revision(REV);
@@ -1636,6 +1626,15 @@ test("CLOUD alone does not name a revision layer, and only the revision's own cl
   assert.match(shrub.diagnostics[0]!.message, /"shrub"/);
 });
 
+/** The read of a drawing with its sheet's viewport clipped by the sheet's polyline. */
+async function clippedRead(d: Draft): Promise<DrawingRead> {
+  const read = await geometry(bytesOf(d));
+  const layout = read.layouts[0]!;
+  const clipBy = layout.entities!.find((e) => e.kind === "polyline")!.handle!;
+
+  return { ...read, layouts: [{ ...layout, viewports: [{ ...layout.viewports[0]!, clipBy }] }] };
+}
+
 test("a cloud through a viewport clipped by a polygon holds what the polygon shows, and a near-tangent circle is clouded", async () => {
   // The viewport from (10, 10) to (20, 20) shows a line from (-4, 0) to (4, 0) across its middle,
   // and is clipped by a triangle that lets through only x from 14 1/3 to 15 2/3 at its height.
@@ -1655,14 +1654,7 @@ test("a cloud through a viewport clipped by a polygon holds what the polygon sho
     d.line([0, 0], [33, 21]);
   });
 
-  const plainRead = await geometry(bytesOf(d));
-  const layout = plainRead.layouts[0]!;
-  const triangle = layout.entities!.find((e) => e.kind === "polyline")!.handle!;
-
-  const read: DrawingRead = {
-    ...plainRead,
-    layouts: [{ ...layout, viewports: [{ ...layout.viewports[0]!, clipBy: triangle }] }],
-  };
+  const read = await clippedRead(d);
 
   let planned: readonly number[] | undefined;
 
@@ -2003,14 +1995,7 @@ test("a viewport clipped by an outline of thousands of vertices clouds in time",
     );
   });
 
-  const plainRead = await geometry(bytesOf(d));
-  const layout = plainRead.layouts[0]!;
-  const outline = layout.entities!.find((e) => e.kind === "polyline")!.handle!;
-
-  const read: DrawingRead = {
-    ...plainRead,
-    layouts: [{ ...layout, viewports: [{ ...layout.viewports[0]!, clipBy: outline }] }],
-  };
+  const read = await clippedRead(d);
 
   const start = performance.now();
 

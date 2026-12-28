@@ -458,21 +458,38 @@ test("a table style whose read throws keeps its name in lint and is missing from
     "header",
     "data",
   ]);
-  assert.doesNotThrow(() => within(500, () => toSVG(drawing)));
-  assert.doesNotThrow(() => within(500, () => inspectText(drawing)));
+  assert.doesNotMatch(
+    within(500, () => toSVG(drawing)),
+    /data-table|>A</,
+  );
+  assert.deepEqual(
+    within(500, () => inspectText(drawing)),
+    [],
+  );
 });
 
 test("a table whose style the drawing lacks draws nothing and throws nothing", () => {
-  const drawing = wrong<Drawing>({
-    format: 0,
-    units: "in",
-    dxf: "R2018",
-    layers: [{ name: "0", color: 7 }],
-    entities: [{ kind: "table", layer: "0", at: [0, 0], columns: [1], rows: [["A"]] }],
-  });
+  const table = { kind: "table", layer: "0", at: [0, 0], columns: [1], rows: [["A"]] };
 
-  assert.doesNotThrow(() => toSVG(drawing));
-  assert.doesNotThrow(() => inspectText(drawing));
+  const styled = (entity: Data, tableStyles: Data[] = []) =>
+    wrong<Drawing>({
+      format: 0,
+      units: "in",
+      dxf: "R2018",
+      layers: [{ name: "0", color: 7 }],
+      tableStyles,
+      entities: [entity],
+    });
+
+  for (const entity of [table, { ...table, style: "MISSING" }]) {
+    assert.doesNotMatch(toSVG(styled(entity)), /data-table|>A</);
+    assert.deepEqual(inspectText(styled(entity)), []);
+  }
+
+  assert.match(
+    toSVG(styled({ ...table, style: "S" }, [{ name: "S", textHeight: 1 }])),
+    /data-table/,
+  );
 });
 
 test("a table's widths and heights are checked added up, in the builder and in lint", () => {
@@ -490,40 +507,31 @@ test("a table's widths and heights are checked added up, in the builder and in l
     rowHeights: [1, 1],
   } as const;
 
-  assert.throws(
-    () => d.table({ ...table, columns: [9e99, 9e99] }),
-    /column widths, added up, must be under 1e100/,
-  );
-  assert.throws(
-    () => d.table({ ...table, rowHeights: [9e99, 9e99] }),
-    /row heights, added up, must be under 1e100/,
-  );
   d.table(table);
   const built = d.build();
 
-  const changed = (fields: Data): Drawing => ({
-    ...built,
-    entities: [wrong({ ...dataOf(built.entities[0]!), ...fields })],
-  });
-
-  assert.deepEqual(
-    lint(changed({ columns: [9e99, 9e99] })).map((p) => [p.rule, p.message]),
-    [
+  for (const [field, what] of [
+    ["columns", "column widths"],
+    ["rowHeights", "row heights"],
+  ] as const) {
+    const tooLong = { [field]: [9e99, 9e99] };
+    assert.throws(
+      () => d.table({ ...table, ...tooLong }),
+      new RegExp(`${what}, added up, must be under 1e100`),
+    );
+    assert.deepEqual(
+      lint({
+        ...built,
+        entities: [wrong({ ...dataOf(built.entities[0]!), ...tooLong })],
+      }).map((p) => [p.rule, p.message]),
       [
-        "table",
-        "table #0: A table's column widths, added up, must be under 1e100, because the leading CAD app reads only two exponent digits from DXF",
+        [
+          "table",
+          `table #0: A table's ${what}, added up, must be under 1e100, because the leading CAD app reads only two exponent digits from DXF`,
+        ],
       ],
-    ],
-  );
-  assert.deepEqual(
-    lint(changed({ rowHeights: [9e99, 9e99] })).map((p) => [p.rule, p.message]),
-    [
-      [
-        "table",
-        "table #0: A table's row heights, added up, must be under 1e100, because the leading CAD app reads only two exponent digits from DXF",
-      ],
-    ],
-  );
+    );
+  }
 });
 
 test("a table's style-driven row heights and turned corners cannot pass 1e100", () => {
@@ -534,46 +542,27 @@ test("a table's style-driven row heights and turned corners cannot pass 1e100", 
 
   const turned = createDrawing({ units: "in" });
   turned.tableStyle({ name: "S", textHeight: 1 });
-  assert.throws(
-    () =>
-      turned.table({
-        style: "S",
-        at: [0, 0],
-        rotation: 45,
-        columns: [9e99],
-        rows: [["A"]],
-        rowHeights: [9e99],
-      }),
-    /corners, as turned, must stay under 1e100/,
-  );
-  // Written as the writer writes the direction of a turned table, this corner is at 1e100;
-  // unrounded sine and cosine leave it one double short.
-  assert.throws(
-    () =>
-      turned.table({
-        style: "S",
-        at: [0, 0],
-        rotation: 45,
-        columns: [9.1421356237309473e99],
-        rows: [["A"]],
-        rowHeights: [5e99],
-      }),
-    /corners, as turned, must stay under 1e100/,
-  );
 
-  for (const rotation of [296, 1e308]) {
+  for (const [rotation, width, height] of [
+    [45, 9e99, 9e99],
+    // Written as the writer writes the direction of a turned table, this corner is at 1e100;
+    // unrounded sine and cosine leave it one double short.
+    [45, 9.1421356237309473e99, 5e99],
+    [296, 9e99, 9e99],
+    [1e308, 9e99, 9e99],
+  ] as const) {
     assert.throws(
       () =>
         turned.table({
           style: "S",
           at: [0, 0],
           rotation,
-          columns: [9e99],
+          columns: [width],
           rows: [["A"]],
-          rowHeights: [9e99],
+          rowHeights: [height],
         }),
       /corners, as turned, must stay under 1e100/,
-      String(rotation),
+      `${rotation} ${width}`,
     );
   }
 

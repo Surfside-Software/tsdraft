@@ -34,6 +34,7 @@ import { projectFaces } from "./fonts.ts";
 import { RendererCrashed } from "./png-errors.ts";
 import { pngUnavailable, toPNG } from "./png.ts";
 import { builtInEditor, editorFor, noReader, ReaderRefusal, type Readers } from "./readers.ts";
+import { inside, realOf } from "./real-paths.ts";
 import { locks } from "./locks.ts";
 import { drawSheets, sheetStem } from "./sheets.ts";
 import {
@@ -43,7 +44,7 @@ import {
   type WorkbookReview,
 } from "./workbooks.ts";
 import { XREF_JOB, XREF_NOT_DRAWN } from "./xref-file.ts";
-import type { GoMessage, WriteMessage } from "./write-child.ts";
+import type { Found, GoMessage, WriteMessage } from "./write-child.ts";
 import { writeWhole } from "./write-whole.ts";
 
 const childPath = realpathSync.native(
@@ -352,12 +353,6 @@ let prlimit: boolean | undefined;
 const hasPrlimit = (): boolean =>
   (prlimit ??= spawnSync("prlimit", ["--core=1:1", "true"], { stdio: "ignore" }).status === 0);
 
-const inside = (path: string, folder: string): boolean => {
-  const rest = relative(folder, path);
-
-  return rest === "" || (rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest));
-};
-
 /** The deepest folder that holds every path. */
 function commonFolder(paths: readonly string[]): string {
   let folder = dirname(paths[0]!);
@@ -372,12 +367,6 @@ function commonFolder(paths: readonly string[]): string {
 export interface Kept {
   readonly reals: Map<string, string>;
   readonly files: Map<string, string>;
-}
-
-/** A file a source was read as: its real path, and its device and inode as `dev:ino`. */
-interface Found {
-  readonly real: string;
-  readonly file: string;
 }
 
 /** Keeps the file `source` was read as, by a build or by its edit's process, from every copy. */
@@ -826,10 +815,7 @@ function notOurs(
   if (!isString(written) && written.source !== source)
     return `${copy} is a copy of another source, which a write never replaces`;
 
-  if (
-    createHash("sha256").update(held).digest("hex") !==
-    (isString(written) ? written : written.sha256)
-  )
+  if (sha256Of(held) !== (isString(written) ? written : written.sha256))
     return `${copy} changed since a write made it, and a write never replaces a change`;
 
   return undefined;
@@ -844,12 +830,7 @@ const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 export function onEnd(cleanup: () => void): () => void {
   const onSignal = (signal: NodeJS.Signals): void => {
     done();
-
-    try {
-      cleanup();
-    } catch {
-      // What is left is left: the signal still takes its course.
-    }
+    onExit();
 
     if (process.listenerCount(signal) === 0) {
       try {
@@ -871,7 +852,7 @@ export function onEnd(cleanup: () => void): () => void {
     try {
       cleanup();
     } catch {
-      // The command ends all the same.
+      // What is left is left: the command ends all the same.
     }
   };
 
@@ -897,15 +878,6 @@ function isFound(path: string, found: { readonly real: string; readonly file: st
 /** Why a write refuses a source that no longer leads to the file the build read, at `real`. */
 const notBuildRead = (source: string, real: string): string =>
   `${source} is not the file the build read, ${real}: it changed since, so build it again`;
-
-/** The real path of a file, or its path as given where it has none. */
-const realOf = (path: string): string => {
-  try {
-    return realpathSync.native(path);
-  } catch {
-    return resolve(path);
-  }
-};
 
 /**
  * Whether a write of the one edit file `edit`, with no out folder or root given, would put the copy
@@ -950,18 +922,14 @@ export async function writeEdits(
   if (options.to !== undefined && (edits.length !== 1 || options.inPlace === true))
     throw new Error("A copy goes to a path of its own only in a job of one edit, not in place");
 
-  if (cancelled(options.signal))
-    return {
-      root: resolve(options.root ?? process.cwd()),
-      out: resolve(options.out ?? join(commonFolder(edits.map((e) => resolve(e))), "out")),
-      files: edits.map((edit) => ({
-        edit,
-        written: false,
-        warnings: [],
-        reason: CANCELLED,
-        ms: 0,
-      })),
-    };
+  /** The job of edits that never started, each for the same reason. */
+  const unstarted = (reason: string): WriteJob => ({
+    root: resolve(options.root ?? process.cwd()),
+    out: resolve(options.out ?? join(commonFolder(edits.map((e) => resolve(e))), "out")),
+    files: edits.map((edit) => ({ edit, written: false, warnings: [], reason, ms: 0 })),
+  });
+
+  if (cancelled(options.signal)) return unstarted(CANCELLED);
 
   const started = Date.now();
   const results: WriteResult[] = [];
@@ -974,17 +942,9 @@ export async function writeEdits(
 
   // The changed sheets are drawn as PNGs, so a machine that cannot make one writes nothing.
   if (noPng !== null)
-    return {
-      root: resolve(options.root ?? process.cwd()),
-      out: resolve(options.out ?? join(commonFolder(edits.map((e) => resolve(e))), "out")),
-      files: edits.map((edit) => ({
-        edit,
-        written: false,
-        warnings: [],
-        reason: `${noPng}. The check of the changed sheets draws each as a PNG, so nothing is written`,
-        ms: 0,
-      })),
-    };
+    return unstarted(
+      `${noPng}. The check of the changed sheets draws each as a PNG, so nothing is written`,
+    );
 
   const endAll = (): void => {
     for (const p of live) p.child.kill("SIGKILL");
@@ -1291,7 +1251,7 @@ export async function writeEdits(
           guard();
           temporaries.add(temporary);
           writeFileSync(temporary, answer.bytes!);
-          const onDisk = createHash("sha256").update(readFileSync(temporary)).digest("hex");
+          const onDisk = sha256Of(readFileSync(temporary));
 
           if (onDisk !== m.sha256)
             throw new Error("the file on the disk is not the one the checks passed");
@@ -1881,7 +1841,7 @@ async function sheetPictures(
       mkdirSync(folder, { recursive: true });
       writeWhole(path, bytes);
       record.pictures.set(relative(out, path), {
-        sha256: createHash("sha256").update(bytes).digest("hex"),
+        sha256: sha256Of(bytes),
         sheet: sheet.file,
       });
       written.add(relative(out, path));

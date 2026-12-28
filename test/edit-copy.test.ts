@@ -7,7 +7,6 @@ import kitchen from "../examples/outdoor-kitchen.ts";
 import sheet from "../examples/site-plan.ts";
 import {
   checkEdit,
-  checkEditedCopy,
   createDrawing,
   dxfEditor,
   editDrawing,
@@ -18,24 +17,14 @@ import {
   lintEdit,
   statementCall,
   toDXF,
-  type Edit,
   type EditStatement,
   type ReadEntity,
   type Transform,
 } from "../src/index.ts";
+import { pairs, records as recordsOf } from "./dxf-groups.ts";
+import { bytesOf, dimensioned, editOf, passes } from "./edits.ts";
+import { wrong, ofKind } from "./values.ts";
 import { sha256 } from "../src/sha256.ts";
-import { wrong } from "./values.ts";
-
-const bytesOf = (text: string): Uint8Array => new TextEncoder().encode(text);
-
-const editOf = (bytes: Uint8Array, more: Partial<Edit> = {}): Edit => ({
-  format: 0,
-  file: "plan.dxf",
-  sha256: sha256(bytes),
-  name: "rev-1",
-  statements: [],
-  ...more,
-});
 
 const copy = (handles: string[], transform: Transform): EditStatement => ({
   kind: "copy",
@@ -105,11 +94,7 @@ test("each entity of a drawing copied, moved, turned and scaled reads back as ed
       const edit = editOf(bytes, { statements: [copy(kept, transform)] });
       const written = editDXF(bytes, edit, read);
 
-      const failed = (await checkEditedCopy(dxfEditor, bytes, read, edit, written)).filter(
-        (c) => !c.passed,
-      );
-
-      assert.deepEqual(failed, [], JSON.stringify(transform));
+      await passes(bytes, read, edit, written, JSON.stringify(transform));
       const back = await dxfEditor.read(written);
       assert.equal(
         added(read.model.entities!, back.model.entities!).length +
@@ -134,16 +119,7 @@ test("a copy takes the next handles from the seed: each copy, its attributes, it
   });
   d.line([0, 0], [10, 0]);
   d.insert("TAG", [5, 5], { attributes: { NO: "7" } });
-  d.dimensionStyle({
-    name: "D",
-    textHeight: 0.1,
-    arrowSize: 0.1,
-    extensionOffset: 0,
-    extensionBeyond: 0,
-    textGap: 0,
-    precision: 0,
-  });
-  d.linearDimension([0, 0], [10, 0], [0, 2], { style: "D" });
+  dimensioned(d);
   const bytes = bytesOf(toDXF(d.build()));
   const read = await dxfEditor.read(bytes);
   const of = (kind: string) => read.model.entities!.find((e) => e.kind === kind)!;
@@ -160,7 +136,7 @@ test("a copy takes the next handles from the seed: each copy, its attributes, it
 
   const picture = read.blocks.find((b) => b.handle === blockOf(of("dimension")))!;
 
-  const insert = of("insert");
+  const insert = ofKind(of("insert"), "insert");
 
   // The dimension, its picture's record and entities, the insert and its attribute, the line,
   // and the addition after them.
@@ -179,8 +155,8 @@ test("a copy takes the next handles from the seed: each copy, its attributes, it
   assert.equal(insertCopy.handle, hex(next));
   assert.equal(insertCopy.kind === "insert" && insertCopy.attributes?.[0]?.handle, hex(next + 1n));
   assert.deepEqual(insertCopy.kind === "insert" && insertCopy.at, [
-    insert.kind === "insert" ? insert.at[0] : 0,
-    (insert.kind === "insert" ? insert.at[1] : 0) - 20,
+    insert.at[0],
+    insert.at[1] - 20,
   ]);
   assert.equal(made[2]!.handle, hex(next + 2n));
   assert.equal(made[2]!.kind, "line");
@@ -189,11 +165,7 @@ test("a copy takes the next handles from the seed: each copy, its attributes, it
 
   const written = editDXF(bytes, edit, read);
 
-  const failed = (await checkEditedCopy(dxfEditor, bytes, read, edit, written)).filter(
-    (c) => !c.passed,
-  );
-
-  assert.deepEqual(failed, []);
+  await passes(bytes, read, edit, written);
 });
 
 /** A DXF whose blocks, named as the builder allows, are renamed as anonymous `*U` blocks. */
@@ -239,33 +211,62 @@ test("two copies in one statement of inserts of one anonymous block each make it
 
   const written = editDXF(bytes, edit, read);
 
-  const failed = (await checkEditedCopy(dxfEditor, bytes, read, edit, written)).filter(
-    (c) => !c.passed,
-  );
-
-  assert.deepEqual(failed, []);
+  await passes(bytes, read, edit, written);
 });
 
-/** A DXF's records, each a list of its groups, and the text they make again. */
-const recordsOf = (dxf: string): [number, string][][] => {
-  const lines = dxf.trimEnd().split("\r\n");
-  const out: [number, string][][] = [];
-
-  for (let i = 0; i + 1 < lines.length; i += 2) {
-    const group: [number, string] = [Number(lines[i]), lines[i + 1]!];
-
-    if (group[0] === 0) out.push([]);
-    out.at(-1)!.push(group);
-  }
-
-  return out;
-};
-
+/** The text a DXF's records make again. */
 const textOf = (records: [number, string][][]): string =>
   `${records.flat().flat().join("\r\n")}\r\n`;
 
 const valueOf = (r: [number, string][], code: number): string | undefined =>
   r.find(([c]) => c === code)?.[1];
+
+/** Takes `count` handles from the seed a DXF's records state. */
+function takeHandles(records: [number, string][][], count: number): string[] {
+  const header = records.find((r) => valueOf(r, 2) === "HEADER")!;
+  const seed = header[header.findIndex(([c, v]) => c === 9 && v === "$HANDSEED") + 1]!;
+  const first = BigInt(`0x${seed[1]}`);
+  seed[1] = hex(first + BigInt(count));
+
+  return Array.from({ length: count }, (_, i) => hex(first + BigInt(i)));
+}
+
+/** Gives a block record a sort table through its extension dictionary, with `pad` before its owner. */
+function ownSortTable(
+  records: [number, string][][],
+  record: [number, string][],
+  entries: [number, string][],
+  pad = "",
+): Uint8Array {
+  const [dictionary, table] = takeHandles(records, 2);
+  const owner = valueOf(record, 5)!;
+  record.splice(2, 0, [102, "{ACAD_XDICTIONARY"], [360, dictionary!], [102, "}"]);
+  const end = records.findLastIndex((r) => valueOf(r, 0) === "ENDSEC");
+  records.splice(
+    end,
+    0,
+    [
+      [0, "DICTIONARY"],
+      [5, dictionary!],
+      [330, owner],
+      [100, "AcDbDictionary"],
+      [280, "1"],
+      [281, "1"],
+      [3, "ACAD_SORTENTS"],
+      [360, table!],
+    ],
+    [
+      [0, "SORTENTSTABLE"],
+      [5, table!],
+      [330, dictionary!],
+      [100, "AcDbSortentsTable"],
+      [330, pad + owner],
+      ...entries,
+    ],
+  );
+
+  return bytesOf(textOf(records));
+}
 
 /**
  * The block record `name` given a sort table that swaps its two circles' sort handles: where the
@@ -275,65 +276,38 @@ const valueOf = (r: [number, string][], code: number): string | undefined =>
  */
 function swapped(dxf: string, name: string, pad = ""): Uint8Array {
   const records = recordsOf(dxf);
-  const header = records.find((r) => valueOf(r, 2) === "HEADER")!;
-  const at = header.findIndex(([c, v]) => c === 9 && v === "$HANDSEED") + 1;
-  const seed = BigInt(`0x${header[at]![1]}`);
-  const [dictionary, table] = [hex(seed), hex(seed + 1n)];
-  header[at]![1] = hex(seed + 2n);
   const record = records.find((r) => valueOf(r, 0) === "BLOCK_RECORD" && valueOf(r, 2) === name)!;
-  const own = valueOf(record, 5)!;
 
   const [a, b] = records
-    .filter((r) => valueOf(r, 0) === "CIRCLE" && valueOf(r, 330) === own)
-    .map((r) => valueOf(r, 5)!);
+    .filter((r) => valueOf(r, 0) === "CIRCLE" && valueOf(r, 330) === valueOf(record, 5))
+    .map((r) => pad + valueOf(r, 5)!);
 
-  record.splice(2, 0, [102, "{ACAD_XDICTIONARY"], [360, dictionary], [102, "}"]);
-  const end = records.findLastIndex((r) => valueOf(r, 0) === "ENDSEC");
-  records.splice(
-    end,
-    0,
+  return ownSortTable(
+    records,
+    record,
     [
-      [0, "DICTIONARY"],
-      [5, dictionary],
-      [330, own],
-      [100, "AcDbDictionary"],
-      [280, "1"],
-      [281, "1"],
-      [3, "ACAD_SORTENTS"],
-      [360, table],
+      [331, a!],
+      [5, b!],
+      [331, b!],
+      [5, a!],
     ],
-    [
-      [0, "SORTENTSTABLE"],
-      [5, table],
-      [330, dictionary],
-      [100, "AcDbSortentsTable"],
-      [330, pad + own],
-      [331, pad + a!],
-      [5, pad + b!],
-      [331, pad + b!],
-      [5, pad + a!],
-    ],
+    pad,
   );
-
-  return bytesOf(textOf(records));
 }
 
 /** A DXF with a sort table of `entries` for model space, or `owner`, inserted before the objects end. */
 function withSortTable(dxf: Uint8Array, entries: string, owner?: string): Uint8Array {
   const records = recordsOf(new TextDecoder().decode(dxf));
-  const header = records.find((r) => valueOf(r, 2) === "HEADER")!;
-  const at = header.findIndex(([c, v]) => c === 9 && v === "$HANDSEED") + 1;
-  const seed = BigInt(`0x${header[at]![1]}`);
+  const [handle] = takeHandles(records, 1);
 
   const record = records.find(
     (r) => valueOf(r, 0) === "BLOCK_RECORD" && valueOf(r, 2) === "*Model_Space",
   )!;
 
   owner ??= valueOf(record, 5)!;
-  header[at]![1] = hex(seed + 1n);
   const text = textOf(records);
   const end = text.lastIndexOf("\r\n", text.lastIndexOf("\r\nENDSEC") - 1) + 2;
-  const table = `0\r\nSORTENTSTABLE\r\n5\r\n${hex(seed)}\r\n100\r\nAcDbSortentsTable\r\n330\r\n${owner}\r\n${entries}`;
+  const table = `0\r\nSORTENTSTABLE\r\n5\r\n${handle}\r\n100\r\nAcDbSortentsTable\r\n330\r\n${owner}\r\n${entries}`;
 
   return bytesOf(text.slice(0, end) + table + text.slice(end));
 }
@@ -341,45 +315,9 @@ function withSortTable(dxf: Uint8Array, entries: string, owner?: string): Uint8A
 /** A DXF whose block record `owner` holds a sort table of `entries` through its extension dictionary. */
 function withOwnedSortTable(dxf: Uint8Array, owner: string, entries: string): Uint8Array {
   const records = recordsOf(new TextDecoder().decode(dxf));
-  const header = records.find((r) => valueOf(r, 2) === "HEADER")!;
-  const at = header.findIndex(([c, v]) => c === 9 && v === "$HANDSEED") + 1;
-  const seed = BigInt(`0x${header[at]![1]}`);
-  const [dictionary, table] = [hex(seed), hex(seed + 1n)];
-
-  header[at]![1] = hex(seed + 2n);
   const record = records.find((r) => valueOf(r, 0) === "BLOCK_RECORD" && valueOf(r, 5) === owner)!;
 
-  record.splice(2, 0, [102, "{ACAD_XDICTIONARY"], [360, dictionary], [102, "}"]);
-  const end = records.findLastIndex((r) => valueOf(r, 0) === "ENDSEC");
-  const lines = entries.trimEnd().split("\r\n");
-  const pairs: [number, string][] = [];
-
-  for (let i = 0; i + 1 < lines.length; i += 2) pairs.push([Number(lines[i]), lines[i + 1]!]);
-
-  records.splice(
-    end,
-    0,
-    [
-      [0, "DICTIONARY"],
-      [5, dictionary],
-      [330, owner],
-      [100, "AcDbDictionary"],
-      [280, "1"],
-      [281, "1"],
-      [3, "ACAD_SORTENTS"],
-      [360, table],
-    ],
-    [
-      [0, "SORTENTSTABLE"],
-      [5, table],
-      [330, dictionary],
-      [100, "AcDbSortentsTable"],
-      [330, owner],
-      ...pairs,
-    ],
-  );
-
-  return bytesOf(textOf(records));
+  return ownSortTable(records, record, pairs(entries));
 }
 
 test("the copy of an anonymous block with a sort table draws its copies in the order the source draws its entities, whatever zeros lead the table's handles", async () => {
@@ -413,11 +351,7 @@ async function copiesInOrder(bytes: Uint8Array): Promise<void> {
   assert.deepEqual(drawn(block), drawn(source));
   const written = editDXF(bytes, edit, read);
 
-  const failed = (await checkEditedCopy(dxfEditor, bytes, read, edit, written)).filter(
-    (c) => !c.passed,
-  );
-
-  assert.deepEqual(failed, []);
+  await passes(bytes, read, edit, written);
   const again = (await dxfEditor.read(written)).blocks.find((b) => b.name === "*U9")!;
 
   assert.deepEqual(drawn(again), drawn(source));
@@ -444,7 +378,13 @@ test("a copy whose sort table would take the file's sort entries past what a rea
   assert.throws(() => editDXF(bytes, edit, read), /sort tables of 400001 entries/);
 });
 
-test("a copy counts the sort table of a block record whose handle is its group 105, as a read does", async () => {
+/**
+ * Asserts that a copy counts a sort table of the block OTHER, whose record `change` alters and
+ * which `owner` names: with it the file's entries pass what a read keeps by one.
+ */
+async function countsSortTableOf(
+  change: (record: [number, string][], at: number, owner: string) => void,
+): Promise<void> {
   const d = createDrawing({ units: "ft" });
   d.block("ANON", {}, () => {
     d.circle([0, 0], 5);
@@ -459,7 +399,11 @@ test("a copy counts the sort table of a block record whose handle is its group 1
   const other = records.find((r) => valueOf(r, 0) === "BLOCK_RECORD" && valueOf(r, 2) === "OTHER")!;
 
   const owner = valueOf(other, 5)!;
-  other.find(([c]) => c === 5)![0] = 105;
+  change(
+    other,
+    other.findIndex(([c]) => c === 5),
+    owner,
+  );
   // The filler is OTHER's: the entries the read keeps but the source's two and one more.
   const entries = "331\r\n1\r\n5\r\n1\r\n".repeat(GEOMETRY_ITEMS - 3);
   const bytes = withSortTable(bytesOf(textOf(records)), entries, owner);
@@ -470,95 +414,30 @@ test("a copy counts the sort table of a block record whose handle is its group 1
   });
 
   assert.throws(() => editDXF(bytes, edit, read), /sort tables of 400001 entries/);
-});
+}
 
-test("a copy falls back to a block record's group 105 when its first group 5 is invalid", async () => {
-  const d = createDrawing({ units: "ft" });
-  d.block("ANON", {}, () => {
-    d.circle([0, 0], 5);
-    d.circle([0, 0], 6);
-  });
-  d.block("OTHER", {}, () => d.circle([0, 0], 1));
+test("a copy counts the sort table of a block record whose handle is its group 105, as a read does", () =>
+  countsSortTableOf((record, at) => {
+    record[at]![0] = 105;
+  }));
 
-  d.insert("ANON", [20, 0]);
-  const sorted = swapped(toDXF(d.build()).replaceAll("ANON", "*U8"), "*U8");
-  const records = recordsOf(new TextDecoder().decode(sorted));
+test("a copy falls back to a block record's group 105 when its first group 5 is invalid", () =>
+  countsSortTableOf((record, at, owner) => {
+    record[at]![1] = "not-a-handle";
+    record.splice(at + 1, 0, [105, owner], [5, "FFFFE"]);
+  }));
 
-  const other = records.find((r) => valueOf(r, 0) === "BLOCK_RECORD" && valueOf(r, 2) === "OTHER")!;
+test("a copy counts a block record's first raw group 5 inside 102 braces, as a read does", () =>
+  countsSortTableOf((record, at, owner) => {
+    record[at]![1] = "FFFFE";
+    record.splice(at, 0, [102, "{X"], [5, owner], [102, "}"]);
+  }));
 
-  const at = other.findIndex(([c]) => c === 5);
-  const owner = other[at]![1];
-  other[at]![1] = "not-a-handle";
-  other.splice(at + 1, 0, [105, owner], [5, "FFFFE"]);
-  // The filler is OTHER's: the entries the read keeps but the source's two and one more.
-  const entries = "331\r\n1\r\n5\r\n1\r\n".repeat(GEOMETRY_ITEMS - 3);
-  const bytes = withSortTable(bytesOf(textOf(records)), entries, owner);
-  const read = await dxfEditor.read(bytes);
-
-  const edit = editOf(bytes, {
-    statements: [copy([read.model.entities![0]!.handle!], { by: [10, 0] })],
-  });
-
-  assert.throws(() => editDXF(bytes, edit, read), /sort tables of 400001 entries/);
-});
-
-test("a copy counts a block record's first raw group 5 inside 102 braces, as a read does", async () => {
-  const d = createDrawing({ units: "ft" });
-  d.block("ANON", {}, () => {
-    d.circle([0, 0], 5);
-    d.circle([0, 0], 6);
-  });
-  d.block("OTHER", {}, () => d.circle([0, 0], 1));
-
-  d.insert("ANON", [20, 0]);
-  const sorted = swapped(toDXF(d.build()).replaceAll("ANON", "*U8"), "*U8");
-  const records = recordsOf(new TextDecoder().decode(sorted));
-
-  const other = records.find((r) => valueOf(r, 0) === "BLOCK_RECORD" && valueOf(r, 2) === "OTHER")!;
-
-  const at = other.findIndex(([c]) => c === 5);
-  const owner = other[at]![1];
-  other[at]![1] = "FFFFE";
-  other.splice(at, 0, [102, "{X"], [5, owner], [102, "}"]);
-  const entries = "331\r\n1\r\n5\r\n1\r\n".repeat(GEOMETRY_ITEMS - 3);
-  const bytes = withSortTable(bytesOf(textOf(records)), entries, owner);
-  const read = await dxfEditor.read(bytes);
-
-  const edit = editOf(bytes, {
-    statements: [copy([read.model.entities![0]!.handle!], { by: [10, 0] })],
-  });
-
-  assert.throws(() => editDXF(bytes, edit, read), /sort tables of 400001 entries/);
-});
-
-test("a copy uses a block record's group 105 when its first raw group 5 leads with white space", async () => {
-  const d = createDrawing({ units: "ft" });
-  d.block("ANON", {}, () => {
-    d.circle([0, 0], 5);
-    d.circle([0, 0], 6);
-  });
-  d.block("OTHER", {}, () => d.circle([0, 0], 1));
-
-  d.insert("ANON", [20, 0]);
-  const sorted = swapped(toDXF(d.build()).replaceAll("ANON", "*U8"), "*U8");
-  const records = recordsOf(new TextDecoder().decode(sorted));
-
-  const other = records.find((r) => valueOf(r, 0) === "BLOCK_RECORD" && valueOf(r, 2) === "OTHER")!;
-
-  const at = other.findIndex(([c]) => c === 5);
-  const owner = other[at]![1];
-  other[at]![1] = " FFFFE";
-  other.splice(at + 1, 0, [105, owner]);
-  const entries = "331\r\n1\r\n5\r\n1\r\n".repeat(GEOMETRY_ITEMS - 3);
-  const bytes = withSortTable(bytesOf(textOf(records)), entries, owner);
-  const read = await dxfEditor.read(bytes);
-
-  const edit = editOf(bytes, {
-    statements: [copy([read.model.entities![0]!.handle!], { by: [10, 0] })],
-  });
-
-  assert.throws(() => editDXF(bytes, edit, read), /sort tables of 400001 entries/);
-});
+test("a copy uses a block record's group 105 when its first raw group 5 leads with white space", () =>
+  countsSortTableOf((record, at, owner) => {
+    record[at]![1] = " FFFFE";
+    record.splice(at + 1, 0, [105, owner]);
+  }));
 
 test("a copy writes past a sort table whose subclass value ends in white space, as a read does", async () => {
   const d = createDrawing({ units: "ft" });
@@ -582,11 +461,7 @@ test("a copy writes past a sort table whose subclass value ends in white space, 
 
   const written = editDXF(bytes, edit, read);
 
-  const failed = (await checkEditedCopy(dxfEditor, bytes, read, edit, written)).filter(
-    (c) => !c.passed,
-  );
-
-  assert.deepEqual(failed, []);
+  await passes(bytes, read, edit, written);
 });
 
 test("a copy of a block whose sort table names its block twice writes and counts one table", async () => {
@@ -651,16 +526,7 @@ test("a copy at the sort-entry limit counts the entries the same edit erases", a
 
 test("a copy at the sort-entry limit counts no sort table the same edit erases", async () => {
   const d = createDrawing({ units: "ft" });
-  d.dimensionStyle({
-    name: "D",
-    textHeight: 0.1,
-    arrowSize: 0.1,
-    extensionOffset: 0,
-    extensionBeyond: 0,
-    textGap: 0,
-    precision: 0,
-  });
-  d.linearDimension([0, 0], [10, 0], [0, 2], { style: "D" });
+  dimensioned(d);
   d.block("ANON", {}, () => {
     d.circle([0, 0], 5);
     d.circle([0, 0], 6);
@@ -762,7 +628,8 @@ test("a state's tag is found in any letter case and its block's record by any fo
   assert.equal(none.blocks.find((b) => b.name === "*U2")!.stateOf, undefined);
 });
 
-test("the copies of one edit make no more than 10,000 anonymous blocks anew, and editedRead leaves out those past it", async () => {
+/** A read of one insert, and a chain of `length` anonymous blocks from `*U2`, each inserting the next. */
+async function anonymousChain(length: number) {
   const d = createDrawing({ units: "ft" });
   d.block("CHAIN", {}, () => d.circle([0, 0], 1));
   d.insert("CHAIN", [0, 0]);
@@ -771,10 +638,6 @@ test("the copies of one edit make no more than 10,000 anonymous blocks anew, and
   const insert = read.model.entities!.find((e) => e.kind === "insert")!;
   const block = read.blocks.find((b) => b.name === "*U2")!;
 
-  // A chain of 300 anonymous blocks, each inserting the next, with an insert of each in model
-  // space: the copy of the insert of the block i from the end makes i blocks anew.
-  const length = 300;
-
   const blocks = Array.from({ length }, (_, i) => ({
     ...block,
     handle: hex(0x10000n + BigInt(i)),
@@ -782,6 +645,15 @@ test("the copies of one edit make no more than 10,000 anonymous blocks anew, and
     entities:
       i + 1 < length ? [{ ...insert, block: `*U${i + 3}`, handle: hex(0x20000n + BigInt(i)) }] : [],
   }));
+
+  return { bytes, read, insert, block, blocks };
+}
+
+test("the copies of one edit make no more than 10,000 anonymous blocks anew, and editedRead leaves out those past it", async () => {
+  // A chain of 300 anonymous blocks, each inserting the next, with an insert of each in model
+  // space: the copy of the insert of the block i from the end makes i blocks anew.
+  const length = 300;
+  const { bytes, read, insert, blocks } = await anonymousChain(length);
 
   const inserts = blocks.map((b, i) => ({
     ...insert,
@@ -817,25 +689,9 @@ test("the copies of one edit make no more than 10,000 anonymous blocks anew, and
 });
 
 test("the cap on an edit's anonymous blocks counts only the copies made, not a handle named twice or a dynamic state refused", async () => {
-  const d = createDrawing({ units: "ft" });
-  d.block("CHAIN", {}, () => d.circle([0, 0], 1));
-  d.insert("CHAIN", [0, 0]);
-  const bytes = anonymousOf(toDXF(d.build()), { CHAIN: "*U2" });
-  const read = await dxfEditor.read(bytes);
-  const insert = read.model.entities!.find((e) => e.kind === "insert")!;
-  const block = read.blocks.find((b) => b.name === "*U2")!;
-
   // A chain of 1,000 anonymous blocks, a dynamic block's state that inserts its first, and 11
   // inserts of the chain, the copies of 10 of which make 10,000 blocks anew.
-  const length = 1000;
-
-  const blocks = Array.from({ length }, (_, i) => ({
-    ...block,
-    handle: hex(0x10000n + BigInt(i)),
-    name: `*U${i + 2}`,
-    entities:
-      i + 1 < length ? [{ ...insert, block: `*U${i + 3}`, handle: hex(0x20000n + BigInt(i)) }] : [],
-  }));
+  const { bytes, read, insert, block, blocks } = await anonymousChain(1000);
 
   const state = {
     ...block,
@@ -884,25 +740,9 @@ test("the cap on an edit's anonymous blocks counts only the copies made, not a h
 });
 
 test("the cap on an edit's anonymous blocks counts no copy edit-leader-note refuses", async () => {
-  const d = createDrawing({ units: "ft" });
-  d.block("CHAIN", {}, () => d.circle([0, 0], 1));
-  d.insert("CHAIN", [0, 0]);
-  const bytes = anonymousOf(toDXF(d.build()), { CHAIN: "*U2" });
-  const read = await dxfEditor.read(bytes);
-  const insert = read.model.entities!.find((e) => e.kind === "insert")!;
-  const block = read.blocks.find((b) => b.name === "*U2")!;
-
   // Ten copies of a chain of 1,000 blocks fill the cap. A copy of the insert that is the
   // leader's note, named without its leader, is refused and takes none of it.
-  const length = 1000;
-
-  const blocks = Array.from({ length }, (_, i) => ({
-    ...block,
-    handle: hex(0x10000n + BigInt(i)),
-    name: `*U${i + 2}`,
-    entities:
-      i + 1 < length ? [{ ...insert, block: `*U${i + 3}`, handle: hex(0x20000n + BigInt(i)) }] : [],
-  }));
+  const { bytes, read, insert, block, blocks } = await anonymousChain(1000);
 
   const inserts = Array.from({ length: 10 }, (_, i) => ({
     ...insert,
@@ -997,16 +837,7 @@ test("lintEdit refuses a copy of what no copy is made of, a handle twice, and wh
   d.block("ONCE", {}, () => d.circle([0, 0], 1));
   d.insert("ONCE", [5, 5]);
   d.line([0, 0], [1, 0]);
-  d.dimensionStyle({
-    name: "D",
-    textHeight: 0.1,
-    arrowSize: 0.1,
-    extensionOffset: 0,
-    extensionBeyond: 0,
-    textGap: 0,
-    precision: 0,
-  });
-  d.linearDimension([0, 0], [10, 0], [0, 2], { style: "D" });
+  dimensioned(d);
   const bytes = bytesOf(toDXF(d.build()));
   const read = await dxfEditor.read(bytes);
   const of = (kind: string) => read.model.entities!.find((e) => e.kind === kind)!.handle!;
@@ -1045,23 +876,14 @@ test("lintEdit refuses a copy of an insert whose attribute shows a field, of a d
   const d = createDrawing({ units: "ft" });
   d.block("TAG", {}, () => d.attribute("NO", [0, 0], { value: "1", height: 0.25 }));
   d.insert("TAG", [5, 5], { attributes: { NO: "7" } });
-  d.dimensionStyle({
-    name: "D",
-    textHeight: 0.1,
-    arrowSize: 0.1,
-    extensionOffset: 0,
-    extensionBeyond: 0,
-    textGap: 0,
-    precision: 0,
-  });
-  d.linearDimension([0, 0], [10, 0], [0, 2], { style: "D" });
+  dimensioned(d);
   d.linearDimension([0, 5], [10, 5], [0, 7], { style: "D" });
   const bytes = bytesOf(toDXF(d.build()));
   const read = await dxfEditor.read(bytes);
   const entities = read.model.entities!;
   const insert = entities.find((e) => e.kind === "insert")!;
   const [first, second] = entities.filter((e) => e.kind === "dimension");
-  const attribute = insert.kind === "insert" ? insert.attributes![0]!.handle! : "";
+  const attribute = insert.attributes![0]!.handle!;
   const by: Transform = { by: [1, 0] };
 
   const rules = (r: typeof read, h: string) =>
@@ -1255,11 +1077,7 @@ test("an OLE frame's copy moves the corners its data holds with groups 10 and 11
   assert.deepEqual(lintEdit(edit, read), []);
   const written = editDXF(bytes, edit, read);
 
-  const failed = (await checkEditedCopy(dxfEditor, bytes, read, edit, written)).filter(
-    (c) => !c.passed,
-  );
-
-  assert.deepEqual(failed, []);
+  await passes(bytes, read, edit, written);
   const made = added(read.model.entities!, (await dxfEditor.read(written)).model.entities!);
   assert.deepEqual(
     made.map((e) => e.kind === "ole-frame" && e.corners),
@@ -1337,11 +1155,7 @@ test("the copies of inserts of an anonymous block that holds an OLE frame each m
   assert.deepEqual(lintEdit(edit, read), []);
   const written = editDXF(bytes, edit, read);
 
-  const failed = (await checkEditedCopy(dxfEditor, bytes, read, edit, written)).filter(
-    (c) => !c.passed,
-  );
-
-  assert.deepEqual(failed, []);
+  await passes(bytes, read, edit, written);
   const again = await dxfEditor.read(written);
 
   const kinds = (b: typeof source): string[] =>
@@ -1439,11 +1253,7 @@ test("a DXF frame is placed by its data alone, which a copy moves across an empt
       ],
     ],
   );
-  const checks = await checkEditedCopy(dxfEditor, bytes, read, edit, written);
-  assert.deepEqual(
-    checks.filter((c) => !c.passed),
-    [],
-  );
+  await passes(bytes, read, edit, written);
 });
 
 test("a DXF frame whose data is not hexadecimal digits of exactly its stated length, or that has no mark, is unread and may be erased", async () => {

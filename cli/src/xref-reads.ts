@@ -28,24 +28,20 @@ export const XREFS_DEEP = 16;
 const NOT_TAKEN =
   "xrefs: name all three parameters of the edit function, with no defaults, to be given the xrefs";
 
+function noXrefs(): never {
+  throw new Error(NOT_TAKEN);
+}
+
 /**
  * The xrefs given to an edit's function the command reads none for: any look into them throws,
  * so one with a default or a rest parameter in its first three is told why it has none,
  * rather than `drawCallouts` asking for reads the command never gave it.
  */
 export const XREFS_NOT_TAKEN: XrefReads = new Proxy(Object.freeze({}), {
-  get: () => {
-    throw new Error(NOT_TAKEN);
-  },
-  has: () => {
-    throw new Error(NOT_TAKEN);
-  },
-  ownKeys: () => {
-    throw new Error(NOT_TAKEN);
-  },
-  getOwnPropertyDescriptor: () => {
-    throw new Error(NOT_TAKEN);
-  },
+  get: noXrefs,
+  has: noXrefs,
+  ownKeys: noXrefs,
+  getOwnPropertyDescriptor: noXrefs,
 });
 
 /** An xref's read with what else its picture takes, and the reads of every xref, by name. */
@@ -347,7 +343,9 @@ export type SheetHint =
       readonly areas?: ReadPart["areas"];
     };
 
-const overLimit = (read: DrawingRead): boolean => (read.model.other?.["past the limit"] ?? 0) > 0;
+/** True when a read left something of model space out past its limit. */
+export const overLimit = (read: DrawingRead): boolean =>
+  (read.model.other?.["past the limit"] ?? 0) > 0;
 
 export function sheetHint(read: DrawingRead, most: number): SheetHint | undefined {
   if (read.only === undefined) return overLimit(read) ? undefined : "whole";

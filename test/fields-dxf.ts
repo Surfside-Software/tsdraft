@@ -18,6 +18,24 @@ export interface FieldTextSpec {
   readonly parts: readonly FieldSpec[];
 }
 
+/** A field of its own, with no field within it. */
+export const field = (code: string, value: string, evaluation = 63): FieldSpec => ({
+  code,
+  value,
+  evaluation,
+});
+
+/** A text of one field, after `before`. */
+export const one = (
+  before: string,
+  code: string,
+  value: string,
+  evaluation = 63,
+): FieldTextSpec => ({
+  template: `${before}%<\\_FldIdx 0>%`,
+  parts: [field(code, value, evaluation)],
+});
+
 /** Splits a string into the groups a DXF holds it in: `first` for 250 characters, then `more`. */
 function split(value: string, first: number, more: number): [number, string][] {
   const out: [number, string][] = [[first, value.slice(0, 250)]];
@@ -43,7 +61,7 @@ export function withFields(
   const objects: [number, string | number][] = [];
 
   /** A field of the handle given, owned by `owner`, and its children. */
-  const field = (spec: FieldSpec, owner: string, handle: string): void => {
+  const addField = (spec: FieldSpec, owner: string, handle: string): void => {
     const children = (spec.children ?? []).map(() => made());
     objects.push(
       [0, "FIELD"],
@@ -73,7 +91,7 @@ export function withFields(
       ...split(spec.value, 301, 9),
       [98, spec.value.length],
     );
-    (spec.children ?? []).forEach((c, k) => field(c, handle, children[k]!));
+    (spec.children ?? []).forEach((c, k) => addField(c, handle, children[k]!));
   };
 
   /** The root of a text's fields, under the dictionaries of its MTEXT; the outer dictionary. */
@@ -113,7 +131,7 @@ export function withFields(
         [301, ""],
         [98, 0],
       );
-      spec.parts.forEach((p, k) => field(p, root, children[k]!));
+      spec.parts.forEach((p, k) => addField(p, root, children[k]!));
     }
 
     roots.set(mtext, root);
@@ -193,3 +211,7 @@ export function mtextHandles(dxf: string): Map<string, string> {
 
   return out;
 }
+
+/** The handles of a DXF's paragraphs in the file's order, one for each, whatever they say. */
+export const mtextHandleList = (dxf: string): string[] =>
+  [...dxf.matchAll(/\n\s*0\r?\nMTEXT\r?\n\s*5\r?\n([0-9A-F]+)\r?\n/g)].map((m) => m[1]!);

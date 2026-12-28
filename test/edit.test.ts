@@ -28,21 +28,10 @@ import {
 } from "../src/index.ts";
 import { BINARY } from "../src/read/groups.ts";
 import { sha256 } from "../src/sha256.ts";
+import { bytesOf, dimensioned, editOf, passes } from "./edits.ts";
 import { frameFile, linkedFrame } from "./ole-drawing.ts";
 import { within } from "./time-limit.ts";
 import { dataOf, wrong, type Data } from "./values.ts";
-
-const encoder = new TextEncoder();
-const bytesOf = (text: string): Uint8Array => encoder.encode(text);
-
-const editOf = (bytes: Uint8Array, more: Partial<Edit> = {}): Edit => ({
-  format: 0,
-  file: "plan.dxf",
-  sha256: sha256(bytes),
-  name: "rev-1",
-  statements: [],
-  ...more,
-});
 
 /** A read that holds only the hash of its bytes, which is all an edit reads of it. */
 const readOf = (bytes: Uint8Array): DrawingRead => wrong({ sha256: sha256(bytes) });
@@ -311,12 +300,11 @@ test("the structure check finds no defect in what toDXF writes, and finds each r
   // A pointer to no record.
   assert.ok(rules(bent(text, /(\r\n390\r\n)[0-9A-F]+/, "$1FFFFF")).includes("reference"));
   // A handle held twice, and one past the seed.
-  const seed = /\$HANDSEED\r\n\s*5\r\n([0-9A-F]+)/.exec(text)![1]!;
   assert.ok(
     rules(bent(text, /(\$HANDSEED\r\n\s*5\r\n)[0-9A-F]+/, "$110")).includes("handle-past-seed"),
   );
   const handles = [...text.matchAll(/\r\n\s*5\r\n([0-9A-F]+)\r\n/g)].map((m) => m[1]!);
-  assert.ok(handles.length > 2 && seed.length > 0);
+  assert.ok(handles.length > 3);
   assert.ok(
     rules(
       bytesOf(text.replace(`\r\n5\r\n${handles[3]}\r\n`, `\r\n5\r\n${handles[2]}\r\n`)),
@@ -453,11 +441,7 @@ test("each entity of a drawing erased, moved, turned and scaled reads back as ed
         if (lintEdit(edit, read).some((d) => d.severity === "error")) continue;
         const copy = editDXF(bytes, edit, read);
 
-        const failed = (await checkEditedCopy(dxfEditor, bytes, read, edit, copy)).filter(
-          (c) => !c.passed,
-        );
-
-        assert.deepEqual(failed, [], `${h} ${JSON.stringify(statement)}`);
+        await passes(bytes, read, edit, copy, `${h} ${JSON.stringify(statement)}`);
         made++;
       }
     }
@@ -474,16 +458,7 @@ test("lintEdit refuses what the read tells it cannot make, and warns of a locked
   d.insert("ONCE", [5, 5]);
   d.insert("TWICE", [10, 5]);
   d.insert("TWICE", [15, 5]);
-  d.dimensionStyle({
-    name: "D",
-    textHeight: 0.1,
-    arrowSize: 0.1,
-    extensionOffset: 0,
-    extensionBeyond: 0,
-    textGap: 0,
-    precision: 0,
-  });
-  d.linearDimension([0, 0], [10, 0], [0, 2], { style: "D" });
+  dimensioned(d);
   const bytes = bytesOf(toDXF(d.build()));
   const read = await dxfEditor.read(bytes);
   const of = (kind: string) => read.model.entities!.find((e) => e.kind === kind)!.handle!;
@@ -523,16 +498,7 @@ test("lintEdit refuses what the read tells it cannot make, and warns of a locked
 
 test("a dimension whose picture another names too is erased without the picture, and refused a move", async () => {
   const d = createDrawing({ units: "ft" });
-  d.dimensionStyle({
-    name: "D",
-    textHeight: 0.1,
-    arrowSize: 0.1,
-    extensionOffset: 0,
-    extensionBeyond: 0,
-    textGap: 0,
-    precision: 0,
-  });
-  d.linearDimension([0, 0], [10, 0], [0, 2], { style: "D" });
+  dimensioned(d);
   d.linearDimension([0, 5], [10, 5], [0, 7], { style: "D" });
   const text = toDXF(d.build());
   const entities = text.indexOf("ENTITIES");

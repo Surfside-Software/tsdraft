@@ -4,7 +4,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  checkEditedCopy,
   createDrawing,
   dxfEditor,
   editDXF,
@@ -19,6 +18,7 @@ import {
   type ReadMultileader,
 } from "../src/index.ts";
 import { sha256 } from "../src/sha256.ts";
+import { passes } from "./edits.ts";
 
 /** A leader on each side and above and below its landing, in Arial, with a mask, a frame and a wrap. */
 function leaders() {
@@ -92,11 +92,7 @@ test("a builder's leader takes a new note where the builder puts a leader of tha
     built.forEach((entity, k) => {
       // A vertical note the builder wraps is held by its top left, and an edit keeps the point
       // that holds a note.
-      if (
-        entity.kind !== "leader" ||
-        ("width" in changes && entity.side !== undefined && entity.side !== "left")
-      )
-        return;
+      if ("width" in changes && entity.side !== undefined && entity.side !== "left") return;
 
       const now = leaderPicture(
         {
@@ -183,11 +179,7 @@ test("a multileader turned reads back as editedRead says, with a note, an empty 
 
     const copy = editDXF(bytes, edit, read);
 
-    const failed = (await checkEditedCopy(dxfEditor, bytes, read, edit, copy)).filter(
-      (c) => !c.passed,
-    );
-
-    assert.deepEqual(failed, [], what);
+    await passes(bytes, read, edit, copy, what);
     const [said] = notes(editedRead(read, edit).model.entities);
     assert.deepEqual(
       said!.textDirection,

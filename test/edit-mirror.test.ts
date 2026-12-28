@@ -6,7 +6,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   checkEdit,
-  checkEditedCopy,
   createDrawing,
   dxfEditor,
   editDrawing,
@@ -18,25 +17,14 @@ import {
   toDXF,
   type Drawing,
   type DrawingRead,
-  type Edit,
   type EditStatement,
   type ReadEntity,
   type ReadInsert,
 } from "../src/index.ts";
-import { sha256 } from "../src/sha256.ts";
-import { wrong, type Field } from "./values.ts";
+import { bytesOf, editBy, passes } from "./edits.ts";
+import { ofKind, wrong, type Field } from "./values.ts";
 
 type Line = readonly [readonly [number, number], readonly [number, number]];
-
-const bytesOf = (text: string): Uint8Array => new TextEncoder().encode(text);
-
-const editOf = (bytes: Uint8Array, statements: readonly EditStatement[]): Edit => ({
-  format: 0,
-  file: "plan.dxf",
-  sha256: sha256(bytes),
-  name: "rev-1",
-  statements,
-});
 
 /** A plan of each kind a mirror is made of: doors with attributes, texts, curves and a nest. */
 function plan(): Drawing {
@@ -146,14 +134,12 @@ const MIRRORS: readonly Line[] = [
 const handlesOf = (read: DrawingRead): string[] =>
   read.model.entities!.flatMap((e) => (e.handle === undefined ? [] : [e.handle]));
 
-/** The insert of a handle, which the test knows is one. */
-function insertOf(read: DrawingRead, handle: string | undefined): ReadInsert {
-  const found = read.model.entities!.find((e) => e.handle === handle);
-  assert.equal(found?.kind, "insert");
-
-  // SAFETY: the assertion above holds that it is an insert.
-  return found as ReadInsert;
-}
+/** The insert of a handle. */
+const insertOf = (read: DrawingRead, handle: string | undefined): ReadInsert =>
+  ofKind(
+    read.model.entities!.find((e) => e.handle === handle),
+    "insert",
+  );
 
 const byId = (read: DrawingRead, drawing: Drawing, id: string): ReadEntity => {
   const i = drawing.entities.findIndex((e) => e.id === id);
@@ -300,16 +286,12 @@ test("each kind mirrored in place and copied, across each axis and a slant, read
 
   for (const line of MIRRORS)
     for (const kind of ["move", "copy"] as const) {
-      const edit = editOf(bytes, [{ kind, handles, transform: { mirror: line } }]);
+      const edit = editBy(bytes, [{ kind, handles, transform: { mirror: line } }]);
       const errors = lintEdit(edit, read).filter((d) => d.severity === "error");
       assert.deepEqual(errors, [], JSON.stringify(line));
       const written = editDXF(bytes, edit, read);
 
-      const failed = (await checkEditedCopy(dxfEditor, bytes, read, edit, written)).filter(
-        (c) => !c.passed,
-      );
-
-      assert.deepEqual(failed, [], `${kind} ${JSON.stringify(line)}`);
+      await passes(bytes, read, edit, written, `${kind} ${JSON.stringify(line)}`);
     }
 });
 
@@ -333,7 +315,7 @@ test("a door mirrored in place keeps its handle, its block and its attributes, w
     [hinge, 0],
     [wall, 180],
   ] as const) {
-    const edit = editOf(bytes, [
+    const edit = editBy(bytes, [
       { kind: "move", handles: [door.handle!], transform: { mirror: line } },
     ]);
 
@@ -357,7 +339,7 @@ test("a door mirrored in place keeps its handle, its block and its attributes, w
 
   // The tag, on the left of its baseline, starts where its ink lands mirrored: it reads from left
   // to right, beyond the hinge.
-  const edit = editOf(bytes, [
+  const edit = editBy(bytes, [
     { kind: "move", handles: [door.handle!], transform: { mirror: hinge } },
   ]);
 
@@ -380,7 +362,7 @@ test("an arc swaps its ends, a bulge and an ellipse's parameters turn the other 
     [500, 10],
   ];
 
-  const edit = editOf(bytes, [
+  const edit = editBy(bytes, [
     { kind: "move", handles: handlesOf(read), transform: { mirror: line } },
   ]);
 
@@ -413,7 +395,7 @@ test("lintEdit warns of an Arial text mirrored over its baseline, and not of one
   const arial = byId(read, drawing, "text-arial").handle!;
 
   const warned = (line: Line) =>
-    lintEdit(editOf(bytes, [{ kind: "move", handles: [arial], transform: { mirror: line } }]), read)
+    lintEdit(editBy(bytes, [{ kind: "move", handles: [arial], transform: { mirror: line } }]), read)
       .filter((d) => d.rule === "edit-mirror-text")
       .map((d) => d.severity);
 
@@ -469,7 +451,7 @@ test("a mirror of what no mirror is made of is refused, by lintEdit and by the w
     const handle = read.model.entities![h]!.handle!;
 
     for (const kind of ["move", "copy"] as const) {
-      const edit = editOf(bytes, [{ kind, handles: [handle], transform: { mirror: line } }]);
+      const edit = editBy(bytes, [{ kind, handles: [handle], transform: { mirror: line } }]);
       const [diagnostic] = lintEdit(edit, read).filter((x) => x.severity === "error");
       assert.equal(diagnostic?.rule, "edit-mirror", id);
       assert.match(diagnostic!.message, why);
@@ -482,7 +464,7 @@ test("a mirror of what no mirror is made of is refused, by lintEdit and by the w
 
   const viewport = read.layouts[0]!.viewports.at(-1)!;
 
-  const edit = editOf(bytes, [
+  const edit = editBy(bytes, [
     { kind: "move", handles: [viewport.handle!], transform: { mirror: line } },
   ]);
 
@@ -504,7 +486,7 @@ test("a mirror across a line of two points very close keeps lengths", async () =
 
   assert.ok(line !== undefined);
 
-  const edit = editOf(bytes, [
+  const edit = editBy(bytes, [
     {
       kind: "move",
       handles: [line.handle!],

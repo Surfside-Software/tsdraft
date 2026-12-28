@@ -30,6 +30,10 @@ export function isFunction(value: unknown): value is (...args: never[]) => void 
   return typeof value === "function";
 }
 
+/** What a child process tells the command of what was thrown in it. */
+export const childMessage = (cause: unknown): string =>
+  (cause instanceof Error ? cause.message : String(cause)).slice(0, 2_000);
+
 /** Whether a write failed because the reader closed its end of the pipe. */
 export function readerGone(error: Error): boolean {
   return "code" in error && error.code === "EPIPE";

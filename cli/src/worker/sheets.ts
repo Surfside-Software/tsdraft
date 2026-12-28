@@ -6,7 +6,7 @@ import { isObject, isString } from "../guards.ts";
 import { sheetPreview, type SheetPreview } from "../sheet-preview.ts";
 import { realPath } from "../xref-file.ts";
 import { hasWorkbook, workbookViews, type WorkbookList } from "../workbooks.ts";
-import { readShown, type CachedRead, type SheetHint } from "../xref-reads.ts";
+import { overLimit, readShown, type CachedRead, type SheetHint } from "../xref-reads.ts";
 import type { SheetsRequest, DrawnSheet } from "./protocol.ts";
 import type { CoreLibrary } from "./library.ts";
 import { track } from "./imports.ts";
@@ -27,10 +27,6 @@ export interface SheetRead {
   readonly names: string[];
   readonly preview: SheetPreview | undefined;
 }
-
-/** True when a read left something of model space out past its limit. */
-const pastTheLimit = (read: DrawingRead): boolean =>
-  (read.model.other?.["past the limit"] ?? 0) > 0;
 
 /**
  * The changed sheets of a job: each layout of each file, drawn from the project and again with the
@@ -93,7 +89,7 @@ export async function drawSheets({
       const options = { geometry: true, oleObjects: true };
       let got = await readShown(library, cached, options, blocks, hint);
 
-      if ("read" in got && pastTheLimit(got.read)) {
+      if ("read" in got && overLimit(got.read)) {
         const layouts = pictured(got.read);
 
         if (layouts.length > 0)
@@ -134,7 +130,7 @@ export async function drawSheets({
         review = hasWorkbook(read);
         const past = `holds more of model space where the sheet shows it than a read keeps, so its pictures cannot show every change`;
 
-        if (copies.has(realPath(file)) && pictured(read).length > 0 && pastTheLimit(read))
+        if (copies.has(realPath(file)) && pictured(read).length > 0 && overLimit(read))
           problems.push({ problem: `${file} ${past}` });
         const seen = new Set<string>();
 
@@ -146,7 +142,7 @@ export async function drawSheets({
 
           if (!review && xrefRead) review = hasWorkbook(xrefRead);
 
-          if (copies.has(real) && xrefRead !== undefined && pastTheLimit(xrefRead))
+          if (copies.has(real) && xrefRead !== undefined && overLimit(xrefRead))
             problems.push({ problem: `${path}, as the xref ${JSON.stringify(name)}, ${past}` });
         }
 
@@ -274,7 +270,7 @@ export async function keptSheets(
       const cached: CachedRead = (options) => readers.cache.read(file, reader, {}, options);
       let got = await readShown(library, cached, { geometry: true });
 
-      if ("read" in got && pastTheLimit(got.read) && pictured(got.read).length > 0)
+      if ("read" in got && overLimit(got.read) && pictured(got.read).length > 0)
         got = await readShown(library, cached, {
           geometry: true,
           only: { layouts: pictured(got.read) },
@@ -334,21 +330,16 @@ export function laidOver(shown: DrawingRead, read: DrawingRead, after: DrawingRe
   for (const e of shown.model.entities ?? [])
     if (e.handle !== undefined) shownHandles.add(e.handle);
 
-  const placed = new Set<string>();
-
   const entities = [
     ...(shown.model.entities ?? []).flatMap((e) => {
       if (e.handle === undefined || !inRead.has(e.handle)) return [e];
       const now = edited.get(e.handle);
 
-      if (now === undefined) return [];
-      placed.add(e.handle);
-
-      return [now];
+      return now === undefined ? [] : [now];
     }),
     // What the edit adds, and what it moves into the sheet's view from outside it.
     ...(after.model.entities ?? []).filter(
-      (e) => e.handle === undefined || (!placed.has(e.handle) && !shownHandles.has(e.handle)),
+      (e) => e.handle === undefined || !shownHandles.has(e.handle),
     ),
   ];
 

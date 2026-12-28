@@ -13,19 +13,7 @@ import {
   type ReadEntity,
 } from "../src/index.ts";
 import { markHash } from "../src/edit/marks.ts";
-
-type Group = readonly [number, string | number];
-
-/** A DXF of groups, one per line pair, with CRLF as the leading CAD app writes. */
-const dxf = (groups: readonly Group[]): string =>
-  groups.map(([code, value]) => `${String(code).padStart(3)}\r\n${value}\r\n`).join("");
-
-const section = (name: string, ...records: (readonly Group[])[]): Group[] => [
-  [0, "SECTION"],
-  [2, name],
-  ...records.flat(),
-  [0, "ENDSEC"],
-];
+import { dxf, section, type Group } from "./dxf-groups.ts";
 
 const table = (name: string, ...records: (readonly Group[])[]): Group[] => [
   [0, "TABLE"],
@@ -251,40 +239,23 @@ test("a dimension style keeps its rounding, units, tolerances, ticks, arrowheads
   const read = await readGroups();
   const style = read.dimensionStyles.find((s) => s.name === "S");
 
-  assert.deepEqual(
-    style && {
-      fitOrder: style.fitOrder,
-      textJustification: style.textJustification,
-      suppressOutsideLines: style.suppressOutsideLines,
-      rounding: style.rounding,
-      alternateUnits: style.alternateUnits,
-      tolerances: style.tolerances,
-      limits: style.limits,
-      tickSize: style.tickSize,
-      separateArrows: style.separateArrows,
-      lineColor: style.lineColor,
-      arrowheadBlock: style.arrowheadBlock,
-      firstArrowheadBlock: style.firstArrowheadBlock,
-      secondArrowheadBlock: style.secondArrowheadBlock,
-      lineLinetype: style.lineLinetype,
-    },
-    {
-      fitOrder: 1,
-      textJustification: 2,
-      suppressOutsideLines: 1,
-      rounding: 0.25,
-      alternateUnits: 1,
-      tolerances: 1,
-      limits: 0,
-      tickSize: 0.1,
-      separateArrows: 1,
-      lineColor: 5,
-      arrowheadBlock: "_ArchTick",
-      firstArrowheadBlock: "_ArchTick",
-      secondArrowheadBlock: "_Dot",
-      lineLinetype: "DASHED",
-    },
-  );
+  assert.ok(style);
+  assert.partialDeepStrictEqual(style, {
+    fitOrder: 1,
+    textJustification: 2,
+    suppressOutsideLines: 1,
+    rounding: 0.25,
+    alternateUnits: 1,
+    tolerances: 1,
+    limits: 0,
+    tickSize: 0.1,
+    separateArrows: 1,
+    lineColor: 5,
+    arrowheadBlock: "_ArchTick",
+    firstArrowheadBlock: "_ArchTick",
+    secondArrowheadBlock: "_Dot",
+    lineLinetype: "DASHED",
+  } satisfies Partial<typeof style>);
 });
 
 test("a file of R12 names a dimension style's arrowheads by name, and an empty one is closed filled", async () => {

@@ -56,6 +56,7 @@ import type {
   ReadTableCellStyle,
   ReadTextPlacement,
 } from "../src/read/model.ts";
+import { type DimensionStyle } from "../src/index.ts";
 
 export type ReadBy = "tsdraft" | "cad";
 
@@ -121,11 +122,14 @@ export function readProblems(
   const nearPoint = (a: Point | undefined, b: Point, loose = false): boolean =>
     a !== undefined && near(a[0], b[0], loose) && near(a[1], b[1], loose);
 
-  const nearAngle = (a: number, b: number): boolean => {
+  /** The degrees between two directions. */
+  const apart = (a: number, b: number): number => {
     const turned = (((a - b) % 360) + 360) % 360;
 
-    return Math.min(turned, 360 - turned) <= (by === "tsdraft" ? 0 : 1e-9);
+    return Math.min(turned, 360 - turned);
   };
+
+  const nearAngle = (a: number, b: number): boolean => apart(a, b) <= (by === "tsdraft" ? 0 : 1e-9);
 
   const point = (p: Point): Point => [written(p[0]), written(p[1])];
   const twice = (value: string): string => (by === "tsdraft" ? value : textTwice(exported(value)));
@@ -136,6 +140,39 @@ export function readProblems(
     want.text === undefined || (want.text === "<>" && want.textBelow !== undefined)
       ? undefined
       : once(want.text);
+
+  const textHeld = (
+    got: { readonly text?: string },
+    want: Parameters<typeof dimensionText>[0],
+    label: string,
+  ): void => {
+    if (got.text !== dimensionText(want)) say(`${label}: text ${JSON.stringify(got.text)}`);
+  };
+
+  const textBelowHeld = (
+    got: { readonly textBelow?: string },
+    want: { readonly textBelow?: string },
+    label: string,
+  ): void => {
+    if (got.textBelow !== (want.textBelow === undefined ? undefined : once(want.textBelow)))
+      say(`${label}: text below ${JSON.stringify(got.textBelow)}`);
+  };
+
+  /** A dimension's length as measured, in its style's scale. */
+  const measured = (
+    got: { readonly measurement?: number },
+    want: Parameters<typeof dimensionMeasure>[0],
+    style: DimensionStyle,
+    label: string,
+  ): void => {
+    const length = dimensionMeasure(want).measurement * written(style.measurementScale ?? 1);
+
+    if (
+      got.measurement === undefined ||
+      Math.abs(got.measurement - length) > 1e-9 * Math.max(1, Math.abs(length))
+    )
+      say(`${label}: measures ${got.measurement}, expected ${length}`);
+  };
 
   const sameName = (a: string | undefined, b: string): boolean =>
     a !== undefined && layerKey(a) === layerKey(b);
@@ -383,9 +420,7 @@ export function readProblems(
     }
 
     // Its direction is written with 15 digits, which give its turn back within their rounding.
-    const turned = (((got.rotation - want.turn) % 360) + 360) % 360;
-
-    if (Math.min(turned, 360 - turned) > 1e-9) say(`${label}: paragraph turned ${got.rotation}`);
+    if (apart(got.rotation, want.turn) > 1e-9) say(`${label}: paragraph turned ${got.rotation}`);
 
     if ((got.mirrored ?? false) !== want.mirrored) say(`${label}: mirrored ${got.mirrored}`);
   };
@@ -530,12 +565,8 @@ export function readProblems(
         if (!kind("ellipse") || got.kind !== "ellipse") return;
 
         // Its parameters are written in radians, and come back within rounding of the degrees.
-        const angle = (a: number | undefined, b: number | undefined): boolean => {
-          if (a === undefined || b === undefined) return a === b;
-          const turned = (((a - b) % 360) + 360) % 360;
-
-          return Math.min(turned, 360 - turned) <= 1e-9;
-        };
+        const angle = (a: number | undefined, b: number | undefined): boolean =>
+          a === undefined || b === undefined ? a === b : apart(a, b) <= 1e-9;
 
         if (
           !nearPoint(got.center, point(want.center)) ||
@@ -629,8 +660,7 @@ export function readProblems(
         if (!kind("mtext") || got.kind !== "mtext") return;
         const style = styleOf(want.style);
 
-        // A DWG keeps a `\U+XXXX` as written, where a DXF's reader decodes it.
-        if (got.value !== once(want.value) && got.value !== want.value) {
+        if (!paragraphValue(got.value, want.value)) {
           say(`${label}: reads ${JSON.stringify(got.value)}`);
         }
 
@@ -654,9 +684,8 @@ export function readProblems(
         }
 
         // Its direction is written with 15 digits, which give its turn back within their rounding.
-        const turned = (((got.rotation - paragraphTurn(want.rotation)) % 360) + 360) % 360;
-
-        if (Math.min(turned, 360 - turned) > 1e-9) say(`${label}: turned ${got.rotation}`);
+        if (apart(got.rotation, paragraphTurn(want.rotation)) > 1e-9)
+          say(`${label}: turned ${got.rotation}`);
 
         return;
       }
@@ -719,15 +748,8 @@ export function readProblems(
         if (!nearAngle(got.angle ?? 0, angle))
           say(`${label}: along ${got.angle}, expected ${angle}`);
 
-        if ((got.text ?? undefined) !== dimensionText(want)) {
-          say(`${label}: text ${JSON.stringify(got.text)}`);
-        }
-
-        const below = want.textBelow === undefined ? undefined : once(want.textBelow);
-
-        if ((got.textBelow ?? undefined) !== below) {
-          say(`${label}: text below ${JSON.stringify(got.textBelow)}`);
-        }
+        textHeld(got, want, label);
+        textBelowHeld(got, want, label);
 
         if (!style) return;
         const font = drawing.textStyles?.find((t) => sameName(t.name, style.textStyle ?? ""));
@@ -765,15 +787,7 @@ export function readProblems(
           say(`${label}: its text at ${got.textAt}, expected ${picture.textPoint}`);
         }
 
-        const measurement =
-          dimensionMeasure(want).measurement * written(style.measurementScale ?? 1);
-
-        if (
-          got.measurement === undefined ||
-          Math.abs(got.measurement - measurement) > 1e-9 * Math.max(1, Math.abs(measurement))
-        ) {
-          say(`${label}: measures ${got.measurement}, expected ${measurement}`);
-        }
+        measured(got, want, style, label);
 
         if (by === "tsdraft" && !got.block?.startsWith("*D"))
           say(`${label}: drawn by ${got.block}`);
@@ -809,20 +823,12 @@ export function readProblems(
 
         if (
           want.kind === "jogged-radius-dimension" &&
-          (!nearPoint(got.start ?? [NaN, NaN], point(want.start)) ||
-            !nearPoint(got.jog ?? [NaN, NaN], point(want.jog)))
+          (!nearPoint(got.start, point(want.start)) || !nearPoint(got.jog, point(want.jog)))
         )
           say(`${label}: starts at ${got.start}, jogs at ${got.jog}`);
 
-        if ((got.text ?? undefined) !== dimensionText(want)) {
-          say(`${label}: text ${JSON.stringify(got.text)}`);
-        }
-
-        const below = want.textBelow === undefined ? undefined : once(want.textBelow);
-
-        if ((got.textBelow ?? undefined) !== below) {
-          say(`${label}: text below ${JSON.stringify(got.textBelow)}`);
-        }
+        textHeld(got, want, label);
+        textBelowHeld(got, want, label);
 
         const style = dimensionStyles.get(layerKey(want.style));
 
@@ -834,15 +840,7 @@ export function readProblems(
           say(`${label}: its text at ${got.textAt}, expected ${picture.textPoint}`);
         }
 
-        const measurement =
-          dimensionMeasure(want).measurement * written(style.measurementScale ?? 1);
-
-        if (
-          got.measurement === undefined ||
-          Math.abs(got.measurement - measurement) > 1e-9 * Math.max(1, Math.abs(measurement))
-        ) {
-          say(`${label}: measures ${got.measurement}, expected ${measurement}`);
-        }
+        measured(got, want, style, label);
 
         return;
       }
@@ -861,15 +859,8 @@ export function readProblems(
           say(`${label}: ${got.axis} of ${got.feature} from ${got.origin}, to ${got.leaderEnd}`);
         }
 
-        if ((got.text ?? undefined) !== dimensionText(want)) {
-          say(`${label}: text ${JSON.stringify(got.text)}`);
-        }
-
-        const below = want.textBelow === undefined ? undefined : once(want.textBelow);
-
-        if ((got.textBelow ?? undefined) !== below) {
-          say(`${label}: text below ${JSON.stringify(got.textBelow)}`);
-        }
+        textHeld(got, want, label);
+        textBelowHeld(got, want, label);
 
         const style = dimensionStyles.get(layerKey(want.style));
 
@@ -881,15 +872,7 @@ export function readProblems(
           say(`${label}: its text at ${got.textAt}, expected ${picture.textPoint}`);
         }
 
-        const measurement =
-          dimensionMeasure(want).measurement * written(style.measurementScale ?? 1);
-
-        if (
-          got.measurement === undefined ||
-          Math.abs(got.measurement - measurement) > 1e-9 * Math.max(1, Math.abs(measurement))
-        ) {
-          say(`${label}: measures ${got.measurement}, expected ${measurement}`);
-        }
+        measured(got, want, style, label);
 
         return;
       }
@@ -914,23 +897,13 @@ export function readProblems(
           );
         }
 
-        if ((got.text ?? undefined) !== dimensionText(want)) {
-          say(`${label}: text ${JSON.stringify(got.text)}`);
-        }
+        textHeld(got, want, label);
 
         const style = dimensionStyles.get(layerKey(want.style));
 
         if (!style) return;
 
-        const measurement =
-          dimensionMeasure(want).measurement * written(style.measurementScale ?? 1);
-
-        if (
-          got.measurement === undefined ||
-          Math.abs(got.measurement - measurement) > 1e-9 * Math.max(1, Math.abs(measurement))
-        ) {
-          say(`${label}: measures ${got.measurement}, expected ${measurement}`);
-        }
+        measured(got, want, style, label);
 
         return;
       }
@@ -943,9 +916,9 @@ export function readProblems(
         if (!sameName(got.style, want.style)) say(`${label}: style ${got.style}`);
 
         if (
-          !nearPoint(got.vertex ?? [NaN, NaN], point(want.vertex)) ||
-          !nearPoint(got.from ?? [NaN, NaN], point(want.from)) ||
-          !nearPoint(got.to ?? [NaN, NaN], point(want.to))
+          !nearPoint(got.vertex, point(want.vertex)) ||
+          !nearPoint(got.from, point(want.from)) ||
+          !nearPoint(got.to, point(want.to))
         ) {
           say(`${label}: vertex ${got.vertex}, from ${got.from}, to ${got.to}`);
         }
@@ -954,15 +927,8 @@ export function readProblems(
         if (by === "tsdraft" && !nearPoint(got.at, point(want.at)))
           say(`${label}: arc at ${got.at}`);
 
-        if ((got.text ?? undefined) !== dimensionText(want)) {
-          say(`${label}: text ${JSON.stringify(got.text)}`);
-        }
-
-        const below = want.textBelow === undefined ? undefined : once(want.textBelow);
-
-        if ((got.textBelow ?? undefined) !== below) {
-          say(`${label}: text below ${JSON.stringify(got.textBelow)}`);
-        }
+        textHeld(got, want, label);
+        textBelowHeld(got, want, label);
 
         const style = dimensionStyles.get(layerKey(want.style));
 
@@ -1199,6 +1165,12 @@ export function readProblems(
 
         return;
       }
+
+      // What they hold is compared by the tests of each.
+      case "hatch":
+      case "wipeout":
+      case "underlay":
+        kind(want.kind);
     }
   };
 

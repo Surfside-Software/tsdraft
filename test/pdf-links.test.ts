@@ -110,12 +110,11 @@ test("a link on an interrupted sheet cannot supply an id when the sheet is drawn
 });
 
 test("sheet.link refuses a link it cannot make, at the call", () => {
-  const refused = (draw: (link: (...args: readonly unknown[]) => void) => void): string => {
+  const refused = (...args: readonly unknown[]): string => {
     try {
       createDrawing().layout("A", { paper: "ARCH D" }, (sheet) => {
         // SAFETY: the test gives the call arguments of the wrong type on purpose.
-        const link = sheet.link as (...a: readonly unknown[]) => void;
-        draw((...args) => link(...args));
+        (sheet.link as (...a: readonly unknown[]) => void)(...args);
       });
     } catch (error) {
       assert.ok(error instanceof DrawingError);
@@ -126,42 +125,22 @@ test("sheet.link refuses a link it cannot make, at the call", () => {
     return "nothing refused";
   };
 
-  assert.match(
-    refused((link) => link([2, 2, 1, 3], { layout: "B" })),
-    /lower-left corner to its upper-right/,
-  );
-  assert.match(
-    refused((link) => link([0, 0, 1], { layout: "B" })),
-    /four finite numbers/,
-  );
-  assert.match(
-    refused((link) => link([0, 0, 1, Infinity], { layout: "B" })),
-    /four finite numbers/,
-  );
-  assert.match(
-    refused((link) => link("note", { layout: "B" })),
-    /entity "note", which is not drawn/,
-  );
-  assert.match(
-    refused((link) => link([0, 0, 1, 1], {})),
-    /names the layout it goes to/,
-  );
-  assert.match(
-    refused((link) => link([0, 0, 1, 1], { layout: "a|b" })),
-    /layout/i,
-  );
-  assert.match(
-    refused((link) => link([0, 0, 1, 1], { layout: "B", title: 3 })),
-    /title is a string/,
-  );
-  assert.match(
-    refused((link) => link([0, 0, 1, 1], { layout: "B", view: [0, 0, 0, 0] })),
-    /view, \[0, 0, 0, 0\]/,
-  );
-  assert.match(
-    refused((link) => link([0, 0, 1, 1], { layout: "B", page: 2 })),
-    /link\(\) has no option "page".*tsdraft docs sheet\.link/,
-  );
+  for (const [at, target, message] of [
+    [[2, 2, 1, 3], { layout: "B" }, /lower-left corner to its upper-right/],
+    [[0, 0, 1], { layout: "B" }, /four finite numbers/],
+    [[0, 0, 1, Infinity], { layout: "B" }, /four finite numbers/],
+    ["note", { layout: "B" }, /entity "note", which is not drawn/],
+    [[0, 0, 1, 1], {}, /names the layout it goes to/],
+    [[0, 0, 1, 1], { layout: "a|b" }, /layout/i],
+    [[0, 0, 1, 1], { layout: "B", title: 3 }, /title is a string/],
+    [[0, 0, 1, 1], { layout: "B", view: [0, 0, 0, 0] }, /view, \[0, 0, 0, 0\]/],
+    [
+      [0, 0, 1, 1],
+      { layout: "B", page: 2 },
+      /link\(\) has no option "page".*tsdraft docs sheet\.link/,
+    ],
+  ] as const)
+    assert.match(refused(at, target), message);
 
   // After its layout is drawn, a sheet takes no link.
   let kept: { link: (at: string, options: { layout: string }) => void } | undefined;
@@ -286,31 +265,23 @@ test("a sheet without links plots as before: no annotation and no hidden rectang
   const drawing = d.build();
   assert.doesNotMatch(toSVG(drawing, { layout: "A" }), /data-link/);
   const pdf = latin1(toPDF(drawing));
-  assert.doesNotMatch(pdf, /\/Annots|\/Annot/);
+  assert.doesNotMatch(pdf, /\/Annot/);
 });
 
 test("svgToPDF reads a link only as toSVG writes one", () => {
   const svg = toSVG(linkedSet(), { layout: "G-001" });
   const link = /<rect [^>]*data-link="S-6"\/>/.exec(svg)![0];
   assert.doesNotThrow(() => svgToPDF([svg]));
-  assert.throws(
-    () =>
-      svgToPDF([
-        svg.replace(
-          link,
-          link.replace("<rect ", "<line ").replace(/ (x|y|width|height)="[^"]*"/g, ""),
-        ),
-      ]),
-    /a link that is not a hidden rectangle of the sheet/,
-  );
-  assert.throws(
-    () => svgToPDF([svg.replace(link, link.replace(' visibility="hidden"', ""))]),
-    /a link that is not a hidden rectangle of the sheet/,
-  );
-  assert.throws(
-    () => svgToPDF([svg.replace(link, `<g>${link}</g>`)]),
-    /a link that is not a hidden rectangle of the sheet/,
-  );
+
+  for (const wrongLink of [
+    link.replace("<rect ", "<line ").replace(/ (x|y|width|height)="[^"]*"/g, ""),
+    link.replace(' visibility="hidden"', ""),
+    `<g>${link}</g>`,
+  ])
+    assert.throws(
+      () => svgToPDF([svg.replace(link, wrongLink)]),
+      /a link that is not a hidden rectangle of the sheet/,
+    );
   const viewed = /<rect [^>]*data-link-view="[^"]*"[^>]*\/>/.exec(svg)![0];
   assert.throws(
     () =>

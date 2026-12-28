@@ -1,6 +1,10 @@
 // The frame the command gives a model-space picture, which `tsdraft/png` gives it too, and the
 // size its PNG is drawn at.
 
+/** A value as `toSVG` writes it in an attribute. */
+export const attribute = (value: string): string =>
+  value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+
 /** Physical page units for each layout unit in a sheet SVG. */
 export function sheetPlotScale(svg: string): number {
   return Number(/^<svg [^>]* data-plot-scale="([^"]+)"/.exec(svg)?.[1] ?? 1);
