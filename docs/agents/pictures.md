@@ -53,9 +53,9 @@ fonts or dashes. [README.md](README.md) has the rules that hold for every change
   in `src/font-metrics.ts`, where its justification puts it, and the one rule for its
   baseline. The extents, `toSVG` and `inspectText` all take a text's box from it, so a
   warning's box is the box the picture draws. Never work a text's length or place out
-  anywhere else. `src/font-metrics.ts` holds, for each font of `FONTS` and each character
-  from U+0020 to U+007E and U+00A0 to U+00FF, the numbers of a text of height 1. It is data:
-  never edit a number by hand, and keep its header to what the numbers are.
+  anywhere else. `src/font-metrics.ts` holds measurements at height 1 for each font in `FONTS`.
+  The tables cover U+0020–U+007E, U+00A0–U+00FF and U+2205 (`∅`). Never edit a number by hand,
+  and keep the header to what the numbers are.
 - `src/paragraphs.ts` is the one layout of a paragraph, `layoutParagraph` and `measureParagraph`:
   where each line and each run sits, its strokes and its box, from the font tables' advances and
   their paragraph columns, each letter's ink and each bold face.

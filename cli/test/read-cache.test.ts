@@ -69,8 +69,10 @@ test("a file is read once, kept in memory and on disk, and read again when it ch
   const cache = new ReadCache(folder);
   const first = await cache.read(file, null);
   assert.ok("read" in first && first.from === "file");
+  assert.deepEqual(Object.keys(first.reader).sort(), ["name", "version"]);
   const again = await cache.read(file, null);
   assert.ok("read" in again && again.from === "memory");
+  assert.deepEqual(again.reader, first.reader);
   assert.equal(JSON.stringify(again.read), JSON.stringify(first.read));
   // With geometry it is another read.
   const drawn = await cache.read(file, null, {}, { geometry: true });
@@ -79,6 +81,7 @@ test("a file is read once, kept in memory and on disk, and read again when it ch
   // A restart finds it on disk without reading the file.
   const restarted = await new ReadCache(folder).read(file, null);
   assert.ok("read" in restarted && restarted.from === "disk");
+  assert.deepEqual(restarted.reader, first.reader);
   assert.equal(JSON.stringify(restarted.read), JSON.stringify(first.read));
 
   // A save changes the size or the time, and the file is hashed and read again.

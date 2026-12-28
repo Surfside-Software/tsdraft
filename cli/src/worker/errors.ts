@@ -4,7 +4,7 @@ import { isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CallSite, Diagnostic } from "tsdraft";
 import type { BuildDiagnostic, BuildError } from "../state.ts";
-import { isObject, isString } from "../guards.ts";
+import { isBigint, isString } from "../guards.ts";
 import type { FileVersion } from "./protocol.ts";
 import { tracked } from "./imports.ts";
 
@@ -38,12 +38,10 @@ export function drawingErrorDiagnostics(
   stack: string,
   root: string,
 ): BuildDiagnostic[] {
-  const thrown: ThrownFields | undefined = isObject(cause) ? cause : undefined;
-  const diagnostics = thrown?.diagnostics;
+  if (!(cause instanceof Error) || cause.name !== "DrawingError") return [];
+  const { diagnostics }: ThrownFields = cause;
 
-  if (!(cause instanceof Error) || cause.name !== "DrawingError" || !Array.isArray(diagnostics)) {
-    return [];
-  }
+  if (!Array.isArray(diagnostics)) return [];
 
   const problems: Diagnostic[] = diagnostics.map(withPath);
   const problem = problems[0];
@@ -111,12 +109,23 @@ export function atExport(file: string, message: string): BuildError {
   return { name: "Error", message, code: null, file, line, column: null, stack: "" };
 }
 
+/** A drawing can throw anything, even a circular object or one whose getters throw. */
+function thrownValue(cause: unknown): string {
+  if (isString(cause)) return cause;
+
+  try {
+    return JSON.stringify(cause) ?? "undefined";
+  } catch {
+    return isBigint(cause) ? `${cause}n` : "a value that cannot be written as JSON";
+  }
+}
+
 /** Turns whatever the file threw into a `BuildError` that points at the user's code. */
 export function describe(cause: unknown, root: string): BuildError {
   if (!(cause instanceof Error)) {
     return {
       name: "Error",
-      message: `The file threw ${isString(cause) ? cause : JSON.stringify(cause)}`,
+      message: `The file threw ${thrownValue(cause)}`,
       code: null,
       ...nowhere,
       stack: "",

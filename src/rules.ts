@@ -352,7 +352,8 @@ const STANDARD_DIMENSION_STYLE_DEFINED =
 const STANDARD_DIMENSION_STYLE_USED =
   'tsdraft draws no dimension in the dimension style "Standard", which is the leading CAD app\'s own. Define a style with dimensionStyle() and name it';
 
-const ARROWHEAD = 'An arrowhead must be one of ARROWHEADS: "closed-filled" or "architectural-tick"';
+const ARROWHEAD =
+  'An arrowhead must be one of ARROWHEADS: "closed-filled", "architectural-tick" or "oblique"';
 
 const NOT_NEGATIVE =
   "This value cannot be less than 0. The leading CAD app's AUDIT reports a dimension style with a negative size";

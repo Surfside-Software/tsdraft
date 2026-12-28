@@ -186,7 +186,10 @@ shifts the top by height times the tangent of the angle.
 
 ### Recognize an estimate
 
-- `FONT_METRICS` covers U+0020–U+007E and U+00A0–U+00FF. Other characters use the width of `?`.
+- `FONT_METRICS` covers U+0020–U+007E, U+00A0–U+00FF and U+2205 (`∅`), the symbol tsdraft uses for
+  diameter dimensions. Other characters use the width of `?`.
+- With `align: "middle"`, a TrueType label containing `∅` is approximate. A CAD program may draw
+  the symbol in a different font.
 - `%%d`, `%%p` and `%%c` count as one character each (degree, plus-or-minus and diameter). Any
   `%%` sequence makes the result approximate.
 - Leading or trailing spaces make centered and right-justified measurements approximate.

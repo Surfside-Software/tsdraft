@@ -974,6 +974,37 @@ test("shows identifies a linked workbook by its frame on paper without an availa
   );
 });
 
+test("shows follows an xref named __proto__ and its attachment", () => {
+  const dir = tempDir();
+  const host = createDrawing({ units: "ft" });
+  host.xref("__proto__", "base.dwg").insert("__proto__", [100, 0]);
+  const base = createDrawing({ units: "ft" });
+  base.xref("DETAIL", "detail.dwg", { attach: true }).insert("DETAIL", [20, 0]);
+  const detail = createDrawing({ units: "ft" });
+  detail.line([0, 0], [5, 0]);
+  writeFileSync(join(dir, "host.dxf"), toDXF(host.build()));
+  writeFileSync(join(dir, "base.dxf"), toDXF(base.build()));
+  writeFileSync(join(dir, "detail.dxf"), toDXF(detail.build()));
+
+  const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+
+  const run = spawnSync(
+    process.execPath,
+    [cli, "shows", "host.dxf", "--xref", "__proto__=base.dxf", "--xref", "detail=detail.dxf"],
+    { cwd: dir, encoding: "utf8" },
+  );
+
+  assert.equal(run.status, 0, run.stderr);
+  const answer: unknown = JSON.parse(run.stdout);
+  assert.ok(isObject(answer) && "xrefs" in answer && "entities" in answer);
+  assert.deepEqual(answer.xrefs, ["__proto__"]);
+  assert.ok(Array.isArray(answer.entities));
+  const line: unknown = answer.entities[0];
+  assert.ok(isObject(line) && "xrefs" in line && "box" in line);
+  assert.deepEqual(line.xrefs, ["__proto__", "DETAIL"]);
+  assert.deepEqual(line.box, [120, 0, 125, 0]);
+});
+
 test("shows says when an xref given lies deeper than it follows", async () => {
   const { shows } = await import("../src/shows.ts");
   const dir = tempDir();

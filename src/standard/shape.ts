@@ -655,7 +655,10 @@ const STYLE_FIELDS = {
     default: "degrees",
   },
   anglePrecision: {
-    node: number({ minimum: 0, maximum: MAX_ANGLE_PRECISION }, anglePrecisionProblem),
+    node: number(
+      { type: "integer", minimum: 0, maximum: MAX_ANGLE_PRECISION },
+      anglePrecisionProblem,
+    ),
     description:
       "How many decimals an angle takes; in degrees, minutes and seconds, 0 writes the degrees, 1 and 2 the minutes too, and 3 and 4 the seconds",
     default: 0,

@@ -1138,6 +1138,19 @@ test("SHA-256 gives the digests of FIPS 180-4 and of node:crypto", () => {
   assert.equal(sha256Text(text), createHash("sha256").update(text).digest("hex"));
 });
 
+test("the schema requires integer angle precision in dimension styles and their overrides", () => {
+  const schema: Field = JSON.parse(JSON.stringify(standardSchema(VERSION)));
+  const definitions = fieldOf(schema, "$defs");
+
+  for (const name of ["dimensionStyle", "dimensionStyleFields"]) {
+    const fields = fieldOf(fieldOf(definitions, name), "properties");
+    const angle = fieldOf(fields, "anglePrecision");
+    assert.equal(fieldOf(angle, "type"), "integer", name);
+    assert.equal(fieldOf(angle, "minimum"), 0);
+    assert.equal(fieldOf(angle, "maximum"), 8);
+  }
+});
+
 test("the schema refuses the prefixes, suffixes and xref paths the runtime refuses", () => {
   type Rule = { readonly pattern: string; readonly maxLength?: number };
 

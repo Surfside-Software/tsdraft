@@ -1154,6 +1154,22 @@ export default d.build();
     assert.deepEqual(fixed.state.diagnostics, []);
   }));
 
+test("render reports a throw even when JSON cannot represent the value", () => {
+  const file = join(tempDir(), "drawing.mts");
+  const unreadable = "a value that cannot be written as JSON";
+
+  for (const [source, value] of [
+    ["throw 42n", "42n"],
+    ["const a = {}; a.self = a; throw a", unreadable],
+    ['throw { get diagnostics() { throw Error("hidden"); } }', unreadable],
+  ] as const) {
+    writeFileSync(file, `${source};\n`);
+    const { state, status } = render(file);
+    assert.equal(status, 1);
+    assert.equal(state.error?.message, `The file threw ${value}`);
+  }
+});
+
 test("a throw in an imported helper is placed in the helper", () => {
   const dir = realpathSync(tempDir());
   writeFileSync(
@@ -3133,6 +3149,7 @@ test("render reads each image's file beside its drawing, an xref's beside the xr
   // One name in both folders, of other sizes: each drawing draws its own.
   writeFileSync(join(dir, "sheets", "aerial.png"), grayPng(2, 2));
   writeFileSync(join(dir, "civil", "aerial.png"), grayPng(3, 3));
+  writeFileSync(join(dir, "sheets", "__proto__"), grayPng(4, 4));
 
   const image = {
     kind: "image",
@@ -3161,6 +3178,7 @@ test("render reads each image's file beside its drawing, an xref's beside the xr
     xrefs: [{ name: "BASE", path: "../civil/base.dwg" }],
     entities: [
       { ...image, pixels: [2, 2] },
+      { ...image, path: "__proto__", at: [10, 0], pixels: [4, 4] },
       { kind: "insert", layer: "0", block: "BASE", at: [20, 0] },
     ],
   });
@@ -3175,6 +3193,7 @@ test("render reads each image's file beside its drawing, an xref's beside the xr
   const svg = readFileSync(state.outputs.svg!, "utf8");
   assert.match(svg, /data-pixels="2 2"/);
   assert.match(svg, /data-pixels="3 3"/);
+  assert.match(svg, /data-pixels="4 4"/);
 });
 
 test("render looks up a PDF and its PNG beside each file, even with the same name", () => {

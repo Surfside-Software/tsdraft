@@ -366,7 +366,7 @@ const NEAREST = 1 / 4;
 /** The spacing of the places a landing may start at, on paper in inches. */
 const STEP = 1 / 8;
 
-/** How many steps from the origin a point may lie, which keeps each step exact. */
+/** Each coordinate must lie fewer than this many steps from zero to keep the grid exact. */
 const MOST_STEPS = 2 ** 31;
 
 /** A shaft this near level, in degrees, would read as part of its landing, and is not tried. */
@@ -3908,10 +3908,16 @@ function isLabel(c: Placeable): c is Label {
   return isRecord(c) && c["kind"] === "label";
 }
 
-/**
- * What is wrong with a label's fields, or undefined. A point lies within `MOST_STEPS` steps of the
- * origin, so each step is exact.
- */
+/** Both labels and leaders are checked against the finest spacing the search can use. */
+function gridProblem(p: Point, step: number): string | undefined {
+  if (Math.abs(p[0]) / step >= MOST_STEPS || Math.abs(p[1]) / step >= MOST_STEPS) {
+    return `a coordinate is at least ${MOST_STEPS} steps of 1/64 in on paper from zero, outside the search grid`;
+  }
+
+  return undefined;
+}
+
+/** What is wrong with a label's fields, or undefined. */
 function labelProblem(l: Label, step: number, mostWithin: number): string | undefined {
   const text: unknown = l.text;
   const lines = isString(text) ? [text] : text;
@@ -3963,9 +3969,9 @@ function labelProblem(l: Label, step: number, mostWithin: number): string | unde
       return "`near` is a point, and `along` a list of points, each [x, y] of finite numbers";
     }
 
-    if (Math.abs(p[0]) / step >= MOST_STEPS || Math.abs(p[1]) / step >= MOST_STEPS) {
-      return `a point lies more than ${MOST_STEPS} steps of 1/64 in on paper from the origin, where the search's steps are not exact`;
-    }
+    const problem = gridProblem(p, step);
+
+    if (problem) return problem;
   }
 
   if (near === undefined && pathLength(points) === 0) {
@@ -4256,7 +4262,7 @@ function layoutsOf(c: Pick<Callout, "text" | "maxLines">): (readonly string[])[]
 
 /**
  * What is wrong with the shape of a callout's own fields, or undefined; `d.leader`'s own checks
- * judge the rest. A point lies within `MOST_STEPS` steps of the origin, so each step is exact.
+ * judge the rest.
  */
 function calloutProblem(c: Callout, step: number, mostWithin: number): string | undefined {
   const text: unknown = c.text;
@@ -4282,9 +4288,9 @@ function calloutProblem(c: Callout, step: number, mostWithin: number): string | 
     if (!isFinitePoint(p))
       return "`to` is a point, and `along` a list of points, each [x, y] of finite numbers";
 
-    if (Math.abs(p[0]) / step >= MOST_STEPS || Math.abs(p[1]) / step >= MOST_STEPS) {
-      return `a point lies more than ${MOST_STEPS} steps of 1/8 in on paper from the origin, where the search's steps are not exact`;
-    }
+    const problem = gridProblem(p, step);
+
+    if (problem) return problem;
   }
 
   const within: unknown = c.within;

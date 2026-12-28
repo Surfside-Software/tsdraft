@@ -128,6 +128,7 @@ export class DxfDocumentReader {
       if (at === chunk.length) break;
 
       if (chunk[at] !== 10) {
+        if (!this.#value && this.#dropPadding()) continue;
         at = chunk.indexOf(10, at);
 
         if (at < 0) break;
@@ -196,6 +197,19 @@ export class DxfDocumentReader {
     this.#length = 0;
   }
 
+  /** Make room for a padded code. Stopping at the first zero of 05 would start a record. */
+  #dropPadding(): boolean {
+    let start = this.#bom() ? 3 : 0;
+
+    while (start < HEAD && /\s/.test(String.fromCharCode(this.#head[start]!))) start++;
+
+    if (start === 0) return false;
+    this.#head.copyWithin(0, start);
+    this.#length -= start;
+
+    return true;
+  }
+
   /** Most codes are just digits and the line ending. */
   #groupCode(): number {
     const end = this.#head[this.#length - 1] === 13 ? this.#length - 1 : this.#length;
@@ -213,21 +227,29 @@ export class DxfDocumentReader {
       }
     }
 
-    const text = this.#lineText(this.#lineStart === 0);
+    const text = this.#lineText();
 
     return /^\s*-?\d{1,6}\s*$/.test(text) ? Number(text) : Number.NaN;
   }
 
-  /** The first bytes of a line without the carriage return or a byte order mark at the start. */
-  #lineText(first = false): string {
+  #bom(): boolean {
     const head = this.#head;
 
-    const bom =
-      first && this.#length >= 3 && head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf;
+    return (
+      this.#lineStart === 0 &&
+      this.#length >= 3 &&
+      head[0] === 0xef &&
+      head[1] === 0xbb &&
+      head[2] === 0xbf
+    );
+  }
 
+  /** The first bytes of a line without the carriage return or a byte order mark at the start. */
+  #lineText(): string {
     let text = "";
 
-    for (let i = bom ? 3 : 0; i < this.#length; i++) text += String.fromCharCode(head[i]!);
+    for (let i = this.#bom() ? 3 : 0; i < this.#length; i++)
+      text += String.fromCharCode(this.#head[i]!);
 
     return text.endsWith("\r") ? text.slice(0, -1) : text;
   }

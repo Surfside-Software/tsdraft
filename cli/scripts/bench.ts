@@ -80,12 +80,14 @@ function benchRender(file: string, runs: number) {
 }
 
 async function benchDev(file: string, edits: number, pause: number) {
+  const source = readFileSync(file, "utf8");
+
   // With no port given, the server takes a free one and prints its address, so benches run at once.
   const server = spawn(process.execPath, [cli, "dev", file], {
     stdio: ["ignore", "pipe", "inherit"],
   });
 
-  const base = await new Promise<string>((resolve, reject) => {
+  const address = new Promise<string>((resolve, reject) => {
     let printed = "";
 
     const onData = (b: Buffer): void => {
@@ -104,11 +106,32 @@ async function benchDev(file: string, edits: number, pause: number) {
       reject(new Error(`tsdraft dev ended, with ${code}, before it printed its address`));
 
     server.stdout.on("data", onData);
+    server.once("error", reject);
     server.once("exit", onExit);
   });
 
+  try {
+    return await measureSaves(await address, file, source, edits, pause);
+  } finally {
+    server.kill();
+    writeFileSync(file, source);
+  }
+}
+
+async function measureSaves(
+  base: string,
+  file: string,
+  source: string,
+  edits: number,
+  pause: number,
+) {
   const response = await fetch(`${base}/events`);
-  const reader = response.body!.getReader();
+
+  if (!response.ok || !response.body) {
+    throw new Error(`tsdraft dev returned HTTP ${response.status} for its event stream`);
+  }
+
+  const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
 
@@ -126,7 +149,9 @@ async function benchDev(file: string, edits: number, pause: number) {
         continue;
       }
 
-      const { value } = await reader.read();
+      const { done, value } = await reader.read();
+
+      if (done) throw new Error("tsdraft dev closed its event stream before the next build");
       buffer += decoder.decode(value, { stream: true });
     }
   };
@@ -134,7 +159,6 @@ async function benchDev(file: string, edits: number, pause: number) {
   await nextBuild();
   // Let the waiting children start and warm up, as they would between saves.
   await new Promise((r) => setTimeout(r, 300));
-  const source = readFileSync(file, "utf8");
   const served: number[] = [];
   const builds: number[] = [];
 
@@ -159,8 +183,6 @@ async function benchDev(file: string, edits: number, pause: number) {
     await new Promise((r) => setTimeout(r, pause));
   }
 
-  server.kill();
-  writeFileSync(file, source);
   const [total, build] = [median(served), median(builds)];
   const parts = [...steps].map(([step, ms]) => `${step} ${median(ms).toFixed(1)}`);
 

@@ -2716,6 +2716,20 @@ test("a DXF record keeps its handle and owner across a long value in small chunk
   }
 });
 
+test("padding on a DXF group code neither hides a record nor splits it in two", async () => {
+  const start = "\uFEFF0\nSECTION\n2\nENTITIES\n";
+  const line = `${" ".repeat(128)}0\nLINE\n${" ".repeat(63)}05\nA\n`;
+  const bytes = encoder.encode(`${start}${line}0\nENDSEC\n0\nEOF\n`);
+
+  for (const input of [bytes, chunks(bytes, 1), chunks(bytes, 64)]) {
+    const { document } = await readDXFDocument(input);
+    assert.equal(document.count, 4);
+    assert.equal(document.starts[1], encoder.encode(start).length);
+    assert.equal(document.length(1), line.length);
+    assert.equal(document.handle(1), "A");
+  }
+});
+
 test("A DXF comes back byte for byte from its document", async () => {
   const r12 = createDrawing({ units: "ft" });
   r12.layer("C-PROP", { color: 3 }, () => r12.text([0, 0], "A", { height: 1 }));

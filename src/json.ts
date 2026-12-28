@@ -115,6 +115,7 @@ export function canonical(
   };
 
   write(value);
+  past(0);
 
   return out;
 }

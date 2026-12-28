@@ -240,9 +240,10 @@ export function rasterFiles(
 ): RasterFiles {
   if (!isFunction(library.rasterSize)) return { images: undefined, diagnostics: [] };
 
-  if (budget.total > RASTER_BYTES) return { images: {}, diagnostics: [] };
+  const images: Record<string, Uint8Array> = Object.create(null);
+
+  if (budget.total > RASTER_BYTES) return { images, diagnostics: [] };
   const of = xref === undefined ? "" : ` of the xref ${JSON.stringify(xref)}`;
-  const images: Record<string, Uint8Array> = {};
   const diagnostics: BuildDiagnostic[] = [];
   const seen = new Set<string>();
 

@@ -22,6 +22,7 @@ import { isNumber, isObject, isString, type Json, type JsonObject } from "./guar
 import {
   bare,
   extension,
+  readBy,
   readDrawingFile,
   type FileRead,
   type ReadBy,
@@ -230,9 +231,6 @@ const uncached = async (...args: Parameters<typeof readDrawingFile>): Promise<Ca
   return "read" in done ? { ...done, from: "file" } : done;
 };
 
-// SAFETY: the command's own package.json, which gives its name and its version as strings.
-const core = JSON.parse(await readFile(join(OWN_FOLDER, "package.json"), "utf8")) as ReadBy;
-
 const BUILT = join(OWN_FOLDER, "dist");
 
 /** The folder of the library as the command imports it, which a patched manifest may move. */
@@ -276,7 +274,7 @@ export class ReadCache {
     limits: ReadLimits,
     options: ReadOptions,
   ): Promise<Located | undefined> {
-    const by = reader ? { name: reader.name, version: reader.version } : core;
+    const by = readBy(reader);
     let path: string;
     let found: Stats;
 
@@ -291,7 +289,7 @@ export class ReadCache {
     if (found.size > (limits.maxFileBytes ?? 1024 * MB)) return undefined;
     const geometry = options.geometry === true;
     // A reader reads with the core's code too, so the core's own build is part of every key.
-    const own = fingerprint(core, CORE_CODE);
+    const own = fingerprint(readBy(null), CORE_CODE);
     const theirs = reader ? fingerprint(by, [reader.folder]) : own;
     const print = own === null || theirs === null ? null : `${own} ${theirs}`;
     let stamp = this.#stamps.get(path) ?? (await this.#stampOnDisk(path));

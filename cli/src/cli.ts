@@ -461,7 +461,7 @@ async function main(): Promise<number | undefined> {
 
     if (values.within !== undefined && values.near === undefined)
       usage("--within goes with --near.");
-    const xrefs: Record<string, string> = {};
+    const xrefs: Record<string, string> = Object.create(null);
 
     for (const given of values.xref ?? []) {
       const at = given.indexOf("=");
