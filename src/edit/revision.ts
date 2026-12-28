@@ -1174,15 +1174,9 @@ export function revisionLayer(
       (delta !== undefined && e.kind === "insert" && layerKey(e.block) === layerKey(delta)),
   );
 
-  const empty = named.filter((n) => !held.some((h) => layerKey(h) === layerKey(n)));
   const list = (names: readonly string[]): string => names.map((n) => JSON.stringify(n)).join(", ");
 
   const pick = (names: readonly string[]): string | undefined => {
-    if (
-      names.length === 1 &&
-      (numbersIn(names[0]!).length === 0 || numbersIn(names[0]!).includes(number))
-    )
-      return names[0];
     const exact = names.filter((n) => numbersIn(n).includes(number));
 
     if (exact.length === 1) return exact[0];
@@ -1223,20 +1217,20 @@ export function revisionLayer(
   if (clouded.length > 1) return unclear(clouded);
 
   if (clouded.length === 1)
-    return empty.length === 0
+    return named.length === 0
       ? plotted(clouded[0]!)
       : {
-          refused: `the file's clouds are on ${list(clouded)}, but ${list(empty)} ${empty.length === 1 ? "is" : "are"} named for revisions and ${empty.length === 1 ? "holds" : "hold"} none: give the layer to e.revision`,
+          refused: `the file's clouds are on ${list(clouded)}, but ${list(named)} ${named.length === 1 ? "is" : "are"} named for revisions and ${named.length === 1 ? "holds" : "hold"} none: give the layer to e.revision`,
         };
 
-  if (empty.length === 0)
+  if (named.length === 0)
     return {
       refused:
         "the file has no revision layer: no layer named for revisions or CLOUD holds a cloud, none holds a delta, and none is named for revisions. Give the layer to e.revision",
     };
-  const found = pick(empty);
+  const found = pick(named);
 
-  return found === undefined ? unclear(empty) : plotted(found);
+  return found === undefined ? unclear(named) : plotted(found);
 }
 
 const DELTA_BLOCK =
@@ -2196,7 +2190,8 @@ function encloses(polygon: readonly Point[], b: Box): boolean {
   return !polygon.some(([x, y]) => x > b[0] && x < b[2] && y > b[1] && y < b[3]);
 }
 
-const VERB = {
+/** What each statement that names a handle does to it. */
+export const EDIT_VERBS = {
   erase: "erases",
   move: "moves",
   copy: "copies",
@@ -2404,7 +2399,7 @@ export function revisionProblems(edit: Edit, read: DrawingRead): EditDiagnostic[
           severity: "warning",
           statement: i,
           handle: given,
-          message: `The edit ${VERB[s.kind]} ${given}, which no cloud of revision ${revision.number} encloses on ${missed.map((m) => (m === "model space" ? m : JSON.stringify(m))).join(", ")}: cloud it with e.cloud`,
+          message: `The edit ${EDIT_VERBS[s.kind]} ${given}, which no cloud of revision ${revision.number} encloses on ${missed.map((m) => (m === "model space" ? m : JSON.stringify(m))).join(", ")}: cloud it with e.cloud`,
         });
     }
   });

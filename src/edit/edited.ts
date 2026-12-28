@@ -40,7 +40,7 @@ import {
 } from "./lint-change.ts";
 import { movedEntity, movedViewport } from "./moved.ts";
 import { copies, copyPlan, type CopiedEntity, type CopyPlan } from "./copy.ts";
-import { editReach, indexRead, ownPicture, type ReadIndex } from "./reach.ts";
+import { editReach, indexRead, ownPicture } from "./reach.ts";
 import { stretchPlan, transformOf } from "./stretch.ts";
 import type { Applied } from "./transform.ts";
 import { xrefChangeProblems, xrefOf } from "./xref.ts";
@@ -85,7 +85,6 @@ interface Plan {
   readonly changed: ReadonlyMap<string, EntityChanges>;
   readonly viewports: ReadonlyMap<string, ViewportChanges>;
   readonly read: DrawingRead;
-  readonly index: ReadIndex;
 }
 
 /** An entity after the change the plan makes of it, or the entity as it is. */
@@ -713,8 +712,11 @@ function inPlace<T>(
   return [...out, ...kept.values(), ...unkeyed, ...last];
 }
 
-/** The counts of a census and of another added to it, and the lists of both, the first first. */
-function censusPlus(a: ReadCensus, b: ReadCensus): ReadCensus {
+/** Combined counts and limits. The lists themselves follow the order of the edited space. */
+function censusTotals(
+  a: ReadCensus,
+  b: ReadCensus,
+): Pick<ReadCensus, "layers" | "counts" | "capped"> {
   const layers = new Map<string, ReadLayerCensus>(Object.entries(a.layers));
 
   for (const [name, row] of Object.entries(b.layers)) {
@@ -741,13 +743,8 @@ function censusPlus(a: ReadCensus, b: ReadCensus): ReadCensus {
     });
   }
 
-  const room = (list: readonly unknown[]): number => Math.max(0, CENSUS_LIMIT - list.length);
-
   return {
     layers: Object.fromEntries(layers),
-    texts: [...a.texts, ...b.texts.slice(0, room(a.texts))],
-    dimensions: [...a.dimensions, ...b.dimensions.slice(0, room(a.dimensions))],
-    inserts: [...a.inserts, ...b.inserts.slice(0, room(a.inserts))],
     counts: {
       texts: a.counts.texts + b.counts.texts,
       dimensions: a.counts.dimensions + b.counts.dimensions,
@@ -774,7 +771,7 @@ function spacePlus<S extends ReadSpace>(
 ): S {
   if (added === undefined) return s;
   const handles = added.entities.flatMap((e) => (e.handle === undefined ? [] : [e.handle]));
-  const census = censusPlus(s.census, added.census);
+  const { layers, counts, capped } = censusTotals(s.census, added.census);
 
   const byHandle = <T extends { readonly handle?: string | undefined }>(
     from: readonly T[],
@@ -792,10 +789,12 @@ function spacePlus<S extends ReadSpace>(
   return {
     ...s,
     census: {
-      ...census,
+      layers,
       texts: listed(was.census.texts, s.census.texts, added.census.texts),
       dimensions: listed(was.census.dimensions, s.census.dimensions, added.census.dimensions),
       inserts: listed(was.census.inserts, s.census.inserts, added.census.inserts),
+      counts,
+      capped,
     },
     ...(s.entities !== undefined && {
       entities: byHandle(was.entities ?? [], s.entities, added.entities),
@@ -1026,7 +1025,7 @@ function statementsRead(read: DrawingRead, edit: Edit): DrawingRead {
     paths.size === 0
   )
     return read;
-  const plan: Plan = { erased, moved, repointed, changed, viewports, read, index };
+  const plan: Plan = { erased, moved, repointed, changed, viewports, read };
 
   // The picture of an erased dimension or table goes with it.
   const gonePictures = new Set<string>();

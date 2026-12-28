@@ -22,8 +22,6 @@ import { applied, type Applied } from "./transform.ts";
 
 export type Window = readonly [Point, Point];
 
-type Stretch = Extract<EditStatement, { kind: "stretch" }>;
-
 type VerticesStatement = Extract<EditStatement, { kind: "vertices" }>;
 
 /** True when the point is inside the window or on its edge. */
@@ -96,7 +94,6 @@ export function keptHeight(
 
   if (was === now) return bulge;
 
-  if (now === 0) return undefined;
   const b = (bulge * was) / now;
 
   return Number.isFinite(b) && Math.abs(b) <= MOST_BULGE ? b : undefined;
@@ -452,10 +449,6 @@ export function withVertices(e: ReadEntity, s: VerticesStatement): ReadPolyline 
   };
 }
 
-/** The statement's stretch of each entity it names, by handle. */
-export const stretchOf = (s: Stretch, e: ReadEntity, space: EditSpace): Stretched =>
-  stretchedEntity(e, s.window, s.by, space);
-
 /** The key of a statement's handle in a plan's lists. */
 export const planKey = (statement: number, handle: string): string => `${statement}:${handle}`;
 
@@ -514,7 +507,7 @@ export function stretchPlan(edit: Edit, index: ReadIndex): StretchPlan {
         continue;
       }
 
-      const made = stretchOf(s, at.entity, at.space);
+      const made = stretchedEntity(at.entity, s.window, s.by, at.space);
 
       if (made.kind === "move") moved.set(handle, statement);
       else if (made.kind === "points") repointed.set(handle, { statement, entity: made.entity });

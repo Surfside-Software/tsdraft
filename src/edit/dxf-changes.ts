@@ -64,10 +64,6 @@ function extensionOf(r: ChangeRecords, i: number, name: string): number | undefi
   return f === undefined ? undefined : r.byHandle.get(canonicalHandle(f));
 }
 
-/** The dictionary of a text's fields, which its extension dictionary names `ACAD_FIELD`, or undefined. */
-const fieldsOf = (r: ChangeRecords, i: number): number | undefined =>
-  extensionOf(r, i, "ACAD_FIELD");
-
 /** The changes of a text a change writes, from the entity before and after it. */
 function textValues(
   before: ReadEntity | ReadAttribute,
@@ -133,7 +129,7 @@ export function changeSplices(r: ChangeRecords, edit: Edit, read: DrawingRead): 
 
   /** A whole value takes out the fields of its text; a replacement in one is refused. */
   const fields = (i: number, change: TextChange, statement: number, h: string): void => {
-    const f = fieldsOf(r, i);
+    const f = extensionOf(r, i, "ACAD_FIELD");
 
     if (f === undefined) return;
 

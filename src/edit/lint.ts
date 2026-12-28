@@ -36,7 +36,7 @@ import {
   type Edit,
 } from "./model.ts";
 import { replacement, writesAdditions } from "./replaced.ts";
-import { revisionProblems, viewportBox } from "./revision.ts";
+import { EDIT_VERBS, revisionProblems, viewportBox } from "./revision.ts";
 import { movedEntity, movedViewport, NOT_MOVED, NOT_SCALED } from "./moved.ts";
 import {
   editReach,
@@ -60,6 +60,7 @@ import { applied } from "./transform.ts";
 import { XREF_ALONE, XREF_NO_SHEETS, xrefAloneNamed, xrefChangeProblems } from "./xref.ts";
 import {
   entityChangeProblems,
+  fieldTexts,
   layerChangeProblems,
   viewportChangeProblems,
 } from "./lint-change.ts";
@@ -103,8 +104,6 @@ function ownHeight(e: ReadEntity): boolean {
   }
 }
 
-const fieldTexts = new WeakMap<DrawingRead, ReadonlySet<string>>();
-
 /**
  * What an entity is that no copy is made of, or undefined: an image or an underlay, whose
  * definition lists each that shows it, a table, and a text or an insert's attribute that shows a
@@ -116,16 +115,7 @@ function notCopied(read: DrawingRead, e: ReadEntity): string | undefined {
   if (e.kind === "underlay") return "an underlay";
 
   if (e.kind === "table") return "a table";
-  let texts = fieldTexts.get(read);
-
-  if (texts === undefined) {
-    texts = new Set(
-      read.fields.flatMap((f) =>
-        f.text.handle === undefined ? [] : [canonicalHandle(f.text.handle)],
-      ),
-    );
-    fieldTexts.set(read, texts);
-  }
+  const texts = fieldTexts(read);
 
   const shows = (h: string | undefined): boolean =>
     h !== undefined && texts.has(canonicalHandle(h));
@@ -138,16 +128,7 @@ function notCopied(read: DrawingRead, e: ReadEntity): string | undefined {
     : undefined;
 }
 
-/** What each statement that names a handle does to it, and to an entity of a block's definition. */
-const VERBS = {
-  erase: "erases",
-  move: "moves",
-  copy: "copies",
-  change: "changes",
-  stretch: "stretches",
-  vertices: "sets the vertices of",
-} as const;
-
+/** What each statement does to an entity of a block's definition. */
 const INSIDE = {
   erase: "erases it from",
   move: "moves it in",
@@ -399,7 +380,7 @@ export function handleProblem(
     return undefined;
   const h = canonicalHandle(handle);
   const at: Located | undefined = index.byHandle.get(h);
-  const verb = VERBS[s.kind];
+  const verb = EDIT_VERBS[s.kind];
 
   const error = (rule: EditRule, message: string) => ({
     rule,
@@ -912,7 +893,7 @@ export function lintEdit(
             severity: "warning",
             statement: i,
             handle: h,
-            message: `${h} is on the locked layer ${JSON.stringify(at.entity.layer)}: the edit ${VERBS[s.kind]} it, and the layer stays locked`,
+            message: `${h} is on the locked layer ${JSON.stringify(at.entity.layer)}: the edit ${EDIT_VERBS[s.kind]} it, and the layer stays locked`,
           });
 
         // An old leader and its note go together: a note erased, moved or copied alone, or a leader moved or copied without it.

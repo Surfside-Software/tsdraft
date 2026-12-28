@@ -15,7 +15,7 @@ import type {
 import type { EntityChanges, LayerChanges, TextChange, ViewportChanges } from "./model.ts";
 import { fileFonts, type FileFonts } from "./file-fonts.ts";
 import { changedNote } from "./note-change.ts";
-import { changedLine, changedParagraphIn, placedText } from "./text-change.ts";
+import { changedLine, changedParagraphIn, placedText, type Placed } from "./text-change.ts";
 
 /** A layer's name as the file's table spells it, or undefined when the file holds none of it. */
 export function layerNamed(read: DrawingRead, name: string): ReadLayer | undefined {
@@ -105,11 +105,7 @@ function changedAttribute(
 }
 
 /** The fields a placement sets on a text, its start where the read worked one out. */
-function placedFields(placed: {
-  stored: readonly [number, number];
-  height: number;
-  widthFactor: number;
-}) {
+function placedFields(placed: Placed) {
   return {
     stored: placed.stored,
     at: placed.stored,
@@ -146,31 +142,20 @@ export function changedEntity(
       if (!isString(value)) return value;
       const height = c.height ?? out.height;
       const placed = placedText(out, value, height, read.textStyles);
+      const { widthFactor, ...rest } = out;
 
       // Where the widths do not give the start, the copy keeps the point the file holds. One
       // that holds its alignment point there is read from it, as the readers read such a text.
-      if (placed === undefined && out.startFrom !== "file" && out.alignAt !== undefined) {
-        const { widthFactor: _, ...rest } = out;
+      if (placed === undefined)
         out = {
           ...rest,
-          ...(out.widthFactor !== undefined && { widthFactor: out.widthFactor }),
+          ...(widthFactor !== undefined && { widthFactor }),
           value,
           height,
-          at: out.alignAt,
-          startFrom: "alignment",
+          ...(out.startFrom !== "file" &&
+            out.alignAt !== undefined && { at: out.alignAt, startFrom: "alignment" as const }),
         };
-      } else if (placed === undefined) {
-        const { widthFactor: _, ...rest } = out;
-        out = {
-          ...rest,
-          ...(out.widthFactor !== undefined && { widthFactor: out.widthFactor }),
-          value,
-          height,
-        };
-      } else {
-        const { widthFactor: _, ...rest } = out;
-        out = { ...rest, value, ...placedFields(placed) };
-      }
+      else out = { ...rest, value, ...placedFields(placed) };
     } else if (out.kind === "mtext") {
       const value =
         c.text === undefined ? out.value : changedParagraphIn(out.value, c.text, fileFonts(read));

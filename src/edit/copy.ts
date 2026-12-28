@@ -264,13 +264,13 @@ function namedCopies(read: DrawingRead, edit: Edit, index: ReadIndex, capped: bo
 
     for (const h of s.handles.map(canonicalHandle)) counts.set(h, (counts.get(h) ?? 0) + 1);
 
-    for (const h of new Set(s.handles.map(canonicalHandle))) {
+    for (const [h, count] of counts) {
       const at = index.byHandle.get(h);
 
       if (
         at?.kind !== "entity" ||
         at.space.kind === "block" ||
-        counts.get(h)! > 1 ||
+        count > 1 ||
         twice.has(h) ||
         going.has(h) ||
         handleProblem(read, index, edit, i, h, capped)?.severity === "error" ||

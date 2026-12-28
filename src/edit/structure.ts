@@ -5,6 +5,7 @@
 // defects of a file and of its edited copy compare, and a copy adds none of its own.
 import { layerKey } from "../layers.ts";
 import { GroupReader } from "../read/groups.ts";
+import { canonicalHandle } from "../read/model.ts";
 import { Strings } from "../shape.ts";
 
 /** A fault the check finds. Two defects with the same `rule` and `detail` are one. */
@@ -27,9 +28,6 @@ const mustResolve = (code: number): boolean =>
   (code >= 330 && code <= 369) || (code >= 390 && code <= 399) || code === 480 || code === 481;
 
 const HANDLE = /^[0-9A-Fa-f]{1,16}$/;
-
-/** A handle as its digits, in capitals and with no leading zero. */
-const canonical = (value: string): string => value.replace(/^0+(?=.)/, "").toUpperCase();
 
 /**
  * A name as a defect quotes it: whole up to 200 characters, and past them its start and its
@@ -65,7 +63,6 @@ interface Held {
   kind: string;
   section: string;
   handle: string | undefined;
-  owner: string | undefined;
   name: string | undefined;
   layer: string | undefined;
   linetype: string | undefined;
@@ -81,7 +78,6 @@ const fresh = (kind: string, section: string): Held => ({
   kind,
   section,
   handle: undefined,
-  owner: undefined,
   name: undefined,
   layer: undefined,
   linetype: undefined,
@@ -222,9 +218,12 @@ export function dxfStructure(bytes: Uint8Array): StructureReport {
     if (section === "HEADER") {
       if (code === 9) headerName = trimmed;
       else if (headerName === "$HANDSEED" && code === 5 && HANDLE.test(trimmed))
-        seed = canonical(trimmed);
-      else if (mustResolve(code) && HANDLE.test(trimmed) && canonical(trimmed) !== "0")
-        pending.push(`the header's ${quoted(headerName)}`, String(code), canonical(trimmed));
+        seed = canonicalHandle(trimmed);
+      else if (mustResolve(code) && HANDLE.test(trimmed)) {
+        const to = canonicalHandle(trimmed);
+
+        if (to !== "0") pending.push(`the header's ${quoted(headerName)}`, String(code), to);
+      }
 
       return;
     }
@@ -249,7 +248,7 @@ export function dxfStructure(bytes: Uint8Array): StructureReport {
     const own = r.kind === "DIMSTYLE" ? code === 105 : code === 5;
 
     if (own && r.handle === undefined && !r.xdata) {
-      if (HANDLE.test(trimmed)) r.handle = canonical(trimmed);
+      if (HANDLE.test(trimmed)) r.handle = canonicalHandle(trimmed);
 
       return;
     }
@@ -257,11 +256,9 @@ export function dxfStructure(bytes: Uint8Array): StructureReport {
     if (r.xdata || r.embedded) return;
 
     if (mustResolve(code) && HANDLE.test(trimmed)) {
-      const to = canonical(trimmed);
+      const to = canonicalHandle(trimmed);
 
       if (to === "0") return;
-
-      if (code === 330 && r.group === undefined && r.owner === undefined) r.owner = to;
 
       if (code === 390 && r.kind === "LAYER") r.plotStyle = true;
 
