@@ -12,6 +12,7 @@ import {
   heightAboveDfe,
   LANAI,
   LANAI_SLAB,
+  sf,
   W,
 } from "../model/house.ts";
 import { frame } from "../lib/frame.ts";
@@ -34,14 +35,11 @@ import {
   squareFeet,
   type SheetDraw,
 } from "../lib/kit.ts";
+import { HOUSE_AT, LOT, METER, SEWER, sewer, STREET, WATER_SERVICE } from "../model/services.ts";
 import { stairOutline } from "../lib/plan.ts";
+import { center, EQUIP } from "./mep-equip.ts";
 import { arrowhead } from "../../lib/drafting.ts";
 
-export const LOT = { width: 80 * 12, depth: 125 * 12 };
-
-/** The house's southwest corner on the lot. */
-export const HOUSE_AT: Point = [14 * 12, 30 * 12];
-const STREET = { name: "SANDPIPER COVE DRIVE", row: 50 * 12, pavement: 22 * 12 };
 const CANAL = "HERON SOUND CANAL (TIDAL)";
 const POOL = { x: 38 * 12, y: 92 * 12, w: 28 * 12, h: 14 * 12 };
 const DECK = 4 * 12;
@@ -76,6 +74,21 @@ const poolDeck: Point[] = [
   [POOL.x - DECK, POOL.y + POOL.h + DECK],
 ];
 
+/** The walk: from the foot of the entry stair south, then west to the drive. */
+const WALK = ((): Point[] => {
+  const foot = -(ENTRY.risers - 1) * ENTRY.tread;
+  const [north, south] = [at([0, foot - 24])[1], at([0, foot - 72])[1]];
+
+  return [
+    at([ENTRY.x0, foot]),
+    [at([ENTRY.x0, 0])[0], north],
+    [DRIVE.x1, north],
+    [DRIVE.x1, south],
+    [at([ENTRY.x1, 0])[0], south],
+    at([ENTRY.x1, foot]),
+  ];
+})();
+
 /** The setbacks: the residence and the pool, by the ids the plan gives them. */
 export const INTENT: Intent = {
   setbacks: [
@@ -103,6 +116,7 @@ export const INTENT: Intent = {
 };
 
 function site(d: D, v: View): void {
+  const hvac = EQUIP.pad;
   const t = v.p(H.note);
   const left = -30 * 12;
   const right = LOT.width + 30 * 12;
@@ -133,14 +147,12 @@ function site(d: D, v: View): void {
     d.arc([DRIVE.x0 - DRIVE.flare, flareY], DRIVE.flare, 270, 360);
     d.arc([DRIVE.x1 + DRIVE.flare, flareY], DRIVE.flare, 180, 270);
     // The entry stair down from the porch, then the walk to the drive.
-    const e = ENTRY;
-    const foot = -(e.risers - 1) * e.tread;
-    stairOutline(d, e, 0, -1, at);
-    d.polyline([at([e.x0, foot]), at([e.x0, foot - 24]), [DRIVE.x1, at([0, foot - 24])[1]]]);
-    d.polyline([at([e.x1, foot]), at([e.x1, foot - 72]), [DRIVE.x1, at([0, foot - 72])[1]]]);
+    stairOutline(d, ENTRY, 0, -1, at);
+    d.polyline(WALK.slice(0, 3));
+    d.polyline(WALK.slice(3).toReversed());
     // Equipment pads on the east side.
-    d.rect([HOUSE_AT[0] + W + 18, HOUSE_AT[1] + 240], 36, 80);
-    d.rect([HOUSE_AT[0] + W + 18, HOUSE_AT[1] + 340], 30, 48);
+    d.rect(at([hvac[0], hvac[1]]), hvac[2] - hvac[0], hvac[3] - hvac[1]);
+    d.rect(at([W + 18, 340]), 30, 48);
     // The street's edges of pavement, broken at the drive.
     d.line([left, edgeN], [DRIVE.x0 - DRIVE.flare, edgeN]);
     d.line([DRIVE.x1 + DRIVE.flare, edgeN], [right, edgeN]);
@@ -166,22 +178,8 @@ function site(d: D, v: View): void {
     // Water service from the meter, sewer lateral to its cleanout, underground electric.
     // Each is lettered along its run, and the pattern runs on past its bends.
     const run = (linetype: string) => ({ linetype, linetypeGeneration: true });
-    const meter: Point = [LOT.width - 60, -18];
-    d.polyline(
-      [meter, [meter[0], HOUSE_AT[1] + 200], [HOUSE_AT[0] + W, HOUSE_AT[1] + 200]],
-      false,
-      run("UTIL-WATER"),
-    );
-    d.polyline(
-      [
-        [120, cl],
-        [120, -12],
-        [120, HOUSE_AT[1] + 340],
-        [HOUSE_AT[0], HOUSE_AT[1] + 340],
-      ],
-      false,
-      run("UTIL-SEWER"),
-    );
+    d.polyline(WATER_SERVICE.map(at), false, run("UTIL-WATER"));
+    d.polyline([SEWER.main, ...SEWER.toCleanout.toReversed()].map(at), false, run("UTIL-SEWER"));
     d.polyline(
       [
         [60, cl - 60],
@@ -192,7 +190,7 @@ function site(d: D, v: View): void {
       run("UTIL-ELEC"),
     );
     d.rect([LOT.width - 72, -30], 24, 24);
-    d.circle([120, -12], 6);
+    d.circle(at(SEWER.toCleanout[2]), 6);
   });
   d.layer(LAYERS.topo, () => {
     // Side swales.
@@ -285,18 +283,21 @@ function site(d: D, v: View): void {
       `${CRITERIA.zoning.rear}' REAR SETBACK`,
       t,
     );
-    leaderNote(d, v, [LOT.width - 60, -18], [LOT.width + 160, -150], ['WATER METER, 1" SERVICE']);
+    leaderNote(d, v, at(METER), [LOT.width + 160, -150], ['WATER METER, 1" SERVICE']);
     leaderNote(
       d,
       v,
-      [120, -12],
+      at(SEWER.toCleanout[2]),
       [-150, -110],
-      ['SANITARY CLEANOUT, 4" BUILDING SEWER', "@ 1/8\" PER FT. MIN., INV. 5.31' AT C.O."],
+      [
+        'SANITARY CLEANOUT, 4" BUILDING SEWER',
+        `@ 1/8" PER FT. MIN., INV. ${sewer().cleanout.toFixed(2)}' AT C.O.`,
+      ],
     );
     leaderNote(
       d,
       v,
-      [HOUSE_AT[0] + W + 36, HOUSE_AT[1] + 288],
+      at(center(hvac)),
       [LOT.width + 160, HOUSE_AT[1] + 380],
       ["HP-1 AND HP-2 CONDENSERS ON", "PLATFORM, TOP AT 10.00' NAVD MIN."],
     );
@@ -354,7 +355,7 @@ function site(d: D, v: View): void {
     spot([24, LOT.depth - 30], "(7.70)");
     spot([LOT.width - 90, LOT.depth - 30], "(7.65)");
     spot(at([-30, 200]), fg);
-    spot(at([W + 30, 200]), fg);
+    spot(at([W + 30, 130]), fg);
     spot(at([-30, 450]), fg);
     spot(at([W + 30, 480]), fg);
     spot([DRIVE.x0 + 30, edgeN + 30], "7.40");
@@ -428,9 +429,10 @@ function sheet(d: D): void {
   // Coverage counts the entry porch under the second floor, which the setback outline leaves out.
   const porchArea = areas().porch;
   const fpArea = shoelace(footprintSite) / 144 + porchArea;
-  const walkArea = (48 * 180) / 144;
+  // The walk itself: the entry steps are not in it.
+  const walkArea = shoelace(WALK) / 144;
   const deckAndPool = shoelace(poolDeck) / 144;
-  const pads = (36 * 80 + 30 * 48) / 144;
+  const pads = sf(EQUIP.pad) + (30 * 48) / 144;
   const onLotDrive = ((DRIVE.x1 - DRIVE.x0) * HOUSE_AT[1]) / 144;
   const impervLot = fpArea + onLotDrive + walkArea + deckAndPool + pads;
 

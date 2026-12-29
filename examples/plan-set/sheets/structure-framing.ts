@@ -481,7 +481,9 @@ function openingElevation(d: D, v: View): void {
   d.layer(LAYERS.grade, () => d.line(p(-24, grade), p(L + 24, grade)));
   d.layer(LAYERS.sectFine, () => d.line(p(-24, 0), p(L + 24, 0), { linetype: "DASHED" }));
   // The bars.
-  const bars = [4, op.x0 - 4, op.x1 + 4, L - 4];
+  // The jambs and the ends, and one between where that leaves more than 48".
+  const jambs = [op.x0 - 4, op.x1 + 4];
+  const bars = [4, 28, ...jambs, L - 4];
   d.layer(SL.rebar, () => {
     for (const x of bars)
       d.polyline([p(x + 8, grade - 14), p(x, grade - 14), p(x, tb - 3), p(x + 6, tb - 3)]);
@@ -510,7 +512,7 @@ function openingElevation(d: D, v: View): void {
       "OPENING, FULL HT.",
     ]);
     leaderNote(d, v, p(4, 20), p(-30, 20), ["#5 VERT. AT CORNERS", 'AND 48" O.C. MAX.']);
-    leaderNote(d, v, p(bars[2]! + 6, tb - 3), p(L + 30, tb + 8), [
+    leaderNote(d, v, p(op.x1 + 10, tb - 3), p(L + 30, tb + 8), [
       "STD. HOOK INTO TB-1,",
       "(2) #5 CONT.",
     ]);

@@ -3,8 +3,8 @@
 // elevation of the stacks along the house, west to east. The fixture schedule adds up the
 // drainage and water supply fixture units of the same fixtures.
 import type { Point, TableOptions } from "../../../src/index.ts";
-import { DEPTH, HEIGHTS, W } from "../model/house.ts";
-import { HOUSE_AT, LOT } from "./site.ts";
+import { DEPTH, HEIGHTS, POWDER, W } from "../model/house.ts";
+import { RISER_X, sewer, WATER_SERVICE } from "../model/services.ts";
 import { frame } from "../lib/frame.ts";
 import { arrowhead, earth, hatch, stipple } from "../../lib/drafting.ts";
 import { CRITERIA } from "../project.ts";
@@ -42,6 +42,8 @@ interface Fixture {
   readonly floor: "L1" | "L2";
   /** Where its supply and waste connect, in building inches, as `lib/plan.ts` draws it. */
   readonly at: Point;
+  /** Where it stands along the DWV riser, when a neighbour on the same wall would cover it. */
+  readonly riserX?: number;
   /** Height of the supply stop above its floor. */
   readonly z: number;
   readonly hot: boolean;
@@ -134,7 +136,7 @@ export const FIXTURES: readonly Fixture[] = [
     tag: "WC-1",
     room: "PWDR.",
     floor: "L1",
-    at: [16, 490],
+    at: [16, POWDER.wc],
     stack: 1,
     ...TOILET,
   },
@@ -142,7 +144,8 @@ export const FIXTURES: readonly Fixture[] = [
     tag: "LAV-1",
     room: "PWDR.",
     floor: "L1",
-    at: [40, 512],
+    at: [18, POWDER.vanity],
+    riserX: 40,
     stack: 1,
     ...LAVATORY,
   },
@@ -310,12 +313,6 @@ const L2Z = HEIGHTS.l2;
 const TZ = HEIGHTS.l1Plate + 8;
 const TY = 300; // along the line of the laundry and kitchen's south wall
 
-/** The water meter, where C-101 puts it at the street, in building inches. */
-const METER: Point = [LOT.width - 60 - HOUSE_AT[0], -18 - HOUSE_AT[1]];
-
-/** The service riser on the garage's front pier, west of the flood vent and the drains. */
-const RISER_X = 224;
-
 /** WH-1's platform, from the garage slab up to the D.F.E. */
 const RISE = Math.round((CRITERIA.flood.dfe - CRITERIA.flood.garage) * 12);
 
@@ -324,10 +321,7 @@ const WH: P3 = [240, 262, -HEIGHTS.garageDrop + RISE];
 /** Pipe paths, shared by the isometric and the developed length. */
 const PATH = {
   service: [
-    [METER[0], METER[1], -48],
-    [METER[0], -24, -48],
-    [RISER_X, -24, -48],
-    [RISER_X, -6, -48],
+    ...WATER_SERVICE.map(([x, y]): P3 => [x, y, -48]),
     [RISER_X, -6, -6],
     [RISER_X, 8, -6],
   ] satisfies P3[],
@@ -446,21 +440,6 @@ export function waterSizing() {
     hw: { wsfu: t.hot, size: size(t.hot) },
     risers: new Map(["BATH 2", "OWNER'S BATH"].map((room) => [room, riserOf(room)])),
   };
-}
-
-/** The building sewer: 4" from the house to the public main, inverts at 1/8" per ft. */
-export function sewer() {
-  const exit = 6.0; // invert leaving the house's west stem wall, under the laundry
-
-  const toCleanout =
-    (Math.abs(-30 - (120 - HOUSE_AT[0])) + Math.abs(400 - (-12 - HOUSE_AT[1]))) / 12;
-
-  const toMain = 25; // half the right-of-way
-  const slope = 1 / 8 / 12; // ft per ft
-  const cleanout = exit - toCleanout * slope;
-  const main = cleanout - toMain * slope;
-
-  return { exit, toCleanout, cleanout, main };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -619,6 +598,7 @@ const ISO_NORTH = "ISO-NORTH";
 const LABEL_AT = new Map<string, [number, number, "left" | "right"]>([
   ["KS", [-0.07, 0.05, "right"]],
   ["DW", [0.07, -0.12, "left"]],
+  ["WC-1", [-0.07, -0.04, "right"]],
   ["LAV-2", [0.07, 0.06, "left"]],
   ["WC-2", [0.07, -0.14, "left"]],
   ["HB-2", [0.07, -0.12, "left"]],
@@ -793,7 +773,7 @@ function dwvRiser(d: D, at: Point, w: number): void {
   // Each fixture: a trap, a drain to its stack or under the slab to the drain, and its vent.
   for (const f of FIXTURES) {
     if (f.dfu === 0 || f.tag === "DW") continue;
-    const x = X(f.at[0]);
+    const x = X(f.riserX ?? f.at[0]);
     const floor = f.floor === "L1" ? Z.f1 : Z.f2;
     const top = floor + 0.55;
     trap(x, top - 0.08);

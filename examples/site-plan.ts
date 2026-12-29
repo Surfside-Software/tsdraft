@@ -31,7 +31,7 @@
 // The sheet holds the plan at 1" = 10' and at 1" = 20'. At a larger scale the plan is taller
 // than its viewport. The key plan is at 1" = 40', turned 30 degrees.
 //
-// Run with `pnpm example`. It writes examples/out/site-plan.dxf (R2018 DXF),
+// Run with `pnpm example`. It writes examples/out/site-plan.dxf (R2018 DXF) with its image,
 // site-plan.svg, which is model space, and site-plan-sheet.svg, which is the layout as it
 // plots. The drawing is also the default export, for a tool that takes a drawing file, and
 // `sitePlan("1in-20ft")` builds the sheet at another scale of the standard.
@@ -889,6 +889,9 @@ if (import.meta.main) {
   const outDir = new URL("./out/", import.meta.url);
   mkdirSync(outDir, { recursive: true });
   writeFileSync(new URL("site-plan.dxf", outDir), toDXF(drawing));
+
+  // The DXF names its image by the path from its own folder, so the image goes beside it.
+  for (const [name, bytes] of Object.entries(images)) writeFileSync(new URL(name, outDir), bytes);
   writeFileSync(new URL("site-plan.svg", outDir), toSVG(drawing, { images }));
   writeFileSync(
     new URL("site-plan-sheet.svg", outDir),

@@ -96,7 +96,8 @@ but nothing rechecks the engineering.
 
 - The lot, ground surface, flood zone and agency criteria are study inputs. They are not a
   survey, a geotechnical report or an agency decision.
-- Coordinates are in US survey feet from the southwest lot corner. Elevations are NAVD 88.
+- The lot's maps measure in US survey feet from its southwest corner. The civil grid starts
+  at the southeast corner, with S as feet north and T as feet west. Elevations are NAVD 88.
 - Street names are invented.
 - The model has the room, service and sheet counts of this set built into its checks. Do
   not reuse them for another project.

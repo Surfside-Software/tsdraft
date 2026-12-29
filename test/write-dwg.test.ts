@@ -33,7 +33,7 @@ test("toDWG writes the examples' DWGs byte for byte", () => {
       "24e9830e95fa74b64bde2a2ba3c64776436d0363f85941521c4bb087b8657c60",
     ],
     ["site-plan", sitePlan, "21e2d20f4776d709bab962679c5a8f7d10398f33806a8ae911c03fd7e9e90a3a"],
-    ["plan-set", planSet, "f70a7f82dcc8c7df4d5b3e10fcbcbc5ccb52416f2e1210fc74a192d0a7e96320"],
+    ["plan-set", planSet, "dab940b50ac72aa4b40d551c95aac02c2fc784d77021b7bdde3134da4c5bd3c3"],
     [
       "plan-set border",
       xrefs["TB-ARCHD"],
