@@ -461,11 +461,13 @@ const sw = (
     ],
   );
   sw(F, "e", "L1B", [[[126, 432], "S"]], [["E-CEILING", [104, 466]]]);
-  // Kitchen: counter receptacles on two small-appliance circuits, the island's, appliances.
+  // Kitchen: counter receptacles on two small-appliance circuits, the island's, appliances. The
+  // west counter runs from door 105 to door 107 with the range, and the microwave over it, in
+  // its middle; the refrigerator stands north of door 107.
   let k = counterReceptacles(F, [160.5, 515], [226, 515], 0);
   k = counterReceptacles(F, [278, 515], [379.5, 515], 0, k);
-  k = counterReceptacles(F, [141.5, 362], [141.5, 412], 90, k);
-  counterReceptacles(F, [141.5, 448], [141.5, 494], 90, k);
+  k = counterReceptacles(F, [141.5, 354], [141.5, 379], 90, k);
+  counterReceptacles(F, [141.5, 409], [141.5, 434], 90, k);
   // The island: 108" x 42" is 31.5 sq ft, one for the first 9 and one per 18 more (210.52(C)(2)).
   const islandSf = (108 * 42) / 144;
   const islandN = 1 + Math.ceil((islandSf - 9) / 18);
@@ -476,14 +478,14 @@ const sw = (
     [136.5, 292.5, 160.5, 520],
     [136.5, 496, 379.5, 520],
   ]);
-  add(F, "E-220", [141.5, 424], "RANGE", { rot: 90, tag: "R" });
-  add(F, "E-DUPLEX", [141.5, 340], "REF", { rot: 90, tag: "REF" });
+  add(F, "E-220", [141.5, 387], "RANGE", { rot: 90, tag: "R" });
+  add(F, "E-DUPLEX", [141.5, 494], "REF", { rot: 90, tag: "REF" });
   // Under the sink: the dishwasher's and the disposal's outlets. The disposal's switch is on
   // the backsplash beside the sink.
   add(F, "E-GFCI", [272, 501], "DW", { tag: "DW" });
   add(F, "E-DUPLEX", [236, 501], "DISP", { tag: "DISP" });
   add(F, "E-SWITCH", [273, 515], "DISP", { tag: "SD" });
-  add(F, "E-DUPLEX", [141.5, 444], "MW", { rot: 90, tag: "MW" });
+  add(F, "E-DUPLEX", [141.5, 401], "MW", { rot: 90, tag: "MW" });
   sw(F, "f", "L1A", [[[312, 298], "S"]], recessed([190, 250, 310, 355], [330, 465]));
   sw(
     F,

@@ -504,6 +504,7 @@ const left = back - 22; // where the section stops on each side
 const right = front + 14;
 
 const floor = slab.step; // the house floor
+const slabBottom = floor - slab.thickness; // under the house slab
 const footingLeft = cmuFace - footing.width;
 const footingBottom = floor - footing.depth;
 const joint = cmuFace + 0.5; // the patio slab starts past an expansion joint
@@ -538,8 +539,8 @@ d.layer("A-WALL", {}, () => {
     [cmuFace, floor],
     [cmuFace, footingBottom],
     [footingLeft, footingBottom],
-    [footingLeft, floor - slab.thickness],
-    [left, floor - slab.thickness],
+    [footingLeft, slabBottom],
+    [left, slabBottom],
   ]);
 
   // The patio slab, a step down.
@@ -562,7 +563,7 @@ d.layer("A-WALL-PATT", {}, () => {
   const concrete = { spacing: 1.4, stroke: 0.8, seed: 11, margin: 0.4 };
   const barHoles = bars.map(([x, y]): Box => [x - 0.6, y - 0.6, 1.2, 1.2]);
   stipple(d, [back, bondBeamBottom, wall.thickness, 8], barHoles, concrete);
-  stipple(d, [left, 0, footingLeft - left, slab.thickness], [], concrete);
+  stipple(d, [left, slabBottom, footingLeft - left, slab.thickness], [], concrete);
   const footingBox: Box = [footingLeft, footingBottom, footing.width, footing.depth];
   stipple(d, footingBox, barHoles, concrete);
   stipple(d, [joint, -slab.thickness, right - joint, slab.thickness], [], concrete);
@@ -615,7 +616,7 @@ d.layer("A-DETL", {}, () => {
 
 // The vapor retarder under the house slab, and the duct inside the hood's chimney.
 d.layer("A-DETL-HIDN", {}, () => {
-  dashedLine(d, [left, -0.4], [footingLeft, -0.4], 1.5, 1);
+  dashedLine(d, [left, slabBottom - 0.4], [footingLeft, slabBottom - 0.4], 1.5, 1);
   dashedLine(d, [duct.left, canopyBottom + 2], [duct.left, wall.height], 1.5, 1);
   dashedLine(d, [ductRight, canopyTop - 3], [ductRight, wall.height], 1.5, 1);
 });

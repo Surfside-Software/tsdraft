@@ -247,7 +247,7 @@ function buildingSection(d: D, v: View): Extent {
     if (winS) {
       hatch(d, L.box(cmuS[0], Z.ff, cmuS[1], sill), p);
       hatch(d, L.box(cmuS[0], head, cmuS[1], TB), p);
-    }
+    } else hatch(d, L.box(cmuS[0], Z.ff, cmuS[1], TB), p);
 
     hatch(d, L.box(cmuN[0], sliderHead, cmuN[1], TB), p);
     hatch(d, L.box(lan.y1 - 8, FOOT.top, lan.y1, Z.lanai - SLAB), p);

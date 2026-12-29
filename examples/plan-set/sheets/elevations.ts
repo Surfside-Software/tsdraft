@@ -62,6 +62,8 @@ interface Face {
   readonly title: string;
   /** The length of the main block's face. */
   readonly len: number;
+  /** Whether the view runs against the building's axis, so a door's hinge changes sides. */
+  readonly mirrored: boolean;
   /** An opening's cut as its span along the view. */
   readonly span: (r: Rect) => [number, number];
   /** Whether a cut is in this face's wall. */
@@ -72,6 +74,7 @@ const FACES: Record<FaceKey, Face> = {
   S: {
     key: "S",
     title: "SOUTH (FRONT) ELEVATION",
+    mirrored: false,
     len: W,
     span: (r) => [r[0], r[2]],
     on: (r) => r[1] === 0,
@@ -79,6 +82,7 @@ const FACES: Record<FaceKey, Face> = {
   N: {
     key: "N",
     title: "NORTH (REAR) ELEVATION",
+    mirrored: true,
     len: W,
     span: (r) => [W - r[2], W - r[0]],
     on: (r) => r[3] === DEPTH,
@@ -86,6 +90,7 @@ const FACES: Record<FaceKey, Face> = {
   E: {
     key: "E",
     title: "EAST (RIGHT SIDE) ELEVATION",
+    mirrored: false,
     len: DEPTH,
     span: (r) => [r[1], r[3]],
     on: (r) => r[2] === W,
@@ -93,6 +98,7 @@ const FACES: Record<FaceKey, Face> = {
   W: {
     key: "W",
     title: "WEST (LEFT SIDE) ELEVATION",
+    mirrored: true,
     len: DEPTH,
     span: (r) => [DEPTH - r[3], DEPTH - r[1]],
     on: (r) => r[0] === 0,
@@ -131,13 +137,11 @@ function heights(level: "L1" | "L2", o: Opening): [number, number] {
   return [floor, floor + (o.height ?? 80)];
 }
 
-/**
- * Flood vents, 16" x 8", from the model: at a point along the face. Only the west wall's show
- * in an elevation; the east wall's vent faces the entry porch, inside its recess.
- */
-const VENTS: { face: FaceKey; at: number }[] = FLOOD_VENTS.filter((x) => x.wall === "W").map(
-  (x) => ({ face: "W", at: DEPTH - x.at[1] }),
-);
+/** Flood vents, 16" x 8", from the model: each on its face, at a point along it. */
+const VENTS: { face: FaceKey; at: number }[] = FLOOD_VENTS.map(({ at, wall }) => ({
+  face: wall,
+  at: wall === "W" ? DEPTH - at[1] : at[0],
+}));
 
 const VENT = { w: 16, h: 8, bottom: Z.garage + 2 };
 
@@ -258,6 +262,7 @@ function doorElev(
   z0: number,
   z1: number,
   o: Opening,
+  mirrored: boolean,
 ): void {
   L.d.layer(LAYERS.elevFine, () => L.rect(h0 - 4, z0, h1 + 4, z1 + 4));
   L.d.layer(LAYERS.door, () => {
@@ -273,15 +278,18 @@ function doorElev(
       for (let k = 0; k < n; k++)
         L.rect(h0 + k * step + 3, z1 - (z1 - z0) / 4 + 4, h0 + (k + 1) * step - 3, z1 - 5);
     } else if (o.kind === "slider") {
-      const third = (h1 - h0) / 3;
+      // Four panels, as the plan and the door schedule have them.
+      const panel = (h1 - h0) / 4;
 
-      for (let k = 1; k < 3; k++) L.line(h0 + k * third, z0, h0 + k * third, z1);
+      for (let k = 1; k < 4; k++) L.line(h0 + k * panel, z0, h0 + k * panel, z1);
 
-      for (let k = 0; k < 3; k++)
-        L.rect(h0 + k * third + 3, z0 + 4, h0 + (k + 1) * third - 3, z1 - 3);
+      for (let k = 0; k < 4; k++)
+        L.rect(h0 + k * panel + 3, z0 + 4, h0 + (k + 1) * panel - 3, z1 - 3);
     } else {
       L.rect(h0 + 5, z0 + 10, h1 - 5, z1 - 6); // a full lite, impact glass
-      L.d.circle(L.P(o.hinge === "end" ? h0 + 4 : h1 - 4, z0 + 38), 1);
+      // The knob is on the latch side, across from the hinge.
+      const latchLeft = (o.hinge === "end") !== mirrored;
+      L.d.circle(L.P(latchLeft ? h0 + 4 : h1 - 4, z0 + 38), 1);
     }
   });
 
@@ -439,7 +447,7 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
       L.line(p0, Z.porch, p1, Z.porch);
     });
     const door = L1.openings.find((x) => x.tag === "101")!;
-    doorElev(L, v, door.cut[0], door.cut[2], Z.ff, Z.ff + (door.height ?? 80), door);
+    doorElev(L, v, door.cut[0], door.cut[2], Z.ff, Z.ff + (door.height ?? 80), door, f.mirrored);
     // The entry stair from the walk to the porch, handrails both sides, and the 36" guard along
     // the porch's open edge either side of it.
     stairFront(L, ENTRY.x0, ENTRY.x1, Z.porch, Z.grade, ENTRY.risers);
@@ -450,7 +458,7 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
   // --- Openings. ----------------------------------------------------------------------------
   for (const { op, h, z } of openings) {
     if (op.kind === "window") windowElev(L, v, h[0], h[1], z[0], z[1], op.tag ?? "");
-    else doorElev(L, v, h[0], h[1], z[0], z[1], op);
+    else doorElev(L, v, h[0], h[1], z[0], z[1], op, f.mirrored);
   }
 
   // --- Flood vents. -------------------------------------------------------------------------
@@ -478,8 +486,11 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
   });
 
   // --- Flood levels, dashed, labeled at the end that has room. ----------------------------
-  // The labels end at the face's right end, or left of the flood vents where the vents are there.
-  const labelAt = vents.length ? Math.min(...vents.map((x) => x.at)) - VENT.w : len;
+  // The labels end at the face's right end, or left of the flood vents where they are near it.
+  const labelAt = vents.some((x) => x.at > len * 0.75)
+    ? Math.min(...vents.map((x) => x.at)) - VENT.w
+    : len;
+
   floodLine(
     F,
     v,
@@ -588,7 +599,8 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
     const vent = vents[vents.length - 1]!;
     notes.push({
       at: [vent.at, VENT.bottom],
-      elbow: [vent.at - v.p(0.6), under],
+      // Clear of the notes under the garage door and the porch on the south face.
+      elbow: [vent.at - v.p(key === "S" ? 2 : 0.6), under],
       lines: [
         `ENGINEERED FLOOD VENT, ${vents.length} HERE, ${FLOOD_VENTS.length} IN ALL,`,
         `EACH CERTIFIED FOR 200 SQ. FT., SEE S-101`,
@@ -666,7 +678,7 @@ function elevation(d: D, v: View, key: FaceKey): Extent {
   if (key === "S")
     notes.push({
       at: [40, Z.garage + 20],
-      elbow: [40 - v.p(0.6), under],
+      elbow: [40 - v.p(1.1), under],
       lines: ["16'-0\" X 8'-0\" IMPACT", "OVERHEAD DOOR, SEE A-601"],
     });
   notes.push({

@@ -74,7 +74,12 @@ const VENT_CLEAR = 12;
 /** Whether two bars would stand in one cell or the next. */
 const near = (p: Point, q: Point) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 10;
 
-/** Vertical bars: at 48" o.c. along each masonry wall, and at each side of every opening. */
+const GARAGE = L1.rooms.find((r) => r.name === "GARAGE")!.rect;
+
+/** Whether a stem wall stands between the garage and the fill under a higher slab: 2/S-501. */
+const retainsFill = (r: Rect, ax: boolean) => (ax ? r[1] === GARAGE[3] : r[0] === GARAGE[2]);
+
+/** Vertical bars: at 48" o.c., or 32" where the wall retains fill, along each masonry wall, and at each side of every opening. */
 function vertBars(walls: readonly Rect[], openings: readonly Opening[]): Point[] {
   const out: Point[] = [];
 
@@ -111,7 +116,9 @@ function vertBars(walls: readonly Rect[], openings: readonly Opening[]): Point[]
     add(at(a0 + 4));
     add(at(a1 - 4));
 
-    for (let a = a0 + 4 + 48; a < a1 - 4; a += 48) {
+    const spacing = retainsFill(r, ax) ? 32 : 48;
+
+    for (let a = a0 + 4 + spacing; a < a1 - 4; a += spacing) {
       if (holes.some(([h0, h1]) => a > h0 - 8 && a < h1 + 8)) continue;
       add(at(a));
     }
@@ -148,7 +155,7 @@ const FND_NOTES = [
   `ALLOWABLE SOIL BEARING PRESSURE ${CRITERIA.soil.toLocaleString("en-US")} PSF, TO BE VERIFIED BY A GEOTECHNICAL ENGINEER BEFORE FOOTINGS ARE PLACED. REMOVE ORGANICS AND DEBRIS; PROOF-ROLL THE BUILDING PAD.`,
   'FILL UNDER SLABS: CLEAN SAND, COMPACTED TO 95% OF MODIFIED PROCTOR (ASTM D1557) IN 12" LIFTS, DENSITY TESTED EVERY LIFT.',
   `CONTINUOUS FOOTINGS: 20" WIDE X 12" DEEP WITH (3) #5 CONTINUOUS, BOTTOM 18" MIN. BELOW FINISHED GRADE (${CRITERIA.flood.finishGrade.toFixed(2)}' NAVD AT THE FOUNDATION). SEE 1/S-501.`,
-  'STEM WALLS: 8" CMU, CELLS WITH BARS GROUTED SOLID. #5 VERTICAL AT 48" O.C., AT CORNERS AND AT EACH SIDE OF OPENINGS, HOOKED IN THE FOOTING AND RUN TO THE TIE BEAM.',
+  'STEM WALLS: 8" CMU, CELLS WITH BARS GROUTED SOLID. #5 VERTICAL AT 48" O.C., 32" O.C. WHERE THE GARAGE WALLS RETAIN FILL (2/S-501), AT CORNERS AND AT EACH SIDE OF OPENINGS, HOOKED IN THE FOOTING AND RUN TO THE TIE BEAM.',
   'SLAB ON GRADE: 4" CONCRETE, 3000 PSI, WITH 6X6-W1.4XW1.4 WWF ON A 10 MIL VAPOR RETARDER, LAPPED 6" AND TAPED. SAW-CUT CONTROL JOINTS WITHIN 12 HOURS, 15\'-0" O.C. MAX.',
   'THICKENED SLAB UNDER INTERIOR BEARING WALLS: 12" WIDE X 8" BELOW THE SLAB WITH (2) #5 CONTINUOUS.',
   'LANAI COLUMN PADS: 3\'-0" X 3\'-0" X 16" WITH (4) #5 EACH WAY, (4) #5 DOWELS INTO THE COLUMN.',
