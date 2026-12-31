@@ -511,6 +511,10 @@ Closing standard input lets the server finish sending its last answers. If the c
 standard output unread, the server waits for it to read or close the stream. Closing that stream
 ends the server immediately.
 
+Between calls the server keeps processes ready, so the next one answers faster. After a minute
+with no `render` or `execute` call it ends them and frees their memory. The call after that takes
+a second or two longer.
+
 ### Build once with `render`
 
 The MCP tool writes the same pictures to `out/` as [`tsdraft render`](#render-a-drawing) and returns

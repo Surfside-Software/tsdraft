@@ -33,6 +33,7 @@ import {
   RESULT_LIMIT,
   SHOW_LIMIT,
 } from "./program.ts";
+import { endIdleRenderers } from "./png.ts";
 import { dxfPathProblem } from "./render.ts";
 import { SKILLS_EXTENSION, skillEntries, skillEntry, skillFiles } from "./skills.ts";
 import { standardInput, standardOutput } from "./stdio.ts";
@@ -121,7 +122,14 @@ interface RenderInput {
   readonly pngs?: number;
 }
 
-export async function serve(): Promise<void> {
+/** How long the server keeps processes waiting after its last answer. Starting them takes a second or two. */
+const REST_AFTER = 60_000;
+
+/**
+ * Speaks MCP on the standard streams until the client goes. With no `render` or `execute` for
+ * `restAfter` milliseconds it ends the processes that wait for the next one, which starts its own.
+ */
+export async function serve({ restAfter = REST_AFTER } = {}): Promise<void> {
   const cwd = process.cwd();
   // stdout is the protocol's. Whatever else would print there goes to stderr.
   const output = standardOutput();
@@ -154,6 +162,15 @@ export async function serve(): Promise<void> {
   const programs = new Programs(builds, cwd);
   /** What stops a request in flight, by its id, for `notifications/cancelled`. */
   const cancels = new Map<Id, () => void>();
+  /** The calls of `render` and `execute` not yet answered. */
+  let calls = 0;
+  let resting: NodeJS.Timeout | undefined;
+
+  const rest = (): void => {
+    builds.rest();
+    programs.rest();
+    endIdleRenderers();
+  };
 
   const answer = async ({ id, method, params }: Message): Promise<void> => {
     if (method === "notifications/cancelled") {
@@ -274,6 +291,9 @@ export async function serve(): Promise<void> {
           programs.cancel(id);
         });
 
+        calls++;
+        clearTimeout(resting);
+
         try {
           const result =
             name === "render"
@@ -291,6 +311,8 @@ export async function serve(): Promise<void> {
           return fail(-32603, error instanceof Error ? error.message : String(error));
         } finally {
           cancels.delete(id);
+
+          if (--calls === 0) resting = setTimeout(rest, restAfter).unref();
         }
 
         return;
@@ -436,6 +458,11 @@ class Builds {
     }
 
     return commandRender(file, options, this.#warm.builder);
+  }
+
+  /** Ends the waiting processes once the builds asked for so far are done. */
+  rest(): void {
+    this.#queue = this.#queue.then(() => this.close());
   }
 
   close(): void {
@@ -814,6 +841,12 @@ class Programs {
 
       return { type: "answer", id: call.id, message };
     }
+  }
+
+  /** Ends the process that waits for the next program. */
+  rest(): void {
+    this.#spare?.child.kill("SIGKILL");
+    this.#spare = undefined;
   }
 
   close(): void {

@@ -135,6 +135,11 @@ export function startRenderer(): Error | undefined {
   return renderers.size > 0 || pngUnavailable() !== null ? undefined : addRenderer();
 }
 
+/** Ends the processes that draw nothing now. The next picture starts one. */
+export function endIdleRenderers(): void {
+  for (const { drawing, end } of renderers) if (!drawing) end("not needed");
+}
+
 function addRenderer(): Error | undefined {
   let child: ChildProcess;
 

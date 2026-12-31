@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `tsdraft mcp` ends its waiting processes after a minute with no `render` or `execute` call, which
+  frees their memory. The next call starts them again and takes a second or two longer.
+
 ## 0.9.3
 
 Find out which background is missing from a sheet, and why. Render a DXF or DWG with xrefs and
