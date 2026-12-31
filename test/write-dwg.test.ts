@@ -22,6 +22,7 @@ import {
   type DrawingRead,
   type FontMetrics,
 } from "../src/index.ts";
+import { activeView } from "../src/write/dwg/view.ts";
 
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
@@ -45,6 +46,42 @@ test("toDWG writes the examples' DWGs byte for byte", () => {
     assert.deepEqual(lintDWG(drawing), [], name);
     assert.equal(sha256(toDWG(drawing)), hash, name);
   }
+});
+
+test("a block that draws nothing leaves the opening view to the rest, however deep it nests", () => {
+  const open = (nested: boolean, line: boolean, tag?: string) => {
+    const d = createDrawing();
+    d.block("B0", {}, () => {});
+
+    // Each block places the one before it twice, so the last holds more than 4 million inserts.
+    for (let i = 1; nested && i <= 22; i++) {
+      d.block(`B${i}`, {}, () => {
+        d.insert(`B${i - 1}`, [1, 0]);
+        d.insert(`B${i - 1}`, [0, 1]);
+      });
+    }
+
+    d.block("TOP", {}, () => {
+      if (tag) d.attribute("TAG", [40, 30], { value: tag, height: 2 });
+      d.insert(nested ? "B22" : "B0", [0, 0]);
+    });
+    d.insert("TOP", [5, 5]);
+
+    if (line) d.line([0, 0], [3, 1]);
+    const drawing = d.build();
+    assert.ok(toDWG(drawing).length > 0);
+
+    return activeView(drawing);
+  };
+
+  for (const line of [true, false]) {
+    for (const tag of [undefined, "T-1"]) {
+      assert.deepEqual(open(true, line, tag), open(false, line, tag), `${line} ${tag}`);
+    }
+  }
+
+  // The tag's text is in the view, so it is wider than the line alone gives.
+  assert.ok(open(true, true, "T-1").height > open(true, true).height);
 });
 
 test("a DWG toDWG writes reads back with its layers, texts and layouts", async () => {
