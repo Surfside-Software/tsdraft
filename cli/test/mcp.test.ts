@@ -118,8 +118,9 @@ async function withServer(
   cwd: string,
   use: (server: Server) => Promise<void>,
   stateless = false,
+  command: readonly string[] = [cli, "mcp"],
 ): Promise<void> {
-  const child = spawn(process.execPath, [cli, "mcp"], { cwd, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(process.execPath, command, { cwd, stdio: ["pipe", "pipe", "pipe"] });
   const lines: Reply[] = [];
   const waiting = new Map<number | string, (reply: Reply) => void>();
 
@@ -1086,6 +1087,36 @@ test("programs at once, and one cancelled as it starts, leave one process waitin
   });
 });
 
+test("a server with nothing to do ends every process that waits, and the next call works", async (t) => {
+  if (!existsSync("/proc/self/stat")) return t.skip("no /proc to find the processes in");
+
+  const script =
+    "const { serve } = await import(process.argv[1]); await serve({ restAfter: 200 });";
+
+  const server = new URL("../src/mcp.ts", import.meta.url).href;
+
+  await inScratch(async (dir) => {
+    writeFileSync(join(dir, "lot.ts"), SHEET);
+
+    await withServer(
+      dir,
+      async (mcp) => {
+        const pid = mcp.child.pid!;
+
+        for (const n of [1, 2]) {
+          // The render leaves builders and the PNG renderer waiting, and the program another.
+          const drawn = textOf(await call(mcp, "render", { file: "lot.ts", images: 1 }));
+          assert.equal(drawn.success, true);
+          assert.equal(textOf(await call(mcp, "execute", { code: `return ${n};` })).value, n);
+          await until(() => childPids(pid).length === 0, "a process still waits");
+        }
+      },
+      false,
+      ["--input-type=module", "-e", script, server],
+    );
+  });
+});
+
 test("a waiting process that died is not given the next program", async (t) => {
   if (!existsSync("/proc/self/stat")) return t.skip("no /proc to find the process in");
 
@@ -1109,6 +1140,11 @@ test("a waiting process that died is not given the next program", async (t) => {
 });
 
 function programPids(pid: number): number[] {
+  return childPids(pid, "program.");
+}
+
+/** The processes `pid` started that still run, or those whose command line has `named`. */
+function childPids(pid: number, named = ""): number[] {
   return readdirSync("/proc")
     .filter((entry) => /^\d+$/.test(entry))
     .flatMap((entry) => {
@@ -1117,7 +1153,7 @@ function programPids(pid: number): number[] {
         const parent = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
         const command = readFileSync(`/proc/${entry}/cmdline`, "utf8");
 
-        return parent === pid && command.includes("program.") ? [Number(entry)] : [];
+        return parent === pid && command.includes(named) ? [Number(entry)] : [];
       } catch {
         return [];
       }
