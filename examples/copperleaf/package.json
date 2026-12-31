@@ -10,6 +10,6 @@
   },
   "dependencies": {
     "pdf-lib": "1.17.1",
-    "tsdraft": "0.9.0"
+    "tsdraft": "0.9.4"
   }
 }
