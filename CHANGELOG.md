@@ -1,9 +1,52 @@
 # Changelog
 
-## Unreleased
+## 0.9.4
 
-- `tsdraft mcp` ends its waiting processes after a minute with no `render` or `execute` call, which
-  frees their memory. The next call starts them again and takes a second or two longer.
+Render a multi-sheet DXF or DWG faster and use less memory to preview an edit.
+Try [`tsdraft render plan.edit.ts --view 0,0,40,30`](docs/command.md#a-closer-look).
+The command draws just that area without first drawing every sheet.
+
+- `tsdraft render` and `tsdraft write` can reuse the model across sheets. On one 15-sheet DWG,
+  this cut the median time to write a move and show the changed sheet from 11.40 to 5.95 seconds.
+  An [edit preview](docs/command.md#preview-an-edit) can also reuse changes to an xref across layouts.
+- The command reuses one PDF plotter for the sheets and the set. With enough processors and
+  memory, it can plot while drawing PNGs and draw two PNGs at once on larger sets.
+- [MCP](docs/command.md#the-mcp-server) reuses a waiting process as you zoom. On an eight-sheet
+  DXF edit, the median wait for repeat views without PNGs fell from 1,011 to 86 ms.
+- After a minute without a `render` or `execute` call, `tsdraft mcp` ends its waiting processes
+  to free their memory. The next call takes longer to start them again.
+- `readDXF` uses less memory for large byte arrays. Both `readDXF` and `readDWG` now read a
+  stream correctly when it refills the same buffer for each chunk.
+- Additions and revision rows go on the requested layout. An edit could reject a name the
+  reader recognized or choose the wrong sheet when two names had the same lowercase spelling.
+- The live preview stays on the selected sheet when another sheet's change picture arrives late.
+  Fitted attributes return to normal width when the replacement text needs no stretching.
+- Adding a table brings along the blocks in its cells. `readDXF` keeps the table's edit mark,
+  so checking a saved copy no longer reports a difference for a matching table.
+- `readDWG` reads the full contents of custom data records (`XRECORD`) in R2000 files. It could
+  miss their handles or report valid records as malformed.
+- A DWG from `toDWG` opens on the same view as the DXF of the same drawing. `readDWG` now
+  recognizes full circles in hatch boundaries.
+- `toDWG` writes blocks nested thousands deep and empty blocks repeated millions of times
+  through nested inserts. The empty blocks could cause `not a decimal number: NaN`.
+- `paragraphFormat` writes the reset codes for alignment and line spacing. Checks on title
+  block fields measure paragraphs with the same line breaks as on paper.
+- Lint recognizes a standard's custom text and leader style names on layouts and in scaled
+  views. A frozen entity no longer hides an unrelated insert's base point from dimension checks.
+- When drawings share a leader block, each uses its own nested blocks to position the label.
+  `lintDWG` reports leader block labels and paragraph attribute values too long for a DWG.
+- `tsdraft render` now [exits with status 2](docs/command.md#exit-codes-and-streams) for image
+  or underlay errors in a DXF or DWG, such as an image file whose pixel size no longer matches.
+  Warnings alone still give status 0.
+- A standard now rejects leader style names that collide on a layout or at a drawing scale,
+  and title block linetypes that would lose text or shape marks. `standard.schema.json` now
+  requires a whole number for `anglePrecision`, as the standard already did.
+- Table titles and headers now reject blocks whose fitted scale rounds to zero. Those blocks
+  could be invisible in the DXF.
+- `controlSpline` throws `DrawingError` for malformed knot or weight lists. `leader` does the
+  same for malformed `toFarSide` lists.
+
+All 357 exports from `tsdraft` remain. Drawing code needs no changes.
 
 ## 0.9.3
 
